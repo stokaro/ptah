@@ -73,8 +73,8 @@ func TestARefusedReadOfTheTargetNamesItsKindE2E(t *testing.T) {
 		args        []string
 		wantOutcome string
 	}{
-		{name: "schema plan", args: []string{"schema", "plan", "--dry-run", "--json"}, wantOutcome: "failed"},
-		{name: "schema apply", args: []string{"schema", "apply", "--auto-approve", "--json"}, wantOutcome: "failed"},
+		{name: "schema plan", args: []string{"schema", "plan", "--dry-run", "--format=json"}, wantOutcome: "failed"},
+		{name: "schema apply", args: []string{"schema", "apply", "--auto-approve", "--format=json"}, wantOutcome: "failed"},
 		{name: "schema drift", args: []string{"schema", "drift", "--format", "json"}},
 	}
 	for _, s := range servers() {
@@ -122,7 +122,7 @@ func TestARefusedReadBeforeASavedPlanNamesItsKindE2E(t *testing.T) {
 			account := f.newAccount(c, "saved", "GRANT SELECT ON {db}.* TO {account}")
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-				"schema", "apply", "--db-url", f.url(account, f.left), "--plan", saved, "--auto-approve", "--json")
+				"schema", "apply", "--db-url", f.url(account, f.left), "--plan", saved, "--auto-approve", "--format=json")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			document := readDocument(c, got)
@@ -144,7 +144,7 @@ func TestARefusedReadOfAnotherDatabaseHasNoKindE2E(t *testing.T) {
 			account := f.newAccount(c, "source", "GRANT SELECT ON {db}.* TO {account}")
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"schema", "apply", "--db-url", f.url("", f.left), "--to", f.url(account, f.right), "--dry-run", "--json")
+				"schema", "apply", "--db-url", f.url("", f.left), "--to", f.url(account, f.right), "--dry-run", "--format=json")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			document := readDocument(c, got)

@@ -38,7 +38,7 @@ func seedForLostRollback(c *qt.C, up string) (dir, dbPath string) {
 	return dir, dbPath
 }
 
-// Without --json the notice is what a caller gets. The rollback ran and the
+// Without --format json the notice is what a caller gets. The rollback ran and the
 // exit stays clean: the loss is about the record of it.
 func TestMigrateDownTellsAPersonWhatTheLogLost(t *testing.T) {
 	c := qt.New(t)

@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/providerinstall"
 	"ptah.run/internal/providerrelease"
 )
@@ -76,11 +77,9 @@ func newInstallCommand(base providerinstall.Installer) *cobra.Command {
 		"Release to install, such as 0.2.0; refused when this Ptah does not meet its minimum contract version. Required with --download-base-url")
 	command.Flags().StringVar(&opts.baseURL, "download-base-url", "",
 		"Trusted mirror with the GitHub release layout. It supplies both the archive and checksums.txt. Checksums only detect damage")
-	command.Flags().BoolVar(&opts.json, "json", false, "Print one JSON document")
-	for _, name := range []string{"version", "json"} {
-		if err := cmdflags.DisableEnvBinding(command.Flags(), name); err != nil {
-			panic(err)
-		}
+	outputformat.RegisterDocument(command.Flags(), &opts.json, "the installed provider")
+	if err := cmdflags.DisableEnvBinding(command.Flags(), "version"); err != nil {
+		panic(err)
 	}
 	cmdutil.ConfigureCommandArgs(command, cobra.ExactArgs(1))
 	return command

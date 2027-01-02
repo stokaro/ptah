@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
@@ -28,14 +29,14 @@ func unresolvedTargetSemantics() identifier.Semantics {
 	}
 }
 
-// TestGrantsWithSemantics_UnresolvedTablesAreNotOneTable pins that grants on
+// TestGrants_UnresolvedTablesAreNotOneTable pins that grants on
 // two tables the catalog has not resolved stay two grants.
 //
 // Keying by table identity (stokaro/ptah#1283) fixed a real defect and inherited
 // this one: every unresolved name shared a single key, so the second grant
 // overwrote the first in the map and one of them never reached the plan
 // (stokaro/ptah#1290).
-func TestGrantsWithSemantics_UnresolvedTablesAreNotOneTable(t *testing.T) {
+func TestGrants_UnresolvedTablesAreNotOneTable(t *testing.T) {
 	c := qt.New(t)
 
 	desired := &schemamodel.Database{
@@ -46,7 +47,7 @@ func TestGrantsWithSemantics_UnresolvedTablesAreNotOneTable(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithSemantics(desired, &catalog.Database{}, diff, unresolvedTargetSemantics())
+	on(c, platform.Postgres).under(unresolvedTargetSemantics()).grants(desired, &catalog.Database{}, diff)
 
 	granted := make([]string, 0, len(diff.GrantsAdded))
 	for _, grant := range diff.GrantsAdded {
@@ -75,14 +76,14 @@ func TestRLSEnabledTablesWithSemantics_UnresolvedTablesAreNotOneTable(t *testing
 	c.Assert(diff.RLSEnabledTablesAdded.Names(), qt.DeepEquals, []string{"alpha", "beta"})
 }
 
-// TestConstraintsWithSemantics_UnresolvedTablesAreNotOneTable covers the older
+// TestConstraints_UnresolvedTablesAreNotOneTable covers the older
 // half of the class.
 //
 // tableMemberKey keys constraints, columns and indexes through the same
 // normalization (stokaro/ptah#1232), so this path collapses them the same way.
 // The row is here because a fix proven on grants says nothing about
 // constraints (stokaro/ptah#1290).
-func TestConstraintsWithSemantics_UnresolvedTablesAreNotOneTable(t *testing.T) {
+func TestConstraints_UnresolvedTablesAreNotOneTable(t *testing.T) {
 	c := qt.New(t)
 
 	desired := &schemamodel.Database{
@@ -97,7 +98,7 @@ func TestConstraintsWithSemantics_UnresolvedTablesAreNotOneTable(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.ConstraintsWithSemantics(desired, &catalog.Database{}, diff, nil, unresolvedTargetSemantics())
+	on(c, platform.Postgres).under(unresolvedTargetSemantics()).constraints(desired, &catalog.Database{}, diff)
 
 	tables := make([]string, 0, len(diff.ConstraintsAdded))
 	for _, constraint := range diff.ConstraintsAdded {

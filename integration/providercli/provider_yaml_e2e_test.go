@@ -3,6 +3,7 @@
 package providercli_test
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -78,22 +79,25 @@ func TestProviderYAMLTableFacetAndEmptyCoverage(t *testing.T) {
 func TestProviderYAMLRefusalDiscardsSchema(t *testing.T) {
 	c := qt.New(t)
 	host, runtime := yamlProvider(c)
-	for _, row := range []struct{ name, value string }{
-		{"unknown field", "{typo: 12}"}, {"explicit null", "null"},
-		{"number too large", "{seconds: 1e1000}"}, {"missing binding", "{on: missing, seconds: 60}"},
-		{"unknown tag", "!custom 12"},
+	const refused = `.*provider decode source failed \(Unknown\)`
+	for _, row := range []struct{ name, value, wantErr string }{
+		{"unknown field", "{typo: 12}", refused},
+		{"explicit null", "null", refused},
+		{"number too large", "{seconds: 1e1000}", refused},
+		{"missing binding", "{on: missing, seconds: 60}", refused},
+		{"unknown tag", "!custom 12", `.*unsupported YAML scalar tag "!custom"`},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 			source := []byte("retention: " + row.value + "\ntables:\n  records:\n    columns:\n      id: {type: INTEGER}\n    retention: {seconds: 60}\n")
 			db, err := yamlschema.Parse(c.Context(), runtime.YAML(), source)
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, row.wantErr)
 			c.Assert(db, qt.IsNil)
 		})
 	}
 	host.Close()
 	db, err := yamlschema.Parse(c.Context(), runtime.YAML(), []byte("tables: {}\n"))
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(db, qt.IsNil)
 }
 

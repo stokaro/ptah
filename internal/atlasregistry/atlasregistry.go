@@ -1,6 +1,6 @@
 // Package atlasregistry maps Atlas's logical `atlas://` references onto the
-// storage an operator configures: an OCI registry, or an S3, Google Cloud
-// Storage or Azure Blob Storage bucket.
+// storage an operator configures: an OCI registry, a private Amazon ECR
+// registry, or an S3, Google Cloud Storage or Azure Blob Storage bucket.
 //
 // `atlas://app?tag=prod` names a repository and a movable pointer, with no
 // registry host in it, because the vendor spelling assumes one hosted account.
@@ -22,6 +22,7 @@ import (
 	"oras.land/oras-go/v2/registry"
 
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/ecrref"
 	"ptah.run/internal/envbool"
 )
 
@@ -53,7 +54,7 @@ const DefaultTag = "latest"
 const OCIScheme = "oci://"
 
 // Storage is where an atlas.hcl `repo` block says repositories live: its
-// `url` and `backup` attributes. Each is a storage root -- an oci://
+// `url` and `backup` attributes. Each is a storage root -- an oci:// or ecr://
 // namespace, or an s3://, gs:// or azureblob:// bucket with an optional path
 // -- and the repository an `atlas://` reference names is resolved beneath it.
 // The zero value names nothing, and a reference resolves against
@@ -68,8 +69,8 @@ type Storage struct {
 
 // Reference is one resolved reference.
 type Reference struct {
-	// Location is the reference the artifact is read through: an oci://
-	// reference, or an s3://, gs:// or azureblob:// one, as every Ptah
+	// Location is the reference the artifact is read through: an oci:// or
+	// ecr:// reference, or an s3://, gs:// or azureblob:// one, as every Ptah
 	// artifact API accepts.
 	Location string
 	// Backups are the repositories that mirror Location, without a tag or a
@@ -89,14 +90,19 @@ func IsReference(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), Scheme)
 }
 
-// IsOCIReference reports whether raw already names an OCI location.
+// IsRegistryReference reports whether raw already names a location in a
+// registry, as an `oci://` or an `ecr://` reference.
 //
-// The two schemes differ in what they still need. An `atlas://` reference names
-// a repository and nothing else, so [Resolve] composes the location from the
-// configured namespace; an `oci://` one carries registry, repository and tag
+// It differs from an `atlas://` reference in what is still missing. That one
+// names a repository and nothing else, so [Resolve] composes the location from
+// the configured namespace; this one carries registry, repository and tag
 // already, and composing anything onto it would name a repository the author
 // did not write (stokaro/ptah#1215).
-func IsOCIReference(raw string) bool {
+func IsRegistryReference(raw string) bool {
+	return isOCIReference(raw) || ecrref.Is(strings.TrimSpace(raw))
+}
+
+func isOCIReference(raw string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), OCIScheme)
 }
 
@@ -198,8 +204,8 @@ func parseReference(raw string) (Reference, error) {
 }
 
 // BackupsFor returns the repositories that mirror an explicit location under
-// the storage a `repo` block declares. location is an oci://, s3://, gs:// or
-// azureblob:// reference. When its repository lies beneath the block's url,
+// the storage a `repo` block declares. location is an oci://, ecr://, s3://,
+// gs:// or azureblob:// reference. When its repository lies beneath the block's url,
 // each backup root mirrors it at the same path below the root, which is where
 // the `atlas://` reference naming that path resolves its backups. A location
 // outside the url, and a block that declares no backup, have none. A block
@@ -241,14 +247,19 @@ func BackupsFor(location string, storage Storage) ([]string, error) {
 // different schemes, hosts, buckets or endpoints never match.
 func repositoryBeneath(root, location string) (string, bool) {
 	switch {
-	case IsOCIReference(root) && IsOCIReference(location):
-		namespace := strings.Trim(root[len(OCIScheme):], "/")
-		parsed, err := registry.ParseReference(location[len(OCIScheme):])
+	case isOCIReference(root) && isOCIReference(location):
+		return registryRepositoryBeneath(strings.Trim(root[len(OCIScheme):], "/"), location[len(OCIScheme):])
+	case ecrref.Is(root) && ecrref.Is(location):
+		// The role says who reads the repository, not which one it is.
+		parsedRoot, err := ecrref.Parse(root)
 		if err != nil {
 			return "", false
 		}
-		repository, found := strings.CutPrefix(parsed.Registry+"/"+parsed.Repository, namespace+"/")
-		return repository, found && repository != ""
+		parsed, err := ecrref.Parse(location)
+		if err != nil {
+			return "", false
+		}
+		return registryRepositoryBeneath(strings.Trim(parsedRoot.Registry+"/"+parsedRoot.Path, "/"), parsed.Registry+"/"+parsed.Path)
 	case artifactstore.IsReference(root) && artifactstore.IsReference(location):
 		parsedRoot, err := artifactstore.ParseRoot(root)
 		if err != nil {
@@ -278,6 +289,17 @@ func repositoryBeneath(root, location string) (string, bool) {
 		return repository, repository != "" && joined.String() == unselected.String()
 	}
 	return "", false
+}
+
+// registryRepositoryBeneath is [repositoryBeneath] over references without
+// their scheme.
+func registryRepositoryBeneath(namespace, location string) (string, bool) {
+	parsed, err := registry.ParseReference(location)
+	if err != nil {
+		return "", false
+	}
+	repository, found := strings.CutPrefix(parsed.Registry+"/"+parsed.Repository, namespace+"/")
+	return repository, found && repository != ""
 }
 
 // primaryRoot answers the storage root a reference resolves beneath.
@@ -319,8 +341,10 @@ func ValidateStorage(storage Storage) error {
 func joinRoot(root, repository, selector string) (string, error) {
 	root = strings.TrimSpace(root)
 	switch {
-	case IsOCIReference(root):
+	case isOCIReference(root):
 		return joinOCIRoot(root, repository, selector)
+	case ecrref.Is(root):
+		return joinECRRoot(root, repository, selector)
 	case artifactstore.IsReference(root):
 		parsed, err := artifactstore.ParseRoot(root)
 		if err != nil {
@@ -341,7 +365,7 @@ func joinRoot(root, repository, selector string) (string, error) {
 			uses = fmt.Sprintf("uses the scheme %q, which Ptah does not support", scheme)
 		}
 		return "", fmt.Errorf(
-			"the repository storage %q %s; the supported schemes are oci://, s3://, gs:// and azureblob://",
+			"the repository storage %q %s; the supported schemes are oci://, ecr://, s3://, gs:// and azureblob://",
 			artifactstore.RedactReference(root), uses)
 	}
 }
@@ -363,18 +387,45 @@ func joinOCIRoot(root, repository, selector string) (string, error) {
 		return "", fmt.Errorf("the repository storage %s carries a query or a fragment, which an OCI namespace has no meaning for",
 			artifactstore.RedactQuery(root))
 	}
-	parsed, err := registry.ParseReference(namespace + "/" + repository)
+	path, err := joinNamespace(root, namespace, repository, selector)
+	if err != nil {
+		return "", err
+	}
+	return OCIScheme + path, nil
+}
+
+// joinECRRoot resolves repository beneath an ecr:// namespace. The role of the
+// root stays on the reference, which is what signs in.
+func joinECRRoot(root, repository, selector string) (string, error) {
+	parsed, err := ecrref.Parse(root)
+	if err != nil {
+		return "", fmt.Errorf("the repository storage %s: %w", artifactstore.RedactReference(root), err)
+	}
+	namespace := strings.Trim(parsed.Registry+"/"+parsed.Path, "/")
+	path, err := joinNamespace(root, namespace, repository, selector)
+	if err != nil {
+		return "", err
+	}
+	parsed.Path = strings.TrimPrefix(path, parsed.Registry+"/")
+	return parsed.String(), nil
+}
+
+// joinNamespace returns namespace/repository, with selector as its tag when it
+// is not empty, and refuses a namespace that is none. root is how the author
+// wrote it.
+func joinNamespace(root, namespace, repository, selector string) (string, error) {
+	path := namespace + "/" + repository
+	parsed, err := registry.ParseReference(path)
 	if err != nil {
 		return "", fmt.Errorf("the repository storage %s does not name an OCI namespace: %w", root, err)
 	}
 	if parsed.Reference != "" {
 		return "", fmt.Errorf("the repository storage %s names a tag or a digest; it names where repositories live", root)
 	}
-	location := OCIScheme + namespace + "/" + repository
 	if selector != "" {
-		location += ":" + selector
+		path += ":" + selector
 	}
-	return location, nil
+	return path, nil
 }
 
 // refuseUnusedReferenceParts rejects the URL components this scheme has no

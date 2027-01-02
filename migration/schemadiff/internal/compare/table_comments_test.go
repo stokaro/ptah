@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // commentedDeclaration declares a table and a column with a comment each.
@@ -34,7 +33,7 @@ func TestTablesAndColumns_ComparesCommentsWhereTheTargetStoresThem(t *testing.T)
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TablesAndColumnsWithDialect(commentedDeclaration(), uncommentedCatalog(), diff, "postgres")
+	on(c, "postgres").tables(c, commentedDeclaration(), uncommentedCatalog(), diff)
 
 	c.Assert(diff.TablesModified, qt.HasLen, 1)
 	c.Assert(diff.TablesModified[0].CommentChange, qt.DeepEquals, &difftypes.CommentChange{Desired: "People who log in"})
@@ -51,7 +50,7 @@ func TestTablesAndColumns_LeavesCommentsATargetCannotStore(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TablesAndColumnsWithDialect(commentedDeclaration(), uncommentedCatalog(), diff, "sqlite")
+	on(c, "sqlite").tables(c, commentedDeclaration(), uncommentedCatalog(), diff)
 
 	c.Assert(diff.TablesModified, qt.HasLen, 0)
 	c.Assert(diff.HasChanges(), qt.IsFalse)

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestLiquibaseDiffRollbackE2E_HappyPath writes two migrations with
@@ -28,10 +30,8 @@ func TestLiquibaseDiffRollbackE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	native := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), native)
-	compat := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), compat)
+	native := clirun.Build(c, clirun.Ptah)
+	compat := clirun.Build(c, clirun.Compat)
 	work := c.TempDir()
 	c.Assert(os.MkdirAll(filepath.Join(work, "migrations"), 0o755), qt.IsNil)
 	created := filepath.Join(work, "created.sql")

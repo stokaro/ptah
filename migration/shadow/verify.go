@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 
 	"ptah.run/config"
@@ -19,6 +20,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -240,11 +242,11 @@ type MigrationVerifyOptions struct {
 	// compared with, once after the candidates apply and again after the
 	// round trip.
 	Generated *schemamodel.Database
-	// CompareOpts tunes the schema comparison; nil selects
+	// CompareOptions tunes the schema comparison; nil selects
 	// config.DefaultCompareOptions. Its FeatureRequests are left out: a
 	// request such as a secret rotation belongs to the plan that wrote the
 	// candidates, and the replayed database already carries its result.
-	CompareOpts *config.CompareOptions
+	CompareOptions *config.CompareOptions
 	// Schemas scopes the shadow read-back to the named schemas. Empty reads
 	// the schemas the shadow URL covers, every schema of the database when it
 	// pins none, together with every schema Generated names, so a declared
@@ -298,6 +300,11 @@ type MigrationVerifyOptions struct {
 	// engine family. An engine whose storage reaches past the shadow database is
 	// refused as a replayed statement with that engine is.
 	MigrationsEngine string
+	// Diagnostics receives a warning for each object the comparison covers in
+	// part, such as a named collection whose values the shadow server does not
+	// show, and the verification then passes where the rest matches. Nil fails it
+	// on such an object, as on one the comparison could not decide.
+	Diagnostics io.Writer
 }
 
 // Candidate is one migration under verification: a version, a name, and the
@@ -571,14 +578,18 @@ func assertSchemaMatches(
 		return newVerificationError("schema-match", "include_error", "apply include selectors", err)
 	}
 
-	diff, err := schemadiff.CompareWithDatabase(
+	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
 		conn,
 		generated,
 		dbSchema,
-		convergenceOptions(opts.CompareOpts),
+		convergenceOptions(opts.CompareOptions),
 		opts.Runtime,
 	)
+	if err == nil {
+		undecidednote.Report(ctx, opts.Diagnostics, undecided.Partial(), "the shadow database", "the desired schema")
+		err = undecidednote.Err(opts.Diagnostics, undecided)
+	}
 	if err != nil {
 		return newVerificationError(
 			"schema-match",

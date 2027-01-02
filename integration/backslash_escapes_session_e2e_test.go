@@ -416,7 +416,7 @@ func TestApplyRefusesAPlanWithABackslashOnABackslashEscapesSessionE2E(t *testing
 	}
 }
 
-// applyRefusal is the part of the `schema apply --json` document a caller acts
+// applyRefusal is the part of the `schema apply --format json` document a caller acts
 // on when the run is refused.
 type applyRefusal struct {
 	Outcome string `json:"outcome"`
@@ -425,7 +425,7 @@ type applyRefusal struct {
 	} `json:"refusal"`
 }
 
-// decodeApplyRefusal reads the document a `schema apply --json` run printed.
+// decodeApplyRefusal reads the document a `schema apply --format json` run printed.
 func decodeApplyRefusal(c *qt.C, result clirun.Result) applyRefusal {
 	c.Helper()
 	var document applyRefusal
@@ -435,7 +435,7 @@ func decodeApplyRefusal(c *qt.C, result clirun.Result) applyRefusal {
 
 // TestApplyReportsAPlanBackslashModeRefusalE2E runs the refused apply of
 // [TestApplyRefusesAPlanWithABackslashOnABackslashEscapesSessionE2E] with
-// --json, as a dry run and as a real one. The document ends the run as
+// --format json, as a dry run and as a real one. The document ends the run as
 // refused with the backslash-mode code, which a caller tells apart from a
 // broken plan, and the database gains no table.
 func TestApplyReportsAPlanBackslashModeRefusalE2E(t *testing.T) {
@@ -456,7 +456,7 @@ func TestApplyReportsAPlanBackslashModeRefusalE2E(t *testing.T) {
 			plan := savePlan(c, database, escapedLiteralModel(` comment="c\\d"`, mysqlFamilyFields))
 			session := withSQLMode(c, database, noBackslashEscapesMode)
 
-			applied := runPtahIn(c, append([]string{"schema", "apply", "--db-url", session, "--plan", plan, "--json"}, row.mode...)...)
+			applied := runPtahIn(c, append([]string{"schema", "apply", "--db-url", session, "--plan", plan, "--format=json"}, row.mode...)...)
 
 			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
 			c.Assert(decodeApplyRefusal(c, applied), qt.DeepEquals, applyRefusal{
@@ -471,7 +471,7 @@ func TestApplyReportsAPlanBackslashModeRefusalE2E(t *testing.T) {
 }
 
 // TestApplyReportsARehearsalBackslashModeRefusalE2E runs the refused apply of
-// [TestApplyRefusesARehearsalAcrossBackslashModesE2E] with --json: the
+// [TestApplyRefusesARehearsalAcrossBackslashModesE2E] with --format json: the
 // rehearsal's refusal carries the same code as the saved plan's.
 func TestApplyReportsARehearsalBackslashModeRefusalE2E(t *testing.T) {
 	for _, row := range backslashModeRows {
@@ -481,7 +481,7 @@ func TestApplyReportsARehearsalBackslashModeRefusalE2E(t *testing.T) {
 			dev := withSQLMode(c, mysqlFamilyScratchURL(c, row.engine, "dev"), row.second)
 			flag, path := modelDir(c, escapedLiteralModel(` comment="c\\d"`, mysqlFamilyFields))
 
-			applied := runPtahIn(c, "schema", "apply", "--db-url", target, flag, path, "--dev-url", dev, "--auto-approve", "--json")
+			applied := runPtahIn(c, "schema", "apply", "--db-url", target, flag, path, "--dev-url", dev, "--auto-approve", "--format=json")
 
 			c.Assert(applied.ExitCode, qt.Not(qt.Equals), 0, historyComment(applied))
 			document := decodeApplyRefusal(c, applied)

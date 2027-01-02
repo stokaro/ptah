@@ -180,7 +180,7 @@ func TestIntrospectOfAnUnnamedUnique_HappyPathE2E(t *testing.T) {
 	root := c.TempDir()
 	_, url := sqliteCollationDatabase(c, root, "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT UNIQUE);")
 
-	written := runPtahIn(c, "introspect", "--db-url", url, "--out", filepath.Join(root, "models"), "--single-file")
+	written := runPtahIn(c, "introspect", "--db-url", url, "--output", filepath.Join(root, "models"), "--single-file")
 
 	c.Assert(written.ExitCode, qt.Equals, 0, historyComment(written))
 	models, err := os.ReadFile(filepath.Join(root, "models", "schema.go"))

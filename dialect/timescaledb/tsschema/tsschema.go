@@ -12,10 +12,7 @@
 package tsschema
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -63,31 +60,4 @@ func validTexts(pairs ...string) error {
 		}
 	}
 	return nil
-}
-
-// wireObject decodes one JSON object and checks its keys exactly. JSON null is
-// neither an omitted value nor an observed absence, and encoding/json would
-// otherwise accept a key in any letter case.
-func wireObject(data json.RawMessage, model string, allowed, required []string) (map[string]json.RawMessage, error) {
-	fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
-	if err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		return nil, fmt.Errorf("%w: expected a non-null TimescaleDB %s object", schemaext.ErrInvalidValue, model)
-	}
-	for name, value := range fields {
-		if !slices.Contains(allowed, name) {
-			return nil, fmt.Errorf("%w: unknown TimescaleDB %s property %q", schemaext.ErrInvalidValue, model, name)
-		}
-		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, fmt.Errorf("%w: TimescaleDB %s property %q cannot be null", schemaext.ErrInvalidValue, model, name)
-		}
-	}
-	for _, name := range required {
-		if _, found := fields[name]; !found {
-			return nil, fmt.Errorf("%w: missing TimescaleDB %s property %q", schemaext.ErrInvalidValue, model, name)
-		}
-	}
-	return fields, nil
 }

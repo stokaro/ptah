@@ -227,7 +227,7 @@ func TestMigrateUpRepeatableAppliedChecksum_DryRunCarriesNoRecord(t *testing.T) 
 	dir := writeRepeatableDirectory(c, cliRepeatableBody)
 	dbPath := filepath.Join(c.TempDir(), "app.db")
 
-	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--json", "--dry-run")
+	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--format=json", "--dry-run")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	var document struct {

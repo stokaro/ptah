@@ -22,6 +22,12 @@ func TestHide_HidesASecret(t *testing.T) {
 			values: []string{"S3cret"},
 		},
 		{
+			name:   "the values of a named collection",
+			sql:    "CREATE NAMED COLLECTION c AS url = 'http://u:" + "S3cret@h/x', port = 9000 NOT OVERRIDABLE, pw = 'it\\'s', k = $PTAH_SECRET_K",
+			want:   "CREATE NAMED COLLECTION c AS url = '[HIDDEN]', port = '[HIDDEN]' NOT OVERRIDABLE, pw = '[HIDDEN]', k = $PTAH_SECRET_K",
+			values: []string{"http://u:" + "S3cret@h/x", "9000", `it\'s`, "it's"},
+		},
+		{
 			name:   "an address",
 			sql:    "SELECT id FROM url('http://u:" + "S3cret@h:9999/x.csv?a=b', 'CSV', 'id UInt64')",
 			want:   "SELECT id FROM url('http://[HIDDEN]@h:9999/x.csv?a=b', 'CSV', 'id UInt64')",

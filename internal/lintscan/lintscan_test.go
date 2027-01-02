@@ -152,7 +152,7 @@ func TestSplit_ReadsADollarSignAsTheMigratorDoes(t *testing.T) {
 				texts = append(texts, statement.SQL)
 			}
 			c.Assert(texts, qt.DeepEquals, test.want)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, test.dialect), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, test.dialect), qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -186,7 +186,7 @@ func TestSplit_ReadsClickHouseTextAsTheMigratorDoes(t *testing.T) {
 				texts = append(texts, statement.SQL)
 			}
 			c.Assert(texts, qt.DeepEquals, test.want)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, "clickhouse"), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, "clickhouse"), qt.DeepEquals, test.want)
 		})
 	}
 }

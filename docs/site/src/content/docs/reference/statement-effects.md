@@ -32,8 +32,8 @@ difference, and it records it beside the statement as an effect.
 | Document | Field |
 | --- | --- |
 | A saved plan: `ptah schema plan --save`, `--output` or `--dry-run` | `effects` on each statement |
-| `ptah schema plan --json` | `effects` on each statement of `plan` |
-| `ptah schema apply --json` | `effects` on each entry of `units` |
+| `ptah schema plan --format json` | `effects` on each statement of `plan` |
+| `ptah schema apply --format json` | `effects` on each entry of `units` |
 
 `ptah schema apply --plan` lists the effects the plan file records. Without
 `--plan`, the apply document lists the effects of the plan the run computed.

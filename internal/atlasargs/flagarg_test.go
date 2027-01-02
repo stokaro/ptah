@@ -159,3 +159,30 @@ func TestExpandShorthands_HappyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestLastValue(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+		ok   bool
+	}{
+		{name: "absent", args: []string{"--dir", "x"}},
+		{name: "a following value", args: []string{"--url", "x"}, want: "x", ok: true},
+		{name: "an inline value", args: []string{"--url=x=y"}, want: "x=y", ok: true},
+		{name: "a shorthand", args: []string{"-ux"}, want: "x", ok: true},
+		{name: "the last of several", args: []string{"--url=a", "-u", "b"}, want: "b", ok: true},
+		{name: "another flag's value", args: []string{"--dir", "--url"}},
+		{name: "behind the separator", args: []string{"--", "--url=x"}},
+		{name: "no value", args: []string{"--url"}, want: "", ok: true},
+	}
+	flags := []atlasargs.Flag{atlasargs.String("url", "u", ""), atlasargs.String("dir", "", "")}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			value, ok := atlasargs.LastValue(flags, test.args, "url")
+			c.Assert(value, qt.Equals, test.want)
+			c.Assert(ok, qt.Equals, test.ok)
+		})
+	}
+}

@@ -50,7 +50,5 @@ CREATE FUNCTION ` + q + `f(a text) RETURNS int LANGUAGE sql AS $$ SELECT 2 $$;`
 	diff, err := schemadiff.CompareWithDatabase(ctx, conn, &declared, live, nil, must.Must(builtin.New()))
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(diff.FunctionsAdded, qt.HasLen, 0)
-	c.Assert(diff.FunctionsRemoved, qt.HasLen, 0)
-	c.Assert(diff.FunctionsModified, qt.HasLen, 0)
+	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%+v", diff))
 }

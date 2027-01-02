@@ -43,6 +43,7 @@ func planFor(dialect string) (plan, bool) {
 	withObjects := withCoordinationNodes(withReplicationKeys(withChangefeeds, normalized))
 	withTableSettings := withTableSettingKeys(withObjects, normalized)
 	withWorkloads := withWorkloadEntities(withWorkloadKeys(withFullTextKeys(withVectorKeys(withTableSettings, normalized), normalized)), normalized)
+	withWorkloads = withIndexReplacement(withUserAggregates(withSecondaryEngine(withWorkloads)), normalized)
 	return withSessionModeKeys(withRoutineReplacement(withColumnStoreKeys(withExternalKeys(withSecretKeys(withWorkloads)), normalized))), true
 }
 

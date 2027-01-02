@@ -48,7 +48,7 @@ func TestRefuseFlags_HappyPath(t *testing.T) {
 		{name: "git with its own and the shared flags", source: sourcepull.Git,
 			args: []string{"--branch", "main", "--tag", "v1", "--commit", "x", "--known-hosts-file", "k", "--path", "p", "--expect-digest", "d", "--ca-file", "ca"}},
 		{name: "https with its own and the shared flags", source: sourcepull.HTTPS,
-			args: []string{"--format", "zip", "--expect-download-digest", "d", "--path", "p", "--expect-digest", "d", "--ca-file", "ca"}},
+			args: []string{"--archive-format", "zip", "--expect-download-digest", "d", "--path", "p", "--expect-digest", "d", "--ca-file", "ca"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -77,9 +77,9 @@ func TestRefuseFlags_FailurePath(t *testing.T) {
 		{name: "oci --tag", source: sourcepull.OCI, flag: sourcepull.TagFlag, says: `--tag is for a git\+https:// or git\+ssh:// reference`},
 		{name: "oci --commit", source: sourcepull.OCI, flag: sourcepull.CommitFlag, says: `--commit is for a git\+https:// or git\+ssh:// reference`},
 		{name: "oci --known-hosts-file", source: sourcepull.OCI, flag: sourcepull.KnownHostsFlag, says: `--known-hosts-file is for a git\+https:// or git\+ssh:// reference`},
-		{name: "oci --format", source: sourcepull.OCI, flag: sourcepull.FormatFlag, says: `--format is for an https:// reference`},
+		{name: "oci --archive-format", source: sourcepull.OCI, flag: sourcepull.ArchiveFormatFlag, says: `--archive-format is for an https:// reference`},
 		{name: "oci --expect-download-digest", source: sourcepull.OCI, flag: sourcepull.ExpectDownloadDigestFlag, says: `--expect-download-digest is for an https:// reference`},
-		{name: "git --format", source: sourcepull.Git, flag: sourcepull.FormatFlag, says: `--format is for an https:// reference`},
+		{name: "git --archive-format", source: sourcepull.Git, flag: sourcepull.ArchiveFormatFlag, says: `--archive-format is for an https:// reference`},
 		{name: "git --expect-download-digest", source: sourcepull.Git, flag: sourcepull.ExpectDownloadDigestFlag, says: `--expect-download-digest is for an https:// reference`},
 		{name: "https --branch", source: sourcepull.HTTPS, flag: sourcepull.BranchFlag, says: `--branch is for a git\+https:// or git\+ssh:// reference`},
 		{name: "https --tag", source: sourcepull.HTTPS, flag: sourcepull.TagFlag, says: `--tag is for a git\+https:// or git\+ssh:// reference`},

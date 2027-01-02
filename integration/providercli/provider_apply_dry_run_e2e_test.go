@@ -100,7 +100,7 @@ func TestProviderNativeRehearsalRunsUnderADryRun_HappyPath(t *testing.T) {
 	f := newRehearsalCLI(c)
 
 	out := f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--dev-url", fixtureAddress("", f.devPath),
-		"--dry-run", "--json")
+		"--dry-run", "--format=json")
 
 	c.Assert(applyReport(c, out).Outcome, qt.Equals, atlasschema.ApplyOutcomeDryRun)
 	c.Assert(f.columns(c), qt.DeepEquals, []string{"id"})

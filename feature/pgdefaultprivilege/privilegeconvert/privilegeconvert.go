@@ -9,10 +9,12 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL default privilege", Serves: platform.IsPostgresFamily}
 
 // Service converts default privileges. Its zero value is ready for concurrent use and
 // never reads a database.
@@ -26,31 +28,7 @@ type Service struct{}
 // [pgdefaultprivilege.Observed.Desired]). Any error, including
 // cancellation, returns no partial result.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: conversion requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return nil, fmt.Errorf("%w: PostgreSQL default privilege conversion on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||
-		(request.To != schemaext.Desired && request.To != schemaext.Observed) || request.From == request.To {
-		return nil, fmt.Errorf("%w: invalid default privilege conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convert(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return serviceOwner.Convert(ctx, request, convert)
 }
 
 func convert(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {

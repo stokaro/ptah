@@ -136,6 +136,10 @@ type ApplyOptions struct {
 	// does not declare out of the current state. Only the rehearsal's
 	// end-state check sets it, on the dev database it rehearsed on.
 	baseline devclean.Baseline
+	// target is the state a rehearsal on the dev database started from, whose
+	// server objects the run does not write stand in the rehearsed state as
+	// they are; see [serverwide.Run.WithUnwritten]. Nil outside a rehearsal.
+	target *catalog.Database
 	// DevServerDisposable is the operator's declaration that the server
 	// DevURL names is the run's own; see
 	// [ptah.run/internal/migrationreplay.Options.DevServerDisposable].
@@ -494,7 +498,7 @@ func PlanApply(
 	if err != nil {
 		return ApplyPlan{}, err
 	}
-	if err := computation.undecided.Err(); err != nil {
+	if err := undecidednote.Err(opts.Diagnostics, computation.undecided); err != nil {
 		return ApplyPlan{}, err
 	}
 	return computation.executionPlan(), nil
@@ -711,6 +715,10 @@ func baselineCurrentState(
 	if err := opts.baseline.RestorePreview(read); err != nil {
 		return nil, err
 	}
+	read, err := opts.baseline.WithUnwritten(read, opts.target, opts.Runtime.Codecs().ServerObjectKinds())
+	if err != nil {
+		return nil, err
+	}
 	current := opts.baseline.WithoutEnvironment(read, devclean.DeclaredEnvironment(desired))
 	if opts.baseline.StartingPoint() == nil {
 		return current, nil
@@ -762,7 +770,8 @@ func computeApplyPlan(
 	if opts.forLater {
 		opts.snapshot = &planSnapshot{include: opts.Include, exclude: opts.Exclude}
 	}
-	read, err := applyCurrentState(ctx, conn, opts.Schemas, placed.database, opts.snapshot, opts.Runtime)
+	readCtx := opts.baseline.ReadContext(ctx, opts.Runtime.Codecs().ServerObjectKinds())
+	read, err := applyCurrentState(readCtx, conn, opts.Schemas, placed.database, opts.snapshot, opts.Runtime)
 	if err != nil {
 		return applyComputation{}, err
 	}
@@ -1368,6 +1377,7 @@ func loadDesiredApplySchema(
 		if err != nil {
 			return loadedDesired{}, err
 		}
+		schemafile.ReportFunctionCycles(ctx, opts.Diagnostics, desired)
 		return declaredDesired(validateDesiredApplySchema(desired, opts.ValidateDesiredSchema))
 	}
 	var set atlassource.Set
@@ -1926,7 +1936,7 @@ func (e *listedStatementsError) position(executed int) int {
 // `'a\'; DROP TABLE t; -- '` would be one statement holding a string, and the
 // DROP would reach the server without passing a gate that reads statements.
 func SplitApplyStatements(sqlText string, info catalog.ServerInfo) []string {
-	statements := sqlutil.SplitSQLStatementsForSession(sqlText, info.Dialect, info.Capabilities)
+	statements := sqlutil.SplitStatementsWithCommentsForSession(sqlText, info.Dialect, info.Capabilities)
 	filtered := statements[:0]
 	for _, stmt := range statements {
 		stmt = strings.TrimSpace(sqlutil.StripCommentsForSession(stmt, info.Dialect, info.Capabilities))

@@ -15,12 +15,19 @@ const desiredDefinition = `{"type":"object","additionalProperties":false,"proper
 	`,"comment":{"type":"string","minLength":1}}}`
 const observedDefinition = `{"type":"object","additionalProperties":false,"properties":{` + listDefinition + `}}`
 
-// Codecs returns independent version-one desired and observed codecs, in that
-// order. Encoding canonicalizes privilege sets without mutating the input.
-// Decoding refuses unknown and duplicate keys, null values, and explicitly empty
-// optional fields, including nested grant fields. InvalidModelError wraps each
-// refusal and identifies the model and representation.
+// Codecs returns every codec the owner registers, independent and all of
+// version one: the desired and the observed one of the model, in that order,
+// then [ChangeCodec] and [OperationCodec]. Encoding canonicalizes privilege
+// sets without mutating the input. Decoding refuses unknown and duplicate
+// keys, null values, and explicitly empty optional fields, including nested
+// grant fields. InvalidModelError wraps each refusal and identifies the model
+// and representation.
 func Codecs() []schemaext.Codec {
+	return append(modelCodecs(), ChangeCodec(), OperationCodec())
+}
+
+// modelCodecs are the codecs of declared and of read default privileges.
+func modelCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*Desired]{Prototype: &Desired{}, Representation: schemaext.Desired, Version: 1,
 			Definition: json.RawMessage(desiredDefinition), Shape: desiredShape, Validate: ValidateDesired, Canonical: canonicalDesired}.Codec(),

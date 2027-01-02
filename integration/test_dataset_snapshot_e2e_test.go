@@ -67,7 +67,7 @@ cases:
 			var out, diag bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&diag)
-			cmd.SetArgs([]string{"migrations", "test", "--db-url", dbURL, "--dir", tests, "--profile", "--report", "json"})
+			cmd.SetArgs([]string{"migrations", "test", "--db-url", dbURL, "--dir", tests, "--profile", "--format", "json"})
 
 			err := cmd.Execute()
 

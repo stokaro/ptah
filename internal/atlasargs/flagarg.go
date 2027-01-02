@@ -142,6 +142,31 @@ func FlagPresent(flags []Flag, args []string, name string) bool {
 	return false
 }
 
+// LastValue returns the value the last occurrence of the flag called name
+// gives it in args, which is the one pflag keeps, and false when args do not
+// name the flag. It reads args as [FlagPresent] does. An occurrence that ends
+// args without a value gives the empty string; [Map] refuses it.
+func LastValue(flags []Flag, args []string, name string) (value string, present bool) {
+	args = ExpandShorthands(flags, args)
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		arg, flag, found := readArg(flags, args[i])
+		if !found {
+			continue
+		}
+		given := arg.Value
+		if flag.Kind != BoolFlag && !arg.HasValue {
+			i++
+			if i < len(args) {
+				given = args[i]
+			}
+		}
+		if flag.Name == name {
+			value, present = given, true
+		}
+	}
+	return value, present
+}
+
 // readArg reads arg against flags, and reports the flag it names. A long name
 // matches a flag's name and a letter matches its shorthand, as pflag matches
 // them, so --u is not -u.

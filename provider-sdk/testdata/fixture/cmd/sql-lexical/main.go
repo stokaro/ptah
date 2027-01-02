@@ -13,7 +13,10 @@
 // the next character inside one, under query.lexical-identifier-escapes of
 // contract 26.4, as ClickHouse reads a name; with FIXTURE_LEXICAL=literal-names
 // it quotes them with backticks and reads a backslash in one as itself, as
-// MySQL does.
+// MySQL does. With FIXTURE_LEXICAL=mysql-text, clickhouse-text or oracle-text
+// it states every lexical rule of the built-in dialect, under
+// query.lexical-text of contract 26.10, and with FIXTURE_LEXICAL=mysql-base
+// the MySQL rules of the earlier minors alone.
 package main
 
 import (
@@ -73,6 +76,10 @@ func description() *protocol.Description {
 		description.Features = append(description.Features, provider.QueryLexicalIdentifierEscapesFeature)
 		engine.Features = append(engine.Features, provider.QueryLexicalIdentifierEscapesFeature)
 	}
+	if lexical.GetDollarNames() || lexical.GetLineCommentsEndAtLineFeed() {
+		description.Features = append(description.Features, provider.QueryLexicalTextFeature)
+		engine.Features = append(engine.Features, provider.QueryLexicalTextFeature)
+	}
 	if style, quoted := quoteStyles[os.Getenv("FIXTURE_LEXICAL")]; quoted {
 		engine.Id = "fixture-" + os.Getenv("FIXTURE_LEXICAL")
 		engine.QueryDialect.Quoting.Style = style
@@ -89,6 +96,14 @@ var lexicalRules = map[string]*protocol.QueryLexical{
 	"dollar-parameters": {EscapeStrings: true, ContinuedStrings: true, UnicodeStrings: true, NestedComments: true, DollarParameters: true},
 	"backslash-names":   {BackslashEscapes: true, IdentifierBackslashEscapes: true},
 	"literal-names":     {BackslashEscapes: true},
+	"mysql-base":        {BackslashEscapes: true, DashCommentNeedsSpace: true, ExecutableComments: "bang"},
+	"mysql-text": {BackslashEscapes: true, DashCommentNeedsSpace: true, ExecutableComments: "bang", LineComments: []string{"#"},
+		LineCommentsEndAtLineFeed: true, DollarNames: true, DigitLeadingNames: true, NonAsciiNames: true},
+	"clickhouse-text": {BackslashEscapes: true, IdentifierBackslashEscapes: true, HeredocDollarTags: true, NestedComments: true,
+		LineComments: []string{"#", "//"}, LineCommentsEndAtLineFeed: true, UnicodeQuotes: true, ControlAndHexEscapes: true,
+		Whitespace: "\u0085\u00a0\u180e\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" +
+			"\u200b\u200c\u200d\u2028\u2029\u202f\u205f\u2060\u3000\ufeff"},
+	"oracle-text": {AlternativeQuoting: true, DollarNames: true},
 }
 
 // quoteStyles are the quote styles of the FIXTURE_LEXICAL values whose names
@@ -98,4 +113,8 @@ var lexicalRules = map[string]*protocol.QueryLexical{
 var quoteStyles = map[string]string{
 	"backslash-names": "backtick",
 	"literal-names":   "backtick",
+	"mysql-base":      "backtick",
+	"mysql-text":      "backtick",
+	"clickhouse-text": "backtick",
+	"oracle-text":     "double",
 }

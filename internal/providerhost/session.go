@@ -114,7 +114,7 @@ func (s *session) VulnerabilityScanState() string {
 	if s.target.negotiated(provider.VulnerabilityScanFeature) {
 		return "supported"
 	}
-	if s.target.negotiated("security.vulnerability-scan-not-applicable") {
+	if s.target.negotiated(provider.VulnerabilityScanNotApplicableFeature) {
 		return "not_applicable"
 	}
 	return "unassessed"

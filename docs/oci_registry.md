@@ -14,14 +14,14 @@ the Atlas Cloud API.
 | Workflow | Native command |
 | --- | --- |
 | Publish a migration artifact | `ptah migrations push <oci-reference>` |
-| Reconstruct a migration directory | `ptah migrations pull <oci-reference> --out <dir>` |
+| Reconstruct a migration directory | `ptah migrations pull <oci-reference> --output <dir>` |
 | Publish to, read from or apply from object storage | `ptah migrations push` / `pull` / `up`, `ptah schema push` / `pull`, and every `--schema-file` with an `s3://`, `gs://` or `azureblob://` reference, and `--backup` on push and pull ([object storage](site/src/content/docs/operate/object-storage.md)) |
 | Apply directly from OCI | `ptah migrations up --migrations-dir <oci-reference>` |
 | Inspect or roll back against OCI migrations | `ptah migrations status` / `down --migrations-dir <oci-reference>` |
 | Lint and optionally attach the report | `ptah migrations lint --migrations-dir <oci-reference> [--attach]` |
 | Verify artifact integrity without a database | `ptah migrations validate --migrations-dir <oci-reference>` |
 | Publish a desired-schema artifact | `ptah schema push <oci-reference>` |
-| Write a canonical schema file | `ptah schema pull <oci-reference> --out schema.hcl` |
+| Write a canonical schema file | `ptah schema pull <oci-reference> --output schema.hcl` |
 | Compare or check drift from OCI | `ptah schema compare` / `drift --schema-file <oci-reference>` |
 | Render, export, or inspect an OCI schema | `ptah schema render` / `export` / `inspect --schema-file <oci-reference>` |
 | Plan or apply a schema from OCI | `ptah schema plan` / `apply --schema-file <oci-reference>` |
@@ -354,6 +354,11 @@ oci://registry.example/team/repository@sha256:<64-lowercase-hex-characters>
 oci://registry.example/team/repository:tag@sha256:<64-lowercase-hex-characters>
 ```
 
+`ecr://` in place of `oci://` names a repository in a private Amazon ECR registry
+and signs in with the AWS credential chain instead of a registry login. It takes
+an optional `?role_arn=<role ARN>` behind the tag or the digest. See
+[Store artifacts in Amazon ECR](site/src/content/docs/operate/amazon-ecr.md).
+
 An unqualified reference resolves to `:latest`:
 
 ```text
@@ -446,7 +451,8 @@ components.
 Ptah resolves a registry challenge through three sources, in this order: the
 environment, Ptah's own credential store, and Docker's credential
 configuration. A later source answers only when the ones before it hold nothing
-for that registry, so a credential that works today keeps working.
+for that registry, so a credential that works today keeps working. An `ecr://`
+reference asks none of them: it signs in with the AWS credential chain.
 
 ### `ptah oci login`
 
@@ -456,7 +462,7 @@ Ptah needs no Docker installation to authenticate:
 ptah oci login ghcr.io
 ptah migrations pull \
   oci://ghcr.io/acme/app-migrations:stable \
-  --out ./migrations
+  --output ./migrations
 ```
 
 The credential is checked against the registry before anything is written, so a
@@ -524,7 +530,7 @@ and `DOCKER_CONFIG` is still honored:
 docker login ghcr.io
 ptah migrations pull \
   oci://ghcr.io/acme/app-migrations:stable \
-  --out ./migrations
+  --output ./migrations
 ```
 
 The client honors:
@@ -623,7 +629,7 @@ MIGRATIONS=oci://ghcr.io/acme/app-migrations@sha256:0123456789abcdef0123456789ab
 ptah migrations status \
   --db-url "$DATABASE_URL" \
   --migrations-dir "$MIGRATIONS" \
-  --json
+  --format json
 
 ptah migrations up \
   --db-url "$DATABASE_URL" \
@@ -650,12 +656,22 @@ gate covers exactly the bytes named on the command line. Applied to a tag, it
 covers whatever the tag resolved to at pull time, and `up` prints that digest
 alongside the `@sha256:` reference to pin it.
 
+`ptah migrations push --store-schemas --shadow-db <url>` replays the directory once
+and adds the schema of each version to the artifact, in a layer with the media type
+`application/vnd.stokaro.ptah.migration.schemas.v1+json.zst`. `ptah migrations drift`
+and `ptah migrations up --check-drift` then compare a database with the stored schema
+of its applied migrations. Where none stands for a replay, they ask for a shadow
+database. A Ptah release that does not know this layer refuses the artifact with
+`unexpected OCI artifact type: file "ptah-schemas.json.zst"`, in every command that
+pulls it. Upgrade the readers first, runner images included. See
+[Check drift without a shadow database](site/src/content/docs/versioned/stored-schemas.md).
+
 To reconstruct the captured directory:
 
 ```bash
 ptah migrations pull \
   "$MIGRATIONS" \
-  --out ./pulled-migrations
+  --output ./pulled-migrations
 ```
 
 The destination path must be absent. Ptah stages the files and renames them
@@ -671,7 +687,7 @@ media types, sizes, digests, file names and paths are still checked, every entry
 has to be a regular file, and an artifact with no migration file, in SQL or in
 an engine's own format, is still refused, because an empty directory would read
 as a history with nothing to apply. Standard
-output adds a line saying the directory was not validated, `--json` adds
+output adds a line saying the directory was not validated, `--format json` adds
 `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
 
 ## Deployment Reports
@@ -692,6 +708,27 @@ added to committed revision state, UTC timestamps, and a `succeeded` outcome.
 Its schema deliberately has no fields for database URLs, hostnames, environment
 values, local paths, SQL text, or credentials. Failed migrations do not publish
 a report.
+
+Environments that apply the same digest attach their reports to the same
+artifact. `--deployment-label` says which report belongs to which environment:
+
+```bash
+ptah migrations up \
+  --db-url "$DATABASE_URL" \
+  --migrations-dir "$MIGRATIONS" \
+  --deployment-label prod
+```
+
+The report then has `"deployment_label": "prod"`, and its manifest has the
+annotation `io.stokaro.ptah.deployment-label`, so
+`ptah oci referrers --type deployment` prints the label without a fetch of each
+report. A label is a lowercase letter and up to 31 lowercase letters, digits,
+hyphens or underscores. Anything else, a URL among it, is refused before the run
+opens the database. The name of a selected `--env` is not used as a label: it is
+free text of the project, and the registry can have other readers. A run without
+the flag records no label. A typed label on a run that attaches no report, one
+with `--skip-report` or a local directory, is refused. `PTAH_DEPLOYMENT_LABEL`
+sets the label for a whole job and refuses no such run.
 
 Reporting is best-effort. If the migration succeeds but the report cannot be
 attached, Ptah prints a warning and the migration command still succeeds. Use
@@ -743,7 +780,7 @@ SCHEMA=oci://ghcr.io/acme/app-schema@sha256:0123456789abcdef0123456789abcdef0123
 ptah migrations plan \
   --schema-file "$SCHEMA" \
   --db-url "$DATABASE_URL" \
-  --report json \
+  --format json \
   --attach
 ```
 
@@ -926,11 +963,11 @@ layout, and HCL syntax before creating the output:
 ```bash
 ptah schema pull \
   oci://ghcr.io/acme/app-schema:stable \
-  --out ./schema.hcl
+  --output ./schema.hcl
 ```
 
 The output file must not already exist. An artifact that declares reference rows
-is written as two files: the canonical HCL at `--out`, and `managed-data.json`
+is written as two files: the canonical HCL at `--output`, and `managed-data.json`
 beside it, which is where the rows are. Both paths are printed, and
 `--schema-file` reads the pair whether it is given the HCL or the directory
 holding it.
@@ -938,7 +975,7 @@ holding it.
 Release checks published with `--checks` are not written. The directory is
 itself a schema source, and a `checks.sql` in it would make that source
 ambiguous. The receipt says that the artifact carries checks and prints the
-`ptah db verify --checks` argument that runs them, and `--json` names
+`ptah db verify --checks` argument that runs them, and `--format json` names
 `checks.sql` under `unwritten`. Both hold with `--skip-parse`.
 
 `--skip-parse` leaves out the HCL syntax check and the comparison of the row layer
@@ -946,10 +983,10 @@ with the `data` blocks, for a step that holds registry credentials and must not
 report what an artifact says. The artifact type, format annotation, layer media
 types, sizes, digests and file names are still checked, so a layer media type
 this build does not know is still refused by the pull. Standard output adds a
-line saying the schema was not parsed, `--json` adds `"unparsed": true`, and a
+line saying the schema was not parsed, `--format json` adds `"unparsed": true`, and a
 Git reference refuses the flag, because a Git pull parses nothing.
 
-`--out` has to end in `.hcl`, because the extension selects the parser that reads
+`--output` has to end in `.hcl`, because the extension selects the parser that reads
 the file next. `managed-data.json` is always written beside it, holding
 `{"sets":[]}` when the artifact carries no rows, and a directory that already
 holds one refuses the pull. That file keeps a published `data` block from opening

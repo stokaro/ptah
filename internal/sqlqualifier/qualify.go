@@ -355,7 +355,7 @@ func commonTableScopes(tokens []lexer.Token, start int, dialect string) map[stri
 			continue
 		}
 		first := i + 1
-		recursive := keywordAt(tokens, first, "RECURSIVE")
+		recursive := lexer.KeywordsAt(tokens, first, "RECURSIVE")
 		if recursive {
 			first++
 		}
@@ -385,23 +385,19 @@ func commonTableScopes(tokens []lexer.Token, start int, dialect string) map[stri
 func commonTableDefinition(tokens []lexer.Token, name int) (int, bool) {
 	next := name + 1
 	if followedBy(tokens, name, "(") {
-		next = closingParenthesis(tokens, next) + 1
+		next = afterParentheses(tokens, next)
 	}
-	if !keywordAt(tokens, next, "AS") {
+	if !lexer.KeywordsAt(tokens, next, "AS") {
 		return 0, false
 	}
 	next++
-	if keywordAt(tokens, next, "NOT") && keywordAt(tokens, next+1, "MATERIALIZED") {
+	if lexer.KeywordsAt(tokens, next, "NOT") && lexer.KeywordsAt(tokens, next+1, "MATERIALIZED") {
 		next++
 	}
-	if keywordAt(tokens, next, "MATERIALIZED") {
+	if lexer.KeywordsAt(tokens, next, "MATERIALIZED") {
 		next++
 	}
-	if next >= len(tokens) || !tokens[next].MatchOperatorValue("(") {
-		return 0, false
-	}
-	end := closingParenthesis(tokens, next)
-	return end, tokens[end].MatchOperatorValue(")")
+	return lexer.Closing(tokens, next)
 }
 
 func queryEnd(tokens []lexer.Token, start int) int {
@@ -410,7 +406,7 @@ func queryEnd(tokens []lexer.Token, start int) int {
 			return i
 		}
 		if tokens[i].MatchOperatorValue("(") {
-			i = closingParenthesis(tokens, i)
+			i = afterParentheses(tokens, i) - 1
 		}
 	}
 	return len(tokens)
@@ -429,7 +425,7 @@ func commonTableNames(tokens []lexer.Token, start int) map[string]bool {
 		}
 		next := i + 1
 		if followedBy(tokens, i, "(") {
-			next = closingParenthesis(tokens, i+1) + 1
+			next = afterParentheses(tokens, i+1)
 		}
 		if next+1 < len(tokens) && sqlreach.IsKeyword(tokens[next], "AS") && tokens[next+1].MatchOperatorValue("(") {
 			names[strings.ToLower(Name(token))] = true
@@ -438,22 +434,14 @@ func commonTableNames(tokens []lexer.Token, start int) map[string]bool {
 	return names
 }
 
-// closingParenthesis answers the index of the parenthesis that closes the
-// one at open, or the last index when none does.
-func closingParenthesis(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
+// afterParentheses is the index after the parentheses that open at open. A pair
+// that nothing closes takes the rest of tokens.
+func afterParentheses(tokens []lexer.Token, open int) int {
+	closing, closed := lexer.Closing(tokens, open)
+	if !closed {
+		return len(tokens)
 	}
-	return len(tokens) - 1
+	return closing + 1
 }
 
 // followedBy reports whether the token after position is the operator op.

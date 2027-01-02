@@ -94,7 +94,7 @@ func TestProviderManifestStartsTheProviderInItsWorkingDirectory(t *testing.T) {
 	layout.assertStopped(c)
 
 	out, stderr, code = executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", layout.manifest,
-		"--provider-engine", "fixture", "--json"})
+		"--provider-engine", "fixture", "--format=json"})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	var report struct {
 		Args             []string              `json:"args"`
@@ -174,7 +174,7 @@ func TestProviderManifestRefusesAMissingWorkingDirectory(t *testing.T) {
 	layout.selectProvider(c, spec)
 
 	out, _, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", layout.manifest,
-		"--provider-engine", "fixture", "--json"})
+		"--provider-engine", "fixture", "--format=json"})
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	var report struct {
 		Status     string `json:"status"`

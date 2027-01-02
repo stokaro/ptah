@@ -147,7 +147,7 @@ func TestIntrospectKeepsAMySQLTableCollationE2E(t *testing.T) {
 			scratch := newMySQLFamilyScratch(c, engine)
 			source, url := scratch.builtFrom(c, collatedMySQLTables)
 			models := filepath.Join(c.TempDir(), "models")
-			runPtahNative(c, "introspect", "--db-url", url, "--out", models)
+			runPtahNative(c, "introspect", "--db-url", url, "--output", models)
 			rendered, notes, err := runPtahSplitStreams(c.Context(),
 				[]string{"schema", "render", "--root-dir", models, "--dialect", mySQLFamilyDialects[engine]})
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", notes))

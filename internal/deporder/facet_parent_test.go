@@ -10,12 +10,13 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/tablelookup"
 )
 
-// TestGeneratedTableDependencies_OrdersAPartitionAfterItsParent derives the edge from
+// TestTableGraph_OrdersAPartitionAfterItsParent derives the edge from
 // the declaration, for a schema assembled in memory that nothing finalized. A parent
 // spelled with the default schema pairs with the table that leaves it out.
-func TestGeneratedTableDependencies_OrdersAPartitionAfterItsParent(t *testing.T) {
+func TestTableGraph_OrdersAPartitionAfterItsParent(t *testing.T) {
 	for _, test := range []struct {
 		name                 string
 		parentSchema, parent string
@@ -34,7 +35,7 @@ func TestGeneratedTableDependencies_OrdersAPartitionAfterItsParent(t *testing.T)
 				{StructName: "Events", Name: "events"},
 			}}
 
-			got := deporder.GeneratedTableDependencies(schema)
+			got := deporder.TableGraph(schema, tablelookup.Scope{}).Dependencies
 
 			c.Assert(got["e1"], qt.DeepEquals, test.want)
 			c.Assert(got["events"], qt.HasLen, 0)

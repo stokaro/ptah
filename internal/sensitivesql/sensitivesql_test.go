@@ -68,6 +68,22 @@ func TestMarks_StatementWithTheCredentialsOfAnIntegration(t *testing.T) {
 
 // A password that a template wrote with a quote of its own ends its literal early,
 // and the literal its last quote opens runs to the end of the file.
+// A statement with the values of a named collection needs no directive either.
+// ClickHouse quotes it in a syntax error from the token it stopped at and cuts
+// it after some characters, so the piece it shows can be a part of a value.
+func TestMarks_StatementWithTheValuesOfANamedCollection(t *testing.T) {
+	c := qt.New(t)
+	secret := "S3cret-" + strings.Repeat("x", 200)
+	statement := "ALTER NAMED COLLECTION c SET pw = '" + secret + "', b = 'other'"
+
+	marks := sensitivesql.Of(statement+";\n", "clickhouse")
+
+	c.Assert(marks.Statement(statement), qt.Equals, "ALTER NAMED COLLECTION c SET pw = '[HIDDEN]', b = '[HIDDEN]'")
+	c.Assert(marks.Text("failed at position 30 (pw): pw = '"+secret[:40]+"... Expected one of: Dot"), qt.Equals,
+		"failed at position 30 (pw): pw = ***... Expected one of: Dot")
+}
+
+// A literal that never ends is hidden to the end of the text.
 func TestMarks_StatementOfABrokenLiteral(t *testing.T) {
 	c := qt.New(t)
 	const sql = "ALTER ROLE app PASSWORD 's3cr'et p@ss' VALID UNTIL 'infinity'"
@@ -220,6 +236,19 @@ func TestMarks_Error(t *testing.T) {
 	other := errors.New("connection refused")
 	c.Assert(marks.Error(other), qt.Equals, other)
 	c.Assert(marks.Error(nil), qt.IsNil)
+}
+
+// The error holds no statement and no value of the marks, so a dump that prints
+// its fields shows none of them. The error it hides stays in it for errors.As,
+// and a dump still prints one that the driver returned by value.
+func TestMarks_ErrorHoldsNoValue(t *testing.T) {
+	c := qt.New(t)
+	marks := sensitivesql.Of("-- atlas:sensitive\nALTER ROLE app PASSWORD 'Hunter2Sup3r';", "postgres")
+
+	hidden := marks.Error(fmt.Errorf("SQL: ALTER ROLE app PASSWORD 'Hunter2Sup3r'"))
+
+	c.Assert(fmt.Sprintf("%#v", hidden), qt.Contains, "ALTER ROLE app PASSWORD ***")
+	c.Assert(fmt.Sprintf("%#v", hidden), qt.Not(qt.Contains), "Hunter2")
 }
 
 type serverError struct{ text string }

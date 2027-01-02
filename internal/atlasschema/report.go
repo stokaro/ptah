@@ -20,8 +20,8 @@ import (
 )
 
 // PlanReportContractVersion is the version of the document `ptah schema plan
-// --json` prints, and ApplyReportContractVersion the version of the one
-// `ptah schema apply --json` prints.
+// --format json` prints, and ApplyReportContractVersion the version of the one
+// `ptah schema apply --format json` prints.
 //
 // A version rises when a field changes meaning or leaves, and when an outcome
 // gains a value, because a reader cannot act on an outcome it does not know. A
@@ -285,7 +285,7 @@ type PlanReport struct {
 	Outcome PlanOutcome `json:"outcome"`
 	// PlanDigest is the SHA-256 of the plan document's canonical bytes, in
 	// sha256:<hex> form: the file --save and --output write and the document
-	// --dry-run prints without --json. It is present with the plan.
+	// --dry-run prints without --format json. It is present with the plan.
 	//
 	// Those bytes are not in this report. Plan is the same document decoded
 	// and encoded again inside the report, so its bytes do not hash to

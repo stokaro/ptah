@@ -15,8 +15,9 @@ var referentialRules = []string{"NO ACTION", "RESTRICT", "CASCADE", "SET NULL", 
 // tableConstraints reads the CHECKs, foreign keys and UNIQUE constraints of a
 // table's text, each in the form the fixture writes. A UNIQUE constraint is
 // read only for a host that negotiated it; any other host is refused the read,
-// since the table holds what it cannot be told.
-func tableConstraints(table stored, columns []*protocol.Column, unique bool) ([]*protocol.ObservedConstraint, error) {
+// since the table holds what it cannot be told. A key of several columns is an
+// element of its own, which key reports where the host negotiated it.
+func tableConstraints(table stored, columns []*protocol.Column, key *protocol.ObservedConstraint, unique bool) ([]*protocol.ObservedConstraint, error) {
 	elements, err := tableElements(table.sql)
 	if err != nil {
 		return nil, fmt.Errorf("table %s: %w", table.name, err)
@@ -25,6 +26,9 @@ func tableConstraints(table stored, columns []*protocol.Column, unique bool) ([]
 	for _, element := range elements {
 		rest, found := strings.CutPrefix(element, `CONSTRAINT "`)
 		if !found {
+			if len(key.GetColumnNames()) > 1 && element == primaryKeyElement(key.GetColumnNames()) {
+				continue
+			}
 			if !slices.ContainsFunc(columns, func(col *protocol.Column) bool { return columnDefinition(element, col) }) {
 				return nil, fmt.Errorf("table %s: the fixture cannot read element %q", table.name, element)
 			}
@@ -71,7 +75,7 @@ func columnDefinition(element string, column *protocol.Column) bool {
 	if observed.GetIsNullable() == "NO" {
 		expected += " NOT NULL"
 	}
-	if observed.GetPrimaryKey() {
+	if observed.GetPrimaryKey() && !strings.EqualFold(strings.TrimSpace(rest), expected) {
 		if rest == observed.GetDataType()+" PRIMARY KEY" {
 			return true
 		}

@@ -35,6 +35,8 @@ func appendNamespace(database *schemamodel.Database, stmt ast.Node, sourcePlatfo
 				Name:    normalizeSQLIdentifier(sourcePlatform, node.Name),
 				Charset: node.Charset,
 				Collate: node.Collate,
+				Engine:  node.Engine,
+				Comment: node.Comment,
 			})
 		}
 		return true

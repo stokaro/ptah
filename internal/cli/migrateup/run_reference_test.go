@@ -41,7 +41,7 @@ func TestMigrateUpJSONReportsTheRunReference_HappyPath(t *testing.T) {
 	dbPath := filepath.Join(c.TempDir(), "reference.db")
 
 	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", writeUpMigrations(t),
-		"--actor", "alice@example.com", "--actor-origin", "admission", "--run-reference", operationID, "--json")
+		"--actor", "alice@example.com", "--actor-origin", "admission", "--run-reference", operationID, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	result := decodeRunResult(c, out)
@@ -75,7 +75,7 @@ func TestMigrateUpRefusesARunAttributionTheLogCannotStore_FailurePath(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			dbPath := filepath.Join(c.TempDir(), "refused.db")
-			args := append([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", writeUpMigrations(t), "--json"}, test.args...)
+			args := append([]string{"--db-url", "sqlite://" + dbPath, "--migrations-dir", writeUpMigrations(t), "--format=json"}, test.args...)
 
 			out, _, err := runUpSplit(args...)
 

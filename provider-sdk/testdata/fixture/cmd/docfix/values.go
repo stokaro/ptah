@@ -321,6 +321,9 @@ func (o *documentOwner) Inspect(ctx context.Context, request *protocol.InspectRe
 	if err != nil {
 		return nil, err
 	}
+	if len(o.unread) != 0 {
+		return o.inspectSchemas(ctx, s.path, current), nil
+	}
 	// The read knows every collection of its own store, in every schema, and
 	// nothing of another store. An engine that selects collections reports
 	// each in the store; one that does not reports it as a declaration names
@@ -423,6 +426,11 @@ func (o *documentOwner) CompareModels(ctx context.Context, request *protocol.Com
 		}
 		id := "change/" + strconv.Itoa(len(result.Changes))
 		current := record(request.GetCurrent(), desired)
+		if current == nil && !established(request.GetCurrent().GetCoverage(), desired.GetSubject()) {
+			result.Undecided = append(result.Undecided, &protocol.ComparisonUndecided{Kind: desired.GetKind(), Subject: proto.CloneOf(desired.GetSubject()),
+				Reason: "the read leaves its schema out"})
+			continue
+		}
 		if current == nil {
 			created, err := change(id, desired, payload{Op: opCreate, Capacity: after.Capacity, Shape: after.Shape})
 			if err != nil {

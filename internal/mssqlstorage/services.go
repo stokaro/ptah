@@ -14,20 +14,10 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.SQLServer {
-		return fmt.Errorf("%w: SQL Server storage %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.On("SQL Server storage", platform.SQLServer)
 
 // side is the objects of one side of a comparison, keyed by kind and by
 // [RefWith] under the target's identifier rules.
@@ -71,6 +61,17 @@ func collect(semantics identifier.Semantics, objects schemaext.Objects, represen
 		result[kind][key] = entry{ref: object.Ref, value: object.Value}
 	}
 	return result, nil
+}
+
+// validateAs refuses a value that is not a valid one of the representation as.
+func validateAs(as schemaext.Representation, value schemaext.Value) error {
+	if err := validateValue(value); err != nil {
+		return err
+	}
+	if isDesired(value) != (as == schemaext.Desired) {
+		return fmt.Errorf("%w: %T is not a %s SQL Server storage value", schemaext.ErrInvalidValue, value, as)
+	}
+	return nil
 }
 
 func isDesired(value schemaext.Value) bool {
@@ -119,7 +120,7 @@ type CompareService struct{}
 // CompareObjects returns a complete comparison, and counts the objects it
 // compares. Invalid input and cancellation return a zero result.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	if len(request.Kinds) == 0 || slices.ContainsFunc(request.Kinds, func(kind schemaext.Kind) bool { return !slices.Contains(Kinds(), kind) }) ||
@@ -398,7 +399,7 @@ type PlanService struct{}
 // PlanFeatures returns complete receipts. Errors describe invalid requests,
 // refused changes or cancellation.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -529,7 +530,7 @@ func operationsOf(semantics identifier.Semantics, value *Change) ([]*Operation, 
 // render, before every common step, in [Kinds] order: a filegroup, then a
 // function, then the scheme that names both.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -622,40 +623,34 @@ type ReverseService struct{}
 // error or cancellation. An added object is dropped, a dropped one created
 // again as the read found it, and a changed one set back to what it was.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return serviceOwner.Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	value, ok := record.Value.(*Change)
+	if !ok {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a SQL Server storage change", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		value, ok := record.Value.(*Change)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires a SQL Server storage change", schemaext.ErrInvalidValue)
-		}
-		if err := ValidateChange(value); err != nil {
-			return nil, err
-		}
-		before, after := operands(value)
-		var reversedBefore, reversedAfter schemaext.Value
-		var forward []schemaext.ProjectedValue
-		var err error
-		if after != nil {
-			if reversedBefore, err = observedOf(after); err != nil {
-				return nil, err
-			}
-			forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: after.Kind(), Value: reversedBefore.Clone()}}
-		}
-		if before != nil {
-			if reversedAfter, err = desiredOf(before); err != nil {
-				return nil, err
-			}
-		}
-		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: change(reversedBefore, reversedAfter)},
-			ForwardState: forward, Strategy: "restore the storage object as the read found it"})
+	if err := ValidateChange(value); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return result, ctx.Err()
+	before, after := operands(value)
+	var reversedBefore, reversedAfter schemaext.Value
+	var forward []schemaext.ProjectedValue
+	var err error
+	if after != nil {
+		if reversedBefore, err = observedOf(after); err != nil {
+			return schemaext.Reversal{}, err
+		}
+		forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: after.Kind(), Value: reversedBefore.Clone()}}
+	}
+	if before != nil {
+		if reversedAfter, err = desiredOf(before); err != nil {
+			return schemaext.Reversal{}, err
+		}
+	}
+	return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: change(reversedBefore, reversedAfter)},
+		ForwardState: forward, Strategy: "restore the storage object as the read found it"}, nil
 }
 
 // operands is the observed and the declared value of a valid change, either
@@ -676,30 +671,15 @@ type ConvertService struct{}
 
 // ConvertFeatures converts an ordered batch without mutating inputs.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := validateValue(value); err != nil {
+	return serviceOwner.Convert(ctx, request, func(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+		if err := validateAs(from, value); err != nil {
 			return nil, err
 		}
-		var converted schemaext.Value
-		var err error
-		switch {
-		case request.From == schemaext.Desired && request.To == schemaext.Observed && isDesired(value):
-			converted, err = observedOf(value)
-		case request.From == schemaext.Observed && request.To == schemaext.Desired && !isDesired(value):
-			converted, err = desiredOf(value)
-		default:
-			return nil, fmt.Errorf("%w: invalid SQL Server storage conversion of %T", schemaext.ErrInvalidValue, value)
+		if from == schemaext.Desired {
+			return observedOf(value)
 		}
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+		return desiredOf(value)
+	})
 }
 
 // RelationService reports what each storage object references: a scheme
@@ -710,7 +690,7 @@ type RelationService struct{}
 
 // DescribeRelations returns one record per value, in input order.
 func (RelationService) DescribeRelations(ctx context.Context, request schemaext.RelationRequest) (schemaext.RelationResult, error) {
-	if err := checkTarget(ctx, request.Target, "relation discovery"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "relation discovery"); err != nil {
 		return schemaext.RelationResult{}, err
 	}
 	result := schemaext.RelationResult{Complete: true, Values: make([]schemaext.ValueRelations, 0, len(request.Values))}
@@ -758,19 +738,11 @@ func Definitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
 	metrics := map[schemaext.Kind]string{FilegroupKind: "filegroups", FunctionKind: "partition_functions", SchemeKind: "partition_schemes"}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	return ownerservice.Report(ctx, request, func(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+		if err := validateAs(as, value); err != nil {
+			return schemaext.ValueReport{}, err
 		}
-		if err := validateValue(value); err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: metrics[value.Kind()], Value: 1}}})
-	}
-	return reports, ctx.Err()
+		return ownerservice.Count(value.Kind(), metrics[value.Kind()]), nil
+	})
 }

@@ -6,8 +6,6 @@
 package pgpolicyprovider
 
 import (
-	"slices"
-
 	"ptah.run/core/annotation"
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
@@ -38,7 +36,7 @@ func Targets() []string {
 func Provider() engine.Provider {
 	provider := engine.Provider{
 		ID:          pgpolicy.Owner,
-		Codecs:      slices.Concat(pgpolicy.Codecs(), pgpolicy.ChangeCodecs(), pgpolicy.OperationCodecs()),
+		Codecs:      pgpolicy.Codecs(),
 		Selections:  []selectext.Extension{pgpolicy.Selections()},
 		Annotations: []annotation.Extension{pgpolicysource.Annotations()},
 		YAML:        []yamlext.Extension{pgpolicysource.YAML()},

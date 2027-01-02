@@ -38,7 +38,8 @@ waiting on one is a reason to cut it rather than a note on its own backlog
   same single permission, is the fallback where the app pair is absent.
 
   Both are required, and the release workflow's first step refuses a run with
-  neither before anything is built. `skip_upload` is `false`, so a release
+  neither before anything is built. `skip_upload` is `auto`: GoReleaser updates
+  the cask for a release and leaves it alone for a prerelease tag. So a release
   cannot finish green with the Homebrew channel missing.
 
   An **expired** fine-grained token fails the same run later, at the cask

@@ -27,7 +27,7 @@ differ. Every difference the comparison reports is counted under a category, so
 a report whose `drift` is true has at least one finding.
 
 An object of a kind Ptah does not model is not a difference and has no category.
-The report names it under `not_compared`. PostgreSQL lists aggregates,
+The report names it under `not_compared`. PostgreSQL lists
 private foreign data options it cannot describe and each
 constraint with `NO INHERIT`, which is described without that clause.
 
@@ -42,6 +42,9 @@ affected function and setting.
 
 Ptah lists publications under `not_compared` unless the desired schema
 declares at least one publication.
+A value of a ClickHouse named collection is listed there when the schema names an
+environment variable for it; see
+[Changes and hidden values](../../databases/clickhouse/#changes-and-hidden-values).
 MySQL and MariaDB list events; see [Events](../../databases/mysql/#events).
 A provider that cannot list a kind reports the whole kind without a name,
 such as Spanner change streams.
@@ -64,6 +67,7 @@ one it does not report, or when the two give a category different severities.
 
 | Kind | `_added` | `_removed` | `_modified` |
 | --- | --- | --- | --- |
+| `assumptions` | warning | destructive | |
 | `columns` | warning | destructive | warning |
 | `constraints` | warning | destructive | |
 | `defined_types` | safe | destructive | warning |

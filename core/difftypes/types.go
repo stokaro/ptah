@@ -27,8 +27,10 @@ import (
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/toposort"
 )
 
 // ViewChanges is a set of views one change applies to, carrying each one's
@@ -2314,6 +2316,12 @@ type TableDiff struct {
 	ProjectionsRemoved []schemaext.TableProjection `json:"projections_removed,omitempty"`
 	// ProjectionsAdded lists new or changed queries to build on the final columns.
 	ProjectionsAdded []schemaext.TableProjection `json:"projections_added,omitempty"`
+	// AssumptionsRemoved lists the ASSUME constraints to drop before changing
+	// columns, a changed one among them.
+	AssumptionsRemoved []schemaext.TableAssumption `json:"assumptions_removed,omitempty"`
+	// AssumptionsAdded lists the new or changed ASSUME constraints to add on the
+	// final columns.
+	AssumptionsAdded []schemaext.TableAssumption `json:"assumptions_added,omitempty"`
 	// TableName is the name of the table being modified
 	TableName string `json:"table_name"`
 
@@ -2461,6 +2469,7 @@ func (d *TableDiff) HasChanges() bool {
 	return d != nil && (len(d.ColumnsAdded) > 0 || len(d.ColumnsRemoved) > 0 ||
 		len(d.ColumnsModified) > 0 ||
 		d.CommentChange != nil || d.CollationChange != nil || len(d.ProjectionsAdded) > 0 || len(d.ProjectionsRemoved) > 0 ||
+		len(d.AssumptionsAdded) > 0 || len(d.AssumptionsRemoved) > 0 ||
 		len(d.FeatureChanges) > 0)
 }
 
@@ -2531,8 +2540,8 @@ type ColumnDiff struct {
 	// ColumnName is the name of the column being modified
 	ColumnName string `json:"column_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// TypeNarrows reports that a value the column holds may not fit its new type, as
@@ -2589,9 +2598,8 @@ type ColumnDiff struct {
 	// the comment is unchanged.
 	//
 	// It is a field of its own rather than an entry in Changes because a
-	// comment is prose: it can contain the " -> " the map's format uses as a
-	// separator, and it can be empty, which that format cannot tell from
-	// absent. Both distinctions are the ones a planner needs.
+	// comment can be empty, which the map's text cannot tell from absent, and
+	// a planner needs that distinction.
 	CommentChange *CommentChange `json:"comment_change,omitzero"`
 
 	// NotNullConstraintNameChange carries the column's NOT NULL constraint name
@@ -2917,8 +2925,8 @@ type FunctionDiff struct {
 	// FunctionName is the name of the function being modified
 	FunctionName string `json:"function_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// FeatureChanges carries owner-defined changes to settings attached to
@@ -2976,6 +2984,14 @@ type FunctionDiff struct {
 	//
 	// It stays off the wire, like Desired.
 	CurrentName string `json:"-"`
+
+	// CalledBy names an object whose definition calls the routine the database
+	// holds now, such as `aggregate sumsq(double precision)`, and is empty for
+	// none. The server refuses to drop the routine while that object exists, so
+	// a change that replaces the routine with a drop and a create cannot run.
+	//
+	// It stays off the wire, like Desired.
+	CalledBy string `json:"-"`
 }
 
 // SequenceDiff represents changes to a standalone sequence definition.
@@ -2983,8 +2999,8 @@ type SequenceDiff struct {
 	// SequenceName is the (optionally schema-qualified) name of the sequence.
 	SequenceName string `json:"sequence_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// Desired is the sequence this change asks the database to hold.
@@ -3434,8 +3450,8 @@ type RLSPolicyDiff struct {
 	// TableName is the name of the table the policy applies to
 	TableName string `json:"table_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// Desired is the policy this entry asks the database to hold.
@@ -3484,8 +3500,8 @@ type RoleDiff struct {
 	// RoleName is the name of the role being modified
 	RoleName string `json:"role_name"`
 
-	// Changes maps change types to their old->new value transitions
-	// Format: "change_type" -> "old_value -> new_value"
+	// Changes maps a change type to its transition, "old value -> new value".
+	// [ChangeText] writes the text and [CutChange] reads the two values back.
 	Changes map[string]string `json:"changes"`
 
 	// Desired is the role this change asks the database to hold.
@@ -4082,7 +4098,8 @@ func TableCreationFor(desired *schemamodel.Database, table schemamodel.Table, na
 		return TableCreationFrom(name, declaration, nil, nil)
 	}
 	key := table.QualifiedName()
-	return TableCreationFrom(name, declaration, deporder.GeneratedTableDependencies(desired)[key], deporder.GeneratedSelfReferencingForeignKeys(desired)[key])
+	graph := deporder.TableGraph(desired, tablelookup.SessionScopeOf("", semantics))
+	return TableCreationFrom(name, declaration, graph.Dependencies[key], graph.SelfReferences[key])
 }
 
 // TableCreationFrom takes ownership of an independent declaration and copies
@@ -4134,13 +4151,12 @@ func TableCreationsFor(desired *schemamodel.Database, semantics identifier.Seman
 		}
 	}
 	members := tablemembers.New(desired, semantics)
-	deps := deporder.GeneratedTableDependencies(desired)
-	self := deporder.GeneratedSelfReferencingForeignKeys(desired)
+	graph := deporder.TableGraph(desired, tablelookup.SessionScopeOf("", semantics))
 	creations := make(TableChanges, 0, len(names))
 	for _, name := range names {
 		if table := byName[name]; table != nil {
 			key := table.QualifiedName()
-			creations = append(creations, TableCreationFrom(name, members.Declare(*table), deps[key], self[key]))
+			creations = append(creations, TableCreationFrom(name, members.Declare(*table), graph.Dependencies[key], graph.SelfReferences[key]))
 		}
 	}
 	return creations
@@ -4197,7 +4213,7 @@ func (t TableChanges) InDependencyOrder() TableChanges {
 	}
 
 	ordered := make(TableChanges, 0, len(byKey))
-	for _, key := range deporder.StableTopologicalSort(keys, edges) {
+	for _, key := range toposort.Stable(keys, edges) {
 		ordered = append(ordered, byKey[key])
 	}
 	return ordered

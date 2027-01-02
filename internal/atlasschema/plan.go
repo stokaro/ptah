@@ -47,10 +47,12 @@ import (
 	"ptah.run/internal/schemafingerprint"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlsafety"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/txrequire"
 	"ptah.run/internal/typechange"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/risk"
 	"ptah.run/migration/safety"
@@ -369,7 +371,7 @@ func PreparePlanFile(
 	if err != nil {
 		return PlanFile{}, err
 	}
-	if err := diagnostics.Err(); err != nil {
+	if err := undecidednote.Err(opts.Diagnostics, diagnostics); err != nil {
 		return PlanFile{}, err
 	}
 	return plan, nil
@@ -817,7 +819,7 @@ func classifyPlanStatements(
 //
 // caps is the session the text is cut for; see [SplitApplyStatements].
 func splitPlanStatements(sqlText, dialect string, caps capability.Capabilities) []string {
-	raw := sqlutil.SplitSQLStatementsForSession(sqlText, dialect, caps)
+	raw := sqlutil.SplitStatementsWithCommentsForSession(sqlText, dialect, caps)
 	statements := make([]string, 0, len(raw))
 	for _, statement := range raw {
 		statement = strings.TrimSpace(statement)
@@ -1369,8 +1371,11 @@ func SchemaFingerprint(ctx context.Context, schema *catalog.Database, runtime sc
 // memberships narrowed to the ones this plan depends on (see
 // [rolegraph.ForPlan] and [rolegraph.ForPlanRoles]), with the owners of the
 // objects whose owning role an exclude selector took out
-// ([objectowner.Held]), and without the names a provider reserved for its own
-// storage ([reservedstorage.Without]).
+// ([objectowner.Held]), without the names a provider reserved for its own
+// storage ([reservedstorage.Without]), and without the kinds of server-wide
+// objects no statement writes: one is shared with every other database of the
+// server, and the accounts that save and apply a plan may not both be allowed to
+// list the kind ([serverwide.Run.WithWrittenKinds]).
 //
 // The owners are counted because a plan that drops a view and creates it again
 // gives it back to the owner it read, whichever role that is, and nothing
@@ -1408,6 +1413,10 @@ func planSourceFingerprint(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
+	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+		return "", err
+	}
+	unreserved = serverwide.Of(info.Dialect, bodies).WithWrittenKinds(unreserved, runtime.Codecs().ServerObjectKinds())
 	scoped := *unreserved
 	target := schemacompare.Descriptor(info.Dialect)
 	roleScope := target.Roles.OutOfScope

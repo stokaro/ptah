@@ -26,6 +26,7 @@ package pgdataset
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -62,6 +63,7 @@ var kinds = map[string]dataset.Kind{
 	"date":      dataset.KindDate,
 	"timestamp": dataset.KindTimestamp, "timestamptz": dataset.KindTimestamp,
 	"uuid": dataset.KindUUID,
+	"json": dataset.KindJSON, "jsonb": dataset.KindJSON,
 }
 
 // prepareQuery fixes the session settings a load reads values under, each
@@ -282,7 +284,7 @@ func (Engine) Describe(ctx context.Context, tx *sql.Tx, name string) (dataset.Ta
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.oid = to_regclass($1) AND c.relkind IN ('r', 'p')`, name).Scan(&oid, &table.Name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return dataset.Table{}, dataset.Refusef("table %s does not exist", name)
+		return dataset.Table{}, &dataset.NoTableError{Name: name}
 	}
 	if err != nil {
 		return dataset.Table{}, fmt.Errorf("find table %s: %w", name, withoutValues(err))
@@ -327,7 +329,8 @@ const columnsQuery = `SELECT a.attname, format_type(a.atttypid, a.atttypmod),
 		a.attgenerated <> '' OR a.attidentity <> '' OR COALESCE(def.expr !~ '^NULL(::[^'']*)?$', false),
 		a.attidentity <> '' OR COALESCE(def.expr LIKE 'nextval(%', false),
 		a.attidentity = 'a',
-		a.attgenerated <> ''
+		a.attgenerated <> '',
+		COALESCE((SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = bt.oid), '[]')::text
 	FROM pg_attribute a
 	JOIN pg_type t ON t.oid = a.atttypid
 	CROSS JOIN LATERAL (SELECT t.typcategory = 'A' AND t.typelem <> 0 AS element) s
@@ -368,14 +371,21 @@ func columns(ctx context.Context, tx *sql.Tx, oid int64) ([]dataset.Column, erro
 		var base string
 		var element bool
 		var typmod int
+		var labels string
 		if err := rows.Scan(&column.Name, &column.Type, &column.CastType, &base, &element, &typmod, &column.Collation,
 			&column.Nondeterministic, &column.NotNull, &column.HasDefault, &column.UniqueDefault,
-			&column.GeneratedAlways, &column.Computed); err != nil {
+			&column.GeneratedAlways, &column.Computed, &labels); err != nil {
 			return nil, err
 		}
 		if !element {
 			column.Kind = kinds[base]
-			column.Float32 = base == "float4"
+			column.Float32, column.Float64 = base == "float4", base == "float8"
+			if err := json.Unmarshal([]byte(labels), &column.Labels); err != nil {
+				return nil, fmt.Errorf("read the labels of column %s: %w", column.Name, err)
+			}
+			if len(column.Labels) > 0 {
+				column.Kind = dataset.KindEnum
+			}
 		}
 		column.Bounded = typmod >= 0
 		column.BlankPadded = base == "bpchar" && !element
@@ -384,7 +394,7 @@ func columns(ctx context.Context, tx *sql.Tx, oid int64) ([]dataset.Column, erro
 		case (base == "varchar" || base == "bpchar") && !element && typmod > varHeader:
 			column.MaxLength = typmod - varHeader
 		case base == "numeric" && typmod >= varHeader:
-			column.Scale = numericScale(typmod)
+			column.Precision, column.Scale = (typmod-varHeader)>>16&0xffff, numericScale(typmod)
 		}
 		result = append(result, column)
 	}

@@ -2325,7 +2325,9 @@ bound, an unset value, a value of the wrong kind, and a completion that
 disagrees with the next page token. Every unfinished page returns a fresh token:
 the SDK refuses one that repeats the token of its request, and Ptah refuses a
 token that appeared on any earlier page of the same read. An unfinished page may
-hold no row, such as the page of a range whose rows are deleted.
+hold no row, such as the page of a range whose rows are deleted. Ptah reads past
+1,000 such pages in a row and then refuses the read, because fresh tokens alone
+never end one.
 
 `RenderRowWrites` is offline. The host sends `RowWrite` operations with a mode
 (`INSERT`, `UPSERT`, `UPDATE_BY_KEY`, `DELETE_BY_KEY`), the table, the columns
@@ -2865,7 +2867,8 @@ before it drops anything, so a refusal drops nothing.
 
 **Reads.** `ScanEmbeddingSource` and `ReadEmbeddingVerification` page at most
 10,000 rows. An unfinished verification page returns a token that no earlier page
-of the read returned, and it may hold no row. A verification page keeps a key's rows together and never splits
+of the read returned, and it may hold no row, within the same limit on empty
+pages in a row. A verification page keeps a key's rows together and never splits
 them across pages. A host must check each key against the page size it
 will request before embedding. Ptah requests 1,000 rows and refuses a
 larger set during input preparation. The stored side carries the width of a vector, never the
@@ -4873,7 +4876,7 @@ it cannot serve, a provider fails `Open`.
 
 The host reads the lines in these commands:
 
-- `ptah providers check --json` prints every line under `release_lines`, without
+- `ptah providers check --format json` prints every line under `release_lines`, without
   its `capabilities` (`TestProviderCheckListsReleaseLines`).
 - `ptah db capabilities` certifies a server against the line its version names:
   `label` names the preset, and `support` and `note` give the certification

@@ -253,7 +253,7 @@ func TestClickHouseOutlivedRowPolicy_ExportsLeaveOutWhatNoSourceDeclares(t *test
 			wantWide: "// ptah.run/clickhouse/row-policy *.on_all was not described", wantOutput: `table "keep" {`},
 		{name: "db read", args: []string{"db", "read"},
 			wantWide: "ptah.run/clickhouse/row-policy *.on_all was not described", wantOutput: "CREATE TABLE `keep` ("},
-		{name: "introspect", args: []string{"introspect", "--out", "models"}, output: "models/keep.go",
+		{name: "introspect", args: []string{"introspect", "--output", "models"}, output: "models/keep.go",
 			wantWide: `warning: ClickHouse row policy "on_all" on every table of the database is left out`, wantOutput: "type Keep struct"},
 	}
 	for _, server := range clickHouseServers(qt.New(t)) {

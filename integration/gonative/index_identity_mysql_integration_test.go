@@ -117,7 +117,7 @@ func testMySQLFamilyTableQualifiedIndexIdentityRoundTrip(t *testing.T, dsn, dial
 
 func readMySQLFamilyIndexIdentitySchema(c *qt.C, db *sql.DB) *catalog.Database {
 	c.Helper()
-	live, err := mysql.NewMySQLReader(db, "").ReadSchemaContext(c.Context())
+	live, err := mysql.NewMySQLReader(db).ReadSchemaContext(c.Context())
 	c.Assert(err, qt.IsNil)
 	live.Indexes = slices.DeleteFunc(live.Indexes, func(index catalog.Index) bool {
 		return index.TableName != indexIdentityUsersTable && index.TableName != indexIdentityOrdersTable

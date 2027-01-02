@@ -89,6 +89,7 @@ func collectModifiedTableMismatches(table difftypes.TableDiff) []Mismatch {
 		mismatches = append(mismatches, metadataMismatch("table", table.TableName, "collation", change.Current, change.Desired))
 	}
 	mismatches = append(mismatches, projectionMismatches(table)...)
+	mismatches = append(mismatches, assumptionMismatches(table)...)
 	mismatches = append(mismatches, featureMismatches(table.TableName, table.FeatureChanges)...)
 	if len(mismatches) == 0 {
 		return []Mismatch{{Kind: "table_mismatch", Table: table.TableName, Object: table.TableName, Message: "table differs " + table.TableName}}

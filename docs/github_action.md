@@ -45,7 +45,8 @@ The action downloads the requested Ptah release. Set `version` to pin a tag
 or `binary-path` to use a binary you built. A failed release lookup stops the
 action. If the release has no archive for the runner, the installer runs
 `go install ptah.run/cmd/ptah@<tag>` with `GOPROXY=direct`. For `latest`,
-it uses the tag returned by the release API.
+it uses the tag returned by the release API. With `verify-signature: "true"`, the
+installer also verifies the Sigstore signature of the release with `cosign`.
 
 The installer verifies a downloaded archive against the release's
 `checksums.txt` before it unpacks anything, and stops when the digest differs,
@@ -73,8 +74,8 @@ The action sets up Go by default, downloads the selected Ptah release unless
 `binary-path` is provided, and then runs:
 
 ```bash
-ptah migrations plan --report text
-ptah migrations plan --report json --check-destructive
+ptah migrations plan --format text
+ptah migrations plan --format json --check-destructive
 ptah migrations lint --format json
 ```
 
@@ -92,8 +93,18 @@ JSON safety command controls the destructive-change failure gate. When
 `allow-destructive` is `false`, destructive plans fail the job after the comment
 is posted. Lint failures also fail the job after the comment is posted.
 
-The action requires a database URL. Use a disposable database for pull request
-workflows. For SQLite smoke tests, `sqlite:///${{ runner.temp }}/ptah.db` is
+The pull request comment and the job summary list each lint finding with its
+severity, rule, file, line and message. A finding with a line is also an
+annotation on the migration file.
+
+`env`, `config` and `vars` select an environment of `ptah.yaml` or `atlas.hcl`,
+and `working-directory` the service it belongs to. `lint-dev-url` gives lint a
+disposable database on which it replays the migrations. The README's
+[Using a project file](../.github/actions/ptah/README.md#using-a-project-file)
+has an example.
+
+The action requires a database URL, or an environment that names one. Use a
+disposable database for pull request workflows. For SQLite smoke tests, `sqlite:///${{ runner.temp }}/ptah.db` is
 enough; for PostgreSQL, MySQL, MariaDB, SQL Server, CockroachDB, or YugabyteDB,
 start the database as a service container or provide a secret URL.
 
@@ -122,6 +133,16 @@ asks for history:
 ```
 
 `lint-git-base` wins when both are set.
+
+## Resolve the conflict in the integrity file
+
+Two branches that each add a migration conflict in `ptah.sum`. The second action
+of the directory, `stokaro/ptah-action/rebase@v1`, merges the base branch, moves
+the branch's migrations after those of the base and pushes the result. It stops
+when any other file conflicts. The README's
+[section](../.github/actions/ptah/README.md#resolving-the-conflict-of-two-branches-that-add-migrations)
+has the workflow, and `scripts/smoke-action-rebase.sh` runs it on branches of a
+throwaway repository.
 
 ## Where the action lives
 

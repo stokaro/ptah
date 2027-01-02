@@ -215,7 +215,7 @@ func lockText(lock ObservedLock) string {
 	if !lock.Granted {
 		state = "awaited"
 	}
-	parts = append(parts, fmt.Sprintf("%s on %s %s by pid %d, %s", lock.Mode, subject, state, lock.PID, lockBounds(lock)))
+	parts = append(parts, fmt.Sprintf("%s on %s %s by %s, %s", lock.Mode, subject, state, lockOwner(lock), lockBounds(lock)))
 	if lock.BlocksWrites {
 		parts = append(parts, "blocks writes")
 	}
@@ -234,6 +234,15 @@ func lockText(lock ObservedLock) string {
 	}
 	parts = append(parts, "seen during "+strings.Join(lock.SeenDuring, "; "))
 	return strings.Join(parts, ", ")
+}
+
+// lockOwner names the session of a lock, and says when it is one of the step's
+// workload.
+func lockOwner(lock ObservedLock) string {
+	if lock.Workload {
+		return fmt.Sprintf("pid %d of the workload", lock.PID)
+	}
+	return fmt.Sprintf("pid %d", lock.PID)
 }
 
 // lockBounds renders the bounds an observed lock span supports.
@@ -301,6 +310,7 @@ var profileFuncs = template.FuncMap{
 	"signed":         signedBytes,
 	"relbytes":       relationBytesText,
 	"bounds":         lockBounds,
+	"owner":          lockOwner,
 	"settings":       settingsText,
 	"steplabel":      stepText,
 	"join":           strings.Join,
@@ -327,8 +337,8 @@ const profileTemplate = `{{define "profile"}}<div class="profile">
 {{range .Steps}}<h3>{{steplabel .Index .Name}} ({{.Kind}}) {{.Outcome}} in {{duration .ElapsedNS}}</h3>
 {{if .Statements}}<table>{{range .Statements}}<tr><td>{{.Label}}</td><td>{{duration .ElapsedNS}}</td><td>{{.Error}}</td></tr>{{end}}</table>{{end}}
 <div class="state">locks: {{.Locks.State}}{{with .Locks.Samples}}, {{.}} sample(s){{end}}{{if .Locks.Reason}} ({{.Locks.Reason}}){{end}}</div>
-{{if .Locks.Locks}}<table><tr><th>mode</th><th>on</th><th>pid</th><th>granted</th><th>bounds</th><th>blocks writes</th><th>preexisting</th><th>after statement</th><th>seen during</th></tr>
-{{range .Locks.Locks}}<tr><td>{{.Mode}}</td><td>{{if .Relation}}{{.Relation}}{{else}}{{.LockType}}{{end}}</td><td>{{.PID}}</td>{{- /* */ -}}
+{{if .Locks.Locks}}<table><tr><th>mode</th><th>on</th><th>session</th><th>granted</th><th>bounds</th><th>blocks writes</th><th>preexisting</th><th>after statement</th><th>seen during</th></tr>
+{{range .Locks.Locks}}<tr><td>{{.Mode}}</td><td>{{if .Relation}}{{.Relation}}{{else}}{{.LockType}}{{end}}</td><td>{{owner .}}</td>{{- /* */ -}}
 <td>{{.Granted}}</td><td>{{bounds .}}</td><td>{{.BlocksWrites}}</td><td>{{.Preexisting}}</td><td>{{.HeldAfterStatement}}</td><td>{{join .SeenDuring "; "}}</td></tr>
 {{end}}</table>{{end}}
 <div class="state">rewrites: {{.Rewrites.State}}{{with .Rewrites.Count}}, {{.}}{{end}}{{if .Rewrites.Reason}} ({{.Rewrites.Reason}}){{end}}</div>

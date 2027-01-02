@@ -9,6 +9,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // writeExecutingStatementDirectory writes a migration directory whose second
@@ -36,8 +38,7 @@ func TestAtlasMigrateExecutingStatementE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
 
-	binaryPath := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binaryPath)
+	binaryPath := clirun.Build(c, clirun.Compat)
 
 	const failing = "CREATE TABLE t2 (id int);\n-- above\nINSERT INTO \"nosuch\"\n\tVALUES ('a\"b');\n"
 	const line = `sql/migrate: executing statement "INSERT INTO \"nosuch\"\n\tVALUES ('a\"b');" from version "2": ` +

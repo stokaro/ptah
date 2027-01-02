@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/migratedown"
 	"ptah.run/internal/cli/migratestatus"
@@ -28,8 +29,7 @@ func providerMigrationCommand(cmd *cobra.Command, short string) *cobra.Command {
 // JSON result contract and keep human diagnostics off standard output.
 func reportProviderFailure(cmd *cobra.Command, err error) error {
 	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
-	jsonOutput, _ := cmd.Flags().GetBool("json")
-	if jsonOutput {
+	if outputformat.Requested(cmd.Flags()) {
 		var report any
 		diagnostic, _ := errors.AsType[*providerdiagnostic.Diagnostic](err)
 		switch cmd.Name() {

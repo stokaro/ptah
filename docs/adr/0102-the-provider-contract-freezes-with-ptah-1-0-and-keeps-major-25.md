@@ -4,6 +4,10 @@ Status: Accepted
 
 Contract: 25.31 (the freeze keeps major 25)
 
+Superseded in part: [ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)
+replaces decision 2 and the part of decision 1 that keeps the contract at 25.x;
+see [Amendments](#amendments)
+
 Deciders: Ptah maintainers
 
 Issue: [stokaro/ptah#4204](https://github.com/stokaro/ptah/issues/4204),
@@ -269,6 +273,11 @@ Later minors add negotiated additions:
 - contract 26.1, the dollar rules of a provider engine's lexical rules (ADR
   0115, Amendments).
 
+Contract 26.0, between the last two, raised the major instead of adding a minor:
+a lint rule is identified by its name, not by a numeric code
+([stokaro/ptah#6411](https://github.com/stokaro/ptah/pull/6411)). The README of
+the SDK lists [what each later contract adds](../../provider-sdk/README.md#contract-versions).
+
 ## Alternatives considered
 
 **Freeze now as a new major 1, independent of Ptah 1.0.** This was the
@@ -340,6 +349,13 @@ when the major stays 25. These are decided when the freeze is prepared:
 
 ## Amendments
 
+- [ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)
+  replaces two statements. Ptah 1.0 freezes the major that is current at its
+  release, 26 or a later one, and not 25. An incompatible change before 1.0
+  raises the major, and a minor holds compatible additions only. The change to
+  major 26 is [stokaro/ptah#6411](https://github.com/stokaro/ptah/pull/6411).
+  The freeze together with Ptah 1.0, the package names, the bootstrap and the
+  missing support window stay as decided here.
 - The SDK module is `ptah.run/provider-sdk`, under the project's own host, so
   the Go import path that decision 2 keeps is
   `ptah.run/provider-sdk/protocol/experimental`. The maintainers moved the

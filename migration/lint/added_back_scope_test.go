@@ -84,7 +84,8 @@ var (
 	}
 	// appKey and appSessionKey are a key of app.c to p: of app on MySQL,
 	// which reads a bare reference in the referencing table's schema, and of
-	// dbo on SQL Server, which reads it in the session's default schema.
+	// dbo on SQL Server and of the connected user on Oracle, which read it in the
+	// session's default schema.
 	appKey = lintext.BaselineConstraint{
 		Version: 2, Schema: "app", Table: "c", Name: "fk_c_p", Kind: lintext.BaselineForeignKey, Columns: []string{"p_id"},
 		ForeignSchema: "app", ForeignTable: "p", ForeignColumns: []string{"id"},
@@ -303,6 +304,12 @@ func TestAnalyzeFS_ForeignKeyAddedBack_HappyPath(t *testing.T) {
 			options: readIn("sqlserver", "dbo", appSessionKey, unscopedKeyOfP),
 			sql: "ALTER TABLE [app].[c] DROP CONSTRAINT [fk_c_p];\n" +
 				"ALTER TABLE [app].[c] ADD CONSTRAINT [fk_c_p] FOREIGN KEY ([p_id]) REFERENCES p ([id]);",
+		},
+		{
+			name:    "an Oracle reference without the schema, in the connected user's",
+			options: readIn("oracle", "ptah", appSessionKey, unscopedKeyOfP),
+			sql: "ALTER TABLE app.c DROP CONSTRAINT fk_c_p;\n" +
+				"ALTER TABLE app.c ADD CONSTRAINT fk_c_p FOREIGN KEY (p_id) REFERENCES p (id);",
 		},
 		{
 			name:    "a PostgreSQL key held and added back NOT VALID",

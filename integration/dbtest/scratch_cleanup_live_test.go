@@ -212,6 +212,46 @@ func TestRunMigrationTest_ACaseDatabaseThatCannotBeDroppedIsAWarning(t *testing.
 	}
 }
 
+// TestRunMigrationTest_ACanceledCaseNamesTheDatabaseItLeaves keeps a superuser's
+// session connected to the database of a case that is canceled. The warning is the
+// part of the error that a command still prints after an interrupt.
+func TestRunMigrationTest_ACanceledCaseNamesTheDatabaseItLeaves(t *testing.T) {
+	for _, run := range isolatedRuns {
+		t.Run(run.name, func(t *testing.T) {
+			c := qt.New(t)
+			serverURL := dbtarget.URL(c, dbtarget.PostgreSQL)
+			role, roleURL := createRole(c, serverURL, "CREATEDB")
+			marker := "ptah-test-foreign-" + randomHex(c)
+			waiting := "ptah-test-waiting-" + randomHex(c)
+			release := make(chan struct{})
+			foreign := background(func(ctx context.Context) error {
+				return foreignSession(ctx, serverURL, marker, nil, release)
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			canceled := background(func(ctx context.Context) error {
+				return cancelWhen(ctx, roleURL, waiting, "state = 'active'", cancel)
+			})
+
+			_, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
+				Runtime: must.Must(builtin.New()), DBURL: roleURL, Profile: run.profile,
+				Cases: []dbtest.Case{{Name: "canceled", Parallel: run.parallel, Steps: []dbtest.Step{
+					{Name: "wait for the session", Exec: sessionConnected(marker)},
+					{Name: "change", Profile: true, Exec: "/* " + waiting + " */ SELECT pg_sleep(60)"},
+				}}},
+			})
+			close(release)
+
+			c.Assert(<-foreign, qt.IsNil)
+			c.Assert(<-canceled, qt.IsNil)
+			c.Assert(err, qt.ErrorIs, context.Canceled)
+			left := scratchDatabasesOf(c, serverURL, role)
+			c.Assert(left, qt.HasLen, 1)
+			c.Assert(err, qt.ErrorMatches, `(?s).*\nwarning: case "canceled": drop scratch database `+left[0]+": .*")
+		})
+	}
+}
+
 // TestRunMigrationTest_AnUndroppedDatabaseIsNamedWhenALaterCaseFails keeps a
 // superuser's session connected to the first case's database, so its drop
 // fails and becomes a warning, and cancels the run during the second case. A

@@ -28,7 +28,7 @@ func validateSQLiteReplayStatement(tokens []lexer.Token, scope replay.Scope) err
 	case "VACUUM":
 		// It writes a copy of the dev database to a path outside it and
 		// changes nothing in it, so a run that trusts its SQL lifts it.
-		if replay.ContainsIdentifier(tokens[1:], "INTO") && !scope.TrustedSQL {
+		if replay.ContainsKeywords(tokens[1:], "INTO") && !scope.TrustedSQL {
 			return replay.Refuse(platform.SQLite, "VACUUM INTO")
 		}
 	}
@@ -55,7 +55,7 @@ func createsSQLiteTemporaryObject(tokens []lexer.Token) bool {
 // read, and a TEMP trigger can fire on, an object of the main schema, and
 // the realm cleanup refuses a connection that holds a TEMP view.
 func createsSQLiteTemporaryTable(tokens []lexer.Token) bool {
-	return len(tokens) > 2 && replay.NormalizedIdentifier(tokens[2]) == "TABLE"
+	return len(tokens) > 2 && replay.Keyword(tokens, 2) == "TABLE"
 }
 
 // isRestorableSQLitePragma reports a PRAGMA whose setting belongs to the
@@ -63,7 +63,8 @@ func createsSQLiteTemporaryTable(tokens []lexer.Token) bool {
 // dev connection: foreign_keys, which a table rebuild turns off, and
 // legacy_alter_table, which a rebuild turns on around its rename while a view
 // or a trigger names the table. A setting the file keeps, such as
-// user_version or journal_mode, is not one.
+// user_version or journal_mode, is not one. SQLite takes the name in quotes as
+// well, so the quotes are not read.
 func isRestorableSQLitePragma(tokens []lexer.Token) bool {
 	if len(tokens) < 2 {
 		return true

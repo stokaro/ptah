@@ -11,7 +11,11 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var deleteColumnsOwner = ownerservice.On("PostgreSQL ON DELETE column selection", PersistenceTargets()...)
 
 // DeleteColumnsService converts, compares and reverses ON DELETE column
 // selections in batches. Its zero value is concurrent-safe and reads no database.
@@ -20,7 +24,7 @@ type DeleteColumnsService struct{}
 // ConvertFeatures preserves the selection while changing its representation.
 // Invalid directions, values or cancellation return no partial result.
 func (DeleteColumnsService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	return convertTableFeatures(ctx, request, "ON DELETE column selection", convertDeleteColumns)
+	return deleteColumnsOwner.Convert(ctx, request, convertDeleteColumns)
 }
 func convertDeleteColumns(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
 	switch d := value.(type) {
@@ -42,8 +46,10 @@ func convertDeleteColumns(from schemaext.Representation, value schemaext.Value) 
 	return nil, fmt.Errorf("%w: unexpected %s ON DELETE column selection %T", schemaext.ErrInvalidValue, from, value)
 }
 
-func deleteColumnsContext(ctx context.Context, target string) error {
-	if err := persistenceContext(ctx, target); err != nil {
+// checkDeleteColumns is the check of a request that changes a selection, which
+// CockroachDB has no form of.
+func checkDeleteColumns(ctx context.Context, target, stage string) error {
+	if err := deleteColumnsOwner.Check(ctx, target, stage); err != nil {
 		return err
 	}
 	if target != platform.Postgres && target != platform.YugabyteDB {
@@ -59,18 +65,19 @@ func deleteColumnsContext(ctx context.Context, target string) error {
 // constraint's creation, removal or kind change accounts for its selection.
 // Errors and cancellation return no partial result or input mutations.
 func (DeleteColumnsService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := deleteColumnsContext(ctx, request.Target); err != nil {
+	if err := checkDeleteColumns(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{DeleteColumnsKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ON DELETE comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		change, reason, err := compareDeleteColumns(request, owner)
+		change, reason, err := compareDeleteColumns(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -84,15 +91,15 @@ func (DeleteColumnsService) CompareFacets(ctx context.Context, request schemaext
 	return completedPersistence(ctx, result)
 }
 
-func compareDeleteColumns(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*DeleteColumnsChange, string, error) {
+func compareDeleteColumns(request facetindex.Comparison, owner schemaext.ParentState) (*DeleteColumnsChange, string, error) {
 	if !HoldsDeleteColumns(owner.Subject) {
 		return nil, "", fmt.Errorf("%w: ON DELETE column selection requires a named constraint, not %s", schemaext.ErrInvalidValue, owner.Subject)
 	}
-	desired, _, err := schemaext.FacetAs[*DesiredDeleteColumns](tableFacets(request.Desired, owner.Subject), DeleteColumnsKind)
+	desired, _, err := schemaext.FacetAs[*DesiredDeleteColumns](request.DesiredValues(owner.Subject), DeleteColumnsKind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedDeleteColumns](tableFacets(request.Current, owner.Subject), DeleteColumnsKind)
+	current, _, err := schemaext.FacetAs[*ObservedDeleteColumns](request.CurrentValues(owner.Subject), DeleteColumnsKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -112,7 +119,7 @@ func compareDeleteColumns(request schemaext.FacetComparisonRequest, owner schema
 	return compareKnownDeleteColumns(request, owner.Subject, desired, current, declared, observed)
 }
 
-func compareKnownDeleteColumns(request schemaext.FacetComparisonRequest, subject objectidentity.ID,
+func compareKnownDeleteColumns(request facetindex.Comparison, subject objectidentity.ID,
 	desired *DesiredDeleteColumns, current *ObservedDeleteColumns, declared, observed *schemaext.ConstraintContext,
 ) (*DeleteColumnsChange, string, error) {
 	if reason := deleteColumnsKnowledgeLimit(request, subject, desired); reason != "" {
@@ -204,7 +211,7 @@ func describesDeleteColumns(coverage schemaext.Coverage, subject objectidentity.
 		return false
 	}
 }
-func deleteColumnsKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredDeleteColumns) string {
+func deleteColumnsKnowledgeLimit(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredDeleteColumns) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(DeleteColumnsKind, subject)
 		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {
@@ -223,28 +230,25 @@ func deleteColumnsKnowledgeLimit(request schemaext.FacetComparisonRequest, subje
 // ReverseChanges reverses each selection and projects the state left by the
 // forward change. Invalid input or cancellation returns no partial batch.
 func (DeleteColumnsService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := deleteColumnsContext(ctx, request.Target); err != nil {
+	if err := checkDeleteColumns(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*DeleteColumnsChange)
-		if !ok || !HoldsDeleteColumns(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires an ON DELETE column-selection change", schemaext.ErrInvalidValue)
-		}
-		inverse, err := change.Reverse()
-		if err != nil {
-			return nil, err
-		}
-		reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "restore the observed ON DELETE column selection",
-			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: DeleteColumnsKind}}}
-		if inverse.Before != nil {
-			reversal.ForwardState[0].Value = inverse.Before.Clone()
-		}
-		result = append(result, reversal)
+	return deleteColumnsOwner.Reverse(ctx, request, reverseDeleteColumns)
+}
+
+func reverseDeleteColumns(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*DeleteColumnsChange)
+	if !ok || !HoldsDeleteColumns(record.Subject) {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires an ON DELETE column-selection change", schemaext.ErrInvalidValue)
 	}
-	return completedPersistence(ctx, result)
+	inverse, err := change.Reverse()
+	if err != nil {
+		return schemaext.Reversal{}, err
+	}
+	reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "restore the observed ON DELETE column selection",
+		ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: DeleteColumnsKind}}}
+	if inverse.Before != nil {
+		reversal.ForwardState[0].Value = inverse.Before.Clone()
+	}
+	return reversal, nil
 }

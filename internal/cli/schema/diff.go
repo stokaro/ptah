@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/cli/internal/tablerebuild"
@@ -120,7 +121,7 @@ refused.`,
 	flags.StringArrayVar(&opts.exclude, diffExcludeFlag, nil, "Schema objects to exclude from diffing (Atlas-style selectors)")
 	// The values are read by name in nativeDiffPolicy.
 	dbcli.RegisterIgnoreExtensionFlag(flags, new([]string))
-	flags.StringVar(&opts.format, diffFormatFlag, "sql", "Output format: sql or json")
+	outputformat.Register(flags, &opts.format, "sql", "Output format: sql or json")
 	// The dialect this resolves against is not known here -- it comes from
 	// --dev-url or from a source URL -- so the value travels to
 	// atlasschema.Diff and is resolved where the dialect is.

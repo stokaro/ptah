@@ -14,11 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/migration/migrator"
 )
 
@@ -29,16 +28,10 @@ const (
 )
 
 type options struct {
-	dbURL               string
-	version             string
-	remove              bool
-	connectTimeout      string
-	configPath          string
-	envName             string
-	migrationsSchema    string
-	migrationsTable     string
-	migrationsEngine    string
-	revisionTableFormat string
+	revisiontarget.Options
+
+	version string
+	remove  bool
 }
 
 // NewMigrateTagCommand returns the migrations tag command.
@@ -72,39 +65,26 @@ never changes which migrations are applied.`,
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
+	opts.RegisterFlags(flags)
 	flags.StringVar(&opts.version, versionFlag, "",
 		"Migration version the tag names (default: the version the database has reached)")
 	flags.BoolVar(&opts.remove, deleteFlag, false, "Remove the named tag instead of recording it")
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 	cmdutil.ConfigureCommandArgs(cmd, cobra.MaximumNArgs(1))
 	return cmd
 }
 
 func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.ConfigPath)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	opts.dbURL = dbcli.EffectiveString(cmd, dbURLFlag, opts.dbURL,
-		projectCfg.StringValue(projectconfig.StringDatabaseURL))
-	opts.migrationsSchema = dbcli.EffectiveString(cmd, dbcli.MigrationsSchemaFlagName,
-		opts.migrationsSchema, projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema))
-	opts.migrationsTable = dbcli.EffectiveString(cmd, dbcli.MigrationsTableFlagName,
-		opts.migrationsTable, projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable))
-	opts.revisionTableFormat = dbcli.EffectiveString(cmd, dbcli.RevisionTableFormatFlagName,
-		opts.revisionTableFormat, projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat))
-	connectTimeoutValue := dbcli.EffectiveString(cmd, dbcli.ConnectTimeoutFlagName,
-		opts.connectTimeout, projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout))
+	if err := opts.ApplyProject(cmd, projectCfg); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 
-	if strings.TrimSpace(opts.dbURL) == "" {
-		return cmdutil.Fail(cmd, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required")))
+	if err := opts.RequireDatabase(projectCfg); err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	name := ""
 	if len(args) == 1 {
@@ -123,20 +103,14 @@ func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
 		// of recording, which reads as success for a command that did nothing.
 		return cmdutil.Fail(cmd, fmt.Errorf("--%s needs a tag name to record it against", versionFlag))
 	}
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
+	settings, err := opts.Parse()
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 
-	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	defer cancel()
-	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
+	conn, err := revisiontarget.Connect(cmd.Context(), opts.DatabaseURL, settings.ConnectTimeout)
 	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("error connecting to database: %w", err))
+		return cmdutil.Fail(cmd, err)
 	}
 	defer dbschema.CloseAndWarn(conn)
 
@@ -150,9 +124,9 @@ func runMigrateTag(cmd *cobra.Command, opts options, args []string) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	mig = mig.
-		WithMigrationsTable(opts.migrationsSchema, opts.migrationsTable).
-		WithMigrationsEngine(opts.migrationsEngine).
-		WithRevisionTableFormat(revisionFormat)
+		WithMigrationsTable(opts.MigrationsSchema, opts.MigrationsTable).
+		WithMigrationsEngine(opts.MigrationsEngine).
+		WithRevisionTableFormat(settings.RevisionFormat)
 
 	switch {
 	case opts.remove:

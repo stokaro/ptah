@@ -30,6 +30,8 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -71,7 +73,6 @@ const (
 	generateShadowDBFlag         = "shadow-db"
 	generateCheckDestructiveFlag = "check-destructive"
 	generateAllowDestructiveFlag = "allow-destructive"
-	generateReportFormatFlag     = "report"
 	generateReplayFlag           = "replay"
 	generateDevURLFlag           = "dev-url"
 	generateDirFormatFlag        = "dir-format"
@@ -131,7 +132,7 @@ commands of a document database, has its files written by the provider in
 that format, byte for byte: NNNNNNNNNN_name.up.<format> and
 NNNNNNNNNN_name.down.<format>. --migration-format names the format when the
 engine declares several. Such a file holds only what the provider writes, so
---check-destructive, --report, --shadow-db and --qualifier are refused with it,
+--check-destructive, --format, --shadow-db and --qualifier are refused with it,
 and a unit the provider cannot write stops the run with its reason.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return destructiveRefusal(migrateGenerateCommand(cmd, args))
@@ -157,7 +158,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 			"Empty writes the engine's one format, or SQL for an engine that declares none")
 	flags.Bool(generateCheckDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.Bool(generateAllowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
-	flags.String(generateReportFormatFlag, "", `Safety report format next to the migration files: "", html, or json`)
+	outputformat.Register(flags, new(string), "", "Format of the safety report written next to the migration files: html or json. Without it no report is written")
 	dbcli.RegisterPlainHTTPFlagValue(flags)
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	flags.String(dbcli.ConnectTimeoutFlagName, dbcli.DefaultConnectTimeout.String(), "Initial database connection timeout")
@@ -275,36 +276,27 @@ func shadowFlags(cmd *cobra.Command) (url, migrationsEngine string, err error) {
 	return url, migrationsEngine, nil
 }
 
+// planRevisionTables is [revisionTables] with the settings of cmd.
+func planRevisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) (revisiontable.Tables, error) {
+	target := revisiontarget.Read(cmd.Flags())
+	if err := target.ApplyProject(cmd, projectCfg); err != nil {
+		return revisiontable.Tables{}, err
+	}
+	return revisionTables(target)
+}
+
 // revisionTables names the bookkeeping tables `migrations up` writes under the
 // same settings, so `generate` and its `plan` preview leave them out of the
-// comparison. The
-// flags and the project file resolve exactly as they do for `migrations up`:
-// a plan that read a custom or Atlas-format revision table as an ordinary one
+// comparison. A plan that read a custom or Atlas-format revision table as an
+// ordinary one
 // dropped it, measured on SQLite with `--migrations-table custom_revs` and with
 // `--revision-format atlas` (stokaro/ptah#4029).
-func revisionTables(cmd *cobra.Command, projectCfg projectconfig.Config) (revisiontable.Tables, error) {
-	schema, err := cmd.Flags().GetString(dbcli.MigrationsSchemaFlagName)
+func revisionTables(target revisiontarget.Options) (revisiontable.Tables, error) {
+	parsed, err := migrateflags.ParseRevisionTableFormat(target.RevisionTableFormat)
 	if err != nil {
 		return revisiontable.Tables{}, err
 	}
-	schema = dbcli.EffectiveString(cmd, dbcli.MigrationsSchemaFlagName, schema, projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema))
-	table, err := cmd.Flags().GetString(dbcli.MigrationsTableFlagName)
-	if err != nil {
-		return revisiontable.Tables{}, err
-	}
-	format, err := cmd.Flags().GetString(dbcli.RevisionTableFormatFlagName)
-	if err != nil {
-		return revisiontable.Tables{}, err
-	}
-	table = dbcli.EffectiveString(cmd, dbcli.MigrationsTableFlagName, table,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable))
-	format = dbcli.EffectiveString(cmd, dbcli.RevisionTableFormatFlagName, format,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat))
-	parsed, err := migrateflags.ParseRevisionTableFormat(format)
-	if err != nil {
-		return revisiontable.Tables{}, err
-	}
-	return revisiontable.ConfiguredIn(string(parsed), schema, table), nil
+	return revisiontable.ConfiguredIn(string(parsed), target.MigrationsSchema, target.MigrationsTable), nil
 }
 
 // validateGenerateReplayMode rejects the target database URL in --replay mode,
@@ -704,19 +696,12 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	dbURL, err := cmd.Flags().GetString(generateDBURLFlag)
-	if err != nil {
-		return err
-	}
+	target := revisiontarget.Read(cmd.Flags())
 	replay, err := cmd.Flags().GetBool(generateReplayFlag)
 	if err != nil {
 		return err
 	}
 	devURL, err := cmd.Flags().GetString(generateDevURLFlag)
-	if err != nil {
-		return err
-	}
-	migrationsDir, err := cmd.Flags().GetString(generateMigrationsDirFlag)
 	if err != nil {
 		return err
 	}
@@ -728,18 +713,14 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	configPath, err := cmd.Flags().GetString(dbcli.ConfigFlagName)
-	if err != nil {
-		return err
-	}
-	explicitTargetURL := dbURL
+	explicitTargetURL := target.DatabaseURL
 	if replay {
 		explicitTargetURL = devURL
 	}
 	if err := sqlitevirtual.ValidateExplicitURLToggle(explicitTargetURL); err != nil {
 		return err
 	}
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, target.ConfigPath)
 	if err != nil {
 		return err
 	}
@@ -748,11 +729,10 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	dbURL = dbcli.EffectiveString(cmd, generateDBURLFlag, dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
-	migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, generateMigrationsDirFlag, migrationsDir, projectCfg)
-	if err != nil {
+	if err := target.ApplyProject(cmd, projectCfg); err != nil {
 		return err
 	}
+	dbURL, migrationsDir := target.DatabaseURL, target.MigrationsDir
 	if replay {
 		dbURL = ""
 		devURL = dbcli.EffectiveString(cmd, generateDevURLFlag, devURL, projectCfg.StringValue(projectconfig.StringDevURL))
@@ -760,7 +740,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		devURL = ""
 		shadowDB = dbcli.EffectiveString(cmd, generateShadowDBFlag, shadowDB, projectCfg.StringValue(projectconfig.StringDevURL))
 	}
-	revisionTables, err := revisionTables(cmd, projectCfg)
+	revisionTables, err := revisionTables(target)
 	if err != nil {
 		return err
 	}
@@ -775,19 +755,6 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	// The labeled diff blocks apply once the planner knows the dialect; see
 	// [schemacompare.WithProjectDiffPolicy].
 	cmd.SetContext(schemacompare.WithProjectDiffPolicy(cmd.Context(), atlasschema.ProjectDiffPolicy(projectCfg)))
-	connectTimeoutValue, err := generateTimeoutValue(cmd, projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout))
-	if err != nil {
-		return err
-	}
-	atlasEnv, err := cmd.Flags().GetString("atlas-env")
-	if err != nil {
-		return err
-	}
-	atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", atlasEnv, projectCfg.StringValue(projectconfig.StringEnvName))
-	dirFormatValue, err := cmd.Flags().GetString(generateDirFormatFlag)
-	if err != nil {
-		return err
-	}
 	qualifierValue, err := cmd.Flags().GetString(generateQualifierFlag)
 	if err != nil {
 		return err
@@ -837,7 +804,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
+	connectTimeout, err := dbcli.ParseConnectTimeout(target.ConnectTimeout)
 	if err != nil {
 		return err
 	}
@@ -854,7 +821,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 		cmd.ErrOrStderr(),
 		generatePriorMigrationOptions{
 			migrationsDir: migrationsDir,
-			dirFormat:     dirFormatValue,
+			dirFormat:     target.DirFormat,
 			shadowDB:      shadowDB,
 			replay:        replay,
 			policy:        integrityPolicy,
@@ -914,7 +881,7 @@ func migrateGenerateCommand(cmd *cobra.Command, _ []string) error {
 	if replay {
 		outcome.current = "the replayed migration directory"
 		plan, err = planGeneratedMigrationByReplay(cmd, generateOpts, generateReplayOptions{
-			atlasEnv:          atlasEnv,
+			atlasEnv:          target.AtlasEnv,
 			migrationsDir:     migrationsDir,
 			devURL:            devURL,
 			dirFormat:         dirFormat,
@@ -1150,11 +1117,11 @@ type generationSafety struct {
 }
 
 func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
-	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
+	reportFormat, err := cmd.Flags().GetString(outputformat.FlagName)
 	if err != nil {
 		return generationSafety{}, err
 	}
-	if reportFormat, err = flagvalue.Optional(generateReportFormatFlag, reportFormat, "", "html", "json"); err != nil {
+	if reportFormat, err = flagvalue.Optional(outputformat.FlagName, reportFormat, "", "html", "json"); err != nil {
 		return generationSafety{}, err
 	}
 	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)
@@ -1189,12 +1156,4 @@ func validateGenerateTarget(ctx context.Context, targetURL, dialect, migrationFo
 		return schemascope.RefuseOutsideNamedDatabase(spec.Database, schemas)
 	}
 	return nil
-}
-
-func generateTimeoutValue(cmd *cobra.Command, configured projectconfig.Value[string]) (string, error) {
-	value, err := cmd.Flags().GetString(dbcli.ConnectTimeoutFlagName)
-	if err != nil {
-		return "", err
-	}
-	return dbcli.EffectiveString(cmd, dbcli.ConnectTimeoutFlagName, value, configured), nil
 }

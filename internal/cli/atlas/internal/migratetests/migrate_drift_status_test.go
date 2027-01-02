@@ -70,9 +70,9 @@ func TestCompatMigrateDriftStatus_FailurePath(t *testing.T) {
 		{
 			name:       "a refused flag",
 			env:        "local",
-			args:       []string{"--json"},
+			args:       []string{"--shadow-db=sqlite://shadow.db"},
 			wantCode:   2,
-			wantStderr: `Error: atlas migrate drift does not accept native Ptah flag --json\n`,
+			wantStderr: `Error: atlas migrate drift does not accept native Ptah flag --shadow-db\n`,
 		},
 		{
 			name:       "a directory the run cannot open",

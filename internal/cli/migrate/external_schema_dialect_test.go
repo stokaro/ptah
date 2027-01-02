@@ -265,10 +265,10 @@ func TestMigrateGenerate_ValidatesReportFormatBeforeExternalSchema(t *testing.T)
 		"--schema-cmd", "/path/that/does/not/exist",
 		"--db-url", "sqlite://test.db",
 		"--migrations-dir", c.TempDir(),
-		"--report", "xml",
+		"--format", "xml",
 	})
 
 	err := cmd.Execute()
 
-	c.Assert(err, qt.ErrorMatches, `invalid --report value "xml": expected html or json`)
+	c.Assert(err, qt.ErrorMatches, `invalid --format value "xml": expected html or json`)
 }

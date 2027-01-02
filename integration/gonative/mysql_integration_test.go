@@ -84,7 +84,7 @@ func testMySQLCompatibleReaderReadSchema(t *testing.T, dsn string) {
 		_, _ = db.Exec("DROP TABLE IF EXISTS test_table")
 	}()
 
-	reader := mysql.NewMySQLReader(db, "")
+	reader := mysql.NewMySQLReader(db)
 	schema, err := reader.ReadSchemaContext(t.Context())
 	c.Assert(err, qt.IsNil)
 	c.Assert(schema, qt.IsNotNil)

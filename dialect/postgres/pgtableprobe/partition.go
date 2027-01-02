@@ -10,14 +10,16 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/postgres/pgtablerender"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgtablesource"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/sqlident"
 )
+
+var partitionOwner = ownerservice.Owner{Label: "partition", Serves: pgtable.SupportsPartition}
 
 // Service normalizes declared partition keys of existing tables. It creates a
 // temporary table with the current table's column types and collations, reads
@@ -28,14 +30,8 @@ type Service struct{}
 // facts. Missing sessions, unavailable transactions and refused declarations
 // leave no fact. Provider errors and cancellation discard the whole result.
 func (Service) NormalizeFacets(ctx context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.FacetNormalizationResult{}, fmt.Errorf("%w: partition normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := partitionOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.FacetNormalizationResult{}, err
-	}
-	if !pgtable.SupportsPartition(request.Target) {
-		return schemaext.FacetNormalizationResult{}, fmt.Errorf("%w: partition normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	result := schemaext.FacetNormalizationResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(request.Desired.Records)

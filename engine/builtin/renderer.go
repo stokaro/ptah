@@ -60,9 +60,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
-	"ptah.run/engine/builtin/internal/dialects/mariadb"
 	"ptah.run/engine/builtin/internal/dialects/mssql"
-	"ptah.run/engine/builtin/internal/dialects/mysql"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 	"ptah.run/engine/builtin/internal/dialects/oracle"
 	"ptah.run/engine/builtin/internal/dialects/postgres"
@@ -149,10 +147,8 @@ func NewRendererWithCapabilities(dialect string, caps capability.Capabilities) (
 			return nil, err
 		}
 		raw = postgres.NewWithCapabilities(caps, normalizedDialect).WithOwners(owners)
-	case platform.MySQL:
-		raw = mysql.NewWithCapabilities(caps)
-	case platform.MariaDB:
-		raw = mariadb.NewWithCapabilities(caps)
+	case platform.MySQL, platform.MariaDB:
+		raw = mysqllike.NewWithCapabilities(normalizedDialect, caps)
 	case platform.ClickHouse:
 		raw = clickhouse.NewWithCapabilities(caps)
 	case platform.SQLite:
@@ -189,15 +185,13 @@ type validatingRenderer struct {
 	capabilities capability.Capabilities
 }
 
-// Dialect, Reset, Output, GetDialect and GetOutput reach the inner renderer
-// unchanged. They are written out because the field is named; that is the price
-// of the paragraph above, and it is one the compiler collects rather than one a
-// reader has to remember.
-func (r *validatingRenderer) Dialect() string    { return r.inner.Dialect() }
-func (r *validatingRenderer) Reset()             { r.inner.Reset() }
-func (r *validatingRenderer) Output() string     { return r.inner.Output() }
-func (r *validatingRenderer) GetDialect() string { return r.inner.GetDialect() }
-func (r *validatingRenderer) GetOutput() string  { return r.inner.GetOutput() }
+// Dialect, Reset and Output reach the inner renderer unchanged. They are
+// written out because the field is named; that is the price of the paragraph
+// above, and it is one the compiler collects rather than one a reader has to
+// remember.
+func (r *validatingRenderer) Dialect() string { return r.inner.Dialect() }
+func (r *validatingRenderer) Reset()          { r.inner.Reset() }
+func (r *validatingRenderer) Output() string  { return r.inner.Output() }
 
 // VisitNode prepares node and hands the prepared one to the dialect renderer.
 //
@@ -339,7 +333,7 @@ func renderNodes(ctx context.Context, r renderer.RenderVisitor, nodes ...ast.Nod
 				return renderer.Result{}, &renderFailure{input: position, cause: err}
 			}
 			return renderer.Result{}, &renderFailure{input: position, cause: &ptaherr.RenderError{
-				Dialect: r.GetDialect(), Node: node, Err: err, Message: err.Error(),
+				Dialect: r.Dialect(), Node: node, Err: err, Message: err.Error(),
 			}}
 		}
 		ends = append(ends, len(r.Output()))
@@ -1852,6 +1846,9 @@ func validateDeclaredKeysAndConstraints(
 	if err := validateDeclaredConstraintTypes(database); err != nil {
 		return err
 	}
+	if err := validateDeclaredAssumptions(dialect, database); err != nil {
+		return err
+	}
 	if err := validateDeclaredConstraintIncludes(dialect, database); err != nil {
 		return err
 	}
@@ -1892,6 +1889,31 @@ func validateDeclaredConstraintTypes(database *schemamodel.Database) error {
 		}
 	}
 	return nil
+}
+
+// validateDeclaredAssumptions refuses an ASSUME constraint on a target whose
+// tables have none. Such a target compares no ASSUME constraints, so without
+// the refusal a declared one is left out of a plan that says nothing of it.
+func validateDeclaredAssumptions(dialect string, database *schemamodel.Database) error {
+	for _, table := range database.Tables {
+		for _, assumption := range table.Assumptions {
+			if err := refuseAssumption(dialect, assumption.Name, fmt.Sprintf("on table %q", table.QualifiedName())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseAssumption refuses the ASSUME constraint name, which stands where owner
+// says, on a dialect whose descriptor has no such constraint.
+func refuseAssumption(dialect, name, owner string) error {
+	described, _ := platform.Lookup(dialect)
+	if described.Grammar.Constraints.Assume {
+		return nil
+	}
+	return fmt.Errorf("%w: %s: constraint %q %s is an ASSUME constraint, which only ClickHouse has; declare a CHECK, which every row is checked against",
+		ptaherr.ErrUnsupportedFeature, platform.NormalizeDialect(dialect), name, owner)
 }
 
 // validateDeclaredRoleNames refuses a role whose name or attributes the

@@ -228,6 +228,7 @@ func TestInferencePlanIsPrintedBeforeTheDimensionIsKnownE2E(t *testing.T) {
 
 	c.Assert(planned, qt.Contains, "[prepare]")
 	c.Assert(planned, qt.Not(qt.Contains), "blocked:")
+	c.Assert(planned, qt.Contains, "target.required_extensions = unknown (unknown: target objects: the model reports no output dimension yet")
 }
 
 // TestInferencePlanDoesNotQuoteAGenerationColumnPtahDidNotWriteE2E refuses an

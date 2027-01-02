@@ -2,6 +2,7 @@ package pgpolicy
 
 import (
 	"encoding/json"
+	"slices"
 
 	"ptah.run/core/schemaext"
 )
@@ -33,14 +34,16 @@ const (
 		`"enabled":{"type":"boolean"},"forced":{"type":"boolean"}}}`
 )
 
-// Codecs returns the version-one desired and observed codecs of both models.
-// Each call returns independent definitions. The codecs validate
-// representation invariants; they resolve no defaults and claim no support. A
-// decoder accepts only the spelling the encoder writes, so an omitted value
-// written out, such as an empty comment, is refused. Every refusal is a
-// [schemaext.InvalidModelError] wrapping [schemaext.ErrInvalidValue].
+// Codecs returns every codec the owner registers, all of version one:
+// [PolicyCodecs], [TableStateCodecs], [ChangeCodecs] and [OperationCodecs],
+// in that order. Each call returns independent definitions. The codecs
+// validate representation invariants; they resolve no defaults and claim no
+// support. A decoder accepts only the spelling the encoder writes, so an
+// omitted value written out, such as an empty comment, is refused. Every
+// refusal is a [schemaext.InvalidModelError] wrapping
+// [schemaext.ErrInvalidValue].
 func Codecs() []schemaext.Codec {
-	return append(PolicyCodecs(), TableStateCodecs()...)
+	return slices.Concat(PolicyCodecs(), TableStateCodecs(), ChangeCodecs(), OperationCodecs())
 }
 
 // PolicyCodecs returns the desired and observed policy codecs, in that order.

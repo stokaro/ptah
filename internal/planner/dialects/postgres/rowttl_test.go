@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/cockroachdb/crdbdiff"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/engine"
@@ -168,7 +169,7 @@ func TestPlanner_UnchangedTTLPlansNothing(t *testing.T) {
 	planner := postgres.NewForDialect(platform.CockroachDB, capability.CockroachDB26())
 	nodes, err := planner.GenerateMigrationAST(
 		context.Background(), builtintest.Runtime(),
-		withDeclaredObjects(diff, nil),
+		withDeclaredObjects(diff, &schemamodel.Database{Tables: []schemamodel.Table{{Name: "sessions"}}}),
 	)
 
 	c.Assert(err, qt.IsNil)

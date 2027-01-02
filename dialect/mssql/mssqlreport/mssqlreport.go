@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service reports security policy values. Its zero value is ready for
@@ -28,26 +29,17 @@ func Definitions() []schemaext.ReportDefinition {
 // ReportValues counts each policy once and its predicates, in input order. A
 // value of the other representation, or an invalid one, is refused.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportPolicy)
+}
+
+func reportPolicy(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	predicates, err := count(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		predicates, err := count(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{
-			{Name: "security_policies", Value: 1}, {Name: "security_predicates", Value: predicates},
-		}})
-	}
-	return reports, ctx.Err()
+	return schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{
+		{Name: "security_policies", Value: 1}, {Name: "security_predicates", Value: predicates},
+	}}, nil
 }
 
 func count(value schemaext.Value, representation schemaext.Representation) (int, error) {
@@ -86,20 +78,14 @@ func RoutineOptionsDefinitions() []schemaext.ReportDefinition {
 // value of the other representation, an invalid value and cancellation return
 // no partial report.
 func (RoutineOptionsService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportRoutineOptions)
+}
+
+func reportRoutineOptions(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	if err := routineOptions(value, as); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := routineOptions(value, request.Representation); err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: "mssql_routine_options", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Count(value.Kind(), "mssql_routine_options"), nil
 }
 
 func routineOptions(value schemaext.Value, representation schemaext.Representation) error {

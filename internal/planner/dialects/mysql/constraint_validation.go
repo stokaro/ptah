@@ -176,7 +176,7 @@ func (p *Planner) addsCheckFirst(add difftypes.ConstraintAdditionInfo, modified 
 // [Planner.replacementLeftovers] lists these CHECKs once for the plan.
 func leftoverOfReplacement(
 	add difftypes.ConstraintAdditionInfo,
-	removals map[constraintHostKey]difftypes.ConstraintRemovalInfo,
+	removals map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo,
 	semantics identifier.Semantics,
 ) (difftypes.ConstraintRemovalInfo, bool) {
 	identity := add.Identity
@@ -196,7 +196,7 @@ func leftoverOfReplacement(
 // drops ahead of a column change, drops nothing, the removal step skips the
 // CHECK, and the table keeps it.
 func (p *Planner) replacementLeftovers(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
-	removals := make(map[constraintHostKey]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
+	removals := make(map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved))
 	for _, info := range diff.ConstraintsRemoved {
 		removals[info.Identity] = info
 	}

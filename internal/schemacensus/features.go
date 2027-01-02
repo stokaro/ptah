@@ -6,17 +6,21 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -49,6 +53,8 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: "ptah.run/clickhouse", codecs: chschema.ViewSecurityCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.RowPolicyCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.WorkloadEntityCodecs()},
+		{owner: chprofile.Owner, codecs: chprofile.Codecs()},
+		{owner: chcollection.Owner, codecs: chcollection.Codecs()},
 		{owner: crdbschema.Owner, codecs: crdbschema.Codecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.TableCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.ColumnSettingsCodecs()},
@@ -57,6 +63,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.IndexBlockSizeCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.PartitionCodecs()},
+		{owner: mysqlsecondary.Owner, codecs: mysqlsecondary.Codecs()},
 		{owner: mssqlschema.Owner, codecs: mssqlschema.Codecs()},
 		{owner: mssqlschema.RoutineOwner, codecs: mssqlschema.RoutineOptionsCodecs()},
 		{owner: mssqlproperty.Owner, codecs: mssqlproperty.Codecs()},
@@ -65,6 +72,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: mssqlplacement.Owner, codecs: mssqlplacement.Codecs()},
 		{owner: synonym.Owner, codecs: synonym.Codecs()},
 		{owner: pgpolicy.Owner, codecs: pgpolicy.Codecs()},
+		{owner: pgaggregate.Owner, codecs: pgaggregate.Codecs()},
 		{owner: pgpublication.Owner, codecs: pgpublication.Codecs()},
 		{owner: pgdefaultprivilege.Owner, codecs: pgdefaultprivilege.Codecs()},
 		{owner: pgextension.Owner, codecs: pgextension.Codecs()},

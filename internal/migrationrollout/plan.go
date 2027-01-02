@@ -17,7 +17,7 @@ import (
 )
 
 // PlanContractVersion is the version of the plan document `ptah migrations
-// rollout plan --json` prints. It rises when a field changes meaning or leaves.
+// rollout plan --format json` prints. It rises when a field changes meaning or leaves.
 const PlanContractVersion = 1
 
 // FailurePolicy is what a stage does once one of its targets fails.
@@ -111,7 +111,7 @@ type StageRecord struct {
 	Targets     []TargetRecord `json:"targets"`
 }
 
-// PlanDocument is the plan as `ptah migrations rollout plan --json` prints it.
+// PlanDocument is the plan as `ptah migrations rollout plan --format json` prints it.
 type PlanDocument struct {
 	ContractVersion int           `json:"contract_version"`
 	Digest          string        `json:"digest"`

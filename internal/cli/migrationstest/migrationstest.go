@@ -18,12 +18,12 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/devdocker"
-	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/dbtest"
@@ -34,17 +34,11 @@ const (
 	dirFlag           = "dir"
 	migrationsDirFlag = "migrations-dir"
 	rootDirFlag       = "root-dir"
-	seedDirFlag       = "seed-dir"
+	seedsDirFlag      = "seeds-dir"
 	dbURLFlag         = "db-url"
 	dirFormatFlag     = "dir-format"
-	reportFlag        = "report"
 	runFlag           = "run"
-
-	reportFormatText = "text"
 )
-
-// reportFormats are the report formats the command accepts.
-var reportFormats = []string{"text", "json", "html"}
 
 type options struct {
 	vars                 []string
@@ -96,9 +90,13 @@ steps; each step performs exactly one action:
   - log:        write a message to the report.
   - external:   run a program, when --allow-config-exec permits it.
 
+A migrate_to or exec step can carry a workload: statements that run on their own
+connections while the step does, with limits on their errors and their longest wait
+(PostgreSQL and MySQL only).
+
 A case also takes cleanup steps, skip and parallel.
 
-Seed steps may specify their own dir. When omitted, --seed-dir supplies the
+Seed steps may specify their own dir. When omitted, --seeds-dir supplies the
 default directory for the run.
 
 When --db-url is omitted, an ephemeral SQLite database is provisioned in a
@@ -135,7 +133,7 @@ The command exits non-zero if any case fails.`,
 	opts.dir.Register(flags, dirFlag, paths)
 	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./models", "Root directory to scan for apply_schema Go annotations")
-	flags.StringVar(&opts.seedDir, seedDirFlag, "", "Default directory for seed steps that omit dir")
+	flags.StringVar(&opts.seedDir, seedsDirFlag, "", "Default directory for seed steps that omit dir")
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Throwaway database URL (optional). An ephemeral SQLite database is used when empty.")
 	// Explicit-only. PTAH_DB_URL is the variable `migrations up`, `schema apply`
 	// and `db drop-all` take their PRODUCTION target from, and this flag names a
@@ -150,7 +148,7 @@ The command exits non-zero if any case fails.`,
 	dbcli.RegisterProjectEnvFlag(flags)
 	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatPtah), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.report, reportFlag, reportFormatText, "Report format: text, json, or html")
+	outputformat.Register(flags, &opts.report, outputformat.Text, "Output format of the report: text, json, or html")
 	flags.StringVar(&opts.runPattern, runFlag, "", "Run only case names matching this Go regular expression")
 	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
 	opts.profileFlags = testprofile.Register(flags)
@@ -169,7 +167,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error
 	if err != nil {
 		return err
 	}
-	if opts.report, err = flagvalue.Optional(reportFlag, opts.report, reportFormatText, reportFormats...); err != nil {
+	if opts.report, err = outputformat.TestReport(outputformat.FlagName, opts.report); err != nil {
 		return err
 	}
 

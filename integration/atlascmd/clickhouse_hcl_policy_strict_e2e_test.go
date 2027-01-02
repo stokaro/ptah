@@ -9,12 +9,14 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // Strict mode refuses the authored policy before another dev dialect can omit it.
 func TestStrictCompatRefusesClickHouseHCLPolicy(t *testing.T) {
 	c := qt.New(t)
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	path := filepath.Join(c.TempDir(), "schema.hcl")
 	c.Assert(os.WriteFile(path, []byte(`row_policy "p" { on = table.orders }`), 0o600), qt.IsNil)
 	source := (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
@@ -30,7 +32,7 @@ func TestStrictCompatRefusesClickHouseHCLPolicy(t *testing.T) {
 // value bound to another engine; the same document without them is accepted
 // in strict mode, so the refusal is about the attributes.
 func TestStrictCompatRefusesClickHouseHCLColumnStorage(t *testing.T) {
-	compat := buildSchemaInspectBinary(qt.New(t), "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(qt.New(t), clirun.Compat)
 	tests := []struct {
 		name, body, wantStderr, wantStdout string
 		env                                []string

@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -30,7 +31,7 @@ func TestSchemaCleanScopeRetriesASelectedCockroachViewDependency(t *testing.T) {
 		"CREATE VIEW z_child AS SELECT id FROM a_base",
 	)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdout, stderr, code := runAtlasBinary(
 		compat,
 		nil,
@@ -61,7 +62,7 @@ func TestSchemaCleanScopeKeepsEarlierCockroachDropsWhenRestrictRefuses(t *testin
 		"CREATE TABLE keep_t (id INT PRIMARY KEY, m mood)",
 	)
 
-	compat := buildSchemaInspectBinary(c, "ptah-compat", "ptah.run/cmd/ptah-compat")
+	compat := clirun.Build(c, clirun.Compat)
 	stdout, stderr, code := runAtlasBinary(
 		compat,
 		nil,

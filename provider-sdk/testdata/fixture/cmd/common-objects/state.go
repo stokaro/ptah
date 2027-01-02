@@ -9,12 +9,15 @@ import (
 )
 
 // state is what the program keeps beside a database: the roles, the grants,
-// the comments and the materialized views SQLite has no place for.
+// the comments, the materialized views and the levels of view check options
+// SQLite has no place for.
 type state struct {
 	Roles    []stateRole    `json:"roles,omitempty"`
 	Grants   []stateGrant   `json:"grants,omitempty"`
 	Comments []stateComment `json:"comments,omitempty"`
 	MatViews []stateView    `json:"matviews,omitempty"`
+	// CheckOptions is the level of each view that has a check option.
+	CheckOptions map[string]string `json:"check_options,omitempty"`
 }
 
 // stateView is one materialized view: its name and the query it holds.
@@ -78,6 +81,19 @@ func (s *state) role(name string) int {
 
 func (s *state) matView(name string) int {
 	return slices.IndexFunc(s.MatViews, func(view stateView) bool { return view.Name == name })
+}
+
+// setCheckOption replaces the level of a view's check option, and removes it
+// for an empty level.
+func (s *state) setCheckOption(view, level string) {
+	delete(s.CheckOptions, view)
+	if level == "" {
+		return
+	}
+	if s.CheckOptions == nil {
+		s.CheckOptions = make(map[string]string)
+	}
+	s.CheckOptions[view] = level
 }
 
 // setComment replaces the comment of an object, and removes it for empty

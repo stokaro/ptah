@@ -8,11 +8,13 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/planner/dialects/mysql"
+	"ptah.run/internal/tablelookup"
 )
 
 // mysqlFamilyDialects renders the same planner output through both renderers
@@ -436,16 +438,12 @@ func TestPlanner_GenerateMigrationAST_ModifiedFK_EveryHostDroppedAndReadded(t *t
 	})
 }
 
-// TestPlanner_GenerateMigrationAST_ModifyDrop_HostScopedWhenAddedHostsAbsent
-// guards the reverse/down shape: ConstraintsAdded carries the name but
-// ConstraintsAdded is EMPTY (reverseConstraintAdditions restores only
-// FOREIGN KEYs, and nothing at all when the introspected schema is absent). The
-// add side must drop every recorded removal host, and removeConstraints must
-// then skip the name entirely — MySQL has no IF EXISTS on constraint drops, so
-// a second drop of the same (table, name) would abort the whole migration.
-// This is exactly the failure mode that sank the naive remove-side-only port of
-// the postgres #206 fix (see issue #207).
-func TestPlanner_GenerateMigrationAST_ModifyDrop_HostScopedWhenAddedHostsAbsent(t *testing.T) {
+// A constraint on both sides of the diff is dropped once per table, by the
+// addition step, and removeConstraints leaves it alone: MySQL has no IF EXISTS
+// on constraint drops, so a second drop of the same (table, name) would abort
+// the whole migration (issue #207). A down migration has this shape for every
+// constraint it restores.
+func TestPlanner_GenerateMigrationAST_ModifyDrop_OncePerTable(t *testing.T) {
 	t.Run("check constraint", func(t *testing.T) {
 		for _, dialect := range mysqlFamilyDialects {
 			t.Run(dialect, func(t *testing.T) {
@@ -544,9 +542,8 @@ func TestPlanner_GenerateMigrationAST_ModifyDrop_HostScopedWhenAddedHostsAbsent(
 		// Design decision: a removal entry with no recorded host cannot be
 		// dropped on MySQL — there is no valid table-qualified ALTER TABLE to
 		// emit and no runtime name-only fallback (no anonymous-block
-		// equivalent of the postgres information_schema DO block). Both new
-		// guards (emitModifyDropForName and removeConstraints) must skip the
-		// entry silently: no malformed statement with an empty table name, no
+		// equivalent of the postgres information_schema DO block). The plan
+		// skips the entry: no malformed statement with an empty table name, no
 		// abort. The re-add still proceeds alone.
 		for _, dialect := range mysqlFamilyDialects {
 			t.Run(dialect, func(t *testing.T) {
@@ -576,25 +573,16 @@ func TestPlanner_GenerateMigrationAST_ModifyDrop_HostScopedWhenAddedHostsAbsent(
 		}
 	})
 
-	t.Run("empty-TableName addition entry is treated as hostless", func(t *testing.T) {
-		// A ConstraintsAdded entry with no recorded host must not
-		// count as a recorded addition host on either side. If it did, the
-		// add side would see a non-empty addedHosts set containing only ""
-		// (matching no real removal host) and skip the required pre-drop,
-		// while removeConstraints would see addedHostCounts > 0, disengage
-		// its hostless-re-add rule, and emit the drop AFTER the re-add —
-		// killing the freshly added constraint. With the guard, the name
-		// behaves exactly like a hostless re-add: one pre-drop from the add
-		// side, then the re-add, nothing from removeConstraints.
+	t.Run("a modified check is dropped once, before its re-add", func(t *testing.T) {
+		// The addition step owns the drop of a constraint it adds back, and
+		// removeConstraints leaves that (table, name) alone: a drop after the
+		// re-add would remove the constraint the plan has just added.
 		for _, dialect := range mysqlFamilyDialects {
 			t.Run(dialect, func(t *testing.T) {
 				c := qt.New(t)
 
 				diff := &difftypes.SchemaDiff{
 					ConstraintsAdded: []difftypes.ConstraintAdditionInfo{
-						// The host and the body a comparison resolves. A record carrying
-						// neither leaves the planner recovering both from the
-						// declaration; that route is withdrawn (stokaro/ptah#2315).
 						{Name: "chk_ghost", TableName: "things", Type: "CHECK", CheckExpression: "qty >= 0"},
 					},
 					ConstraintsRemoved: []difftypes.ConstraintRemovalInfo{
@@ -671,6 +659,27 @@ func TestPlanner_GenerateMigrationAST_ModifyDrop_HostScopedWhenAddedHostsAbsent(
 			})
 		}
 	})
+}
+
+// An addition that names no table describes no constraint the planner can
+// write, so the plan is refused, and a removal of the same name on a known
+// table does not make it a modification.
+func TestPlanner_GenerateMigrationAST_AdditionWithoutATable_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{
+		ConstraintsAdded: difftypes.ConstraintAdditions{
+			{Name: "chk_ghost", Type: "CHECK", CheckExpression: "qty >= 0"},
+		},
+		ConstraintsRemoved: difftypes.ConstraintRemovals{
+			{Name: "chk_ghost", TableName: "things", Type: "CHECK"},
+		},
+	}
+
+	nodes, err := mysql.New().GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `.*constraint "chk_ghost" is added without a definition the planner can render.*`)
+	c.Assert(nodes, qt.IsNil)
 }
 
 // TestPlanner_GenerateMigrationAST_PureConstraintRemovals_TableQualified locks
@@ -825,10 +834,10 @@ func withDeclaredObjects(
 		completed.DeclaredTables = desired.Tables
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired, tablelookup.Scope{}).Dependencies
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.GeneratedTableDependencies(desired)
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired, tablelookup.Scope{}).Dependencies
 	}
 	if len(completed.DeclaredForeignKeys) == 0 {
 		completed.DeclaredForeignKeys = difftypes.ForeignKeyDeclarationsOf(desired)

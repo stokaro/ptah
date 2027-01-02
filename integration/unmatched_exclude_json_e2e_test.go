@@ -11,12 +11,12 @@ import (
 	qt "github.com/frankban/quicktest"
 )
 
-// A program that reads a --json document reads no standard error, so the
+// A program that reads a --format json document reads no standard error, so the
 // warning about an exclude selector that matched nothing reaches it only
 // through the document (stokaro/ptah#7593). These tests run the shipped ptah
 // on the SQLite fixtures of ptah_yaml_exclude_e2e_test.go and read the list
 // from each document beside the warning it repeats. The run document of
-// `migrations up --check-drift --json` is read on PostgreSQL by
+// `migrations up --check-drift --format json` is read on PostgreSQL by
 // migrateup_drift_exclude_unmatched_e2e_test.go.
 
 // unmatchedExcludeRow is one project file and one command line, with the
@@ -55,7 +55,7 @@ var comparisonUnmatchedRows = []unmatchedExcludeRow{
 }
 
 // TestSchemaPlanJSONListsUnmatchedExclude_HappyPathE2E reads unmatched_exclude
-// from the document `schema plan --json` prints. The plan adds the column the
+// from the document `schema plan --format json` prints. The plan adds the column the
 // target lacks in every row, so a row whose selectors all match is a plan with
 // changes and no list.
 func TestSchemaPlanJSONListsUnmatchedExclude_HappyPathE2E(t *testing.T) {
@@ -65,7 +65,7 @@ func TestSchemaPlanJSONListsUnmatchedExclude_HappyPathE2E(t *testing.T) {
 			fixture := writeYAMLExcludeFixture(c, row.project)
 
 			got := fixture.run(c, nil, slices.Concat([]string{
-				"schema", "plan", "--db-url", fixture.targetURL, "--schema-file", "schema.sql", "--dry-run", "--json",
+				"schema", "plan", "--db-url", fixture.targetURL, "--schema-file", "schema.sql", "--dry-run", "--format=json",
 			}, row.args)...)
 
 			var document struct {
@@ -125,7 +125,7 @@ var historyUnmatchedRows = []unmatchedExcludeRow{
 }
 
 // TestMigrationsDriftJSONListsUnmatchedExclude_HappyPathE2E reads
-// check.unmatched_exclude from the report `migrations drift --json` prints,
+// check.unmatched_exclude from the report `migrations drift --format json` prints,
 // which carries the check in the shape the run document does.
 func TestMigrationsDriftJSONListsUnmatchedExclude_HappyPathE2E(t *testing.T) {
 	for _, row := range historyUnmatchedRows {
@@ -135,7 +135,7 @@ func TestMigrationsDriftJSONListsUnmatchedExclude_HappyPathE2E(t *testing.T) {
 			shadowURL := "sqlite://" + filepath.ToSlash(filepath.Join(fixture.dir, "shadow.db"))
 
 			got := fixture.run(c, nil, "migrations", "drift", "--db-url", fixture.targetURL,
-				"--migrations-dir", fixture.migrationsDir, "--shadow-db", shadowURL, "--json")
+				"--migrations-dir", fixture.migrationsDir, "--shadow-db", shadowURL, "--format=json")
 
 			var report struct {
 				Check struct {

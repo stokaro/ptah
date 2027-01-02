@@ -14,6 +14,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/schemaartifact"
 )
 
@@ -61,8 +62,7 @@ func TestOCISchemaDeclaredRowsReachTheDatabaseE2E(t *testing.T) {
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binaryPath := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -94,7 +94,7 @@ func TestOCISchemaDeclaredRowsReachTheDatabaseE2E(t *testing.T) {
 	pullOutput, err := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"schema", "pull", reference,
-		"--out", pulledSchema,
+		"--output", pulledSchema,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("schema pull output:\n%s", pullOutput))
@@ -142,8 +142,7 @@ func TestOCISchemaMaterializedWithoutItsRowsRefusesE2E(t *testing.T) {
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binaryPath := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -175,7 +174,7 @@ func TestOCISchemaMaterializedWithoutItsRowsRefusesE2E(t *testing.T) {
 	pullOutput, err := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"schema", "pull", reference,
-		"--out", pulledSchema,
+		"--output", pulledSchema,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("schema pull output:\n%s", pullOutput))

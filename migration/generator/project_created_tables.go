@@ -118,6 +118,7 @@ func projectCreatedTableState(
 	before := difftypes.TableObservationFor(converted, converted.Tables[0], dialect, semantics)
 	after := before.Clone()
 	accepted := &difftypes.SchemaDiff{IdentifierSemantics: diff.IdentifierSemantics}
+	names := constraintNamesOf(semantics, dialect)
 	for _, added := range diff.ConstraintsAdded {
 		if !sameProjectedTable(semantics, added.TableName, creation.Name) {
 			continue
@@ -126,13 +127,19 @@ func projectCreatedTableState(
 		if err != nil {
 			return schemacapture.TableObservation{}, err
 		}
+		if slices.ContainsFunc(after.Constraints, func(existing catalog.Constraint) bool {
+			return added.Name != "" && semantics.IndexIdentityKey(existing.Name) == semantics.IndexIdentityKey(added.Name) &&
+				!names.same(existing.Type, added.Type) && names.collide(existing.Type, added.Type)
+		}) {
+			return schemacapture.TableObservation{}, fmt.Errorf("cannot project conflicting addition of constraint %q", added.Name)
+		}
 		position := slices.IndexFunc(after.Constraints, func(existing catalog.Constraint) bool {
 			if existing.Name == "" && added.Name == "" {
 				// An empty name is not an identity: the definition tells two
 				// unnamed constraints of the table apart.
 				return sameUnnamedDefinition(existing, constraint)
 			}
-			return semantics.IndexIdentityKey(existing.Name) == semantics.IndexIdentityKey(added.Name)
+			return names.same(existing.Type, added.Type) && semantics.IndexIdentityKey(existing.Name) == semantics.IndexIdentityKey(added.Name)
 		})
 		if position < 0 {
 			after.Constraints = append(after.Constraints, constraint)

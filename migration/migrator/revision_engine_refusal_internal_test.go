@@ -20,7 +20,7 @@ import (
 // that has to happen before the CREATE rather than after it.
 //
 // On the MySQL family the server takes the statement and Ptah then refuses the
-// table: requireTransactionalMetadataEngine reads the engine back and insists on
+// table: requireTransactionalRecord reads the engine back and insists on
 // InnoDB, because the revision table is the witness that a migration was applied
 // and MyISAM has no transaction to roll a failed one back with. MySQL DDL
 // commits and the create is `CREATE TABLE IF NOT EXISTS`, so a refusal after the

@@ -62,14 +62,21 @@ func TestMemory_ReachPhase(t *testing.T) {
 	store := embedstore.NewMemory()
 	c.Assert(store.CreateRun(ctx, aRun()), qt.IsNil)
 
-	c.Assert(store.ReachPhase(ctx, "run-1", embedrun.PhaseBackfilled), qt.IsNil)
-	c.Assert(store.ReachPhase(ctx, "run-1", embedrun.PhaseBackfilling), qt.IsNil)
+	forward, err := store.ReachPhase(ctx, "run-1", embedrun.PhaseBackfilled)
+	c.Assert(err, qt.IsNil)
+	c.Assert(forward.Moved(), qt.IsTrue)
+	c.Assert(forward.From, qt.Equals, embedrun.PhaseBackfilling)
+	behind, err := store.ReachPhase(ctx, "run-1", embedrun.PhaseBackfilling)
+	c.Assert(err, qt.IsNil)
+	c.Assert(behind.Moved(), qt.IsFalse)
 
 	run, err := store.Run(ctx, "run-1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(run.Phase, qt.Equals, embedrun.PhaseBackfilled)
-	c.Assert(store.ReachPhase(ctx, "run-1", embedrun.PhaseCutOver), qt.ErrorIs, embedrun.ErrPhase)
-	c.Assert(store.ReachPhase(ctx, "no-such-run", embedrun.PhaseBackfilled), qt.ErrorIs, embedstore.ErrNotFound)
+	_, err = store.ReachPhase(ctx, "run-1", embedrun.PhaseCutOver)
+	c.Assert(err, qt.ErrorIs, embedrun.ErrPhase)
+	_, err = store.ReachPhase(ctx, "no-such-run", embedrun.PhaseBackfilled)
+	c.Assert(err, qt.ErrorIs, embedstore.ErrNotFound)
 }
 
 // Retirement completes every run of the generation, records the phase where

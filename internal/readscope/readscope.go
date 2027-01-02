@@ -218,11 +218,25 @@ func Held(ctx context.Context, subjects []objectidentity.ID) (context.Context, *
 	return context.WithValue(ctx, heldKey{}, record), record
 }
 
-// LeaveOut reports whether ctx carries [Held] naming subject, and if it does,
-// records that the read left subject out. A reader calls it for each object
-// of a kind that belongs to the server, and leaves out the ones it answers
-// true for.
+type serverObjectsKey struct{}
+
+// ServerObjects returns ctx saying that a read describes, of the objects that
+// belong to the whole server, the ones describes reports true for. It is for a
+// dev database a run wrote: what its server holds for another reason is no part
+// of what the run built. An object the read leaves out names no role either, so
+// a role only such an object names is left out with it.
+func ServerObjects(ctx context.Context, describes func(objectidentity.ID) bool) context.Context {
+	return context.WithValue(ctx, serverObjectsKey{}, describes)
+}
+
+// LeaveOut reports whether ctx carries a [ServerObjects] selection without
+// subject, or [Held] naming subject, which then records that the read left
+// subject out. A reader calls it for each object of a kind that belongs to the
+// server, and leaves out the ones it answers true for.
 func LeaveOut(ctx context.Context, subject objectidentity.ID) bool {
+	if describes, _ := ctx.Value(serverObjectsKey{}).(func(objectidentity.ID) bool); describes != nil && !describes(subject) {
+		return true
+	}
 	record, _ := ctx.Value(heldKey{}).(*HeldObjects)
 	if record == nil || !record.held[subject.Key()] {
 		return false
@@ -234,6 +248,22 @@ func LeaveOut(ctx context.Context, subject objectidentity.ID) bool {
 		record.leftOut = append(record.leftOut, subject)
 	}
 	return true
+}
+
+type runCreatedKey struct{}
+
+// RunCreated returns ctx saying that a statement of the run created the objects
+// created reports true for. A server may not say itself where an object of its
+// own comes from, such as a ClickHouse named collection, which a statement or a
+// configuration file can define.
+func RunCreated(ctx context.Context, created func(objectidentity.ID) bool) context.Context {
+	return context.WithValue(ctx, runCreatedKey{}, created)
+}
+
+// CreatedByRun reports whether ctx carries a [RunCreated] that knows subject.
+func CreatedByRun(ctx context.Context, subject objectidentity.ID) bool {
+	created, _ := ctx.Value(runCreatedKey{}).(func(objectidentity.ID) bool)
+	return created != nil && created(subject)
 }
 
 // LeftOut returns the objects a read under [Held] left out, in the order the

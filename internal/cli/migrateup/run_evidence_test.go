@@ -33,7 +33,7 @@ func TestMigrateUpJSONReportsWhatTheRunApplied(t *testing.T) {
 	migrationsDir := writeUpMigrations(t)
 	dbPath := filepath.Join(t.TempDir(), "evidence.db")
 
-	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--json")
+	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	result := decodeRunResult(c, out)
@@ -65,7 +65,7 @@ func TestMigrateUpJSONReportsAFailedRun(t *testing.T) {
 		[]byte("DROP TABLE payments;\n"), 0o600), qt.IsNil)
 	dbPath := filepath.Join(t.TempDir(), "evidence-failure.db")
 
-	out, _, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--json")
+	out, _, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--format=json")
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("a failed run still fails"))
 	result := decodeRunResult(c, out)
@@ -91,7 +91,7 @@ func TestMigrateUpJSONReportsADryRun(t *testing.T) {
 	migrationsDir := writeUpMigrations(t)
 	dbPath := filepath.Join(t.TempDir(), "evidence-dry-run.db")
 
-	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--json", "--dry-run")
+	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", migrationsDir, "--format=json", "--dry-run")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	result := decodeRunResult(c, out)
@@ -112,7 +112,7 @@ func TestMigrateUpJSONNarrowsThePlanToTheBound(t *testing.T) {
 		"--db-url", "sqlite://"+dbPath,
 		"--migrations-dir", migrationsDir,
 		"--to-version", "2",
-		"--json",
+		"--format=json",
 	)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))

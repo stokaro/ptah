@@ -80,8 +80,8 @@ func TestOnlineDDLToolOutputE2E(t *testing.T) {
 		flags      []string
 		structured bool
 	}{
-		{name: "document", flags: []string{"--json"}},
-		{name: "log records", structured: true, flags: []string{"--json", "--log-format", "json"}},
+		{name: "document", flags: []string{"--format=json"}},
+		{name: "log records", structured: true, flags: []string{"--format=json", "--log-format", "json"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

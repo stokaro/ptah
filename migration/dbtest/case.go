@@ -32,6 +32,9 @@
 //   - assert: run a query and check exactly one condition (row_count, scalar,
 //     or error_contains).
 //
+// A migrate_to or exec step can carry a workload: statements that run on
+// connections of their own while the step does; see [Workload].
+//
 // Example:
 //
 //	cases:
@@ -104,11 +107,15 @@ type Case struct {
 	Atlas *AtlasBindings `yaml:"-" json:"-"`
 	Name  string         `yaml:"name"`
 	Steps []Step         `yaml:"steps"`
-	// Cleanup runs after the case body, always: after it passes, after a step
-	// fails, and after the run is canceled. The steps run in REVERSE written
-	// order, so a cleanup written beside the setup it undoes reads the way a
-	// deferred call does, and a later cleanup cannot depend on an earlier one
-	// having already run.
+	// Cleanup runs after the case body: after it passes, after a step fails, and
+	// after the run is canceled. The steps run in REVERSE written order, so a
+	// cleanup written beside the setup it undoes reads the way a deferred call
+	// does, and a later cleanup cannot depend on an earlier one having already
+	// run.
+	//
+	// An exec, assert or script step acts on the session of the case and on no
+	// other. A cancellation usually ends that session. Such a step then does not
+	// run, and the error of the run names it.
 	//
 	// A cleanup failure fails the case without displacing the body's failure:
 	// both appear as steps, in the order they happened, and [CaseResult]
@@ -212,6 +219,19 @@ type Step struct {
 	// measures only the marked steps. A cleanup step and a log step cannot be
 	// marked.
 	Profile bool `yaml:"profile"`
+	// ProfileLimits fail the case when the step exceeds them. They mark the
+	// step as Profile does, and they hold on every run: a run without
+	// [Options.Profile] measures the steps that carry a non-nil value, under
+	// the rules [ProfileOptions] states for a profiled run. A case with such a
+	// step then runs in a database of its own, and the other cases run where
+	// they do without it. An empty value sets no limit and still has the step
+	// measured. A limit here and the same one in [ProfileOptions.Limits] both
+	// apply, so the lower of the two decides.
+	ProfileLimits *ProfileLimits `yaml:"profile_limits"`
+	// Workload runs beside a migrate_to or exec step and reports how its
+	// statements fared; see [Workload]. Every other step refuses one, and so
+	// does a cleanup step.
+	Workload *Workload `yaml:"workload"`
 }
 
 // SchemaSourceStep establishes the database state a schema source describes.
@@ -353,6 +373,14 @@ const (
 	stepKindDataset
 	stepKindScript
 )
+
+// onCaseSession reports whether the step runs on the session the case holds, whose
+// settings and temporary tables the earlier steps made. The other kinds use the
+// connection pool or reach no database.
+func (s Step) onCaseSession() bool {
+	kind, _ := s.kind()
+	return kind == stepKindExec || kind == stepKindAssert || kind == stepKindScript
+}
 
 // kind reports which single action the step performs and how many actions are
 // set. A well-formed step has exactly one action set.
@@ -496,8 +524,12 @@ func (c Case) validate() error {
 		if err := c.Cleanup[i].validate(); err != nil {
 			return fmt.Errorf("test case %q, cleanup step %d: %w", c.Name, i+1, err)
 		}
-		if c.Cleanup[i].Profile {
+		if c.Cleanup[i].Profile || c.Cleanup[i].ProfileLimits != nil {
 			return fmt.Errorf("test case %q, cleanup step %d: profile marks a change to measure, "+
+				"and a cleanup step undoes the case rather than making one", c.Name, i+1)
+		}
+		if c.Cleanup[i].Workload != nil {
+			return fmt.Errorf("test case %q, cleanup step %d: a workload runs beside a change, "+
 				"and a cleanup step undoes the case rather than making one", c.Name, i+1)
 		}
 	}
@@ -516,8 +548,21 @@ func (s Step) validate() error {
 			"step must set exactly one of migrate_to, apply_schema, exec, seed, dataset, assert, "+
 				"establish_schema, or apply_plan, but %d are set", setCount)
 	}
-	if s.Profile && kind == stepKindLog {
+	if (s.Profile || s.ProfileLimits != nil) && kind == stepKindLog {
 		return fmt.Errorf("profile marks a change to measure, and a log step reaches no database")
+	}
+	if s.ProfileLimits != nil {
+		if err := s.ProfileLimits.validate(); err != nil {
+			return fmt.Errorf("profile_limits: %w", err)
+		}
+	}
+	if s.Workload != nil {
+		if kind != stepKindMigrateTo && kind != stepKindExec {
+			return fmt.Errorf("a workload runs beside a migrate_to or exec step, and this is a step of another kind")
+		}
+		if err := s.Workload.validate(); err != nil {
+			return fmt.Errorf("workload: %w", err)
+		}
 	}
 	if kind == stepKindMigrateTo {
 		return validateMigrateToTarget(s.MigrateTo)

@@ -3,8 +3,10 @@ package artifactstore
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,7 +36,19 @@ const (
 // blockblob package rather than the azblob service client, whose container
 // package links Apache Arrow for a listing format Ptah does not read.
 type azureBucket struct {
+	azureOpeners
+}
+
+// azureOpeners build clients of one container with the credential
+// [azureBlobOpener] chose.
+type azureOpeners struct {
+	// blob opens the client of one key.
 	blob func(key string) (*blockblob.Client, error)
+	// listing opens a client whose download is the container's List Blobs
+	// answer for query. A listing is a GET of the container's own URL, so it
+	// needs nothing the blob client does not have: the credential, the service
+	// version and the retries.
+	listing func(query url.Values) (*blockblob.Client, error)
 }
 
 // openAzure connects to the container the reference names.
@@ -47,80 +61,140 @@ type azureBucket struct {
 // environment service principal, workload identity, managed identity and the
 // Azure CLI login.
 func openAzure(_ context.Context, ref Reference) (Bucket, error) {
-	opener, err := azureBlobOpener(ref)
+	openers, err := azureBlobOpener(ref)
 	if err != nil {
 		return nil, err
 	}
-	return &azureBucket{blob: func(key string) (*blockblob.Client, error) {
-		client, err := opener(key)
+	opened := func(client *blockblob.Client, err error) (*blockblob.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("open the Azure Blob Storage client: %w", httpguard.RedactError(err))
 		}
 		return client, nil
+	}
+	return &azureBucket{azureOpeners{
+		blob:    func(key string) (*blockblob.Client, error) { return opened(openers.blob(key)) },
+		listing: func(query url.Values) (*blockblob.Client, error) { return opened(openers.listing(query)) },
 	}}, nil
 }
 
-// azureBlobOpener returns how a block blob client for one key of the
-// reference's container is built, after choosing the credential once.
-func azureBlobOpener(ref Reference) (func(key string) (*blockblob.Client, error), error) {
+// azureBlobOpener returns how the clients of the reference's container are
+// built, after choosing the credential once.
+func azureBlobOpener(ref Reference) (azureOpeners, error) {
 	container := ref.Bucket()
 	named := ref.Param(ParamStorageAccount)
 	if connection := os.Getenv(azureConnectionStringEnv); connection != "" {
 		account := connectionStringAccount(connection)
 		if named != "" && account == "" {
-			return nil, fmt.Errorf("%s does not identify a unique storage account for reference account %q", azureConnectionStringEnv, named)
+			return azureOpeners{}, fmt.Errorf("%s does not identify a unique storage account for reference account %q", azureConnectionStringEnv, named)
 		}
 		if named != "" && account != named {
-			return nil, fmt.Errorf(
+			return azureOpeners{}, fmt.Errorf(
 				"%s names the storage account %q and the reference names %q; one of them would be ignored",
 				azureConnectionStringEnv, account, named)
 		}
-		return func(key string) (*blockblob.Client, error) {
+		blobClient := func(key string) (*blockblob.Client, error) {
 			return blockblob.NewClientFromConnectionString(connection, container, key, azureClientOptions())
-		}, nil
+		}
+		return azureOpeners{blob: blobClient, listing: func(query url.Values) (*blockblob.Client, error) {
+			return connectionStringListing(connection, blobClient, query)
+		}}, nil
 	}
 	account := named
 	if account == "" {
 		account = os.Getenv(azureAccountEnv)
 		if account != "" && !storageAccountPattern.MatchString(account) {
-			return nil, fmt.Errorf("%w: %s is %q; %s", ErrInvalidReference, azureAccountEnv, account, storageAccountRule)
+			return azureOpeners{}, fmt.Errorf("%w: %s is %q; %s", ErrInvalidReference, azureAccountEnv, account, storageAccountRule)
 		}
 	}
 	if account == "" {
-		return nil, fmt.Errorf(
+		return azureOpeners{}, fmt.Errorf(
 			"%s names no storage account: add ?%s=<account>, or set %s or %s",
 			ref, ParamStorageAccount, azureAccountEnv, azureConnectionStringEnv)
 	}
+	containerURL := "https://" + account + ".blob.core.windows.net/" + url.PathEscape(container)
 	blobURL := func(key string) string {
 		segments := strings.Split(key, "/")
 		for i, segment := range segments {
 			segments[i] = url.PathEscape(segment)
 		}
-		return "https://" + account + ".blob.core.windows.net/" + url.PathEscape(container) + "/" + strings.Join(segments, "/")
+		return containerURL + "/" + strings.Join(segments, "/")
 	}
 	if key := os.Getenv(azureKeyEnv); key != "" {
 		credential, err := blob.NewSharedKeyCredential(account, key)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", azureKeyEnv, err)
+			return azureOpeners{}, fmt.Errorf("read %s: %w", azureKeyEnv, err)
 		}
-		return func(name string) (*blockblob.Client, error) {
-			return blockblob.NewClientWithSharedKeyCredential(blobURL(name), credential, azureClientOptions())
+		open := func(address string) (*blockblob.Client, error) {
+			return blockblob.NewClientWithSharedKeyCredential(address, credential, azureClientOptions())
+		}
+		return azureOpeners{
+			blob:    func(name string) (*blockblob.Client, error) { return open(blobURL(name)) },
+			listing: func(query url.Values) (*blockblob.Client, error) { return open(containerURL + "?" + query.Encode()) },
 		}, nil
 	}
 	if token := os.Getenv(azureSASTokenEnv); token != "" {
 		query := strings.TrimPrefix(token, "?")
-		return func(name string) (*blockblob.Client, error) {
-			return blockblob.NewClientWithNoCredential(blobURL(name)+"?"+query, azureClientOptions())
+		open := func(address string) (*blockblob.Client, error) {
+			return blockblob.NewClientWithNoCredential(address, azureClientOptions())
+		}
+		return azureOpeners{
+			blob: func(name string) (*blockblob.Client, error) { return open(blobURL(name) + "?" + query) },
+			listing: func(listing url.Values) (*blockblob.Client, error) {
+				return open(containerURL + "?" + listing.Encode() + "&" + query)
+			},
 		}, nil
 	}
 	chain, err := azidentity.NewDefaultAzureCredential(nil)
 	if err != nil {
-		return nil, fmt.Errorf("%w: open the Azure default credential chain: %w", errCredentials, err)
+		return azureOpeners{}, fmt.Errorf("%w: open the Azure default credential chain: %w", errCredentials, err)
 	}
 	credential := azureCredential{chain: chain}
-	return func(name string) (*blockblob.Client, error) {
-		return blockblob.NewClient(blobURL(name), credential, azureClientOptions())
+	open := func(address string) (*blockblob.Client, error) {
+		return blockblob.NewClient(address, credential, azureClientOptions())
+	}
+	return azureOpeners{
+		blob:    func(name string) (*blockblob.Client, error) { return open(blobURL(name)) },
+		listing: func(query url.Values) (*blockblob.Client, error) { return open(containerURL + "?" + query.Encode()) },
 	}, nil
+}
+
+// connectionStringListing opens the listing client of a container a connection
+// string reaches. The string's endpoint and its credential come from the SDK's
+// own reading of it, taken from the client of a key, and only the account key
+// is read here, because a client does not show the key it signs with.
+func connectionStringListing(
+	connection string, blobClient func(key string) (*blockblob.Client, error), query url.Values,
+) (*blockblob.Client, error) {
+	const key = "listing"
+	client, err := blobClient(key)
+	if err != nil {
+		return nil, err
+	}
+	address, err := url.Parse(client.URL())
+	if err != nil {
+		return nil, err
+	}
+	address.Path, address.RawPath = strings.TrimSuffix(address.Path, "/"+key), ""
+	signature := address.RawQuery
+	address.RawQuery = query.Encode()
+	if signature != "" {
+		address.RawQuery += "&" + signature
+		return blockblob.NewClientWithNoCredential(address.String(), azureClientOptions())
+	}
+	var account, accountKey string
+	for field := range strings.SplitSeq(connection, ";") {
+		switch name, value, _ := strings.Cut(strings.TrimSpace(field), "="); name {
+		case "AccountName":
+			account = value
+		case "AccountKey":
+			accountKey = value
+		}
+	}
+	credential, err := blob.NewSharedKeyCredential(account, accountKey)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", azureConnectionStringEnv, err)
+	}
+	return blockblob.NewClientWithSharedKeyCredential(address.String(), credential, azureClientOptions())
 }
 
 // azureClientOptions retries what [IsUnavailable] calls an outage and
@@ -184,6 +258,61 @@ func connectionStringAccount(connection string) string {
 		account = value
 	}
 	return account
+}
+
+// azureListing is one page of List Blobs.
+type azureListing struct {
+	Blobs []struct {
+		Name struct {
+			Encoded bool   `xml:"Encoded,attr"`
+			Text    string `xml:",chardata"`
+		} `xml:"Name"`
+		Size int64 `xml:"Properties>Content-Length"`
+	} `xml:"Blobs>Blob"`
+	NextMarker string `xml:"NextMarker"`
+}
+
+func (b *azureBucket) List(ctx context.Context, prefix string, visit func(Object) error) error {
+	query := url.Values{"restype": {"container"}, "comp": {"list"}, "prefix": {prefix}}
+	for {
+		page, err := b.listPage(ctx, query)
+		if err != nil {
+			return err
+		}
+		for _, item := range page.Blobs {
+			name := item.Name.Text
+			if item.Name.Encoded {
+				// A name XML cannot hold is sent percent-encoded.
+				if name, err = url.PathUnescape(name); err != nil {
+					return fmt.Errorf("read the container listing: %w", err)
+				}
+			}
+			if err := visit(Object{Key: name, Size: item.Size}); err != nil {
+				return err
+			}
+		}
+		if page.NextMarker == "" {
+			return nil
+		}
+		query.Set("marker", page.NextMarker)
+	}
+}
+
+func (b *azureBucket) listPage(ctx context.Context, query url.Values) (azureListing, error) {
+	client, err := b.listing(query)
+	if err != nil {
+		return azureListing{}, err
+	}
+	response, err := client.DownloadStream(ctx, nil)
+	if err != nil {
+		return azureListing{}, classifyAzure(err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	var page azureListing
+	if err := xml.NewDecoder(io.LimitReader(response.Body, maxListingPageBytes)).Decode(&page); err != nil {
+		return azureListing{}, fmt.Errorf("read the container listing: %w", err)
+	}
+	return page, nil
 }
 
 func (b *azureBucket) Get(ctx context.Context, key string, maxBytes int64) ([]byte, error) {

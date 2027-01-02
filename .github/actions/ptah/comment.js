@@ -1,5 +1,6 @@
 const fs = require("fs");
 
+const findings = require("./findings.js");
 const unit = require("./unit.js");
 const maxBlockBytes = 18000;
 const maxCommentBytes = 60000;
@@ -81,6 +82,11 @@ function buildComment() {
     if (status !== "0") {
       lines.push("", details("Generate command output", "text", readText(process.env.PTAH_GENERATE_PATH)));
     }
+  }
+
+  const found = findings.list(process.env.PTAH_LINT_PATH);
+  if (found) {
+    lines.push("", found);
   }
 
   lines.push("", details("Migration SQL and safety text", "sql", plan),
@@ -173,12 +179,16 @@ function lintSummary(report) {
 }
 
 function details(summary, language, content) {
+  const shown = truncate(content);
+  // The fence is longer than any run of backticks in the text, so none ends it.
+  const longest = Math.max(2, ...(shown.match(/`+/g) || []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
   return [
     `<details><summary>${summary}</summary>`,
     "",
-    `\`\`\`${language}`,
-    truncate(content),
-    "```",
+    `${fence}${language}`,
+    shown,
+    fence,
     "",
     "</details>",
   ].join("\n");

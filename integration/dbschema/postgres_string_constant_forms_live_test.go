@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/schemafile"
 )
 
@@ -62,13 +63,13 @@ func TestPostgresLiveStringConstantSpellingsCompareClean(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 			document := fmt.Sprintf(stringConstantFormsDocument, schemaName, test.spelling)
 			_, err := conn.ExecContext(c.Context(), document)
 			c.Assert(err, qt.IsNil)
 			c.Assert(storedStringConstants(c, conn, schemaName), qt.DeepEquals, []string{test.want, test.want, test.want})
 
-			statements := planFormsDocument(c, conn, schemaName, map[string]string{
+			statements := planDocument(c, conn, schemaName, map[string]string{
 				"schema.sql": fmt.Sprintf(stringConstantFormsDocument, "%[1]s", test.spelling),
 			})
 
@@ -82,11 +83,11 @@ func TestPostgresLiveStringConstantSpellingsCompareClean(t *testing.T) {
 // not a comparison that sees no text at all.
 func TestPostgresLiveContinuedStringChangePlans(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(stringConstantFormsDocument, schemaName, "'first part, other part'"))
 	c.Assert(err, qt.IsNil)
 
-	statements := planFormsDocument(c, conn, schemaName, map[string]string{
+	statements := planDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": fmt.Sprintf(stringConstantFormsDocument, "%[1]s", "'first part, '\n'second part'"),
 	})
 
@@ -114,11 +115,11 @@ func TestPostgresLiveRefusedStringConstantSpellings(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 			_, serverErr := conn.ExecContext(c.Context(), fmt.Sprintf(stringConstantFormsDocument, schemaName, test.spelling))
 			c.Assert(serverErr, qt.IsNotNil)
 
-			declared, err := schemafile.LoadSources(t.Context(), []schemafile.Source{{URL: writeFormsDocument(c, schemaName, map[string]string{
+			declared, err := schemafile.LoadSources(t.Context(), []schemafile.Source{{URL: writeDocument(c, schemaName, map[string]string{
 				"schema.sql": fmt.Sprintf(stringConstantFormsDocument, "%[1]s", test.spelling),
 			})}},
 				schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres},

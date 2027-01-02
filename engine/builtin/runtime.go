@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"ptah.run/core/ast"
@@ -28,18 +29,21 @@ import (
 	"ptah.run/engine"
 	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/chpolicy"
+	"ptah.run/internal/chserverprovider"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/mssqlkey"
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlroutineprep"
 	"ptah.run/internal/mysqlcomparison"
+	"ptah.run/internal/mysqlengine"
 	mysqlrules "ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/oraclecomparison"
 	"ptah.run/internal/oracledata"
 	"ptah.run/internal/oraclelowering"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/oracleroutine"
+	"ptah.run/internal/pgaggregateprovider"
 	"ptah.run/internal/pgdefaultprivilegeprovider"
 	"ptah.run/internal/pgobjectsprovider"
 	"ptah.run/internal/pgpublicationprovider"
@@ -67,6 +71,42 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 		return nil, err
 	}
 	return assembleSchemaServices(providers, additional)
+}
+
+// Select assembles a runtime of the built-in targets, the bundled feature owners
+// that owners names and explicit additional providers, such as
+//
+//	builtin.Select([]string{pgextension.Owner, pgpolicy.Owner})
+//
+// An owner is named by its identity, the Owner constant of its package. It comes
+// whole: its source readers, its codecs and every service, on each target it
+// serves. An owner that is left out is absent the same way, so the runtime
+// refuses its models and its Go directives, but passes over a directive that the
+// frontend knows by name itself, such as extension. The targets are always
+// registered, each with the services of its own engine, as [New] registers them,
+// and naming the owner of one, such as sqlitetable.Owner, adds nothing.
+//
+// An identity no bundled provider has is refused with
+// [engine.ErrInvalidRegistration], and the error lists the ones there are. An
+// additional provider may take the identity of an owner that is left out.
+func Select(owners []string, additional ...engine.Provider) (*engine.Runtime, error) {
+	providers, err := bundledProviders()
+	if err != nil {
+		return nil, err
+	}
+	var bundledOwners []string
+	for _, provider := range providers {
+		bundledOwners = append(bundledOwners, provider.ID)
+	}
+	for _, owner := range owners {
+		if !slices.Contains(bundledOwners, owner) {
+			return nil, fmt.Errorf("%w: no bundled owner %q; the bundled owners are %s",
+				engine.ErrInvalidRegistration, owner, strings.Join(bundledOwners, ", "))
+		}
+	}
+	return assembleSchemaServices(slices.DeleteFunc(providers, func(provider engine.Provider) bool {
+		return len(provider.Targets) == 0 && !slices.Contains(owners, provider.ID)
+	}), additional)
 }
 
 func bundledProviders() ([]engine.Provider, error) {
@@ -129,6 +169,7 @@ func bundledProviders() ([]engine.Provider, error) {
 			provider.Targets[0].Creations = mysqlconvert.CreationService{}
 			provider.Targets[0].ReadBack = mysqlconvert.ReadBack{}
 			provider.Targets[0].Preparation = mysqlprepare.Service{}
+			provider.Targets[0].Lowering = mysqlengine.Lowering{}
 		}
 		if name == platform.MySQL {
 			registerMySQLServices(&provider)
@@ -150,6 +191,9 @@ func bundledProviders() ([]engine.Provider, error) {
 		pgdefaultprivilegeprovider.Provider(), timescaleProvider(), postgresRoutineProvider(), postgresRoleProvider(), postgresTableProvider(),
 		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), mssqlplacement.Provider(), synonymProvider(),
 		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(), pgobjectsprovider.Provider(),
+		pgaggregateprovider.Provider(),
+		chserverprovider.Profiles(),
+		chserverprovider.Collections(),
 	)
 	return providers, nil
 }

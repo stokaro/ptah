@@ -401,6 +401,11 @@ var removalRows = []changeRow{
 	}, current: func(d *schemamodel.Database) {
 		d.FullTextIndexes = append(d.FullTextIndexes, schemaext.FullTextIndex{Table: "users", Key: "pk_users", Columns: []string{"email"}})
 	}},
+	{dialect: "clickhouse", category: "assumptions_removed", both: func(d *schemamodel.Database) {
+		d.Tables[0].AssumptionsStated = true
+	}, current: func(d *schemamodel.Database) {
+		d.Tables[0].Assumptions = []schemaext.TableAssumption{{Name: "positive", Expression: "id > 0"}}
+	}},
 	{dialect: "clickhouse", category: "projections_removed", both: func(d *schemamodel.Database) {
 		d.Tables[0].ProjectionsStated = true
 	}, current: func(d *schemamodel.Database) {

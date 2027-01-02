@@ -129,7 +129,7 @@ func TestCompatMigrateDiffEngineGuardsE2E_ADropStopsOnAnotherState(t *testing.T)
 func firstStatementError(c *qt.C, targetURL, dialect, file string) error {
 	c.Helper()
 	conn := connectDevDialect(c, targetURL)
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(file, dialect) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(file, dialect) {
 		if strings.TrimSpace(sqlutil.StripCommentsForDialect(statement, dialect)) == "" {
 			continue
 		}

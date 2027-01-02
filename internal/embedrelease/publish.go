@@ -8,8 +8,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-
 	"ptah.run/internal/ociartifact"
 )
 
@@ -190,8 +188,6 @@ func Publish(
 	result, err := client.Push(ctx, reference, recordFS(record), ociartifact.PushOptions{
 		ArtifactType: record.ArtifactType,
 		Annotations:  recordAnnotations(record, opts),
-		Subject:      opts.Subject,
-		Tags:         opts.Tags,
 	})
 	if err != nil {
 		return ociartifact.PushResult{}, fmt.Errorf("publish %s: %w", record.ArtifactType, err)
@@ -236,12 +232,11 @@ func recordFS(record Record) fstest.MapFS {
 	return archive
 }
 
-// recordAnnotations merges the record's own annotations with the caller's and
-// stamps when it was written down.
+// recordAnnotations adds to the record's own annotations when it was written
+// down.
 func recordAnnotations(record Record, opts PublishOptions) map[string]string {
-	annotations := make(map[string]string, len(record.Annotations)+len(opts.Annotations))
+	annotations := make(map[string]string, len(record.Annotations)+1)
 	maps.Copy(annotations, record.Annotations)
-	maps.Copy(annotations, opts.Annotations)
 	if !opts.RecordedAt.IsZero() {
 		annotations["org.opencontainers.image.created"] = opts.RecordedAt.UTC().Format(time.RFC3339)
 	}
@@ -250,15 +245,6 @@ func recordAnnotations(record Record, opts PublishOptions) map[string]string {
 
 // PublishOptions are what a caller adds to a record.
 type PublishOptions struct {
-	// Subject attaches the record to another artifact as a referrer, which is
-	// how a verification is found from the release it is about rather than by
-	// remembering a tag.
-	Subject *ocispec.Descriptor
-	// Tags are the mutable names to point at it, and are usually none: a piece
-	// of evidence is addressed by digest.
-	Tags []string
-	// Annotations are added to the record's own.
-	Annotations map[string]string
 	// RecordedAt stamps the artifact, and is separate from the record's own
 	// timestamp: one is when the thing happened, the other is when somebody
 	// wrote it down, and a replayed publication has two different answers.

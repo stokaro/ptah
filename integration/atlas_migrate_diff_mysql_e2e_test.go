@@ -19,6 +19,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	mysqlschema "ptah.run/internal/dbschema/mysql"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/devclean"
@@ -65,9 +66,7 @@ func TestAtlasMigrateDiffMySQLFamilyDatabaseDesiredStateE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 
-	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "atlas")
-	buildPtahCompat(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.BuildAs(c, clirun.Compat, "atlas")
 
 	tests := []mySQLMigrateDiffCase{
 		{

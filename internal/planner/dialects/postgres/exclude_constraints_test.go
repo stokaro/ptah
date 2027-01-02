@@ -415,12 +415,11 @@ func TestPlanner_GenerateMigrationAST_SharedConstraintName_ModifiedOnOneTablePur
 	t.Run("check constraint", func(t *testing.T) {
 		c := qt.New(t)
 
-		// Same mixed shape with a CHECK. The non-FK modify routes through the bare
-		// ConstraintsAdded loop / emitModifyDropForName, which now drops ONLY the
-		// re-added host (articles); pages is left to removeConstraints. The
-		// discriminating assertion is the ORDER: the fix emits the pages-drop AFTER
-		// the articles re-add (removeConstraints runs later), whereas the pre-fix
-		// add-side phantom pre-drop emitted pages BEFORE the re-add.
+		// Same mixed shape with a CHECK. The addition step drops only the table
+		// whose constraint it adds back (articles); pages is left to
+		// removeConstraints. The discriminating assertion is the ORDER: the drop
+		// on pages comes AFTER the re-add on articles, because removeConstraints
+		// runs later.
 		diff := &difftypes.SchemaDiff{
 			ConstraintsAdded: []difftypes.ConstraintAdditionInfo{
 				// The body a comparison carries. The assertions below are about the
@@ -548,7 +547,7 @@ func TestPlanner_GenerateMigrationAST_ConstraintsRemoved(t *testing.T) {
 	c.Assert(sql, qt.Contains, "constraint_name = 'old_constraint'")
 	c.Assert(sql, qt.Contains, "ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I")
 	c.Assert(sql, qt.Contains, "$ptah$")
-	// The DO block MUST end with a semicolon. SplitSQLStatements is what the
+	// The DO block MUST end with a semicolon. SplitStatementsWithComments is what the
 	// migrator uses to chop a migration into individual db.Exec calls, and it
 	// tokenizes on `;`. A DO block whose dollar-quoted body ends at `$tag$`
 	// without a trailing `;` merges with the following statement and Postgres

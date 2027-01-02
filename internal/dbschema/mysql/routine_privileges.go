@@ -26,8 +26,11 @@ import (
 //
 // With automatic_sp_privileges off the DROP keeps the rows and the CREATE
 // grants none, so there is nothing to give back and nothing to refuse, and
-// mysql.procs_priv is not read.
+// mysql.procs_priv is not read. TiDB has no routine and no such table.
 func (r *Reader) readRoutinePrivilegesInto(ctx context.Context, account sessionAccount, schema *catalog.Database, databases []string) error {
+	if account.tidb {
+		return nil
+	}
 	var automatic int64
 	if err := r.db.QueryRowContext(ctx, "SELECT @@GLOBAL.automatic_sp_privileges").Scan(&automatic); err != nil {
 		return fmt.Errorf("failed to read automatic_sp_privileges: %w", err)

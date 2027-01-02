@@ -12,33 +12,36 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/sqlident"
 )
 
 // Service compares, projects and schedules database objects.
 type Service struct{}
 
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL object"}
+
 func (Service) ReportValues(ctx context.Context, r schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	var result []schemaext.ValueReport
-	for _, value := range r.Values {
-		result = append(result, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: "database_objects", Value: 1}}})
-	}
-	return result, ctx.Err()
+	return ownerservice.Report(ctx, r, reportDefinition)
+}
+
+func reportDefinition(_ schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	return ownerservice.Count(value.Kind(), "database_objects"), nil
 }
 
 func (Service) ConvertFeatures(ctx context.Context, r schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	result := make([]schemaext.Value, 0, len(r.Values))
-	for _, value := range r.Values {
-		d, ok := value.(*Definition)
-		if !ok {
-			return nil, fmt.Errorf("unexpected database object %T", value)
-		}
-		if err := d.Validate(); err != nil {
-			return nil, err
-		}
-		result = append(result, d.Copy())
+	return serviceOwner.Convert(ctx, r, convertDefinition)
+}
+
+func convertDefinition(_ schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+	d, ok := value.(*Definition)
+	if !ok {
+		return nil, fmt.Errorf("unexpected database object %T", value)
 	}
-	return result, ctx.Err()
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	return d.Copy(), nil
 }
 
 func (Service) CompareObjects(ctx context.Context, r schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
@@ -86,25 +89,25 @@ func (Service) CompareObjects(ctx context.Context, r schemaext.ObjectComparisonR
 }
 
 func (Service) ReverseChanges(ctx context.Context, r schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	result := make([]schemaext.Reversal, 0, len(r.Changes))
-	for _, record := range r.Changes {
-		c, ok := record.Value.(*Change)
-		if !ok {
-			return nil, fmt.Errorf("unexpected database change %T", record.Value)
-		}
-		if err := c.Validate(); err != nil {
-			return nil, err
-		}
-		projection := schemaext.ProjectedValue{Placement: schemaext.ObjectPlacement, Kind: Kind}
-		if c.After != nil {
-			projection.Value = c.After.Copy()
-		}
-		result = append(result, schemaext.Reversal{
-			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: &Change{Before: c.After.Copy(), After: c.Before.Copy()}},
-			ForwardState: []schemaext.ProjectedValue{projection}, Strategy: "restore the previous PostgreSQL object declaration",
-		})
+	return serviceOwner.Reverse(ctx, r, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	c, ok := record.Value.(*Change)
+	if !ok {
+		return schemaext.Reversal{}, fmt.Errorf("unexpected database change %T", record.Value)
 	}
-	return result, ctx.Err()
+	if err := c.Validate(); err != nil {
+		return schemaext.Reversal{}, err
+	}
+	projection := schemaext.ProjectedValue{Placement: schemaext.ObjectPlacement, Kind: Kind}
+	if c.After != nil {
+		projection.Value = c.After.Copy()
+	}
+	return schemaext.Reversal{
+		Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: &Change{Before: c.After.Copy(), After: c.Before.Copy()}},
+		ForwardState: []schemaext.ProjectedValue{projection}, Strategy: "restore the previous PostgreSQL object declaration",
+	}, nil
 }
 
 type steps = plangraph.Contribution[featureplan.Operation]

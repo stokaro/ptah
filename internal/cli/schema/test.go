@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testpaths"
@@ -34,7 +35,6 @@ import (
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
-	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
@@ -50,18 +50,12 @@ const (
 	testRootDirFlag     = "root-dir"
 	testSchemaFileFlag  = "schema-file"
 	testSourceDBURLFlag = "source-db-url"
-	testSeedDirFlag     = "seed-dir"
+	testSeedsDirFlag    = "seeds-dir"
 	testDBURLFlag       = "db-url"
-	testReportFlag      = "report"
 	testRunFlag         = "run"
 	testSchemaFlag      = "schema"
 	testVarFlag         = "var"
-
-	testReportFormatText = "text"
 )
-
-// testReportFormats are the report formats the command accepts.
-var testReportFormats = []string{"text", "json", "html"}
 
 type testOptions struct {
 	shape       planext.StatementShape
@@ -205,9 +199,13 @@ steps; each step performs exactly one action:
   - log:    write a message to the report.
   - external: run a program, when --allow-config-exec permits it.
 
+An exec step can carry a workload: statements that run on their own connections
+while the step does, with limits on their errors and their longest wait
+(PostgreSQL and MySQL only).
+
 A case also takes cleanup steps, skip and parallel.
 
-Seed steps may specify their own dir. When omitted, --seed-dir supplies the
+Seed steps may specify their own dir. When omitted, --seeds-dir supplies the
 default directory for the run.
 
 --schema restricts the desired schema to the named schemas before it is applied,
@@ -262,7 +260,7 @@ The command exits non-zero if any case fails.`,
 		"SQL, YAML, HCL, or DBML desired-schema file (repeatable)")
 	flags.StringVar(&opts.sourceDBURL, testSourceDBURLFlag, "",
 		"Database URL whose live schema is the desired schema; must share the dialect of the throwaway database")
-	flags.StringVar(&opts.seedDir, testSeedDirFlag, "", "Default directory for seed steps that omit dir")
+	flags.StringVar(&opts.seedDir, testSeedsDirFlag, "", "Default directory for seed steps that omit dir")
 	flags.StringVar(&opts.dbURL, testDBURLFlag, "", "Throwaway database URL (optional). An ephemeral SQLite database is used when empty.")
 	// Explicit-only. PTAH_DB_URL is the variable `migrations up`, `schema apply`
 	// and `db drop-all` take their PRODUCTION target from, and this flag names a
@@ -273,7 +271,7 @@ The command exits non-zero if any case fails.`,
 	// Nothing is lost by requiring the flag: a throwaway target is a decision,
 	// not a default.
 	_ = cmdflags.DisableEnvBinding(flags, testDBURLFlag)
-	flags.StringVar(&opts.report, testReportFlag, testReportFormatText, "Report format: text, json, or html")
+	outputformat.Register(flags, &opts.report, outputformat.Text, "Output format of the report: text, json, or html")
 	flags.StringVar(&opts.run, testRunFlag, "", "Run only case names matching this Go regular expression")
 	flags.StringArrayVar(&opts.schemas, testSchemaFlag, nil, "Restrict the desired schema to these schema names")
 	dbcli.RefuseEmptySchemasEnv(flags, testSchemaFlag, "keep every schema of the desired schema")
@@ -291,7 +289,7 @@ The command exits non-zero if any case fails.`,
 }
 
 // runSchemaTest writes the rendered report to out and every diagnostic to diag.
-// The two must stay separate: --report json and --report html are consumed by
+// The two must stay separate: --format json and --format html are consumed by
 // machines, and a note interleaved with them makes a passing run unparseable
 // while still exiting 0.
 //
@@ -305,7 +303,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (
 	if err := validateTestSources(opts); err != nil {
 		return err
 	}
-	if opts.report, err = flagvalue.Optional(testReportFlag, opts.report, testReportFormatText, testReportFormats...); err != nil {
+	if opts.report, err = outputformat.TestReport(outputformat.FlagName, opts.report); err != nil {
 		return err
 	}
 
@@ -734,8 +732,8 @@ func ensureTestDevDialect(ctx context.Context, set atlassource.Set, dbURL, sourc
 // the opposite defect -- an author who did write grants would get a green test
 // that never applied them -- so the omission is reported, never silent.
 //
-// It is reported on diag, never on the report stream. --report json and
-// --report html are consumed by machines, and a note printed alongside them
+// It is reported on diag, never on the report stream. --format json and
+// --format html are consumed by machines, and a note printed alongside them
 // leaves a passing run unparseable while still exiting 0.
 func dropClusterScopedTestState(diag io.Writer, schema *schemamodel.Database) error {
 	roles, grants := len(schema.Roles), len(schema.Grants)+len(schema.RevokedGrants)+len(schema.DeniedGrants)

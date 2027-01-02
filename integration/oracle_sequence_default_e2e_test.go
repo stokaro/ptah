@@ -4,11 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestApplyOracleSequenceDefaultE2E applies defaults that read a sequence
@@ -24,8 +25,7 @@ func TestApplyOracleSequenceDefaultE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	account, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	schemaPath := writeDeclaredSchema(c, "CREATE SEQUENCE ptah_s;\n"+
 		"CREATE SEQUENCE \"Mixed\";\n"+

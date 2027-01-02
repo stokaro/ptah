@@ -320,7 +320,12 @@ cases:
 	c.Assert(retired, qt.Contains, "generation "+secondGeneration+" is gone, with 5 vectors")
 	c.Assert(strings.Join(f.columns(c, "articles"), ","), qt.Not(qt.Contains), "embedding_b")
 	c.Assert(strings.Join(f.columns(c, "articles"), ","), qt.Contains, "embedding_a")
-	c.Assert(f.succeed(c, "status", second, "--run-id", "second"), qt.Contains, "run second: retired, complete")
+	status := f.succeed(c, "status", second, "--run-id", "second")
+	c.Assert(status, qt.Contains, "run second: retired, complete")
+	// The provider keeps the trail, and the host writes the same events to it.
+	c.Assert(status, qt.Contains, " cutover verified -> cut_over by ")
+	c.Assert(status, qt.Contains, " rollback cut_over -> rolled_back by ptah-cli")
+	c.Assert(status, qt.Contains, " retired rolled_back -> retired by an operator")
 }
 
 // TestInferenceOnAProviderEngineOwnTableE2E is a generation in a table of its

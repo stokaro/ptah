@@ -35,7 +35,7 @@ func TestComparisonContextRetainsEstablishedFalseAndIdentifierFacts(t *testing.T
 	c.Assert(rules.ResolvedNames[0].Key, qt.Equals, "name")
 	rules.TableNames = identifier.ComparisonCatalogResolved
 	_, err = service.request("fixture", rules, capability.Capabilities{}, nil)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, ".*unsupported identifier comparison")
 }
 
 // TestComparisonRequestStartsWithTheEngineProfile sends a request the engine's

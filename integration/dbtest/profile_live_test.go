@@ -4,6 +4,7 @@ package dbtest_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/dbtarget"
@@ -954,4 +956,86 @@ func cancelWhen(ctx context.Context, serverURL, marker, condition string, cancel
 			WHERE query LIKE '%' || $1 || '%' AND pid <> pg_backend_pid() AND `+condition+`)`, marker).Scan(&ready)
 		return ready, err
 	})
+}
+
+// A run nobody asked to profile measures the steps that carry limits of their
+// own. A step that is only marked waits for the caller, in the same case too.
+func TestProfile_OnlyAStepWithLimitsIsMeasuredWithoutTheOption(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile *dbtest.ProfileOptions
+		want    []int
+	}{
+		{"without the option", nil, []int{3}},
+		{"with the option", &dbtest.ProfileOptions{}, []int{2, 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			cases := []dbtest.Case{
+				{Name: "both", Steps: []dbtest.Step{
+					{Exec: "CREATE TABLE t (id integer PRIMARY KEY)"},
+					{Exec: "ALTER TABLE t ADD COLUMN a text", Profile: true},
+					{Exec: "ALTER TABLE t ADD COLUMN b text", ProfileLimits: &dbtest.ProfileLimits{FailOnStorageChange: true}},
+				}},
+			}
+
+			report := runProfile(c, dbtarget.URL(c, dbtarget.PostgreSQL), tt.profile, cases...)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+			measured := make([]int, 0, len(tt.want))
+			for _, step := range report.Cases[0].Profile.Steps {
+				measured = append(measured, step.Index)
+			}
+			c.Assert(measured, qt.DeepEquals, tt.want)
+			// The caller's cases are as it wrote them.
+			c.Assert(cases[0].Steps[1].Profile, qt.IsTrue)
+		})
+	}
+}
+
+// A case with limits needs a database that the run may instrument, and gets one of
+// its own. The cases around it run in the caller's database in their order, so the
+// last one finds the table of the first.
+func TestProfile_ACaseWithLimitsLeavesTheOthersTheirDatabase(t *testing.T) {
+	c := qt.New(t)
+	limited := dbtest.Step{Name: "change", Exec: "ALTER TABLE only_here ADD COLUMN y integer", ProfileLimits: &dbtest.ProfileLimits{FailOnRewrite: true}}
+	cases := []dbtest.Case{
+		{Name: "first", Steps: []dbtest.Step{{Exec: "CREATE TABLE shared (x integer)"}}},
+		{Name: "limited", Steps: []dbtest.Step{
+			{Exec: "CREATE TABLE only_here (x integer)"}, limited,
+			{Assert: &dbtest.Assertion{Query: "SELECT 1 FROM pg_class WHERE relname = 'shared'", RowCount: new(0)}},
+		}},
+		{Name: "last", Steps: []dbtest.Step{
+			{Exec: "INSERT INTO shared VALUES (1)"},
+			{Assert: &dbtest.Assertion{Query: "SELECT 1 FROM pg_class WHERE relname = 'only_here'", RowCount: new(0)}},
+		}},
+	}
+	runtime, address := must.Must(builtin.New()), dbtarget.Scratch(c, dbtarget.PostgreSQL)
+
+	report, err := dbtest.RunMigrationTest(c.Context(), dbtest.Options{Runtime: runtime, DBURL: address, Cases: cases})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+	c.Assert(report.Cases, qt.HasLen, 3)
+	c.Assert(report.Cases[0].Profile, qt.IsNil)
+	c.Assert(report.Cases[1].Name, qt.Equals, "limited")
+	c.Assert(report.Cases[1].Profile.Steps, qt.HasLen, 1)
+	c.Assert(report.Cases[2].Profile, qt.IsNil)
+
+	// Without a case that shares the caller's database, the run does not touch it.
+	// The schema would be there, had the run created it.
+	untouched := dbtarget.Scratch(c, dbtarget.PostgreSQL)
+	schema, err := dbtest.RunSchemaTest(c.Context(), dbtest.SchemaOptions{
+		Runtime: runtime, DBURL: untouched, Cases: cases[1:2],
+		Desired: &schemamodel.Database{Tables: []schemamodel.Table{{StructName: "D", Name: "declared"}},
+			Fields: []schemamodel.Field{{StructName: "D", Name: "id", Type: "INTEGER", Primary: true}}},
+	})
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.Failed(), qt.IsFalse, qt.Commentf("%s", schema.Text()))
+	server := must.Must(sql.Open("pgx", untouched))
+	defer server.Close()
+	tables := 0
+	c.Assert(server.QueryRowContext(c.Context(), "SELECT count(*) FROM pg_class WHERE relname = 'declared'").Scan(&tables), qt.IsNil)
+	c.Assert(tables, qt.Equals, 0)
 }

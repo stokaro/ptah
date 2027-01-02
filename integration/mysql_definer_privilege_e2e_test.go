@@ -126,7 +126,7 @@ func TestMySQLViewDefinerSavedPlan_FailurePath(t *testing.T) {
 			definition := target.definition(c)
 
 			got := runPtahIn(c, "schema", "apply", "--db-url", accounts.deployerURL, "--plan", plan,
-				"--auto-approve", "--json")
+				"--auto-approve", "--format=json")
 
 			c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			var document definerRefusalDocument
@@ -170,7 +170,7 @@ func TestMySQLViewDefinerSavedPlan_HappyPath(t *testing.T) {
 				definition := target.definition(c)
 				url := map[bool]string{true: accounts.ownerURL, false: accounts.deployerURL}[test.asOwner]
 
-				got := runPtahIn(c, "schema", "apply", "--db-url", url, "--plan", plan, "--auto-approve", "--json")
+				got := runPtahIn(c, "schema", "apply", "--db-url", url, "--plan", plan, "--auto-approve", "--format=json")
 
 				assertRunExited(c, got, 0)
 				var document definerRefusalDocument
@@ -380,7 +380,7 @@ func TestMySQLViewDefinerSavedPlan_SystemUser(t *testing.T) {
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}
 
-	got := runPtahIn(c, "schema", "apply", "--db-url", accounts.deployerURL, "--plan", plan, "--auto-approve", "--json")
+	got := runPtahIn(c, "schema", "apply", "--db-url", accounts.deployerURL, "--plan", plan, "--auto-approve", "--format=json")
 
 	c.Assert(got.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%s", got.Stdout))
 	var document definerRefusalDocument

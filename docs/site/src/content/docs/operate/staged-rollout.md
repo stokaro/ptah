@@ -180,8 +180,8 @@ jq '.stages[] | {stage: .name, status, targets: [.targets[] | {name, status}]}' 
 
 A target's status is one of `not-started`, `running`, `succeeded`, `no-op`,
 `failed`, `partial`, `unknown`, `skipped` and `blocked`. Its outcome comes from
-the run document of `ptah migrations up --json`, which reads the target's
-revision table after the run, not from the process exit status. `--json` prints
+the run document of `ptah migrations up --format json`, which reads the target's
+revision table after the run, not from the process exit status. `--format json` prints
 the same state document on standard output when the run ends.
 [Rollout definition and state](../../reference/rollout-definition/#target-statuses)
 says what each status means.
@@ -312,7 +312,7 @@ them two targets.
 A target's run starts with the rollout's environment and working directory, so
 `./ptah.yaml`, `PTAH_LOCK_TIMEOUT` and the other settings of
 `ptah migrations up` reach every target. The rollout sets the database URL,
-`--migrations-dir`, `--json` and text logs itself, and adds a target's `config`,
+`--migrations-dir`, `--format json` and text logs itself, and adds a target's `config`,
 `expect_sequence` and `allow_destructive` from the definition. The variables
 the other targets' `url_env` name are taken out of a run's environment, so a
 run, and any hook it starts, holds only its own target's URL.

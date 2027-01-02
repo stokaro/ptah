@@ -132,11 +132,11 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 	early, moved := dropsAheadOfColumns(builder, request.Tables, phases.indexes, indexSteps, steps)
 	steps = append(steps, indexSteps...)
 	request.CommonSteps = steps
-	features, err := featurehost.Plan(ctx, runtime, request, names)
+	features, err := featurehost.Plan(ctx, runtime, request, names, featureplan.PhasePrerequisite, featureplan.PhaseDependent)
 	if err != nil {
 		return nil, err
 	}
-	tableBound, detached := featureSteps(features.Contributions, diff.FeatureChanges)
+	tableBound, detached := featureSteps(tablePhase(features), diff.FeatureChanges)
 	security, tableBound := securitySteps(features.Contributions, tableBound)
 	middle = slices.Concat(middle, tableBound, moved)
 	common.Dependencies = append(common.Dependencies, early...)
@@ -185,6 +185,7 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		previous = step.ID
 	}
 	common.Dependencies = append(common.Dependencies, plangraph.Dependency{Before: previous, After: final})
+	common.Dependencies = append(common.Dependencies, serverObjectOrder(features, first, last, final)...)
 	plan, err := plangraph.ScheduleRewritten(ctx, common, features.Rewrites, features.Contributions...)
 	if err != nil {
 		return nil, err
@@ -194,6 +195,47 @@ func (p *Planner) scheduleStorage(ctx context.Context, runtime featureplan.Runti
 		nodes = append(nodes, step.Payload...)
 	}
 	return nodes, nil
+}
+
+// tablePhase are the contributions of features without the steps that join a
+// phase of their own; see [serverObjectOrder].
+func tablePhase(features featurehost.Result) []plangraph.Contribution[[]ast.Node] {
+	if len(features.Phases) == 0 {
+		return features.Contributions
+	}
+	contributions := slices.Clone(features.Contributions)
+	for i, contribution := range contributions {
+		contributions[i].Steps = slices.DeleteFunc(slices.Clone(contribution.Steps), func(step plangraph.Step[[]ast.Node]) bool {
+			_, phased := features.Phases[step.ID]
+			return phased
+		})
+	}
+	return contributions
+}
+
+// serverObjectOrder places the steps of the objects that belong to the server
+// rather than to a table. A step of [featureplan.PhasePrerequisite] changes an
+// object a table may name, such as a named collection: it runs ahead of first,
+// which creates the tables, and a drop runs after final, which drops them. A
+// step of [featureplan.PhaseDependent] changes an object that names a role, such
+// as a settings profile: it runs after last, which creates the roles, and ahead
+// of final.
+func serverObjectOrder(features featurehost.Result, first, last, final plangraph.StepID) []plangraph.Dependency {
+	var dependencies []plangraph.Dependency
+	for _, contribution := range features.Contributions {
+		for _, step := range contribution.Steps {
+			drops := slices.ContainsFunc(step.Effects, func(effect plangraph.Effect) bool { return effect.Action == plangraph.Drop })
+			switch phase := features.Phases[step.ID]; {
+			case phase == featureplan.PhaseDependent:
+				dependencies = append(dependencies, between(last, []plangraph.StepID{step.ID}, final)...)
+			case phase == featureplan.PhasePrerequisite && drops:
+				dependencies = append(dependencies, plangraph.Dependency{Before: final, After: step.ID})
+			case phase == featureplan.PhasePrerequisite:
+				dependencies = append(dependencies, plangraph.Dependency{Before: step.ID, After: first})
+			}
+		}
+	}
+	return dependencies
 }
 
 // between orders each of steps after before and ahead of after.

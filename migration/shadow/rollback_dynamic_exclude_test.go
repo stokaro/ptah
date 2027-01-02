@@ -39,13 +39,13 @@ func dynamicRollbackOptions(c *qt.C, devURL string, exclude []string) shadow.Dyn
 			"CREATE TABLE external_audit (id INTEGER PRIMARY KEY);")
 	c.Assert(err, qt.IsNil)
 	return shadow.DynamicRollbackOptions{
-		Runtime:          builtintest.Runtime(),
-		TargetConnection: live,
-		DevDatabaseURL:   cmp.Or(devURL, atlasurl.SQLiteURLFromPath(filepath.Join(dir, "dev.db"))),
-		FS:               dynamicRollbackHistory,
-		TargetVersion:    1,
-		ProviderOptions:  []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
-		Exclude:          exclude,
+		Runtime:           builtintest.Runtime(),
+		TargetConnection:  live,
+		ShadowDatabaseURL: cmp.Or(devURL, atlasurl.SQLiteURLFromPath(filepath.Join(dir, "dev.db"))),
+		MigrationsFS:      dynamicRollbackHistory,
+		TargetVersion:     1,
+		ProviderOptions:   []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
+		Exclude:           exclude,
 	}
 }
 
@@ -71,6 +71,72 @@ func TestPlanDynamicRollbackExclude_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			plan, err := shadow.PlanDynamicRollback(c.Context(), dynamicRollbackOptions(c, "", test.exclude))
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(plan.Statements, qt.ContentEquals, test.want)
+		})
+	}
+}
+
+// TestPlanDynamicRollback_MetadataTables leaves the bookkeeping tables of the
+// target alone, where MetadataSchema says they stand.
+func TestPlanDynamicRollback_MetadataTables(t *testing.T) {
+	both := []string{`DROP TABLE "external_audit"`, `DROP TABLE "posts"`}
+	tests := []struct {
+		name   string
+		tables []string
+		schema string
+		want   []string
+	}{
+		{name: "none named", want: both},
+		{name: "one of the list", tables: []string{"app_revisions", "external_audit"}, want: []string{`DROP TABLE "posts"`}},
+		{name: "another table", tables: []string{"app_revisions"}, want: both},
+		{name: "in another schema", tables: []string{"external_audit"}, schema: "ops", want: both},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			opts := dynamicRollbackOptions(c, "", nil)
+			opts.MetadataTables = test.tables
+			opts.MetadataSchema = test.schema
+
+			plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(plan.Statements, qt.ContentEquals, test.want)
+		})
+	}
+}
+
+// TestPlanDynamicRollback_MetadataTablesOfAMigrator lists the tables as the
+// migrator names them. In Ptah's format the log and the record of repeatable
+// migrations stay. The Atlas format keeps neither, so a table with such a name
+// is the user's, and the rollback drops it.
+func TestPlanDynamicRollback_MetadataTablesOfAMigrator(t *testing.T) {
+	tests := []struct {
+		format migrator.RevisionTableFormat
+		want   []string
+	}{
+		{format: migrator.RevisionTableFormatPtah, want: []string{`DROP TABLE "posts"`}},
+		{
+			format: migrator.RevisionTableFormatAtlas,
+			want:   []string{`DROP TABLE "app_log"`, `DROP TABLE "app_repeatable"`, `DROP TABLE "posts"`},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(string(test.format), func(t *testing.T) {
+			c := qt.New(t)
+			opts := dynamicRollbackOptions(c, "", []string{"external_audit"})
+			_, err := opts.TargetConnection.ExecContext(c.Context(), "CREATE TABLE app (id INTEGER); "+
+				"CREATE TABLE app_log (id INTEGER); CREATE TABLE app_repeatable (id INTEGER);")
+			c.Assert(err, qt.IsNil)
+			opts.RevisionTableFormat = test.format
+			opts.MetadataTables = migrator.NewMigrator(opts.TargetConnection, migrator.NewRegisteredMigrationProvider()).
+				WithRevisionTableFormat(test.format).WithMigrationsTable("", "app").MetadataTables()
+
+			plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(plan.Statements, qt.ContentEquals, test.want)

@@ -40,7 +40,7 @@ func TestProviderReservedSeedLedger_FailurePath(t *testing.T) {
 	f := reservedSeedsCLI(c, "reserved")
 	c.Assert(os.WriteFile(f.schemaPath, []byte(ledgerDeclaration), 0o600), qt.IsNil)
 
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(diagnostics, qt.Contains, "is reserved for seeds storage by provider \"example.org/fixture\"")

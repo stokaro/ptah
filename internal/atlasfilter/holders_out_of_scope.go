@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/constraintscope"
 )
 
 // keepHoldersInContext moves each feature object of read that holds its name
@@ -62,20 +63,23 @@ func keepHoldersInContext(read, filtered *catalog.Database, dialect string) erro
 // SQL Server 2025, ADD CONSTRAINT t_n_check fails with error 2714 beside the
 // CHECK t_n_check of a table --exclude u hides, and beside a view, a table or
 // a function t_n_check --exclude t_n_check hides. The names are sorted
-// without case and without repeats, and on any other dialect read's are kept
-// as they are.
+// without case and without repeats. On a dialect where the constraints of a
+// schema alone hold the names a primary key can be renamed to
+// ([constraintscope.SharesKeyNames]), the constraints are named and nothing else,
+// and on any other dialect read's names are kept as they are.
 func namesOutOfScope(read, filtered *catalog.Database, dialect string) []catalog.ObjectName {
-	if read == nil || filtered == nil || read == filtered || !sharesConstraintNamespace(dialect) {
+	if read == nil || filtered == nil || read == filtered {
 		return slices.Clone(read.NamesOutOfScope)
+	}
+	if !sharesConstraintNamespace(dialect) {
+		return sortedNames(slices.Concat(read.NamesOutOfScope, keyNamesOutOfScope(read, filtered, dialect)))
 	}
 	names := slices.Concat(
 		read.NamesOutOfScope,
 		leftOut(read.Tables, filtered.Tables, func(table catalog.Table) catalog.ObjectName {
 			return catalog.ObjectName{Schema: table.Schema, Name: table.Name, Kind: "table"}
 		}),
-		leftOut(read.Constraints, filtered.Constraints, func(constraint catalog.Constraint) catalog.ObjectName {
-			return catalog.ObjectName{Schema: constraint.Schema, Table: constraint.TableName, Name: constraint.Name, Kind: "constraint"}
-		}),
+		leftOut(read.Constraints, filtered.Constraints, constraintName),
 		leftOut(read.Views, filtered.Views, func(view catalog.View) catalog.ObjectName {
 			return catalog.ObjectName{Schema: view.Schema, Name: view.Name, Kind: "view"}
 		}),
@@ -99,6 +103,26 @@ func namesOutOfScope(read, filtered *catalog.Database, dialect string) []catalog
 			return catalog.ObjectName{Schema: table.Schema, Table: table.Name, Name: column.DefaultConstraintName, Kind: "default"}
 		})...)
 	}
+	return sortedNames(names)
+}
+
+// keyNamesOutOfScope names the constraints of read that filtered leaves out and
+// that hold a name against a primary key the plan renames in place.
+func keyNamesOutOfScope(read, filtered *catalog.Database, dialect string) []catalog.ObjectName {
+	described, _ := platform.Lookup(dialect)
+	holding := slices.DeleteFunc(slices.Clone(read.Constraints), func(constraint catalog.Constraint) bool {
+		return !constraintscope.SharesKeyNames(described, constraint.Type)
+	})
+	return leftOut(holding, filtered.Constraints, constraintName)
+}
+
+func constraintName(constraint catalog.Constraint) catalog.ObjectName {
+	return catalog.ObjectName{Schema: constraint.Schema, Table: constraint.TableName, Name: constraint.Name, Kind: "constraint"}
+}
+
+// sortedNames is names sorted without case, without repeats and without the
+// objects that have no name.
+func sortedNames(names []catalog.ObjectName) []catalog.ObjectName {
 	names = slices.DeleteFunc(names, func(name catalog.ObjectName) bool { return strings.TrimSpace(name.Name) == "" })
 	slices.SortFunc(names, func(a, b catalog.ObjectName) int {
 		return strings.Compare(objectNameKey(a), objectNameKey(b))

@@ -89,9 +89,11 @@ in the same change.
 CI proves the provider contract only on `provider-sdk/testdata/fixture`
 (`testutils.BuildFixtureProvider`, `provider-sdk/integration`,
 `integration/providercli`), and a change to what a provider receives is
-tested there. The end-to-end, live and parity tests of DuckDB, MongoDB,
-Spanner and YDB run in their plugin repositories against current Ptah and
-never join `go-integration-tests.yml` (ADR 0031).
+tested there. A feature of the contract is offered by a fixture, or named with
+its reason in `internal/providerhost/fixture_features_internal_test.go`. The
+end-to-end, live and parity tests of DuckDB, MongoDB, Spanner and YDB run in
+their plugin repositories against current Ptah and never join
+`go-integration-tests.yml` (ADR 0031).
 
 ### Every fix carries a regression test
 
@@ -182,6 +184,7 @@ where a missing registry import quietly shrinks what a test checks.
 
 `unused` counts tests as callers, so a rule called only by its own tests is
 green while the behavior is absent (`internal/embedguard` reports this over
-`internal/embed...`). A new
-rule needs a test that drives the real entry point and fails with the rule
-disabled. A guard finding is a decision: call the rule or delete it.
+`internal/embed...`). A limit or an input that a check reads and nothing outside
+the tests sets is absent in the same way, and the guard reports such a struct
+field too. A new rule needs a test that drives the real entry point and fails
+with the rule disabled. A guard finding is a decision: call the rule or delete it.

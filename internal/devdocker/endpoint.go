@@ -129,7 +129,7 @@ func (d DockerCLI) endpoint(ctx context.Context) (dockerEndpoint, error) {
 		return dockerEndpoint{}, err
 	}
 	if endpoint.remote {
-		slog.Warn("the container runtime is on another machine, so the dev database is published on every interface of that host for the life of the command",
+		slog.Warn("the container runtime is on another machine, so the database is published on every interface of that host while its container runs",
 			"daemon", raw, "host", endpoint.host)
 	}
 	return endpoint, nil

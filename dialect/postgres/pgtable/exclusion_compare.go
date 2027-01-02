@@ -27,7 +27,7 @@ type exclusionPair struct {
 // on neither side. Errors and cancellation return no partial result, and the
 // input snapshots remain unchanged.
 func (ExclusionService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := exclusionContext(ctx, request.Target); err != nil {
+	if err := exclusionOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{ExclusionKind}) {

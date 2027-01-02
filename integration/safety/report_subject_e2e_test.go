@@ -33,7 +33,7 @@ func TestMigrationsPlanE2E_TheSafetyReportNamesWhatEachStatementActsOn(t *testin
 		"CREATE VIEW active_users AS SELECT id FROM users")
 	plan := func(report string) clirun.Result {
 		return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-			"migrations", "plan", "--db-url", address, "--schema-file", schema, "--allow-table-rebuild", "--report", report)
+			"migrations", "plan", "--db-url", address, "--schema-file", schema, "--allow-table-rebuild", "--format", report)
 	}
 	want := []string{"foreign_keys", "users", "new_products", "new_products", "products", "new_products", "active_users", "foreign_keys"}
 
@@ -112,7 +112,7 @@ func TestMigrationsPlanE2E_TheSafetyReportNamesASQLServerExtensionObject(t *test
 	c.Assert(os.WriteFile(schema, []byte(sqlServerExtensionSchema), 0o600), qt.IsNil)
 
 	plan := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		"migrations", "plan", "--db-url", address, "--schema-file", schema, "--report", "json")
+		"migrations", "plan", "--db-url", address, "--schema-file", schema, "--format", "json")
 
 	c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", plan.Stdout, plan.Stderr))
 	var report struct {

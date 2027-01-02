@@ -375,14 +375,10 @@ var launchers = map[string]launcher{
 			"--env", "CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1",
 		},
 		url: "clickhouse://ptah_user:ptah_password@127.0.0.1:9000/ptah_test",
-		// Probe only, deliberately. The integration suite already runs against
-		// ClickHouse through docker-compose, on the one line that file pins;
-		// naming a suite target here would additionally run it on 24.10, 25.8
-		// and 26.3, which is a coverage decision about the suite rather than
-		// about the capability model this cell exists to measure.
-		suiteSkip: "the integration runner reaches ClickHouse through docker-compose on the pinned line; " +
-			"this cell adds capability-probe coverage for the other declared lines and does not move " +
-			"the suite onto them (stokaro/ptah#916)",
+		// The runner runs the scenarios that set ClickHouseCompatible and reports
+		// the others as skipped.
+		suiteDatabase: "clickhouse",
+		suiteURLEnv:   "CLICKHOUSE_URL",
 	},
 	platform.CockroachDB: {
 		flags:         []string{"--publish", "26257:26257"},
@@ -417,16 +413,10 @@ var launchers = map[string]launcher{
 		// creates its own throwaway database and enters it, so what this URL
 		// names is where that CREATE DATABASE is issued from.
 		url: "sqlserver://sa:P%40ssw0rd-ptah-2026@127.0.0.1:1433?database=master&encrypt=disable",
-		// Probe only. The integration runner does have a SQL Server target,
-		// and go-integration-tests.yml points it at a NAMED scenario list
-		// rather than at the dialect: the tier here passes --databases alone,
-		// which would run the scenarios that contour leaves out and report a
-		// gap in the suite as a gap in this line's capability model. Widening
-		// the SQL Server scenario set is a decision about the suite and wants
-		// its own measurement.
-		suiteSkip: "go-integration-tests.yml runs the integration suite against SQL Server on a named " +
-			"scenario list rather than on the whole set, and this tier selects by dialect; this cell " +
-			"adds the capability-probe half and does not move the suite (stokaro/ptah#3190)",
+		// The runner runs the scenarios that set SQLServerCompatible and reports
+		// the others as skipped.
+		suiteDatabase: "sqlserver",
+		suiteURLEnv:   "SQLSERVER_URL",
 	},
 	platform.SQLite: {
 		// No flags and no image: the engine is compiled into the probe, so
@@ -437,8 +427,8 @@ var launchers = map[string]launcher{
 		// with it when the connection closes.
 		url: "sqlite://:memory:",
 		// The integration runner has no SQLite target: --databases names
-		// postgres, mysql, mariadb, cockroachdb, yugabytedb and sqlserver, and
-		// adding one is a decision about the suite rather than about the
+		// postgres, mysql, mariadb, cockroachdb, yugabytedb, sqlserver and
+		// clickhouse, and adding one is a decision about the suite rather than about the
 		// capability model this cell measures.
 		suiteSkip: "the integration runner has no SQLite target; this cell adds the capability-probe half, " +
 			"and the engine it probes is the one every offline test already runs against (stokaro/ptah#3191)",

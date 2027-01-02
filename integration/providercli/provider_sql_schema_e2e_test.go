@@ -56,15 +56,15 @@ func TestNativeCLIAppliesASQLSchemaTheProviderReads(t *testing.T) {
 		"02_label.sql": "ALTER TABLE items ADD label TEXT;\n",
 	})
 
-	planned := f.success(c, "plan", "--schema-file", dir, "--output", f.planPath, "--json")
+	planned := f.success(c, "plan", "--schema-file", dir, "--output", f.planPath, "--format=json")
 	c.Assert(planned, qt.Contains, `"outcome": "changes"`)
-	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 	c.Assert(applied, qt.Contains, `"outcome": "applied"`)
 
 	after := f.success(c, "inspect", "--format", "json")
 	c.Assert(after, qt.Contains, `"Name": "items"`)
 	c.Assert(after, qt.Contains, `"Name": "label"`)
-	c.Assert(f.success(c, "plan", "--schema-file", dir, "--output", f.planPath, "--json"), qt.Contains, `"outcome": "no-changes"`)
+	c.Assert(f.success(c, "plan", "--schema-file", dir, "--output", f.planPath, "--format=json"), qt.Contains, `"outcome": "no-changes"`)
 }
 
 // TestNativeCLIRefusesASQLSchemaTheProviderRefuses shows the provider deciding:
@@ -82,7 +82,7 @@ func TestNativeCLIRefusesASQLSchemaTheProviderRefuses(t *testing.T) {
 	resolved, err := pathguard.ResolveCLIPath(schema)
 	c.Assert(err, qt.IsNil)
 
-	out, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--json")
+	out, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Contains, "read SQL schema file "+resolved+":2:1: unsupported statement GRANT")
@@ -122,7 +122,7 @@ func TestNativeCLIRefusesAReadingItCannotReportWhole(t *testing.T) {
 			schema := filepath.Join(filepath.Dir(f.schemaPath), "schema.sql")
 			writeSQLSchema(c, filepath.Dir(schema), map[string]string{"schema.sql": test.text})
 
-			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--json")
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--format=json")
 
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(diagnostics, qt.Contains, test.want)
@@ -285,7 +285,7 @@ func TestMissingProviderRefusesASQLSchemaBeforeReadingIt(t *testing.T) {
 			verb string
 			args []string
 		}{
-			{"plan", []string{"--json"}}, {"apply", []string{"--auto-approve", "--json"}},
+			{"plan", []string{"--format=json"}}, {"apply", []string{"--auto-approve", "--format=json"}},
 		} {
 			t.Run(entry.EngineID+"/"+command.verb, func(t *testing.T) {
 				c := qt.New(t)

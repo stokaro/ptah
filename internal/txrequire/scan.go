@@ -27,39 +27,23 @@ func tokenize(dialect, sql string) []string {
 // types, and telling an operator to look at the wrong one costs more than
 // telling them nothing.
 func tokenizeSource(dialect, sql string) []string {
-	lex := lexer.NewLexerWithOptions(sql, dialectlexer.Options(dialect))
 	words := make([]string, 0, 16)
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return words
-		case lexer.TokenComment, lexer.TokenWhitespace:
-			continue
-		default:
-			words = append(words, token.Value)
-		}
+	for _, token := range lexer.Significant(sql, dialectlexer.Options(dialect)) {
+		words = append(words, token.Value)
 	}
+	return words
 }
 
 func scan(sql string, options lexer.Options) []string {
-	lex := lexer.NewLexerWithOptions(sql, options)
 	words := make([]string, 0, 16)
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return words
-		case lexer.TokenComment, lexer.TokenWhitespace:
-			continue
-		case lexer.TokenString:
-			words = append(words, token.Value)
-		case lexer.TokenIdentifier:
+	for _, token := range lexer.Significant(sql, options) {
+		if token.Type == lexer.TokenIdentifier {
 			words = append(words, identifierWord(token.Value))
-		default:
-			words = append(words, token.Value)
+			continue
 		}
+		words = append(words, token.Value)
 	}
+	return words
 }
 
 // identifierWord upper-cases a bare identifier and leaves a quoted one alone.

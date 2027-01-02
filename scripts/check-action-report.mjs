@@ -20,7 +20,20 @@ const { marker } = require(join(action, "unit.js"))();
 
 const clean = { highest: "safe", destructive: false };
 const destructive = { highest: "destructive", destructive: true };
-const finding = { rule: "DS101", message: "drops a column" };
+const finding = {
+  rule: "destructive/drop-column",
+  severity: "error",
+  file: "migrations/2_b.up.sql",
+  line: 3,
+  message: "drops a column",
+};
+// A message that quotes a name from the migration, as an attacker would write it.
+const hostile = {
+  rule: "naming|</code>",
+  severity: "warning",
+  file: "migrations/3_c.up.sql",
+  message: "rename `a|b`\n\n</details> <img src=x> @octocat [x](https://evil.example) #12 GH-4 www.evil.example $x$",
+};
 
 // verdict is what the check run has to say, and status is what the last step
 // exits with. text lists what the comment has to contain.
@@ -51,11 +64,38 @@ const cases = [
   {
     name: "lint findings",
     safety: clean,
-    lint: { findings: [finding, finding] },
+    lint: { findings: [hostile, finding] },
     codes: { LINT: "1" },
     verdict: { conclusion: "failure", title: "Ptah migration safety: safe" },
     status: 1,
-    text: ["Lint command: exit 1.", "Lint JSON (2 finding(s))", "drops a column"],
+    text: [
+      "Lint command: exit 1.",
+      "Lint JSON (2 finding(s))",
+      "| Severity | Rule | Location | Message |\n| --- | --- | --- | --- |\n" +
+        "| error | <code>destructive/drop-column</code> | <code>services/api/migrations/2&#95;b.up.sql:3</code> | drops a column |\n" +
+        "| warning | <code>naming&#124;&lt;/code&gt;</code> | <code>services/api/migrations/3&#95;c.up.sql</code> | " +
+        "rename \\`a\\|b\\` &lt;/details&gt; &lt;img src=x&gt; @\u200boctocat \\[x\\]\\(https:\u200b//evil.example\\) " +
+        "#\u200b12 GH-\u200b4 www\u200b.evil.example <span>$</span>x<span>$</span> |\n",
+    ],
+    annotations: [
+      {
+        path: "services/api/migrations/2_b.up.sql",
+        start_line: 3,
+        end_line: 3,
+        annotation_level: "failure",
+        title: "destructive/drop-column",
+        message: "drops a column",
+      },
+    ],
+  },
+  {
+    name: "a lint that stopped",
+    safety: clean,
+    lint: { findings: [], error: { message: "no such column: extra" } },
+    codes: { LINT: "2" },
+    verdict: { conclusion: "failure", title: "Ptah migration safety: safe" },
+    status: 2,
+    text: ["Lint stopped: no such column: extra"],
   },
   {
     name: "a failed plan",
@@ -85,6 +125,9 @@ const cases = [
 ];
 
 const work = mkdtempSync(join(tmpdir(), "ptah-action-report-"));
+// The checkout of the workflow, and the directory of it the action ran in.
+process.env.GITHUB_WORKSPACE = work;
+process.env.PTAH_WORKING_DIRECTORY = "services/api";
 let problems = 0;
 
 async function check(name, body) {
@@ -130,14 +173,14 @@ function client(comments) {
   const calls = [];
   const record = (name) => async (request) => {
     calls.push({ name, request });
-    return { data: {} };
+    return { data: { id: 11 } };
   };
   return {
     calls,
     github: {
       paginate: async () => comments,
       rest: {
-        checks: { create: record("check") },
+        checks: { create: record("check"), update: record("check-update") },
         issues: { listComments: {}, createComment: record("create"), updateComment: record("update") },
       },
     },
@@ -160,6 +203,7 @@ for (const testCase of cases) {
     const { request } = checks.calls[0];
     assert.deepEqual({ conclusion: request.conclusion, title: request.output.title }, testCase.verdict);
     assert.equal(request.head_sha, "head-sha");
+    assert.deepEqual(request.output.annotations, testCase.annotations);
 
     const comments = client([]);
     await comment(comments);
@@ -198,8 +242,56 @@ await check("an existing comment", async () => {
   );
 });
 
+// many returns a report with a finding on each of the first lines of a file.
+const many = (count) => ({
+  findings: Array.from({ length: count }, (_, index) => ({ ...finding, line: index + 1 })),
+});
+
+await check("more annotations than one request takes", async () => {
+  prepare({ safety: clean, lint: many(120), codes: { LINT: "1" } });
+  const checks = client([]);
+  await checkRun(checks);
+  assert.deepEqual(
+    checks.calls.map(({ name, request }) => [name, request.check_run_id, request.output.annotations.length]),
+    [["check", undefined, 50], ["check-update", 11, 50], ["check-update", 11, 20]],
+  );
+  const lines = checks.calls.flatMap(({ request }) => request.output.annotations.map((item) => item.start_line));
+  assert.deepEqual(lines, Array.from({ length: 120 }, (_, index) => index + 1));
+
+  const comments = client([]);
+  await comment(comments);
+  const { body } = comments.calls[0].request;
+  assert.equal(body.split("| error |").length - 1, 50);
+  assert.ok(body.includes("70 more finding(s) are in the lint report."), body.slice(0, 400));
+});
+
+await check("a long list of findings leaves room for the plan", async () => {
+  const report = many(50);
+  report.findings.forEach((item) => { item.message = "a long reason ".repeat(60); });
+  prepare({ safety: clean, lint: report, codes: { LINT: "1" } });
+  const comments = client([]);
+  await comment(comments);
+  const { body } = comments.calls[0].request;
+  assert.ok(body.includes("ALTER TABLE users"), "the plan is cut off");
+  assert.match(body, /\d+ more finding\(s\) are in the lint report\./);
+});
+
+await check("a check run the token may not create", async () => {
+  prepare({ safety: clean, lint: { findings: [finding, { ...finding, severity: "info", file: "../../../outside.sql" }] }, codes: { LINT: "1" } });
+  const logged = [];
+  const log = (level) => (message, properties) => logged.push({ level, message, ...properties });
+  const refused = client([]);
+  refused.github.rest.checks.create = async () => { throw new Error("Resource not accessible by integration"); };
+  refused.core = { info() {}, error: log("error"), warning: log("warning"), notice: log("notice") };
+  await checkRun(refused);
+  assert.deepEqual(logged, [
+    { level: "warning", message: "Could not create Ptah check run: Resource not accessible by integration" },
+    { level: "error", message: "drops a column", title: "destructive/drop-column", file: "services/api/migrations/2_b.up.sql", startLine: 3 },
+  ]);
+});
+
 rmSync(work, { recursive: true, force: true });
 if (problems > 0) {
   process.exit(1);
 }
-console.log(`check-action-report: OK (${cases.length + 1} cases)`);
+console.log(`check-action-report: OK (${cases.length + 4} cases)`);

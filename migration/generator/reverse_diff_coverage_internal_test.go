@@ -23,6 +23,7 @@ import (
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/tablelookup"
 )
 
 // TestReverseSchemaDiff_AccountsForEverySchemaDiffField is the gate issue #1287
@@ -1060,7 +1061,7 @@ func TestReverseSchemaDiff_ARolledBackDropOrderComesFromThePriorGraph(t *testing
 	}
 	forward := &difftypes.SchemaDiff{
 		TablesRemoved:             difftypes.TableRemovals{{Name: "prior_child"}, {Name: "prior_parent"}},
-		DeclaredTableDependencies: deporder.GeneratedTableDependencies(schema),
+		DeclaredTableDependencies: deporder.TableGraph(schema, tablelookup.Scope{}).Dependencies,
 	}
 
 	reversed := reverseForTest(t,

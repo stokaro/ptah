@@ -22,7 +22,7 @@ func TestSchemaApplyLeavesAnExtensionsRelationsToTheExtensionE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	t.Cleanup(cancel)
-	binaries := buildDiffSkipBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildDiffSkipBinaries(c)
 
 	const (
 		table  = "CREATE TABLE t (id integer PRIMARY KEY);\n"

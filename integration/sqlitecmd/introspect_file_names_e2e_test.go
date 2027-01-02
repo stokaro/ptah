@@ -37,7 +37,7 @@ INSERT INTO load_test2 (id, note) VALUES (1, 'load_test2');
 INSERT INTO build_linux (id, note) VALUES (1, 'build_linux');
 INSERT INTO x_windows_amd64 (id, note) VALUES (1, 'x_windows_amd64');`)
 	url := atlasurl.SQLiteURLFromPath(dbPath)
-	runNative(c, "introspect", "--db-url", url, "--out", models, "--package", "models")
+	runNative(c, "introspect", "--db-url", url, "--output", models, "--package", "models")
 
 	runNative(c, "schema", "apply", "--db-url", url, "--root-dir", models, "--auto-approve")
 

@@ -82,11 +82,11 @@ func sqlServerTableExists(t *testing.T, conn *dbschema.DatabaseConnection, schem
 	t.Helper()
 
 	var count int
-	query := sqlutil.Rebind(conn.Info().Dialect, `
+	query := sqlutil.Rebind(`
 SELECT COUNT(*)
 FROM sys.tables AS t
 JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-WHERE s.name = ? AND t.name = ?`)
+WHERE s.name = ? AND t.name = ?`, conn.Info().Dialect)
 	err := conn.QueryRowContext(context.Background(), query, schemaName, tableName).Scan(&count)
 	c.Assert(err, qt.IsNil)
 	return count > 0

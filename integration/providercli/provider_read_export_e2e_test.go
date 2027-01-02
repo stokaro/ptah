@@ -55,7 +55,7 @@ func TestProviderIntrospect_ReadNarrowedBySchemas_HappyPath(t *testing.T) {
 	out := c.TempDir()
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--schemas", "main", "--out", out, "--single-file"})
+		"--db-url", f.address, "--schemas", "main", "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -102,7 +102,7 @@ func TestProviderIntrospect_ReadOfEverySchema_HappyPath(t *testing.T) {
 	out := c.TempDir()
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--out", out, "--single-file"})
+		"--db-url", f.address, "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -120,7 +120,7 @@ func TestProviderIntrospect_ReadWithAnUnreadNamespace_HappyPath(t *testing.T) {
 	out := c.TempDir()
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--schemas", "main", "--out", out, "--single-file"})
+		"--db-url", f.address, "--schemas", "main", "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -139,11 +139,31 @@ func TestProviderIntrospect_ReadWithAnUnreadNamespace_FailurePath(t *testing.T) 
 	out := filepath.Join(c.TempDir(), "models")
 
 	stdout, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--schemas", "main", "--out", out, "--single-file"})
+		"--db-url", f.address, "--schemas", "main", "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(stderr, qt.Matches, `(?s).*provider encode source failed \(Unknown\).*`)
 	c.Assert(stdout, qt.Equals, "")
 	_, err := os.Stat(filepath.Join(out, "schema.go"))
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+}
+
+// TestProviderIntrospect_PlacesTheProvidersDirectives writes the Go source of
+// a read with two retention objects. The provider names a place for each, the
+// one its reply lists last among the schemas' directives and the other after
+// the privileges, and the writer puts them in the order of their places. Left
+// where a directive without a place stands, they would keep the reply's order.
+func TestProviderIntrospect_PlacesTheProvidersDirectives(t *testing.T) {
+	c := qt.New(t)
+	f := readExportProvider(c, "FIXTURE_READ_OBJECTS=1")
+	out := c.TempDir()
+
+	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
+		"--db-url", f.address, "--output", out, "--single-file"})
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(written), qt.Contains, "//ptah:fixture:retention-object name=\"hourly\" seconds=\"3600\"\n"+
+		"//ptah:fixture:retention-object name=\"daily\" seconds=\"86400\"\n")
 }

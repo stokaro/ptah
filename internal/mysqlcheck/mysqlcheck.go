@@ -70,10 +70,10 @@ func keywordOperands(tokens []lexer.Token) map[int]bool {
 	operands := make(map[int]bool)
 	for position := range tokens {
 		switch {
-		case keywordAt(tokens, position, "as"), keywordAt(tokens, position, "using"),
-			keywordAt(tokens, position, "collate"):
+		case lexer.KeywordsAt(tokens, position, "as"), lexer.KeywordsAt(tokens, position, "using"),
+			lexer.KeywordsAt(tokens, position, "collate"):
 			operands[position+1] = true
-		case keywordAt(tokens, position, "interval"):
+		case lexer.KeywordsAt(tokens, position, "interval"):
 			operands[intervalUnit(tokens, position+1)] = true
 		case operatorAt(tokens, position+1, "("):
 			switch strings.ToLower(tokens[position].Value) {
@@ -100,19 +100,7 @@ func keywordOperands(tokens []lexer.Token) map[int]bool {
 // significantTokens reads expression the way MySQL's lexer does and keeps every
 // token but whitespace and comments.
 func significantTokens(expression string) []lexer.Token {
-	scanner := lexer.NewLexerWithOptions(expression, dialectlexer.Options(platform.MySQL))
-	var tokens []lexer.Token
-	for {
-		token := scanner.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.Significant(expression, dialectlexer.Options(platform.MySQL))
 }
 
 // identifierAt answers the name the token at position spells: a backticked
@@ -130,11 +118,6 @@ func identifierAt(tokens []lexer.Token, position int) (string, bool) {
 		return strings.ReplaceAll(value[1:len(value)-1], "``", "`"), true
 	}
 	return value, true
-}
-
-func keywordAt(tokens []lexer.Token, position int, word string) bool {
-	return position < len(tokens) && tokens[position].Type == lexer.TokenIdentifier &&
-		strings.EqualFold(tokens[position].Value, word)
 }
 
 func operatorAt(tokens []lexer.Token, position int, value string) bool {

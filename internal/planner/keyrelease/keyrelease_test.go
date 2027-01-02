@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/planner/keyrelease"
 )
@@ -202,15 +203,6 @@ func drops(column schemamodel.Field, name, kind string) *difftypes.SchemaDiff {
 	}
 }
 
-// droppedNames lists the names of the identities dropped holds.
-func droppedNames(dropped map[difftypes.ConstraintIdentity]struct{}) []string {
-	var names []string
-	for identity := range dropped {
-		names = append(names, identity.Name)
-	}
-	return names
-}
-
 // TestDroppedWithColumns_HappyPath finds the removed key of a dropped UNIQUE
 // column under the name the server gives it. want is the name of the identity
 // found, folded as the engine compares index names.
@@ -237,7 +229,8 @@ func TestDroppedWithColumns_HappyPath(t *testing.T) {
 
 			got := keyrelease.DroppedWithColumns(diff, test.dialect)
 
-			c.Assert(droppedNames(got), qt.DeepEquals, []string{test.want})
+			c.Assert(got, qt.HasLen, 1)
+			c.Assert(got.Has(difftypes.ConstraintIdentityFor(identifier.ForDialect(test.dialect), "c", test.want), "UNIQUE"), qt.IsTrue)
 		})
 	}
 }

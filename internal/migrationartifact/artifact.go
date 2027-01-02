@@ -3,6 +3,7 @@ package migrationartifact
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -13,8 +14,10 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2"
 
+	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/internal/ociartifact"
+	"ptah.run/internal/storedschema"
 	"ptah.run/migration/migrationfile"
 )
 
@@ -31,6 +34,9 @@ type PushOptions struct {
 	WriteOnceTags []string
 	DirFormat     migrationfile.DirFormat
 	Annotations   map[string]string
+	// Schemas is the file of [storedschema] to publish with the directory, or
+	// nil. It is a layer of its own media type and no file of the directory.
+	Schemas []byte
 }
 
 // Artifact is a validated migration directory retrieved from OCI storage.
@@ -42,6 +48,26 @@ type Artifact struct {
 	// Backup is the backup repository that served the pull because the
 	// primary was unavailable, and empty when the primary served it.
 	Backup string
+	// Schemas is the file of stored schemas the directory was pushed with, or
+	// nil. FileSystem does not hold it.
+	Schemas []byte
+}
+
+// SchemaSource is a migration directory on a filesystem that also gives the
+// stored schemas of the artifact it came from.
+type SchemaSource interface {
+	// StoredSchemas returns what [Artifact.Schemas] holds.
+	StoredSchemas() ([]byte, error)
+}
+
+// StoredSchemas returns the stored schemas directory gives as a [SchemaSource],
+// or nil for any other filesystem.
+func StoredSchemas(directory fs.FS) ([]byte, error) {
+	source, ok := directory.(SchemaSource)
+	if !ok {
+		return nil, nil
+	}
+	return source.StoredSchemas()
 }
 
 type preparedArtifact struct {
@@ -135,13 +161,7 @@ func Push(
 	if err != nil {
 		return ociartifact.PushResult{}, err
 	}
-	return client.Push(ctx, ref, prepared.FileSystem, ociartifact.PushOptions{
-		ArtifactType:   ociartifact.MigrationArtifactType,
-		LayerMediaType: LayerMediaType,
-		Tags:           opts.Tags,
-		WriteOnceTags:  opts.WriteOnceTags,
-		Annotations:    prepared.Annotations,
-	})
+	return client.Push(ctx, ref, prepared.FileSystem, pushOptions(prepared, opts))
 }
 
 // PushTo stores a migration directory in target.
@@ -155,13 +175,25 @@ func PushTo(
 	if err != nil {
 		return ociartifact.PushResult{}, err
 	}
-	return ociartifact.PushTo(ctx, target, prepared.FileSystem, ociartifact.PushOptions{
-		ArtifactType:   ociartifact.MigrationArtifactType,
-		LayerMediaType: LayerMediaType,
-		Tags:           opts.Tags,
-		WriteOnceTags:  opts.WriteOnceTags,
-		Annotations:    prepared.Annotations,
-	})
+	return ociartifact.PushTo(ctx, target, prepared.FileSystem, pushOptions(prepared, opts))
+}
+
+func pushOptions(prepared preparedArtifact, opts PushOptions) ociartifact.PushOptions {
+	return ociartifact.PushOptions{
+		ArtifactType:    ociartifact.MigrationArtifactType,
+		LayerMediaType:  LayerMediaType,
+		LayerMediaTypes: map[string]string{storedschema.FileName: storedschema.MediaType},
+		Tags:            opts.Tags,
+		WriteOnceTags:   opts.WriteOnceTags,
+		Annotations:     prepared.Annotations,
+	}
+}
+
+func pullOptions() ociartifact.PullOptions {
+	return ociartifact.PullOptions{
+		ExpectedArtifactTypes:   []string{ociartifact.MigrationArtifactType},
+		AcceptedLayerMediaTypes: []string{LayerMediaType, storedschema.MediaType},
+	}
 }
 
 // Pull retrieves and validates a migration directory through client.
@@ -241,18 +273,12 @@ func pullArtifact(ctx context.Context, client *ociartifact.Client, ref string) (
 	if client == nil {
 		return ociartifact.Artifact{}, fmt.Errorf("OCI client is required")
 	}
-	return client.Pull(ctx, ref, ociartifact.PullOptions{
-		ExpectedArtifactTypes: []string{ociartifact.MigrationArtifactType},
-		LayerMediaType:        LayerMediaType,
-	})
+	return client.Pull(ctx, ref, pullOptions())
 }
 
 // PullFrom retrieves and validates a migration directory from target.
 func PullFrom(ctx context.Context, target oras.ReadOnlyTarget, selector string) (Artifact, error) {
-	pulled, err := ociartifact.PullFrom(ctx, target, selector, ociartifact.PullOptions{
-		ExpectedArtifactTypes: []string{ociartifact.MigrationArtifactType},
-		LayerMediaType:        LayerMediaType,
-	})
+	pulled, err := ociartifact.PullFrom(ctx, target, selector, pullOptions())
 	if err != nil {
 		return Artifact{}, err
 	}
@@ -271,6 +297,11 @@ func prepare(
 	if err != nil {
 		return preparedArtifact{}, err
 	}
+	if opts.Schemas != nil {
+		if snapshot, err = withSchemas(snapshot, opts.Schemas); err != nil {
+			return preparedArtifact{}, err
+		}
+	}
 	annotations := maps.Clone(opts.Annotations)
 	if annotations == nil {
 		annotations = make(map[string]string)
@@ -283,6 +314,23 @@ func prepare(
 	}, nil
 }
 
+func withSchemas(directory fs.FS, schemas []byte) (fs.FS, error) {
+	captured, err := fsnapshot.Capture(directory)
+	if err != nil {
+		return nil, err
+	}
+	return captured.WithFiles(map[string][]byte{storedschema.FileName: schemas})
+}
+
+// readSchemas returns the stored schemas of a pulled artifact, or nil.
+func readSchemas(pulled fs.FS) ([]byte, error) {
+	schemas, err := fs.ReadFile(pulled, storedschema.FileName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return schemas, err
+}
+
 func validatePulled(pulled ociartifact.Artifact) (Artifact, error) {
 	format, err := migrationfile.ParseDirFormat(pulled.Annotations[annotationDirFormat])
 	if err != nil {
@@ -292,7 +340,12 @@ func validatePulled(pulled ociartifact.Artifact) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, err
 	}
+	schemas, err := readSchemas(pulled.FileSystem)
+	if err != nil {
+		return Artifact{}, err
+	}
 	return Artifact{
+		Schemas:    schemas,
 		FileSystem: snapshot,
 		Descriptor: pulled.Descriptor,
 		Reference:  pulled.Reference,

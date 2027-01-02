@@ -39,7 +39,7 @@ func TestSchemaInspectOutDirExportsFiles(t *testing.T) {
 	out, err := runSchema("", "inspect",
 		"--db-url", "sqlite://"+dbPath,
 		"--format", "sql",
-		"--out-dir", outDir,
+		"--output", outDir,
 	)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -61,7 +61,7 @@ func TestSchemaInspectOutDirExportsEmptySQL_HappyPath(t *testing.T) {
 			out, err := runSchema("", "inspect",
 				"--db-url", url,
 				"--format", "sql",
-				"--out-dir", outDir,
+				"--output", outDir,
 				"--split", mode,
 			)
 
@@ -116,7 +116,7 @@ func TestSchemaInspectRejectsSplitWithoutOutDir(t *testing.T) {
 		"--split", "schema",
 	)
 
-	c.Assert(err, qt.ErrorMatches, "--split requires --out-dir", qt.Commentf("%s", out))
+	c.Assert(err, qt.ErrorMatches, "--split requires --output", qt.Commentf("%s", out))
 }
 
 func TestSchemaInspectRejectsNonMigrationDirectory(t *testing.T) {
@@ -214,7 +214,7 @@ func TestSchemaInspectReportsFilesOfDroppedViews(t *testing.T) {
 			url := atlasurl.SQLiteURLFromPath(dbPath)
 			outDir := filepath.Join(dir, "exported")
 			seedSQLite(c, dbPath, "CREATE TABLE users (id INTEGER PRIMARY KEY); CREATE VIEW visible AS SELECT id FROM users;")
-			args := []string{"inspect", "--db-url", url, "--format", format, "--split", "type", "--out-dir", outDir}
+			args := []string{"inspect", "--db-url", url, "--format", format, "--split", "type", "--output", outDir}
 			out, err := runSchema("", args...)
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			old := filepath.Join(outDir, "views."+format)

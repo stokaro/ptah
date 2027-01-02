@@ -119,7 +119,7 @@ func TestRecreatedViewRecordsWhatItHeldBeforeThePlanE2E(t *testing.T) {
 	planned := runPtahIn(c, "schema", "plan", "--db-url", target.url, "--schema-file", schema, "--output", planPath)
 	saved, err := os.ReadFile(planPath)
 	c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-	applied := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--plan", planPath, "--auto-approve", "--json")
+	applied := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--plan", planPath, "--auto-approve", "--format=json")
 
 	assertRunExited(c, planned, 0)
 	assertRunExited(c, applied, 0)
@@ -185,7 +185,7 @@ func TestRecreatedViewRecordsTheOwnerItHeldBeforeThePlanE2E(t *testing.T) {
 	held := viewOwner(c, target)
 
 	planned := runPtahIn(c, "schema", "plan", "--db-url", target.url,
-		"--schema-file", target.schemaFile(c, viewSecurityNarrow, ""), "--dry-run", "--json")
+		"--schema-file", target.schemaFile(c, viewSecurityNarrow, ""), "--dry-run", "--format=json")
 
 	assertRunExited(c, planned, 0)
 	var report struct {

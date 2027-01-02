@@ -556,7 +556,7 @@ func TestPlanner_CapabilityGating_CheckSkipNamesTheEngine(t *testing.T) {
 		want    string
 	}{
 		{dialect: "mysql", caps: capability.MySQLLegacy(),
-			want: "WARNING: CHECK constraint positive_price skipped - the target parses but does not enforce CHECK constraints (MySQL < 8.0.16)"},
+			want: "WARNING: CHECK constraint positive_price skipped - the target parses but does not enforce CHECK constraints (MySQL < 8.0.16, or TiDB with tidb_enable_check_constraint off)"},
 		{dialect: "mariadb", caps: capability.MariaDBLegacy(),
 			want: "WARNING: CHECK constraint positive_price skipped - the target parses but does not enforce CHECK constraints (MariaDB < 10.2)"},
 	}

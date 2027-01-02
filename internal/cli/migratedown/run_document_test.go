@@ -79,7 +79,7 @@ func TestMigrateDownJSON_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newDocumentRollback(c)
 
-	stdout, stderr, err := f.down("--target", "0", "--confirm", "--json")
+	stdout, stderr, err := f.down("--target", "0", "--confirm", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	document := decodeRunDocument(c, stdout)
@@ -106,7 +106,7 @@ func TestMigrateDownJSONUnreachableTarget_FailurePath(t *testing.T) {
 	c.Assert(listener.Close(), qt.IsNil)
 	f := documentRollback{dir: newDocumentRollback(c).dir, dbURL: "mysql://ptah:secret@" + address + "/app"}
 
-	stdout, _, err := f.down("--target", "0", "--confirm", "--json")
+	stdout, _, err := f.down("--target", "0", "--confirm", "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	document := decodeRunDocument(c, stdout)
@@ -119,7 +119,7 @@ func TestMigrateDownJSONDryRun_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newDocumentRollback(c)
 
-	stdout, stderr, err := f.down("--target", "0", "--dry-run", "--json")
+	stdout, stderr, err := f.down("--target", "0", "--dry-run", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	document := decodeRunDocument(c, stdout)
@@ -134,7 +134,7 @@ func TestMigrateDownJSONAtTheTarget_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newDocumentRollback(c)
 
-	stdout, stderr, err := f.down("--target", "2", "--confirm", "--json")
+	stdout, stderr, err := f.down("--target", "2", "--confirm", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	document := decodeRunDocument(c, stdout)
@@ -149,7 +149,7 @@ func TestMigrateDownJSONKeepsHookOutputOffTheDocument_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newDocumentRollback(c)
 
-	stdout, stderr, err := f.down("--target", "1", "--confirm", "--json", "--pre-down-hook", "echo hook-said-this")
+	stdout, stderr, err := f.down("--target", "1", "--confirm", "--format=json", "--pre-down-hook", "echo hook-said-this")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	c.Assert(decodeRunDocument(c, stdout).RolledBack, qt.DeepEquals, []int64{2})
@@ -163,7 +163,7 @@ func TestMigrateDownJSON_FailurePath(t *testing.T) {
 	f := newDocumentRollback(c)
 	c.Assert(os.WriteFile(filepath.Join(f.dir, "0000000001_users.down.sql"), []byte("DROP TABLE no_such_table;\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := f.down("--target", "0", "--confirm", "--json")
+	stdout, stderr, err := f.down("--target", "0", "--confirm", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, `(?s)error running down migrations: .*no such table: no_such_table.*`)
 	document := decodeRunDocument(c, stdout)
@@ -184,15 +184,15 @@ func TestMigrateDownJSONWithoutConfirmation_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	f := newDocumentRollback(c)
 
-	stdout, _, err := f.down("--target", "0", "--json")
+	stdout, _, err := f.down("--target", "0", "--format=json")
 
-	c.Assert(err, qt.ErrorMatches, `--json needs --confirm or --dry-run: a run that prints a document for a program cannot stop to ask for confirmation`)
+	c.Assert(err, qt.ErrorMatches, `--format json needs --confirm or --dry-run: a run that prints a document for a program cannot stop to ask for confirmation`)
 	document := decodeRunDocument(c, stdout)
 	c.Assert(document.Outcome, qt.Equals, migrator.RunOutcomeFailed)
 	c.Assert(document.Planned, qt.IsNil)
 	c.Assert(document.Status, qt.IsNil)
 	c.Assert(document.Error.Message, qt.Equals, err.Error())
-	statusOut, _, statusErr := f.down("--target", "2", "--confirm", "--json")
+	statusOut, _, statusErr := f.down("--target", "2", "--confirm", "--format=json")
 	c.Assert(statusErr, qt.IsNil)
 	c.Assert(decodeRunDocument(c, statusOut).Status.CurrentVersion, qt.Equals, int64(2))
 }
@@ -201,8 +201,8 @@ func TestMigrateDown_EnvironmentCannotApproveRollback(t *testing.T) {
 	c := qt.New(t)
 	dir, dbPath := twoMigrationDir(c, childDownSQL)
 	t.Setenv("PTAH_CONFIRM", "1")
-	_, err := runDownThroughRoot("--db-url", atlasurl.SQLiteURLFromPath(dbPath), "--migrations-dir", dir, "--target", "0", "--json")
-	c.Assert(err, qt.ErrorMatches, "(?s).*--json needs --confirm or --dry-run.*")
+	_, err := runDownThroughRoot("--db-url", atlasurl.SQLiteURLFromPath(dbPath), "--migrations-dir", dir, "--target", "0", "--format=json")
+	c.Assert(err, qt.ErrorMatches, "(?s).*--format json needs --confirm or --dry-run.*")
 	c.Assert(migrationtest.CurrentVersion(c, dbPath), qt.Equals, int64(2))
 }
 

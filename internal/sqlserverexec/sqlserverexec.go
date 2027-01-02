@@ -138,17 +138,7 @@ func readNamePart(text string) (part, rest string, ok bool) {
 // reads them: whitespace, comments and semicolons are left out, as the replay
 // guard leaves them out.
 func tokens(stmt string) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(stmt, lexerOptions())
-	var read []lexer.Token
-	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenSemicolon:
-			continue
-		default:
-			read = append(read, token)
-		}
-	}
-	return read
+	return lexer.WithoutSemicolons(lexer.Significant(stmt, lexerOptions()))
 }
 
 // sameStatement reports whether stmt and rendered read as the same tokens,

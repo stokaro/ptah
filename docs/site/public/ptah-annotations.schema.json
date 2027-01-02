@@ -71,6 +71,150 @@
       ],
       "type": "object"
     },
+    "ptah.schema.aggregate": {
+      "additionalProperties": false,
+      "description": "Declares a user-defined aggregate on PostgreSQL and YugabyteDB.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "combine_func": {
+              "description": "Function that joins two states.",
+              "type": "string"
+            },
+            "comment": {
+              "description": "Aggregate comment.",
+              "type": "string"
+            },
+            "deserial_func": {
+              "description": "Function that reads a state back from bytea.",
+              "type": "string"
+            },
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "final_func": {
+              "description": "Function that computes the result from the state.",
+              "type": "string"
+            },
+            "final_func_extra": {
+              "description": "Passes the final function the arguments as NULLs.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "final_func_modify": {
+              "description": "What the final function does to the state: READ_ONLY, SHAREABLE or READ_WRITE.",
+              "type": "string"
+            },
+            "hypothetical": {
+              "description": "Makes an ordered-set aggregate a hypothetical-set one.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "initial_value": {
+              "description": "Text of the first state; omitted for NULL.",
+              "type": "string"
+            },
+            "moving_final_func": {
+              "description": "Final function of the moving-aggregate mode.",
+              "type": "string"
+            },
+            "moving_final_func_extra": {
+              "description": "Passes the moving final function the arguments as NULLs.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "moving_final_func_modify": {
+              "description": "What the moving final function does to the state: READ_ONLY, SHAREABLE or READ_WRITE.",
+              "type": "string"
+            },
+            "moving_initial_value": {
+              "description": "Text of the first moving state; omitted for NULL.",
+              "type": "string"
+            },
+            "moving_inverse_func": {
+              "description": "Function that takes a row out of the moving state.",
+              "type": "string"
+            },
+            "moving_state_func": {
+              "description": "State transition function of the moving-aggregate mode.",
+              "type": "string"
+            },
+            "moving_state_size": {
+              "description": "Approximate size of the moving state in bytes.",
+              "type": "string"
+            },
+            "moving_state_type": {
+              "description": "Type of the moving state.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Aggregate name.",
+              "type": "string"
+            },
+            "parallel": {
+              "description": "Parallel safety: SAFE, RESTRICTED or UNSAFE, the default.",
+              "type": "string"
+            },
+            "params": {
+              "description": "Argument list, such as `x double precision`; omitted for an aggregate over no argument. An ordered-set aggregate writes ORDER BY in it.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema of the aggregate.",
+              "type": "string"
+            },
+            "serial_func": {
+              "description": "Function that writes a state of the type internal as bytea.",
+              "type": "string"
+            },
+            "sort_operator": {
+              "description": "Operator whose first row in its order the aggregate returns, such as `>`.",
+              "type": "string"
+            },
+            "state_func": {
+              "description": "State transition function.",
+              "type": "string"
+            },
+            "state_size": {
+              "description": "Approximate size of the state in bytes.",
+              "type": "string"
+            },
+            "state_type": {
+              "description": "Type of the state.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "state_func",
+            "state_type"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:aggregate"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.async_replication": {
       "additionalProperties": false,
       "description": "Directive owned by provider github.com/stokaro/ptah-ydb-plugin.",
@@ -443,7 +587,7 @@
           "additionalProperties": false,
           "properties": {
             "check": {
-              "description": "Expression for a CHECK constraint.",
+              "description": "Expression for a CHECK or ASSUME constraint.",
               "type": "string"
             },
             "columns": {
@@ -513,7 +657,7 @@
               "type": "string"
             },
             "type": {
-              "description": "Constraint type: CHECK, UNIQUE, PRIMARY KEY, or FOREIGN KEY.",
+              "description": "Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, or ASSUME (ClickHouse).",
               "type": "string"
             },
             "using": {
@@ -1865,6 +2009,42 @@
       ],
       "type": "object"
     },
+    "ptah.schema.namedcollection": {
+      "additionalProperties": false,
+      "description": "Declares a named collection on ClickHouse.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "items": {
+              "description": "Keys and values as SQL writes them: `host = 'db', password = $PTAH_SECRET_DB_PASSWORD NOT OVERRIDABLE`. `$PTAH_SECRET_NAME` reads the value from the environment variable of that name.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Named collection name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:namedcollection"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.notdescribed": {
       "additionalProperties": false,
       "description": "Declares that this description does not describe an object family, or one named object in it, so its absence is not a removal.",
@@ -2402,6 +2582,9 @@
               "type": "string"
             }
           },
+          "required": [
+            "name"
+          ],
           "type": "object"
         },
         "directive": {
@@ -2603,6 +2786,10 @@
               "description": "Schema comment.",
               "type": "string"
             },
+            "engine": {
+              "description": "Database engine with its arguments and settings (ClickHouse).",
+              "type": "string"
+            },
             "name": {
               "description": "Schema name.",
               "type": "string"
@@ -2736,6 +2923,49 @@
         },
         "directive": {
           "const": "ptah:schema:sequence"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
+    "ptah.schema.settingsprofile": {
+      "additionalProperties": false,
+      "description": "Declares a settings profile on ClickHouse.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "inherit": {
+              "description": "Comma-separated settings profiles to inherit, a later one winning over an earlier one.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Settings profile name.",
+              "type": "string"
+            },
+            "settings": {
+              "description": "Settings with their constraints, as SQL writes them: `max_memory_usage = 10000000000 MAX 20000000000 CONST, readonly = 2`.",
+              "type": "string"
+            },
+            "to": {
+              "description": "Users and roles the profile applies to: names, ALL, ALL EXCEPT names, or NONE. Omitted, it applies to nobody.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:settingsprofile"
         }
       },
       "required": [
@@ -3444,6 +3674,9 @@
       "$ref": "#/$defs/ptah.schema.data"
     },
     {
+      "$ref": "#/$defs/ptah.schema.aggregate"
+    },
+    {
       "$ref": "#/$defs/ptah.schema.collation"
     },
     {
@@ -3465,6 +3698,9 @@
       "$ref": "#/$defs/ptah.schema.hypertable"
     },
     {
+      "$ref": "#/$defs/ptah.schema.namedcollection"
+    },
+    {
       "$ref": "#/$defs/ptah.schema.partition_function"
     },
     {
@@ -3475,6 +3711,9 @@
     },
     {
       "$ref": "#/$defs/ptah.schema.rowpolicy"
+    },
+    {
+      "$ref": "#/$defs/ptah.schema.settingsprofile"
     },
     {
       "$ref": "#/$defs/ptah.schema.synonym"

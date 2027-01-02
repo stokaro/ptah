@@ -48,7 +48,7 @@ Create an empty module and add the provider SDK and the SQLite driver:
 ```bash
 mkdir ptah-tutorial-provider && cd ptah-tutorial-provider
 go mod init example.com/ptah-tutorial-provider
-go get ptah.run/provider-sdk@v0.50.0 modernc.org/sqlite@v1.61.1
+go get ptah.run/provider-sdk@v0.53.1-0.20270101223818-fb5bfa19365a modernc.org/sqlite@v1.61.1
 ```
 
 The SDK is a Go module of its own, `ptah.run/provider-sdk`,
@@ -67,10 +67,10 @@ go 1.26.5
 
 require (
 	github.com/frankban/quicktest v1.14.6
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.61.1
-	ptah.run/provider-sdk v0.50.0
+	ptah.run/provider-sdk v0.53.1-0.20270101223818-fb5bfa19365a
 )
 ```
 
@@ -634,7 +634,7 @@ example.com/ptah-tutorial-provider 0.0.0-dev: compatible protocol revision 26 (/
 ```
 
 With the pin in place, Ptah verified the digest, started the process, negotiated the contract and
-compared the provider ID and the engine with the manifest entry. Add `--json`
+compared the provider ID and the engine with the manifest entry. Add `--format json`
 to see the features the two sides agreed on.
 
 ## 7. Apply a schema
@@ -713,7 +713,7 @@ Plan the same schema again to verify that the database matches it:
 
 ```bash
 ptah schema plan --provider-config providers.json \
-  --db-url "$DATABASE_URL" --schema-file schema.yaml --dry-run --json
+  --db-url "$DATABASE_URL" --schema-file schema.yaml --dry-run --format json
 ```
 
 Expected output on standard output:

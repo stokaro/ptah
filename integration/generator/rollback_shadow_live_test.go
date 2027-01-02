@@ -20,7 +20,7 @@ func TestVerifyRollback_FailurePathRejectsLiveDialectMismatch(t *testing.T) {
 	err := shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 		TargetConnection:  targetConn,
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
-		FS:                os.DirFS(t.TempDir()),
+		MigrationsFS:      os.DirFS(t.TempDir()),
 	})
 
 	c.Assert(
@@ -46,7 +46,7 @@ func TestVerifyRollback_FailurePathRejectsDriverOverrideAliasLive(t *testing.T) 
 	err = shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 		TargetConnection:  targetConn,
 		ShadowDatabaseURL: shadowURL,
-		FS:                os.DirFS(t.TempDir()),
+		MigrationsFS:      os.DirFS(t.TempDir()),
 	})
 
 	c.Assert(

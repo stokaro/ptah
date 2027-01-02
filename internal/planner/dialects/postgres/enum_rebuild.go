@@ -226,7 +226,7 @@ func convertedColumns(diff *difftypes.SchemaDiff, tableDiff difftypes.TableDiff,
 // types before the change and after it.
 func columnsStayingWith(tableDiff difftypes.TableDiff, types pgtypename.Declared) []difftypes.ColumnDiff {
 	return slices.DeleteFunc(slices.Clone(tableDiff.ColumnsModified), func(column difftypes.ColumnDiff) bool {
-		before, after, _ := strings.Cut(column.Changes["type"], " -> ")
+		before, after, _ := difftypes.CutChange(column.Changes["type"])
 		held, isHeld := types.Find(pgtypename.Spelling{Text: before})
 		declared, isDeclared := types.Find(pgtypename.Spelling{Text: after})
 		return !isHeld || !isDeclared || held != declared
@@ -254,7 +254,7 @@ func removedValueGuards(diff *difftypes.SchemaDiff, semantics identifier.Semanti
 			for _, column := range columnsStayingWith(tableDiff, enum) {
 				name := quotePostgresIdentifier(column.ColumnName)
 				holds := name + "::text IN (" + removed + ")"
-				if held, _, _ := strings.Cut(column.Changes["type"], " -> "); strings.HasSuffix(held, "]") {
+				if held, _, _ := difftypes.CutChange(column.Changes["type"]); strings.HasSuffix(held, "]") {
 					holds = name + "::text[] && ARRAY[" + removed + "]"
 				}
 				holders = append(holders, fmt.Sprintf("    SELECT %s || count(*)::text || ')' AS holder FROM %s WHERE %s HAVING count(*) > 0",

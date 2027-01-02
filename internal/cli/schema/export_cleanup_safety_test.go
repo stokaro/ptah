@@ -72,7 +72,7 @@ func TestSchemaExportCleanupKeepsTheOnlyCopyOfARolePassword_FailurePath(t *testi
 
 	stdout, stderr, err := runSchemaExportCleanup(c,
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 		"--cleanup-diff",
 	)
@@ -98,7 +98,7 @@ func TestSchemaExportCleanupDiffRedactsRolePassword_HappyPath(t *testing.T) {
 
 	stdout, _, err := runSchemaExportCleanup(c,
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 		"--cleanup-diff",
 	)
@@ -130,7 +130,7 @@ type User struct {
 
 	_, stderr, err := runSchemaExportCleanup(c,
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	)
 
@@ -162,7 +162,7 @@ type User struct{}
 
 	stdout, stderr, err := runSchemaExportCleanup(c,
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	)
 

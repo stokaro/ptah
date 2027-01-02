@@ -61,7 +61,7 @@ func TestIntrospectCommand_PostgresBrownfieldGoRoundTrip(t *testing.T) {
 		"introspect",
 		"--db-url", dsn,
 		"--schemas", schemaName,
-		"--out", outDir,
+		"--output", outDir,
 		"--package", "models",
 		"--add-json-tags",
 		"--add-db-tags",

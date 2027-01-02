@@ -5,9 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
-	"github.com/zclconf/go-cty/cty"
 )
 
 // DriftOnError says what a pre-apply drift check that did not come back clean
@@ -59,12 +57,8 @@ func (d PreApplyDrift) Origin() string {
 // reads. Another label names a check no Ptah command runs.
 const migrateApplyCheckLabel = "migrate_apply"
 
-// atlasDriftOnErrorValues are the identifiers `on_error` may name, as values
-// of the evaluation context only that attribute sees.
-var atlasDriftOnErrorValues = map[string]cty.Value{
-	string(DriftOnErrorFail):     cty.StringVal(string(DriftOnErrorFail)),
-	string(DriftOnErrorContinue): cty.StringVal(string(DriftOnErrorContinue)),
-}
+// driftOnErrorNames are the identifiers `on_error` may name.
+var driftOnErrorNames = []string{string(DriftOnErrorFail), string(DriftOnErrorContinue)}
 
 // parseCheck reads an env `check` block. Only `check "migrate_apply"` holding a
 // `drift` block has an effect; every other check, and every other block inside
@@ -155,22 +149,13 @@ func (p atlasParser) parseDrift(block *hclsyntax.Block) (PreApplyDrift, error) {
 // `atlas.env == "prod" ? FAIL : CONTINUE`, both read. Any other name is an
 // unknown variable, as HCL reports one.
 func (p atlasParser) driftOnError(name string, attr *hclsyntax.Attribute) (DriftOnError, error) {
-	ctx := &hcl.EvalContext{Variables: atlasDriftOnErrorValues}
-	if p.ctx != nil {
-		ctx = p.ctx.NewChild()
-		ctx.Variables = atlasDriftOnErrorValues
+	value, err := p.identifierAttr(name, attr, driftOnErrorNames)
+	if err != nil {
+		return "", err
 	}
-	value, diags := attr.Expr.Value(ctx)
-	if diags.HasErrors() {
-		return "", p.evaluationFailed(name, attr, diags)
+	value = strings.TrimSpace(value)
+	if !slices.Contains(driftOnErrorNames, value) {
+		return "", wrongValueType(name, attr, joinedAlternatives(driftOnErrorNames))
 	}
-	const want = "FAIL or CONTINUE"
-	if value.IsNull() || !value.IsKnown() || value.Type() != cty.String {
-		return "", wrongValueType(name, attr, want)
-	}
-	onError := DriftOnError(strings.TrimSpace(value.AsString()))
-	if onError != DriftOnErrorFail && onError != DriftOnErrorContinue {
-		return "", wrongValueType(name, attr, want)
-	}
-	return onError, nil
+	return DriftOnError(value), nil
 }

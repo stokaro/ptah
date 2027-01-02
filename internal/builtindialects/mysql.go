@@ -68,6 +68,7 @@ func mysql() descriptor.Dialect {
 				Measured:    capabilityline.MySQLMeasured(),
 				Newest:      capabilityline.MySQL2610,
 			},
+			Compatible: []descriptor.CompatibleServer{tidb()},
 		},
 		IdentifierLimit: descriptor.IdentifierLimit{Max: 64, Unit: "characters"},
 		// VIEW_DEFINITION holds the query with the names it gives the columns,
@@ -279,7 +280,7 @@ func mysql() descriptor.Dialect {
 			DockerDrivers: []string{"mysql"},
 			ChangeWords:   descriptor.MySQLDriverChangeWords,
 			CheckSpelling: descriptor.DevCheckSpellingUnwrapped,
-			HCL:           mysqlFamilyAtlasHCL(true),
+			HCL:           mysqlAtlasHCL(),
 		},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
@@ -462,6 +463,15 @@ const mysqlCreateRepeatables = `CREATE TABLE IF NOT EXISTS {table} (
 // being InnoDB: it records that a migration was applied even when the
 // statement around it fails. The Atlas version column is binary-collated, so
 // two tokens that differ only in case stay two revisions.
+//
+// The Atlas table states utf8mb4_bin, the collation the community binary gives
+// its own. That binary sees only a table whose collation is a COLLATION_NAME of
+// COLLATION_CHARACTER_SET_APPLICABILITY, and MariaDB lists a UCA 14 collation
+// there without its character set: uca1400_ai_ci for utf8mb4_uca1400_ai_ci,
+// the server's default from MariaDB 11.5 on. A table under that default is
+// invisible to it, and its apply stops at a CREATE TABLE of its own with
+// `Error 1050: Table 'atlas_schema_revisions' already exists` (measured on
+// MariaDB 12.3.3).
 func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 	return descriptor.RevisionTable{
 		// An explicit default prevents ON UPDATE when explicit_defaults_for_timestamp is off.
@@ -479,7 +489,7 @@ func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
     hash VARCHAR(255) NOT NULL,
     partial_hashes JSON NULL,
     operator_version VARCHAR(255) NOT NULL
-){engine} DEFAULT CHARSET=utf8mb4`,
+){engine} DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`,
 		CreateTags: `CREATE TABLE IF NOT EXISTS {table} (
     tag VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
     version BIGINT NOT NULL,
@@ -568,6 +578,15 @@ func mysqlFamilyAtlasHCL(checkEnforcement bool) descriptor.AtlasHCL {
 		ColumnProperties: []string{"charset", "on_update"},
 		IndexProperties:  []string{"parser"},
 	}
+}
+
+// mysqlAtlasHCL is [mysqlFamilyAtlasHCL] and the attributes of MySQL alone: a
+// table's secondary engine, and whether a column belongs to it.
+func mysqlAtlasHCL() descriptor.AtlasHCL {
+	hcl := mysqlFamilyAtlasHCL(true)
+	hcl.TableProperties = append(hcl.TableProperties, "secondary_engine")
+	hcl.ColumnProperties = append(hcl.ColumnProperties, "secondary")
+	return hcl
 }
 
 // mysqlFamilyDeferralRefusal is why MySQL and MariaDB refuse every deferral
@@ -777,6 +796,7 @@ func mysqlComparison() descriptor.Comparison {
 		DoubleQuotedStrings:            true,
 		RestrictIsNoAction:             true,
 		PrimaryKeyName:                 "PRIMARY",
+		PrimaryKeyParts:                true,
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             descriptor.RoutineTypeAliasesMySQL,
@@ -794,5 +814,27 @@ func mysqlComparison() descriptor.Comparison {
 		// A mysql:// URL may name a MariaDB server, which stores
 		// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
 		QualifiedSequenceReads: true,
+	}
+}
+
+// tidb is TiDB, which speaks the mysql dialect. It reports the MySQL release it
+// imitates before its own: SELECT VERSION() answers "8.0.11-TiDB-v8.5.8".
+//
+// It is served on a best-effort basis: 7.5.8 and 8.5.8 were measured by hand,
+// the integration suite runs a few tests on 8.5, and the capability matrix has
+// no cell for it.
+func tidb() descriptor.CompatibleServer {
+	return descriptor.CompatibleServer{
+		Name:        "TiDB",
+		BannerToken: "-tidb-",
+		Versions: descriptor.Versions{
+			Scheme:      "dotted",
+			Floor:       "TiDB75",
+			Attribution: "through-newest",
+			Oldest:      "7",
+			Newest:      "8",
+			// A build without a release tag reports "8.0.11-TiDB-None".
+			Unreadable: descriptor.UnreadableVersion{Preset: "TiDB75", Recognized: true, ReportNewest: true},
+		},
 	}
 }

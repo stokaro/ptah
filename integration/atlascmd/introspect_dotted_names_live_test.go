@@ -106,7 +106,7 @@ func applyIntrospectedModels(c *qt.C, url string, args ...string) string {
 		c.Assert(cmd.ExecuteContext(c.Context()), qt.IsNil, qt.Commentf("%v\n%s", command, output.String()))
 		return output.String()
 	}
-	run("introspect", "--db-url", url, "--out", models, "--package", "models")
+	run("introspect", "--db-url", url, "--output", models, "--package", "models")
 	return run("schema", "apply", "--db-url", url, "--root-dir", models, "--auto-approve")
 }
 

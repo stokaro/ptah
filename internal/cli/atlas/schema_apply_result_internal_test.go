@@ -58,7 +58,7 @@ func TestApplyReportWaitsForLockSettlement(t *testing.T) {
 			opts := atlasSchemaApplyOptions{autoApprove: true, format: "{{ json .Changes }}"}
 			err := runUnderAtlasSchemaApplyLock(cmd, run, func(progress *atlasApplyProgress) (string, error) {
 				report := atlasApplyDocument(opts, "postgres", statements, nil, nil)
-				_, err := progress.prepareOutput(&out, opts, report, migrator.MigrationTxModeNone, nil)
+				err := progress.prepareOutput(&out, opts, report, migrator.MigrationTxModeNone, nil)
 				c.Assert(err, qt.IsNil)
 				progress.dispatched = true
 				progress.completed = test.workErr == nil

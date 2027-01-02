@@ -42,3 +42,24 @@ func TestProviderSchemaStats_ProviderWithoutReportCounts(t *testing.T) {
 	c.Assert(stdout, qt.Not(qt.Contains), "fixture_retained_objects")
 	c.Assert(stdout, qt.Not(qt.Contains), "fixture_retention_seconds")
 }
+
+// TestProviderExport_CountsWhatAnOmittedValueHolds exports a read to DBML,
+// which holds no provider value. The warning counts the values, one each, by
+// the model's display name, or what the provider's report says an omission of
+// the model counts.
+func TestProviderExport_CountsWhatAnOmittedValueHolds(t *testing.T) {
+	for _, test := range []struct{ name, counts, want string }{
+		{name: "the values", counts: "1", want: "warning: DBML cannot express retention values (1); the export leaves them out\n"},
+		{name: "what the report counts", counts: "omissions", want: "warning: DBML cannot express seconds of retention (30); the export leaves them out\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			f := readExportProvider(c, "FIXTURE_REPORT_COUNTS="+test.counts)
+
+			_, stderr, code := executeProviderCLI(c.Context(), f.arguments("inspect", "--format", "dbml"))
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+			c.Assert(stderr, qt.Equals, test.want)
+		})
+	}
+}

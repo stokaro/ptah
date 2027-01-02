@@ -7,8 +7,9 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
 // PropertiesService converts, compares, reverses and reports PostgreSQL
@@ -16,43 +17,13 @@ import (
 // performs no database access.
 type PropertiesService struct{}
 
-func propertiesContext(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: function properties require a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	switch platform.NormalizeDialect(target) {
-	case platform.Postgres, platform.CockroachDB, platform.YugabyteDB:
-		return nil
-	default:
-		return fmt.Errorf("%w: PostgreSQL function properties on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-}
+var propertiesOwner = ownerservice.On("PostgreSQL function properties", platform.Postgres, platform.CockroachDB, platform.YugabyteDB)
 
 // ConvertFeatures projects declarations as observations or captures observations
 // as declarations. It preserves order and leaves inputs unchanged. Invalid
 // values, unsupported targets and cancellation return no partial result.
 func (PropertiesService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := propertiesContext(ctx, request.Target); err != nil {
-		return nil, err
-	}
-	if request.From == request.To || request.From != schemaext.Desired && request.From != schemaext.Observed || request.To != schemaext.Desired && request.To != schemaext.Observed {
-		return nil, fmt.Errorf("%w: invalid function properties conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convertProperties(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return completedProperties(ctx, result)
+	return propertiesOwner.Convert(ctx, request, convertProperties)
 }
 func convertProperties(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
 	switch p := value.(type) {
@@ -79,7 +50,7 @@ func convertProperties(from schemaext.Representation, value schemaext.Value) (sc
 // leaves properties unmanaged; explicit knowledge limits remain undecided.
 // Cancellation and invalid input return a zero result without mutation.
 func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := propertiesContext(ctx, request.Target); err != nil {
+	if err := propertiesOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{PropertiesKind}) {
@@ -87,6 +58,7 @@ func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.Fa
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -94,7 +66,7 @@ func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.Fa
 		if !HoldsProperties(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: evaluation properties require a function, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, reason, err := compareProperties(request, owner)
+		change, reason, err := compareProperties(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -107,12 +79,12 @@ func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.Fa
 	}
 	return completedProperties(ctx, result)
 }
-func compareProperties(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*PropertiesChange, string, error) {
-	desired, _, err := schemaext.FacetAs[*DesiredProperties](functionFacets(request.Desired, owner.Subject), PropertiesKind)
+func compareProperties(request facetindex.Comparison, owner schemaext.ParentState) (*PropertiesChange, string, error) {
+	desired, _, err := schemaext.FacetAs[*DesiredProperties](request.DesiredValues(owner.Subject), PropertiesKind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedProperties](functionFacets(request.Current, owner.Subject), PropertiesKind)
+	current, _, err := schemaext.FacetAs[*ObservedProperties](request.CurrentValues(owner.Subject), PropertiesKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -146,14 +118,7 @@ func compareProperties(request schemaext.FacetComparisonRequest, owner schemaext
 	}
 	return (&PropertiesChange{Before: current, After: desired}).Copy(), "", nil
 }
-func functionFacets(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
-}
+
 func describesProperties(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	switch coverage.Lookup(PropertiesKind, subject).State {
 	case schemaext.Complete, schemaext.Absent, schemaext.Defaulted:
@@ -166,32 +131,26 @@ func describesProperties(coverage schemaext.Coverage, subject objectidentity.ID)
 // ReverseChanges swaps each change's operands and predicts the forward state.
 // It preserves order and inputs; errors and cancellation return no partial batch.
 func (PropertiesService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := propertiesContext(ctx, request.Target); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*PropertiesChange)
-		if !ok || !HoldsProperties(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires a properties change on a function", schemaext.ErrInvalidValue)
-		}
-		inverse, err := change.Reverse()
-		if err != nil {
-			return nil, err
-		}
-		reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "replace the function with its observed evaluation properties"}
-		if inverse.Before != nil {
-			reversal.ForwardState = []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: PropertiesKind, Value: inverse.Before.Clone()}}
-		}
-		result = append(result, reversal)
-	}
-	return completedProperties(ctx, result)
+	return propertiesOwner.Reverse(ctx, request, reverseProperties)
 }
 
-func propertiesKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredProperties) string {
+func reverseProperties(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*PropertiesChange)
+	if !ok || !HoldsProperties(record.Subject) {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a properties change on a function", schemaext.ErrInvalidValue)
+	}
+	inverse, err := change.Reverse()
+	if err != nil {
+		return schemaext.Reversal{}, err
+	}
+	reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "replace the function with its observed evaluation properties"}
+	if inverse.Before != nil {
+		reversal.ForwardState = []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: PropertiesKind, Value: inverse.Before.Clone()}}
+	}
+	return reversal, nil
+}
+
+func propertiesKnowledgeLimit(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredProperties) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(PropertiesKind, subject)
 		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {
@@ -237,29 +196,23 @@ func PropertiesReportDefinitions() []schemaext.ReportDefinition {
 // facet with no report refuses the whole batch. A value of another
 // representation, an invalid value and cancellation return no partial report.
 func (PropertiesService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportProperties)
+}
+
+func reportProperties(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	var err error
+	switch typed := value.(type) {
+	case *DesiredProperties:
+		err = representationMatches(as, schemaext.Desired, value, ValidateDesiredProperties(typed))
+	case *ObservedProperties:
+		err = representationMatches(as, schemaext.Observed, value, ValidateObservedProperties(typed))
+	default:
+		err = fmt.Errorf("%w: function properties report has unexpected value %T", schemaext.ErrInvalidValue, value)
 	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch typed := value.(type) {
-		case *DesiredProperties:
-			err = representationMatches(request.Representation, schemaext.Desired, value, ValidateDesiredProperties(typed))
-		case *ObservedProperties:
-			err = representationMatches(request.Representation, schemaext.Observed, value, ValidateObservedProperties(typed))
-		default:
-			err = fmt.Errorf("%w: function properties report has unexpected value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: PropertiesKind, Counts: []schemaext.MetricCount{{Name: "postgres_function_properties", Value: 1}}})
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	return reports, ctx.Err()
+	return ownerservice.Count(PropertiesKind, "postgres_function_properties"), nil
 }
 
 // representationMatches refuses a value of the representation held where the

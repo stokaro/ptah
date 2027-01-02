@@ -88,20 +88,12 @@ func tokensWithSemicolons(stmt string, tokens []lexer.Token, reading mysqlstored
 		return nil
 	}
 	from := tokens[0].Start
-	lex := lexer.NewLexerWithOptions(stmt[from:tokens[len(tokens)-1].End], mysqlstored.LexerOptions(reading))
-	var text []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return text
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		token.Start += from
-		token.End += from
-		text = append(text, token)
+	text := lexer.Significant(stmt[from:tokens[len(tokens)-1].End], mysqlstored.LexerOptions(reading))
+	for index := range text {
+		text[index].Start += from
+		text[index].End += from
 	}
+	return text
 }
 
 // statementStarts returns the index at which each statement of a body begins
@@ -113,11 +105,11 @@ func statementStarts(tokens []lexer.Token) []int {
 		switch {
 		case token.Type == lexer.TokenSemicolon,
 			isKeyword(token, "BEGIN", "THEN", "ELSE", "DO", "LOOP", "REPEAT"),
-			isKeyword(token, "ATOMIC") && replay.TokenSequenceAt(tokens, index-2, "BEGIN", "NOT"):
+			isKeyword(token, "ATOMIC") && lexer.KeywordsAt(tokens, index-2, "BEGIN", "NOT"):
 			starts = append(starts, index+1)
-		case replay.TokenSequenceAt(tokens, index, "FOR", "EACH", "ROW"):
+		case lexer.KeywordsAt(tokens, index, "FOR", "EACH", "ROW"):
 			starts = append(starts, triggerBodyStart(tokens, index+3))
-		case replay.TokenSequenceAt(tokens, index, "HANDLER", "FOR"):
+		case lexer.KeywordsAt(tokens, index, "HANDLER", "FOR"):
 			starts = append(starts, handlerStatementStart(tokens, index+2))
 		}
 	}
@@ -147,7 +139,7 @@ func handlerStatementStart(tokens []lexer.Token, at int) int {
 				at++
 			}
 			at++
-		case replay.TokenSequenceAt(tokens, at, "NOT", "FOUND"):
+		case lexer.KeywordsAt(tokens, at, "NOT", "FOUND"):
 			at += 2
 		default:
 			at++
@@ -168,7 +160,7 @@ func procedureBodyStart(tokens []lexer.Token) (int, bool) {
 		return 0, false
 	}
 	at := kind + 1
-	if replay.TokenSequenceAt(tokens, at, "IF", "NOT", "EXISTS") {
+	if lexer.KeywordsAt(tokens, at, "IF", "NOT", "EXISTS") {
 		at += 3
 	}
 	_, open := replay.QualifiedIdentifierAt(tokens, at)

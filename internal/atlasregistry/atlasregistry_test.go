@@ -157,9 +157,9 @@ func TestIsReference_KeysOnTheScheme(t *testing.T) {
 	c.Assert(atlasregistry.IsReference("atlas.hcl"), qt.IsFalse)
 }
 
-// TestIsOCIReference tells the two schemes apart, which is what decides
-// whether a reference still needs a namespace composed onto it.
-func TestIsOCIReference(t *testing.T) {
+// TestIsRegistryReference tells a location from a vendor reference, which is
+// what decides whether a namespace still has to be composed onto it.
+func TestIsRegistryReference(t *testing.T) {
 	tests := []struct {
 		name  string
 		raw   string
@@ -169,6 +169,7 @@ func TestIsOCIReference(t *testing.T) {
 		{name: "an oci reference", raw: "oci://ghcr.io/acme/migrations:prod", wantO: true},
 		{name: "uppercase scheme", raw: "OCI://ghcr.io/acme/migrations", wantO: true},
 		{name: "surrounding space", raw: "  oci://ghcr.io/acme/migrations  ", wantO: true},
+		{name: "an ecr reference", raw: " ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/migrations", wantO: true},
 		{name: "a vendor reference", raw: "atlas://migrations", wantA: true},
 		{name: "a local path", raw: "./migrations"},
 		{name: "a path that merely contains the word", raw: "./oci/migrations"},
@@ -179,7 +180,7 @@ func TestIsOCIReference(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(atlasregistry.IsOCIReference(test.raw), qt.Equals, test.wantO)
+			c.Assert(atlasregistry.IsRegistryReference(test.raw), qt.Equals, test.wantO)
 			// The two are exclusive: a reference cannot need composing and be
 			// composed already.
 			c.Assert(atlasregistry.IsReference(test.raw), qt.Equals, test.wantA)

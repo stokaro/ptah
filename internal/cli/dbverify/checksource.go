@@ -48,7 +48,7 @@ type sourcedCheck struct {
 // read here as a path it would fail with a file-system error that does not
 // say why.
 func validateChecksSource(path string) error {
-	if strings.HasPrefix(path, ociartifact.Scheme) || !ociartifact.IsArtifactRef(path) {
+	if ociartifact.IsRegistryRef(path) || !ociartifact.IsArtifactRef(path) {
 		return nil
 	}
 	return fmt.Errorf("--%s %s: checks are read from a .sql file, a directory of them or an %s schema artifact; "+
@@ -72,7 +72,7 @@ func validateChecksSource(path string) error {
 // the connection, so a checks source is parsed by the rules of the engine it
 // will be evaluated against.
 func loadChecks(ctx context.Context, path, dialect string, plainHTTP bool) ([]sourcedCheck, error) {
-	if strings.HasPrefix(path, ociartifact.Scheme) {
+	if ociartifact.IsRegistryRef(path) {
 		return loadChecksFromArtifact(ctx, path, dialect, plainHTTP)
 	}
 	info, err := os.Stat(path)

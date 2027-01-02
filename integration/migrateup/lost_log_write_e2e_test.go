@@ -23,7 +23,7 @@ import (
 	"ptah.run/migration/migrator"
 )
 
-// These tests hold what a caller of `ptah migrations up --json` learns when the
+// These tests hold what a caller of `ptah migrations up --format json` learns when the
 // server refuses a log row. They run the shipped binary because the exit status
 // is half the claim, and they read the tables back because the document is a
 // report about them.
@@ -69,12 +69,12 @@ func newLostLogRun(c *qt.C, url string, bodies ...string) *lostLogRun {
 	return run
 }
 
-// up runs `ptah migrations up --json` and decodes the document.
+// up runs `ptah migrations up --format json` and decodes the document.
 func (r *lostLogRun) up(c *qt.C, extra ...string) (clirun.Result, migrator.RunResult) {
 	c.Helper()
 	args := append([]string{
 		"migrations", "up", "--db-url", r.url, "--migrations-dir", r.dir,
-		"--migrations-table", r.table, "--json",
+		"--migrations-table", r.table, "--format=json",
 	}, extra...)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 	var document migrator.RunResult

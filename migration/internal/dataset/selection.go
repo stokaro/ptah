@@ -27,7 +27,8 @@ func (t *plannedTable) selectRows(ctx context.Context, s session, seed int64, by
 	t.columns = source.header
 	t.record = TableRecord{
 		Table: t.shape.Name, Source: "csv", File: source.spec.CSV, FileSHA256: source.sha256,
-		RowsRead: len(source.rows), Sample: source.spec.Sample.rule(), Masks: maskRecords(source.masks),
+		SkippedColumns: source.skipped,
+		RowsRead:       len(source.rows), Sample: source.spec.Sample.rule(), Masks: maskRecords(source.masks),
 	}
 	if err := t.checkUnique(ctx, s); err != nil {
 		return err

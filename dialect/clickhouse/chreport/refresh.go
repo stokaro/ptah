@@ -23,7 +23,7 @@ func RefreshDefinitions() []schemaext.ReportDefinition {
 // representation. Invalid values, nil context, and cancellation return no
 // partial batch.
 func (RefreshService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return countValues(ctx, request, "refresh", chschema.RefreshKind, "clickhouse_refreshable_materialized_views", validateRefreshValue)
+	return countValues(ctx, request, chschema.RefreshKind, "clickhouse_refreshable_materialized_views", validateRefreshValue)
 }
 
 func validateRefreshValue(value schemaext.Value, representation schemaext.Representation) error {

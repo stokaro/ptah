@@ -59,9 +59,8 @@ type InferenceStatusResponse struct {
 // It is the only inference operation on this surface besides the status read.
 // There is deliberately no tool that prepares, backfills, cuts over, rolls back
 // or retires: an agent explaining why a cutover is blocked is a different thing
-// from an agent authorized to unblock it, and the epic's own scoping puts
-// production cutover permission outside what a conversational client holds
-// (stokaro/ptah#2068).
+// from an agent that unblocks it, and a cutover in production is not something
+// a conversational client decides (stokaro/ptah#2068).
 //
 // Owner: internal/embedreport, which the CLI's own `ptah inference plan`
 // consumes as well. Nothing here builds a plan of its own.

@@ -8,7 +8,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes pins where a
+// TestSplitStatementsWithCommentsForDialect_RoutineSourceInDollarQuotes pins where a
 // MySQL script ends a statement around a dollar sign. MySQL 26.10 stores a
 // routine in JavaScript whose source stands between dollar quotes, and runs
 // the file through the mysql client, so the semicolons of the source are the
@@ -20,7 +20,7 @@ import (
 // `$$` as a name with Error 1064 and take `$a`, so those rows pin where the
 // text is cut, not text a server runs. MariaDB runs no routine in another
 // language, and reads the dollar signs as names there too.
-func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_RoutineSourceInDollarQuotes(t *testing.T) {
 	tests := []struct {
 		name    string
 		dialect string
@@ -104,7 +104,7 @@ func TestSplitSQLStatementsForDialect_RoutineSourceInDollarQuotes(t *testing.T) 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.script, test.dialect), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.script, test.dialect), qt.DeepEquals, test.want)
 		})
 	}
 }

@@ -2,9 +2,11 @@ package schemaartifact_test
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -253,6 +256,101 @@ func TestCaptureSQLSettings(t *testing.T) {
 			snapshot, err := schemaartifact.Capture(t.Context(), &db, nil, coverage.Vocabulary{}, runtime.HCL())
 			c.Assert(err, qt.IsNil)
 			c.Assert(snapshot, qt.IsNotNil)
+		})
+	}
+}
+
+// A pulled schema names its primary key as the source does, where a server of the
+// dialect keeps the name, and the HCL is read for the same dialect.
+func TestPushToPullFrom_KeepsThePrimaryKeyName(t *testing.T) {
+	for dialect, want := range map[string]string{
+		"postgres": "pk_orders", "sqlserver": "pk_orders", "oracle": "pk_orders", "sqlite": "pk_orders", "mysql": "", "mariadb": "",
+	} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := builtintest.Runtime()
+			db, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE orders (id INT NOT NULL, CONSTRAINT pk_orders PRIMARY KEY (id));"),
+				dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
+			c.Assert(err, qt.IsNil)
+			store := memory.New()
+
+			_, err = schemaartifact.PushTo(t.Context(), store, &db, schemaartifact.PushOptions{Version: "v1", Dialect: dialect, HCL: runtime.HCL()})
+			c.Assert(err, qt.IsNil)
+			pulled, err := schemaartifact.PullFrom(t.Context(), store, "v1", coverage.Vocabulary{}, runtime.HCL())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(pulled.Database.Tables[0].PrimaryKeyName, qt.Equals, want)
+			data := must.Must(fs.ReadFile(pulled.FileSystem, schemaartifact.FileName))
+			_, err = atlashcl.ParseWithOptions(t.Context(), data, schemaartifact.FileName, atlashcl.Options{Dialect: dialect, HCL: runtime.HCL()})
+			c.Assert(err, qt.IsNil)
+		})
+	}
+}
+
+// The order in which a file states the constraints of a table decides nothing
+// about its schema, so each order is published: the frontend reads a foreign key
+// of one column onto the column, and numbers the names of CHECKs without one.
+func TestCaptureSQL_TakesConstraintsInEveryOrder(t *testing.T) {
+	checks := make([]string, 12)
+	for i := range checks {
+		checks[i] = fmt.Sprintf("CHECK (a > %d)", i)
+	}
+	for name, constraints := range map[string]string{
+		"a check before a key of one column":  "CONSTRAINT ck CHECK (a > 0), CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (id)",
+		"a check before a key of two columns": "CONSTRAINT zk CHECK (a > 0), CONSTRAINT fk FOREIGN KEY (a, b) REFERENCES p (x, y)",
+		"two keys on one column":              "CONSTRAINT f2 FOREIGN KEY (a) REFERENCES p (id), CONSTRAINT f1 FOREIGN KEY (a) REFERENCES p (id)",
+		"keys without a name":                 "FOREIGN KEY (b) REFERENCES p (id), CHECK (b > 0), FOREIGN KEY (a) REFERENCES p (id)",
+		"checks without a name":               "CONSTRAINT t_b CHECK (b > 0), CHECK (a > 5), CONSTRAINT ck CHECK (b > 1), CHECK (a < 9)",
+		"many checks without a name":          strings.Join(checks, ", "),
+	} {
+		for _, dialect := range []string{"postgres", "mysql", "mariadb", "sqlite", "sqlserver", "oracle"} {
+			t.Run(name+" on "+dialect, func(t *testing.T) {
+				c := qt.New(t)
+				runtime := builtintest.Runtime()
+				sql := "CREATE TABLE p (id INT PRIMARY KEY, x INT NOT NULL, y INT NOT NULL, CONSTRAINT up UNIQUE (x, y));\n" +
+					"CREATE TABLE t (a INT, b INT, " + constraints + ");"
+				db, _, err := sqlschema.ReadWith(t.Context(), []byte(sql), dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
+				c.Assert(err, qt.IsNil)
+
+				snapshot, err := schemaartifact.Capture(t.Context(), &db, nil, coverage.Vocabulary{}, runtime.HCL())
+
+				c.Assert(err, qt.IsNil)
+				data := string(must.Must(fs.ReadFile(snapshot, schemaartifact.FileName)))
+				c.Assert(strings.Count(data, "check ")+strings.Count(data, "foreign_key "), qt.Equals,
+					strings.Count(constraints, "CHECK")+strings.Count(constraints, "FOREIGN KEY"))
+			})
+		}
+	}
+}
+
+// A published schema keeps what the owners of these settings and objects
+// declare, and reads back as the schema the SQL file states.
+func TestCaptureSQL_KeepsWhatOwnersDeclare(t *testing.T) {
+	for _, tc := range []struct{ dialect, sql, want string }{
+		{"mysql", "CREATE TABLE t (id int PRIMARY KEY) SECONDARY_ENGINE=RAPID;", `override "secondary_engine" {` + "\n      value = \"RAPID\""},
+		{"mysql", "CREATE TABLE t (id int PRIMARY KEY) SECONDARY_ENGINE=NULL;", `override "secondary_engine" {` + "\n      value = \"NULL\""},
+		{"mysql", "CREATE TABLE t (id int PRIMARY KEY, a int NOT SECONDARY);", `override "secondary" {` + "\n        value = \"false\""},
+		{"postgres", `CREATE AGGREGATE total("My X" int) (SFUNC = int4pl, STYPE = int);`, `arg "My X" {`},
+		{"postgres", `CREATE AGGREGATE total(int) (SFUNC = "add_square", STYPE = int, FINALFUNC = "fin", COMBINEFUNC = "app"."Join");`, `state_func = "add_square"`},
+		{"postgres", `CREATE AGGREGATE total(int) (SFUNC = ADD_SQUARE, STYPE = int);`, `state_func = "add_square"`},
+		{"postgres", `CREATE AGGREGATE total(int) (SFUNC = "int", STYPE = int);`, `state_func = "\"int\""`},
+		{"postgres", "CREATE FUNCTION f(int, int) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE AGGREGATE total(int) (SFUNC = f, STYPE = int);", `state_func = "f"`},
+		{"postgres", "CREATE SCHEMA app; CREATE FUNCTION app.f(int, int) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE AGGREGATE app.total(int) (SFUNC = app.f, STYPE = int);", `state_func = "app.f"`},
+		{"clickhouse", "CREATE ROLE r; CREATE SETTINGS PROFILE p SETTINGS max_threads = 8 CONST TO r;", "to = [role.r]"},
+		{"clickhouse", "CREATE NAMED COLLECTION c AS password = 'hunter2';", `value = "$PTAH_SECRET_COLLECTION_C_PASSWORD"`},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := builtintest.Runtime()
+			db, _, err := sqlschema.ReadWith(t.Context(), []byte(tc.sql), tc.dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
+			c.Assert(err, qt.IsNil)
+
+			snapshot, err := schemaartifact.Capture(t.Context(), &db, nil, coverage.Vocabulary{}, runtime.HCL())
+
+			c.Assert(err, qt.IsNil)
+			data := must.Must(fs.ReadFile(snapshot, schemaartifact.FileName))
+			c.Assert(string(data), qt.Contains, tc.want)
+			c.Assert(string(data), qt.Not(qt.Contains), "hunter2")
 		})
 	}
 }

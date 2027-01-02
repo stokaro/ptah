@@ -268,14 +268,16 @@ func runIntegrationTests(_ *cobra.Command, _ []string, opts *rootOptions) error 
 		os.Exit(1)
 	}
 
-	switch {
-	case executedTests == 0 && report.SkippedTests > 0:
-		fmt.Printf("\n⏭️  All requested tests were skipped.\n")
-	case report.SkippedTests > 0:
-		fmt.Printf("\n🎉 All executed tests passed; %d skipped.\n", report.SkippedTests)
-	default:
-		fmt.Printf("\n🎉 All tests passed!\n")
+	// A run that only skipped has checked nothing, and its success would read
+	// as if it had.
+	if executedTests == 0 {
+		return fmt.Errorf("no scenario ran: all %d requested scenarios were skipped", report.SkippedTests)
 	}
+	if report.SkippedTests > 0 {
+		fmt.Printf("\n🎉 All executed tests passed; %d skipped.\n", report.SkippedTests)
+		return nil
+	}
+	fmt.Printf("\n🎉 All tests passed!\n")
 	return nil
 }
 

@@ -138,7 +138,7 @@ func TestRebind(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			got := sqlutil.Rebind(tc.dialect, tc.query)
+			got := sqlutil.Rebind(tc.query, tc.dialect)
 			c.Assert(got, qt.Equals, tc.want)
 		})
 	}

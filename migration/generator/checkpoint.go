@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/portablegrants"
 	"ptah.run/internal/preexisting"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/internal/unreadkinds"
@@ -591,11 +592,12 @@ func generateCheckpointFromConn(ctx context.Context, shadowConn *dbschema.Databa
 		return "", "", fmt.Errorf("checkpoint generation failed: %w", err)
 	}
 
-	shadowRead, err := readCheckpointShadow(ctx, shadowConn, opts, held)
+	history := historyText(migrations)
+	shadowRead, err := readCheckpointShadow(ctx, shadowConn, opts, held, serverwide.Of(shadowConn.Info().Dialect, history))
 	if err != nil {
 		return "", "", err
 	}
-	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, historyText(migrations), held, shadowRead.schema)
+	heldRoles := preexisting.LeaveOutRoles(shadowConn.Info().Dialect, history, held, shadowRead.schema)
 	logingrants.Report(opts.Diagnostics, shadowRead.schema)
 	preexisting.Report(opts.Diagnostics, slices.Concat(shadowRead.leftOut.LeftOut(), heldRoles))
 	return renderCheckpointShadow(ctx, shadowConn, opts, shadowRead)
@@ -609,11 +611,16 @@ type checkpointShadowRead struct {
 }
 
 func readCheckpointShadow(
-	ctx context.Context, conn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions, held *catalog.Database,
+	ctx context.Context, conn *dbschema.DatabaseConnection, opts CheckpointFromShadowOptions, held *catalog.Database, history serverwide.Run,
 ) (checkpointShadowRead, error) {
 	// A snapshot describes the objects the replay built. The reader records
 	// pre-existing server objects separately from unread access catalog kinds.
-	readCtx, leftOut := readscope.Held(readscope.Snapshot(readscope.Authored(ctx)), heldSubjects(held))
+	kinds := opts.Runtime.Codecs().ServerObjectKinds()
+	subjects := heldSubjects(held)
+	readCtx := readscope.RunCreated(readscope.Snapshot(readscope.Authored(ctx)), func(subject objectidentity.ID) bool {
+		return !slices.ContainsFunc(subjects, func(other objectidentity.ID) bool { return other.Key() == subject.Key() })
+	})
+	readCtx, leftOut := readscope.Held(readCtx, slices.DeleteFunc(slices.Clone(subjects), func(subject objectidentity.ID) bool { return writes(history, kinds, subject) }))
 	var withheld *readscope.WithheldAccessCatalog
 	if !opts.Trust.Trusted && devclean.DevReplayRealm(conn.Info()) == devclean.ReplayRealmDatabase {
 		readCtx, withheld = readscope.AllowWithheldAccessCatalog(readCtx)
@@ -624,6 +631,9 @@ func readCheckpointShadow(
 	}
 	schema, err := dbschema.ReadSchemaWithSchemasContext(exclusion.ReadContext(readCtx), conn, opts.Schemas)
 	if err != nil {
+		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
+	}
+	if err := history.RefuseUnread(schema, kinds); err != nil {
 		return checkpointShadowRead{}, fmt.Errorf("checkpoint generation failed: read shadow schema: %w", err)
 	}
 	schema, report, err := exclusion.Observed(schema, atlasfilter.NativeNaming(conn.Info()))
@@ -724,6 +734,14 @@ func heldSubjects(schema *catalog.Database) []objectidentity.ID {
 		subjects = append(subjects, record.Subject)
 	}
 	return subjects
+}
+
+// writes reports an object of the whole server that history writes. The snapshot
+// has it even where the server held it: a statement with IF NOT EXISTS leaves
+// that one, and the schema the history builds has it.
+func writes(history serverwide.Run, kinds []schemaext.ServerObjectKind, subject objectidentity.ID) bool {
+	index := slices.IndexFunc(kinds, func(kind schemaext.ServerObjectKind) bool { return kind.Model == schemaext.Kind(subject.Kind) })
+	return index >= 0 && history.Writes(kinds[index], subject)
 }
 
 // withCarriedRows is the up body of a checkpoint carrying rows: the schema,

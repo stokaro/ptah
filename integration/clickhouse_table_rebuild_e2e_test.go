@@ -1062,7 +1062,7 @@ func TestClickHouseTableRebuild_PlanIsMarkedDestructive(t *testing.T) {
 	c.Assert(os.WriteFile(file, []byte(rebuildEvents), 0o600), qt.IsNil)
 
 	planned := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: clirun.WithoutPtahVariables(os.Environ())},
-		"schema", "plan", "--db-url", url, "--schema-file", file, "--allow-table-rebuild", "--dry-run", "--json")
+		"schema", "plan", "--db-url", url, "--schema-file", file, "--allow-table-rebuild", "--dry-run", "--format=json")
 
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
 	var document struct {

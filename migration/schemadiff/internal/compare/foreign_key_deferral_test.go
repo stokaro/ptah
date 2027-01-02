@@ -7,9 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // deferrableDeclaration is a description whose child table carries a
@@ -63,7 +61,7 @@ func deferrableCatalog(deferrable bool, initially string) *catalog.Database {
 func deferralDiff(c *qt.C, desired *schemamodel.Database, current *catalog.Database) *difftypes.SchemaDiff {
 	c.Helper()
 	diff := &difftypes.SchemaDiff{}
-	compare.ConstraintsWithSemantics(desired, current, diff, nil, identifier.ForDialect("postgres"))
+	on(c, "postgres").constraints(desired, current, diff)
 	return diff
 }
 

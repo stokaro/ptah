@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,9 +38,14 @@ type exemption struct {
 	file, text, why string
 }
 
+// providerRoot is where the site's import step writes the provider pages.
+const providerRoot = "docs/site/src/content/docs/_providers/"
+
 const (
 	absent = "names a spelling in order to say the native binary does not have it"
 	quoted = "quotes text the binary prints, which begins with the program's name"
+	// released marks text that the newest release of a provider publishes.
+	released = "asks for the JSON document with --json, in the newest release of the provider"
 )
 
 // notCommands are the exemptions. An entry covers every place its page writes
@@ -59,6 +65,24 @@ var notCommands = []exemption{
 	{"docs/conformance.md", "ptah-compat exits 0 where Atlas CE exits 1", "names a class of measured difference"},
 	{"docs/adr/0004-constrained-artifact-mutation.md", "ptah - ptah_apply_patch", "quotes how a heading renders"},
 	{"docs/site/src/content/docs/inference/troubleshooting.md", "ptah inference works against PostgreSQL with pgvector and against a provider engine", quoted},
+}
+
+// providerPages are the command lines of imported provider pages that this tree
+// refuses. A provider publishes its pages with its release, and the import shows
+// the release docs/site/scripts/data/provider-docs.json names, so the text can
+// only change there. An entry is judged when its page was imported: the release
+// that corrects the page makes the entry unused, and the gate then asks for its
+// removal.
+var providerPages = []exemption{
+	{providerRoot + "mongodb/usage.md", "ptah providers check --provider-engine mongodb --json", released},
+	{providerRoot + "spanner/usage.md", "ptah providers check --provider-config providers.json --provider-engine spanner --json", released},
+}
+
+// importedExemptions are the entries of providerPages whose page is in files.
+func importedExemptions(files []string) []exemption {
+	return slices.DeleteFunc(slices.Clone(providerPages), func(exempt exemption) bool {
+		return !slices.Contains(files, exempt.file)
+	})
 }
 
 // trees are the two binaries' command trees.
@@ -83,7 +107,7 @@ func TestDocumentedCommandLinesResolve(t *testing.T) {
 	c.Assert(programLines(lines, doccommands.Compat) >= minCompatLines, qt.IsTrue,
 		qt.Commentf("found %d ptah-compat command lines", programLines(lines, doccommands.Compat)))
 
-	findings, unused := judge(trees(), lines, notCommands)
+	findings, unused := judge(trees(), lines, slices.Concat(notCommands, importedExemptions(files)))
 	c.Assert(findings, qt.DeepEquals, []string(nil))
 	c.Assert(unused, qt.DeepEquals, []string(nil))
 }
@@ -237,7 +261,7 @@ func documentationFiles(c *qt.C, repository string) []string {
 		exec.Command("git", "-c", "core.quotePath=false",
 			"ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md", "*.mdx"),
 		exec.Command("git", "-c", "core.quotePath=false",
-			"ls-files", "--others", "--ignored", "--exclude-standard", "--", "docs/site/src/content/docs/_providers/"),
+			"ls-files", "--others", "--ignored", "--exclude-standard", "--", providerRoot),
 	} {
 		cmd.Dir = repository
 		cmd.Stdout = &out
@@ -246,7 +270,7 @@ func documentationFiles(c *qt.C, repository string) []string {
 
 	var files []string
 	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
-		if strings.HasPrefix(line, "docs/site/src/content/docs/_providers/") && !strings.HasSuffix(line, ".md") {
+		if strings.HasPrefix(line, providerRoot) && !strings.HasSuffix(line, ".md") {
 			continue
 		}
 		if line == "" || strings.Contains("/"+line, "/testdata/") {

@@ -32,19 +32,20 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migraterun"
-	"ptah.run/internal/cli/internal/migratetimeout"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devreach"
-	"ptah.run/internal/errorkind"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/onlineddl"
 	"ptah.run/internal/preflight"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/repaircommand"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/urlname"
@@ -67,7 +68,6 @@ const (
 	dryRunFlag               = "dry-run"
 	verboseFlag              = "verbose"
 	confirmFlag              = "confirm"
-	jsonFlag                 = "json"
 	migrationLockTimeoutFlag = "migration-lock-timeout"
 	lockTimeoutFlag          = "lock-timeout"
 	statementTimeoutFlag     = "statement-timeout"
@@ -80,9 +80,9 @@ const (
 )
 
 type options struct {
+	revisiontarget.Options
+
 	featureRuntime       engine.SchemaRuntime
-	dbURL                string
-	migrationsDir        string
 	target               string
 	shadowDB             string
 	replay               dbcli.ReplayFlags
@@ -92,8 +92,6 @@ type options struct {
 	allowValueRounding   bool
 	valueRounding        migrator.ValueRounding
 	plan                 bool
-	dirFormat            string
-	atlasEnv             string
 	dryRun               bool
 	verbose              bool
 	skipConfirm          bool
@@ -111,16 +109,9 @@ type options struct {
 	webhook              string
 	plainHTTP            bool
 	verifySum            bool
-	connectTimeout       string
-	configPath           string
-	envName              string
-	migrationsSchema     string
-	migrationsTable      string
-	migrationsEngine     string
 	actor                string
 	actorOrigin          string
 	runReference         string
-	revisionTableFormat  string
 	logFormat            string
 	logLevel             string
 	metricsAddr          string
@@ -190,8 +181,8 @@ before running down migrations in production.`,
 
 func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files (required)")
+	opts.RegisterFlags(flags)
+	opts.RegisterDirectoryFlags(flags, revisiontarget.PublishedDirUsage)
 	flags.StringVar(&opts.target, targetFlag, "",
 		"Version to roll back to; 0 rolls back every applied migration (this, --"+toTagFlag+" or --"+limitFlag+" is required)")
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "", "Ephemeral shadow database URL where the rollback plan is replayed and verified before touching the target")
@@ -213,20 +204,13 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.BoolVar(&opts.plan, planFlag, false,
 		"Derive the rollback from the schema difference instead of running the down migrations, "+
 			"requires --"+shadowDBFlag)
-	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Show what migrations would be rolled back without actually running them")
 	flags.BoolVar(&opts.verbose, verboseFlag, false, "Enable verbose output")
 	flags.BoolVar(&opts.skipConfirm, confirmFlag, false, "Skip confirmation prompt (use with caution!)")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the run's evidence as one JSON document, on success and on failure; needs --confirm or --dry-run")
-	// --json decides what standard output is, so it belongs to the invocation:
-	// an environment that exported PTAH_JSON for another verb's document would
-	// otherwise turn every rollback there into a JSON run.
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the run's evidence, on success and on failure; json needs --confirm or --dry-run")
 	// A shell profile cannot grant permission to roll back a database.
-	for _, name := range []string{confirmFlag, jsonFlag} {
-		if err := cmdflags.DisableEnvBinding(flags, name); err != nil {
-			panic(err)
-		}
+	if err := cmdflags.DisableEnvBinding(flags, confirmFlag); err != nil {
+		panic(err)
 	}
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
@@ -248,22 +232,13 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.logFormat, cliobs.LogFormatFlagName, "text", "Log format: text or json")
 	flags.StringVar(&opts.logLevel, cliobs.LogLevelFlagName, "info", "Log level: debug, info, warn, or error")
 	flags.StringVar(&opts.metricsAddr, cliobs.MetricsAddrFlagName, "", "Address for the Prometheus /metrics endpoint, such as :9090")
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	dbcli.RegisterAtlasProjectInternalFlags(flags)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 	dbcli.RegisterActorFlag(flags, &opts.actor, "migration log")
 	dbcli.RegisterActorOriginFlag(flags, &opts.actorOrigin, "migration log")
 	dbcli.RegisterRunReferenceFlag(flags, &opts.runReference, "migration log")
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
 }
 
-// resolveProjectOptions merges the project config under the flags. A command
-// hook the config supplies is checked against the program policy here, before
-// the command opens the database.
 // rollbackVerificationShadow is the shadow database a file-based rollback is
 // verified on, and empty under --plan. --plan takes the dev database for
 // itself: it builds the target schema there to derive the plan from.
@@ -277,17 +252,17 @@ func rollbackVerificationShadow(opts options) string {
 	return opts.shadowDB
 }
 
+// resolveProjectOptions merges the project config under the flags. A command
+// hook the config supplies is checked against the program policy here, before
+// the command opens the database.
 func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) (options, error) {
 	opts.valueRounding = valuerounding.MigrationPolicy(cmd.Context(), opts.allowValueRounding)
 	effectiveString := func(flagName, flagValue string, field projectconfig.StringField) string {
 		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
 	}
-	opts.dbURL = effectiveString(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
-	if err != nil {
+	if err := opts.ApplyProject(cmd, projectCfg); err != nil {
 		return opts, err
 	}
-	opts.migrationsDir = migrationsDir
 	opts.shadowDB = effectiveString(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
 	// Only a run with a shadow database replays SQL: the verification of the
 	// down files, and the rollback --plan derives.
@@ -295,8 +270,6 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 		return opts, fmt.Errorf("--%s is used only with --%s: a rollback without a shadow database replays no SQL",
 			typed, shadowDBFlag)
 	}
-	opts.dirFormat = effectiveString(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
-	opts.atlasEnv = effectiveString(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
 	// The runner decides how each down file runs, as it decides how
 	// `migrations up` runs each up file, and both take it from one place. It
 	// is parsed here, before the source is resolved, so a value that names no
@@ -339,33 +312,13 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	// Before the run connects, so a blank choice is refused without opening the
 	// target.
 	opts.lockName, err = migratelock.ResolveName(
-		migratelock.NameRequest(cmd, projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName).Present, opts.dbURL),
+		migratelock.NameRequest(cmd, projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName).Present, opts.DatabaseURL),
 		opts.migrationLockName,
 	)
 	if err != nil {
 		return opts, err
 	}
 	opts.lockTimeout = effectiveString(lockTimeoutFlag, opts.lockTimeout, projectconfig.StringMigrationLockTimeout)
-	opts.migrationsSchema = effectiveString(
-		dbcli.MigrationsSchemaFlagName,
-		opts.migrationsSchema,
-		projectconfig.StringMigrationRevisionsSchema,
-	)
-	opts.migrationsTable = effectiveString(
-		dbcli.MigrationsTableFlagName,
-		opts.migrationsTable,
-		projectconfig.StringMigrationRevisionsTable,
-	)
-	opts.revisionTableFormat = effectiveString(
-		dbcli.RevisionTableFormatFlagName,
-		opts.revisionTableFormat,
-		projectconfig.StringMigrationRevisionFormat,
-	)
-	opts.connectTimeout = effectiveString(
-		dbcli.ConnectTimeoutFlagName,
-		opts.connectTimeout,
-		projectconfig.StringMigrationConnectTimeout,
-	)
 	err = resolveRollbackSafety(cmd, &opts, projectCfg)
 	return opts, err
 }
@@ -373,10 +326,10 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 // rollbackSettingValues carries the flag strings one rollback parses, so the
 // parsers are one call at the call site rather than an error check each.
 type rollbackSettingValues struct {
+	target               revisiontarget.Options
 	lockTimeout          string
 	statementTimeout     string
 	migrationLockTimeout string
-	connectTimeout       string
 	// runner is parsed already, with the project options, and decides the
 	// provider options.
 	runner migrateflags.Runner
@@ -384,9 +337,9 @@ type rollbackSettingValues struct {
 
 // parsedRollbackSettings is what those strings mean to the migrator.
 type parsedRollbackSettings struct {
+	revisiontarget.Settings
 	timeouts             migrationfile.Timeouts
 	migrationLockTimeout time.Duration
-	connectTimeout       time.Duration
 	// providerOptions load the directory the way its runner runs it, the same
 	// for the rollback and for its verification on --shadow-db.
 	providerOptions []migrator.FSProviderOption
@@ -396,15 +349,15 @@ type parsedRollbackSettings struct {
 // on the first one that does not parse. `migrations up` reads the same
 // vocabulary through parseMigrationSettings.
 func parseRollbackSettings(values rollbackSettingValues) (parsedRollbackSettings, error) {
+	target, err := values.target.Parse()
+	if err != nil {
+		return parsedRollbackSettings{}, err
+	}
 	timeouts, err := migrateflags.ParseMigrationTimeouts(values.lockTimeout, values.statementTimeout)
 	if err != nil {
 		return parsedRollbackSettings{}, err
 	}
 	migrationLockTimeout, err := migrateflags.ParseMigrationLockTimeout(values.migrationLockTimeout)
-	if err != nil {
-		return parsedRollbackSettings{}, err
-	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(values.connectTimeout)
 	if err != nil {
 		return parsedRollbackSettings{}, err
 	}
@@ -415,9 +368,9 @@ func parseRollbackSettings(values rollbackSettingValues) (parsedRollbackSettings
 		providerOptions = append(providerOptions, migrator.WithOwnTransactions())
 	}
 	return parsedRollbackSettings{
+		Settings:             target,
 		timeouts:             timeouts,
 		migrationLockTimeout: migrationLockTimeout,
-		connectTimeout:       connectTimeout,
 		providerOptions:      providerOptions,
 	}, nil
 }
@@ -479,8 +432,8 @@ func typedCommand(cmd *cobra.Command) string {
 // errJSONNeedsConfirmation refuses a document run that would stop to ask a
 // person: the caller reading the document cannot answer the prompt, and a run
 // that ends at a declined prompt has no outcome the document can name.
-var errJSONNeedsConfirmation = fmt.Errorf("--%s needs --%s or --%s: a run that prints a document for a program cannot stop to ask for confirmation",
-	jsonFlag, confirmFlag, dryRunFlag)
+var errJSONNeedsConfirmation = fmt.Errorf("%s needs --%s or --%s: a run that prints a document for a program cannot stop to ask for confirmation",
+	outputformat.JSONSpelling, confirmFlag, dryRunFlag)
 
 //nolint:gocognit,gocyclo // Rollback selection and execution share one connection and error report.
 func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.Document) error {
@@ -494,7 +447,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	if err != nil {
 		return err
 	}
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.ConfigPath)
 	if err != nil {
 		return err
 	}
@@ -509,23 +462,23 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	if err != nil {
 		return err
 	}
-	dbURL := resolvedOpts.dbURL
-	migrationsDir := resolvedOpts.migrationsDir
+	dbURL := resolvedOpts.DatabaseURL
+	migrationsDir := resolvedOpts.MigrationsDir
 	targetVersionValue := resolvedOpts.target
-	migrationsSchema := resolvedOpts.migrationsSchema
-	migrationsTable := resolvedOpts.migrationsTable
+	migrationsSchema := resolvedOpts.MigrationsSchema
+	migrationsTable := resolvedOpts.MigrationsTable
 
 	runtime, err := startObservability(cmd, opts)
 	if err != nil {
 		return err
 	}
-	defer shutdownObservability(runtime)
-	// Under --json the document is the output, so everything written for a
+	defer runtime.Stop()
+	// Under --format json the document is the output, so everything written for a
 	// person goes to standard error.
 	emit := cliobs.NewEmitter(humanOutput(cmd, opts), runtime)
 
-	if dbURL == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
+	if err := resolvedOpts.RequireDatabase(projectCfg); err != nil {
+		return err
 	}
 
 	lockRequest := migratelock.NewRequests(
@@ -538,19 +491,27 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		return err
 	}
 
-	if migrationsDir == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
+	if err := resolvedOpts.RequireSource(projectCfg); err != nil {
+		return err
 	}
 	if err := requireStop(cmd.Flags(), opts, targetVersionValue); err != nil {
 		return err
 	}
 
-	dirFormat, err := migrationfile.ParseDirFormat(resolvedOpts.dirFormat)
+	// Before the source is resolved, so a malformed value is refused without
+	// fetching a published directory.
+	settings, err := parseRollbackSettings(rollbackSettingValues{
+		target:               resolvedOpts.Options,
+		lockTimeout:          resolvedOpts.lockTimeout,
+		statementTimeout:     resolvedOpts.statementTimeout,
+		migrationLockTimeout: resolvedOpts.migrationLockTimeout,
+		runner:               resolvedOpts.resolvedRunner,
+	})
 	if err != nil {
 		return err
 	}
 	source, err := migrationsource.Resolve(cmd.Context(), migrationsDir, migrationsource.Options{
-		DirFormat: dirFormat,
+		DirFormat: settings.DirFormat,
 		PlainHTTP: opts.plainHTTP,
 	})
 	if err != nil {
@@ -559,7 +520,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 	migrationsFS := source.FileSystem
 	document.ServerDetails.Options.Source = migrationsFS
 	migrationsDir = source.Display
-	dirFormat = source.DirFormat
+	dirFormat, revisionFormat := source.DirFormat, settings.RevisionFormat
 
 	// The integrity gate runs before the database connection, before the
 	// confirmation prompt, and before any rollback SQL is read: a run that is
@@ -586,27 +547,15 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		return err
 	}
 
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(resolvedOpts.revisionTableFormat)
-	if err != nil {
-		return err
-	}
-
 	if opts.verbose {
 		emit.Printf("Connecting to database: %s\n", dburldisplay.Format(dbURL))
 	}
 
-	settings, err := parseRollbackSettings(rollbackSettingValues{
-		lockTimeout:          resolvedOpts.lockTimeout,
-		statementTimeout:     resolvedOpts.statementTimeout,
-		migrationLockTimeout: resolvedOpts.migrationLockTimeout,
-		connectTimeout:       resolvedOpts.connectTimeout,
-		runner:               resolvedOpts.resolvedRunner,
-	})
-	if err != nil {
-		return err
+	session := revisiontarget.Session{
+		Cmd: cmd, Project: projectCfg, Lock: lockRequest, DatabaseURL: dbURL,
+		Timeouts: settings.timeouts, ConnectTimeout: settings.ConnectTimeout,
 	}
-
-	conn, err := connectTarget(cmd, projectCfg, dbURL, settings.timeouts, settings.connectTimeout)
+	conn, err := session.Connect()
 	if err != nil {
 		return err
 	}
@@ -617,7 +566,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 
 	// Before any migrator call: reading the status initializes the revision
 	// table, and a decision taken after the first write answers nothing.
-	if err := decideConnected(cmd, projectCfg, lockRequest, conn, settings.timeouts); err != nil {
+	if err := session.Decide(conn); err != nil {
 		return err
 	}
 
@@ -672,7 +621,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		tagResolution := downTagResolution{
 			toTag: resolvedOpts.toTag, conn: conn, migrationsFS: migrationsFS, dirFormat: dirFormat,
 			migrationsSchema: migrationsSchema, migrationsTable: migrationsTable,
-			migrationsEngine: opts.migrationsEngine, revisionFormat: revisionFormat,
+			migrationsEngine: opts.MigrationsEngine, revisionFormat: revisionFormat,
 		}
 		if targetVersion, err = resolveStop(cmd, emit, mig, opts.limit, targetVersion, tagResolution); err != nil {
 			return err
@@ -686,7 +635,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		}
 
 		if status.CurrentVersion <= targetVersion {
-			if err := checkUnusedShadowDB(cmd, conn.Info().Dialect, resolvedOpts.shadowDB, settings.connectTimeout); err != nil {
+			if err := checkUnusedShadowDB(cmd, conn.Info().Dialect, resolvedOpts.shadowDB, settings.ConnectTimeout); err != nil {
 				return err
 			}
 			report, err = finishDownAtOrBelowTarget(cmd.Context(), downNoopInputs{
@@ -720,14 +669,14 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 			currentVersion:   status.CurrentVersion,
 			targetVersion:    targetVersion,
 			dirFormat:        dirFormat,
-			atlasEnv:         resolvedOpts.atlasEnv,
-			connectTimeout:   settings.connectTimeout,
+			atlasEnv:         resolvedOpts.AtlasEnv,
+			connectTimeout:   settings.ConnectTimeout,
 			skipChecks:       resolvedOpts.skipChecks,
 			valueRounding:    resolvedOpts.valueRounding,
 			providerOptions:  settings.providerOptions,
 			revisionFormat:   revisionFormat,
 			trust:            dbcli.ShadowReplayTrust(cmd.Context()),
-			migrationsEngine: resolvedOpts.migrationsEngine,
+			migrationsEngine: resolvedOpts.MigrationsEngine,
 		}, emit); err != nil {
 			return derivedRollbackHint(cmd, err)
 		}
@@ -735,7 +684,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		inputs := rollbackInputs{
 			migrationsFS: migrationsFS, targetVersion: targetVersion, targetLabel: mig.VersionLabel(targetVersion),
 			dirFormat: dirFormat,
-			atlasEnv:  resolvedOpts.atlasEnv, connectTimeout: settings.connectTimeout,
+			atlasEnv:  resolvedOpts.AtlasEnv, connectTimeout: settings.ConnectTimeout,
 			migrationsTable: migrationsTable, migrationsSchema: migrationsSchema, providerOptions: settings.providerOptions,
 			revisionFormat: revisionFormat,
 		}
@@ -865,14 +814,14 @@ func newDownMigrator(spec downMigratorSpec) (*migrator.Migrator, error) {
 		append([]migrator.FSProviderOption{
 			migrator.WithStatementInterceptor(interceptor),
 			migrator.WithMigrationDirFormat(spec.dirFormat),
-			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: spec.resolved.atlasEnv}),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: spec.resolved.AtlasEnv}),
 		}, spec.settings.providerOptions...)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("error registering migrations: %w", err)
 	}
 	return mig.WithMigrationsTable(spec.migrationsSchema, spec.migrationsTable).
-		WithMigrationsEngine(spec.opts.migrationsEngine).
+		WithMigrationsEngine(spec.opts.MigrationsEngine).
 		WithActor(spec.opts.actor).
 		WithActorOrigin(spec.opts.actorOrigin).
 		WithRunReference(spec.opts.runReference).
@@ -917,7 +866,7 @@ type rollbackRun struct {
 }
 
 // downReport reports a run of migrations down once the migration lock it ran
-// under is released: in the document under --json, and in the closing lines.
+// under is released: in the document under --format json, and in the closing lines.
 // runErr is the outcome of the run and of the lock together, because a lock
 // lost or not released fails a run whose statements all committed, and a report
 // written while the lock was held could not say so.
@@ -992,7 +941,7 @@ func (rr *rollbackReport) finish(ctx context.Context, runErr error) error {
 	r := rr.run
 	opts, emit := r.opts, r.emit
 	// Last on every path from here, so it follows any line that says success.
-	// Under --json the document carries the same report.
+	// Under --format json the document carries the same report.
 	if !opts.jsonOutput {
 		defer emitLostLogEntries(emit, r.migrator)
 	}
@@ -1091,7 +1040,7 @@ func typedTargetVersion(flags *pflag.FlagSet, mig *migrator.Migrator, target str
 }
 
 // refuseFlagCombinations refuses, before anything is read or connected, the
-// flag combinations the command cannot run with: --json without --confirm or
+// flag combinations the command cannot run with: --format json without --confirm or
 // --dry-run, see [errJSONNeedsConfirmation], and --limit beside a flag that
 // names where the rollback stops, see [limitBesideStop].
 func refuseFlagCombinations(flags *pflag.FlagSet, opts *options) error {
@@ -1190,64 +1139,12 @@ func emitMigrateDownSummary(
 }
 
 // emitLostLogEntries tells a person that the migration log did not get
-// everything the rollback tried to write. Without --json this and the warnings
+// everything the rollback tried to write. Without --format json this and the warnings
 // above it are the whole report.
 func emitLostLogEntries(emit cliobs.Emitter, mig *migrator.Migrator) {
 	if notice := dbcli.LostLogEntriesNotice(mig.MigrationLogReport()); notice != "" {
 		emit.Println(notice)
 	}
-}
-
-// decideConnected refuses, against the server the run reached, the requests
-// that server may not carry: the migration lock, and timeouts for every
-// migration.
-func decideConnected(
-	cmd *cobra.Command,
-	projectCfg projectconfig.Config,
-	lockRequest migratelock.Requests,
-	conn *dbschema.DatabaseConnection,
-	timeouts migrationfile.Timeouts,
-) error {
-	if err := lockRequest.DecideSession(conn); err != nil {
-		return err
-	}
-	server := conn.Info()
-	return newTimeoutRequest(cmd, projectCfg, lockRequest.Timeout.DBURL).Decide(server.Dialect, server.Capabilities, timeouts)
-}
-
-// newTimeoutRequest is the run-wide timeout input of this command against
-// dbURL.
-func newTimeoutRequest(cmd *cobra.Command, projectCfg projectconfig.Config, dbURL string) migratetimeout.Request {
-	return migratetimeout.Request{
-		Cmd:                 cmd,
-		LockFlag:            lockTimeoutFlag,
-		StatementFlag:       statementTimeoutFlag,
-		LockFromConfig:      projectCfg.StringValue(projectconfig.StringMigrationLockTimeout).Present,
-		StatementFromConfig: projectCfg.StringValue(projectconfig.StringMigrationStatementTimeout).Present,
-		DBURL:               dbURL,
-	}
-}
-
-// connectTarget refuses run-wide timeouts the dialect dbURL names cannot
-// carry, and connects. The refusal comes first: connecting is what creates a
-// sqlite:// target's file.
-func connectTarget(
-	cmd *cobra.Command,
-	projectCfg projectconfig.Config,
-	dbURL string,
-	timeouts migrationfile.Timeouts,
-	connectTimeout time.Duration,
-) (*dbschema.DatabaseConnection, error) {
-	if err := newTimeoutRequest(cmd, projectCfg, dbURL).DecideFromURL(timeouts); err != nil {
-		return nil, err
-	}
-	connectCtx, cancelConnect := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	defer cancelConnect()
-	conn, err := dbschema.ConnectToDatabase(connectCtx, dbURL)
-	if err != nil {
-		return nil, fmt.Errorf("error connecting to database: %w", errorkind.TargetConnection(err))
-	}
-	return conn, nil
 }
 
 // newestFirst returns versions highest first, the order the migrator selects
@@ -1429,7 +1326,7 @@ func verifyRollbackOnShadow(
 	err = shadow.VerifyRollback(ctx, shadow.RollbackVerifyOptions{
 		TargetConnection:  v.targetConnection,
 		ShadowDatabaseURL: shadowDB,
-		FS:                v.migrationsFS,
+		MigrationsFS:      v.migrationsFS,
 		CurrentVersion:    v.currentVersion,
 		TargetVersion:     v.targetVersion,
 		ProviderOptions: append([]migrator.FSProviderOption{
@@ -1507,14 +1404,6 @@ func confirmRollback(opts *options, prompt io.Writer, input io.Reader, span roll
 	}
 	fmt.Fprintln(prompt)
 	return true, nil
-}
-
-func shutdownObservability(runtime *cliobs.Runtime) {
-	ctx, cancel := context.WithTimeout(context.Background(), cliobs.ShutdownTimeout)
-	defer cancel()
-	if err := runtime.Shutdown(ctx); err != nil {
-		runtime.Logger().Warn("failed to shut down observability", "error", err)
-	}
 }
 
 // downTagResolution carries what resolving --to-tag needs.
@@ -1714,19 +1603,19 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 	ctx := schemacompare.WithIgnoredExtensions(readscope.LeaveOutWithSetting(cmd.Context(), dbcli.ProjectFile), r.ignoredExtensions)
 	ctx = schemacompare.WithProjectDiffPolicy(ctx, r.projectPolicy)
 	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
-		Runtime:          r.runtime,
-		TargetConnection: r.conn,
-		DevDatabaseURL:   devURL,
-		FS:               r.migrationsFS,
-		TargetVersion:    r.targetVersion,
+		Runtime:           r.runtime,
+		TargetConnection:  r.conn,
+		ShadowDatabaseURL: devURL,
+		MigrationsFS:      r.migrationsFS,
+		TargetVersion:     r.targetVersion,
 		ProviderOptions: append([]migrator.FSProviderOption{
 			migrator.WithMigrationDirFormat(r.dirFormat),
 			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: r.atlasEnv}),
 		}, r.providerOptions...),
 		RevisionTableFormat: r.revisionFormat,
 		ConnectTimeout:      r.connectTimeout,
-		RevisionsTable:      r.revisionsTable,
-		RevisionsSchema:     r.revisionsSchema,
+		MetadataTables:      revisiontable.Configured(string(r.revisionFormat), r.revisionsTable),
+		MetadataSchema:      r.revisionsSchema,
 		Exclude:             r.exclude,
 		ExcludeSources:      r.excludeSources,
 		// The derived plan executes, as the plan of `schema apply` does, so a
@@ -1852,7 +1741,7 @@ func buildRollbackExecution(r rollbackRun, hook migrator.PreMigrationHook) rollb
 func newDynamicRollback(resolved options, opts *options, conn *dbschema.DatabaseConnection, in rollbackInputs) dynamicRollback {
 	return dynamicRollback{
 		runtime:               resolved.featureRuntime,
-		migrationsEngine:      resolved.migrationsEngine,
+		migrationsEngine:      resolved.MigrationsEngine,
 		conn:                  conn,
 		devURL:                resolved.shadowDB,
 		migrationsFS:          in.migrationsFS,

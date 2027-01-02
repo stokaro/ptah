@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
@@ -25,9 +26,13 @@ import (
 func ForTarget(ctx context.Context, runtime featureplan.DeclarationRuntime, target string, caps capability.Capabilities) modelast.Lowering {
 	result := modelast.Lowering{Context: ctx, Runtime: runtime, Capabilities: caps}
 	result.GrantOptionRevokesFirst = platform.NormalizeDialect(target) == platform.SQLServer
+	result.KeyGrantsFirst = platform.NormalizeDialect(target) == platform.Oracle
 	if platform.IsPostgresFamily(target) {
 		result.CommonMetadata = postgresMetadata(target)
 		result.ResolvesBodyAtCreate = pgplanner.ResolvesBodyAtCreate
+	}
+	if platform.NormalizeDialect(target) == platform.ClickHouse {
+		result.CommonMetadata = clickHouseMetadata
 	}
 	return result
 }
@@ -50,4 +55,18 @@ func postgresMetadata(target string) func(context.Context, []ast.Node, []schemae
 		}
 		return result, ctx.Err()
 	}
+}
+
+// clickHouseMetadata describes the roles a ClickHouse render creates, so the
+// owner of an object that names one, such as a settings profile, can order
+// itself after them.
+func clickHouseMetadata(ctx context.Context, nodes []ast.Node, _ []schemaext.DefinedType) ([]featureplan.CommonStep, error) {
+	builder := objectidentity.NewBuilder(identifier.ForDialect(platform.ClickHouse))
+	result := make([]featureplan.CommonStep, len(nodes))
+	for i, node := range nodes {
+		if role, ok := node.(*ast.CreateRoleNode); ok {
+			result[i].Effects = []plangraph.Effect{{Subject: builder.Role(role.Name), Action: plangraph.Create}}
+		}
+	}
+	return result, ctx.Err()
 }

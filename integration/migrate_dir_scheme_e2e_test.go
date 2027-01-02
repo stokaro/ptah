@@ -10,6 +10,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 func TestMigrateDirectorySchemeDiagnosticsE2E(t *testing.T) {
@@ -17,11 +19,8 @@ func TestMigrateDirectorySchemeDiagnosticsE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 
-	repoRoot := e2eRepoRoot(t)
-	compatBinary := filepath.Join(t.TempDir(), "ptah-compat")
-	nativeBinary := filepath.Join(t.TempDir(), "ptah")
-	buildPtahCompat(c, ctx, repoRoot, compatBinary)
-	buildPtah(c, ctx, repoRoot, nativeBinary)
+	compatBinary := clirun.Build(c, clirun.Compat)
+	nativeBinary := clirun.Build(c, clirun.Ptah)
 
 	compatCases := []struct {
 		name string

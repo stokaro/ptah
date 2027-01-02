@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-func TestSplitStatements(t *testing.T) {
+func TestSplitStatementsWithoutComments(t *testing.T) {
 	tests := []struct {
 		name     string
 		sql      string
@@ -54,17 +54,18 @@ func TestSplitStatements(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := sqlutil.SplitStatements(tt.sql)
+			result := sqlutil.SplitStatementsWithoutComments(tt.sql)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-// TestSplitStatements_AtlasDelimiterBeforeCommentStripping pins the order the
-// composition works in: the `-- atlas:delimiter` directive lives in a comment,
-// so normalizing client delimiters must happen before comments are stripped or
-// the directive is destroyed with the comment that carries it.
-func TestSplitStatements_AtlasDelimiterBeforeCommentStripping(t *testing.T) {
+// TestSplitStatementsWithoutComments_AtlasDelimiterBeforeCommentStripping
+// pins the order the composition works in: the `-- atlas:delimiter` directive
+// lives in a comment, so normalizing client delimiters must happen before
+// comments are stripped or the directive is destroyed with the comment that
+// carries it.
+func TestSplitStatementsWithoutComments_AtlasDelimiterBeforeCommentStripping(t *testing.T) {
 	c := qt.New(t)
 
 	sql := `-- atlas:delimiter -- end
@@ -76,7 +77,7 @@ END;
 -- end
 CALL dorepeat(1000);`
 
-	result := sqlutil.SplitStatements(sql)
+	result := sqlutil.SplitStatementsWithoutComments(sql)
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE PROCEDURE dorepeat(p1 INT)
@@ -88,39 +89,39 @@ END`,
 	})
 }
 
-func TestSplitStatementsForDialect_BlankDialectFallsBack(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_BlankDialectFallsBack(t *testing.T) {
 	c := qt.New(t)
 
 	// A blank dialect falls back to the dialect-blind split, matching
-	// SplitStatements exactly.
+	// SplitStatementsWithoutComments exactly.
 	sql := "CREATE TABLE users (id SERIAL PRIMARY KEY); CREATE INDEX idx ON users(id);"
-	c.Assert(sqlutil.SplitStatementsForDialect("", sql), qt.DeepEquals, sqlutil.SplitStatements(sql))
-	c.Assert(sqlutil.SplitStatementsForDialect("  ", sql), qt.DeepEquals, sqlutil.SplitStatements(sql))
+	c.Assert(sqlutil.SplitStatementsWithoutCommentsForDialect(sql, ""), qt.DeepEquals, sqlutil.SplitStatementsWithoutComments(sql))
+	c.Assert(sqlutil.SplitStatementsWithoutCommentsForDialect(sql, "  "), qt.DeepEquals, sqlutil.SplitStatementsWithoutComments(sql))
 }
 
-// TestSplitStatementsForDialect_StripsCommentsPerStatement pins the dialect
+// TestSplitStatementsWithoutCommentsForDialect_StripsCommentsPerStatement pins the dialect
 // path's shape: statements are split first, then each is stripped and dropped
 // when only comments remain.
-func TestSplitStatementsForDialect_StripsCommentsPerStatement(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_StripsCommentsPerStatement(t *testing.T) {
 	c := qt.New(t)
 
 	sql := "-- create users\nCREATE TABLE users (id INT);\n-- trailing comment only\n"
 
-	c.Assert(sqlutil.SplitStatementsForDialect(platform.MySQL, sql), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithoutCommentsForDialect(sql, platform.MySQL), qt.DeepEquals, []string{
 		"CREATE TABLE users (id INT)",
 	})
 }
 
-// TestSplitStatementsForDialect_MySQLBackslashEscape pins the reason the
+// TestSplitStatementsWithoutCommentsForDialect_MySQLBackslashEscape pins the reason the
 // dialect-aware entry point exists: a semicolon inside a backslash-escaped
 // string literal must not leak out into a separately-executed statement on the
 // engines that process C-style escapes.
-func TestSplitStatementsForDialect_MySQLBackslashEscape(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_MySQLBackslashEscape(t *testing.T) {
 	c := qt.New(t)
 
 	sql := `INSERT INTO t (v) VALUES ('a\';b'); INSERT INTO t (v) VALUES ('c');`
 
-	c.Assert(sqlutil.SplitStatementsForDialect(platform.MySQL, sql), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithoutCommentsForDialect(sql, platform.MySQL), qt.DeepEquals, []string{
 		`INSERT INTO t (v) VALUES ('a\';b')`,
 		`INSERT INTO t (v) VALUES ('c')`,
 	})

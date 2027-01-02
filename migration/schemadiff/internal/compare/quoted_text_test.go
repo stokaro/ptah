@@ -6,7 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
-	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
@@ -30,9 +29,9 @@ type quotedTextView struct {
 	stored   string
 }
 
-// TestViewDefinitionsWithDialect_StringsThatDifferAreAChange holds bodies
+// TestViewDefinitions_StringsThatDifferAreAChange holds bodies
 // whose strings differ to a body change.
-func TestViewDefinitionsWithDialect_StringsThatDifferAreAChange(t *testing.T) {
+func TestViewDefinitions_StringsThatDifferAreAChange(t *testing.T) {
 	tests := []quotedTextView{
 		{
 			name: "whitespace in a literal", dialect: platform.Postgres,
@@ -67,20 +66,17 @@ func TestViewDefinitionsWithDialect_StringsThatDifferAreAChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ViewDefinitionsWithDialect(
-				schemamodel.View{Name: "v", Body: test.declared},
-				catalog.View{Name: "v", Body: test.stored},
-				test.dialect,
-			)
+			diff := on(c, test.dialect).view(c, schemamodel.View{Name: "v", Body: test.declared},
+				catalog.View{Name: "v", Body: test.stored})
 
 			c.Assert(diff.Changes["body"], qt.Not(qt.Equals), "")
 		})
 	}
 }
 
-// TestViewDefinitionsWithDialect_OneBodyIsNoChange holds bodies that differ
+// TestViewDefinitions_OneBodyIsNoChange holds bodies that differ
 // only outside their strings to no change.
-func TestViewDefinitionsWithDialect_OneBodyIsNoChange(t *testing.T) {
+func TestViewDefinitions_OneBodyIsNoChange(t *testing.T) {
 	tests := []quotedTextView{
 		{
 			name: "whitespace after a literal ending in a backslash", dialect: platform.Postgres,
@@ -103,11 +99,8 @@ func TestViewDefinitionsWithDialect_OneBodyIsNoChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ViewDefinitionsWithDialect(
-				schemamodel.View{Name: "v", Body: test.declared},
-				catalog.View{Name: "v", Body: test.stored},
-				test.dialect,
-			)
+			diff := on(c, test.dialect).view(c, schemamodel.View{Name: "v", Body: test.declared},
+				catalog.View{Name: "v", Body: test.stored})
 
 			c.Assert(diff.Changes, qt.HasLen, 0)
 		})
@@ -124,7 +117,8 @@ type quotedTextCheck struct {
 
 // quotedTextCheckDiff compares one table holding the declared CHECK with one
 // holding the stored clause, with no server spelling.
-func quotedTextCheckDiff(check quotedTextCheck) *difftypes.SchemaDiff {
+func quotedTextCheckDiff(c *qt.C, check quotedTextCheck) *difftypes.SchemaDiff {
+	c.Helper()
 	declared := &schemamodel.Database{
 		Tables:      []schemamodel.Table{{StructName: "T", Name: "t"}},
 		Fields:      []schemamodel.Field{{StructName: "T", Name: "c", Type: "TEXT"}},
@@ -135,8 +129,7 @@ func quotedTextCheckDiff(check quotedTextCheck) *difftypes.SchemaDiff {
 		Constraints: []catalog.Constraint{{Name: "k", TableName: "t", Type: "CHECK", CheckClause: new(check.stored)}},
 	}
 	diff := &difftypes.SchemaDiff{}
-	compare.ConstraintsWithSemantics(declared, live, diff,
-		&config.CompareOptions{Dialect: check.dialect}, identifier.ForDialect(check.dialect))
+	on(c, check.dialect).constraints(declared, live, diff)
 	return diff
 }
 
@@ -155,7 +148,7 @@ func TestConstraints_CheckStringsThatDifferAreAChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := quotedTextCheckDiff(test)
+			diff := quotedTextCheckDiff(c, test)
 
 			c.Assert(diff.ConstraintsAdded.Names(), qt.DeepEquals, []string{"k"})
 		})
@@ -182,7 +175,7 @@ func TestConstraints_OneCheckStringIsNoChange(t *testing.T) {
 		t.Run(test.dialect+"/"+test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := quotedTextCheckDiff(test)
+			diff := quotedTextCheckDiff(c, test)
 
 			c.Assert(diff.ConstraintsAdded, qt.HasLen, 0)
 		})

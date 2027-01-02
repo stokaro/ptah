@@ -394,7 +394,7 @@ var (
 // differences and its attribute delta are encoded as given; a list the change
 // does not hold is written null. Each call returns independent definitions.
 func ChangeCodecs() []schemaext.Codec {
-	models := Codecs()
+	models := modelCodecs()
 	stringList := `{"anyOf":[{"type":"null"},{"type":"array","minItems":1,"items":{"type":"string","minLength":1}}]}`
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DomainChange]{

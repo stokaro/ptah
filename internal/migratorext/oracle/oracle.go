@@ -103,9 +103,9 @@ WHERE owner = ? AND table_name = ?`, []any{table.ConfiguredOrConnectionSchema(),
 // unquoted, so the catalog holds their upper-case fold; the table name is
 // quoted and kept as given.
 func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table migratorext.Table, column string) (bool, error) {
-	query := sqlutil.Rebind(platform.Oracle, `SELECT COUNT(*)
+	query := sqlutil.Rebind(`SELECT COUNT(*)
 FROM all_tab_columns
-WHERE owner = ? AND table_name = ? AND column_name = ?`)
+WHERE owner = ? AND table_name = ? AND column_name = ?`, platform.Oracle)
 	var count int
 	if err := q.QueryRowContext(
 		ctx,
@@ -163,7 +163,7 @@ type checks struct{}
 
 // Validate refuses an assertion that takes a NEXTVAL, which no transaction
 // rolls back anywhere, so the text is the only place it can be refused.
-func (checks) Validate(assertion string) error {
+func (checks) Validate(assertion, _ string) error {
 	lex := lexer.NewLexerWithOptions(assertion, dialectlexer.Options(platform.Oracle))
 	for {
 		token := lex.NextToken()

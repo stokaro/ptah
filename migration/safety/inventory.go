@@ -153,6 +153,21 @@ var objectKinds = []objectKind{
 		},
 		addedSeverity: Warning, removedSeverity: Warning,
 	},
+	// The query optimizer takes an ASSUME constraint as true without checking a
+	// row, so adding one can change what a query returns. Removing one is rated
+	// as the removal of any constraint is: DROP CONSTRAINT does not say which
+	// kind it drops, so the plan check cannot rate the statement lower.
+	{
+		stem:    "assumptions",
+		matched: func(d *difftypes.SchemaDiff) int { return d.Matched.Assumptions },
+		added: func(d *difftypes.SchemaDiff) int {
+			return sumTables(d, func(t difftypes.TableDiff) int { return len(t.AssumptionsAdded) })
+		},
+		removed: func(d *difftypes.SchemaDiff) int {
+			return sumTables(d, func(t difftypes.TableDiff) int { return len(t.AssumptionsRemoved) })
+		},
+		addedSeverity: Warning, removedSeverity: Destructive,
+	},
 	// A dropped database takes every object in it.
 	{
 		stem:          "schemas",

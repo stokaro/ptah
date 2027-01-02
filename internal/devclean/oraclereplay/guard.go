@@ -19,7 +19,7 @@ type guard struct{}
 // Validate accepts local schema statements. Trust can authorize stored
 // code but cannot change the session, the lock or the scope of cleanup.
 func (guard) Validate(stmt string, scope replay.Scope) error {
-	for _, part := range sqlutil.SplitSQLStatementsForDialect(stmt, platform.Oracle) {
+	for _, part := range sqlutil.SplitStatementsWithCommentsForDialect(stmt, platform.Oracle) {
 		tokens := replay.Tokens(part, dialectlexer.Options(platform.Oracle))
 		if err := validate(tokens, scope); err != nil {
 			return err
@@ -57,7 +57,7 @@ func validate(tokens []lexer.Token, scope replay.Scope) error {
 		}
 		// A local-looking statement can resolve a public synonym or a function
 		// outside the account. Only ordinary table comments are self-contained.
-		if first == "COMMENT" && replay.TokenSequenceAt(tokens, 1, "ON", "TABLE") {
+		if first == "COMMENT" && lexer.KeywordsAt(tokens, 1, "ON", "TABLE") {
 			return nil
 		}
 	}
@@ -71,7 +71,7 @@ func validateDDL(tokens []lexer.Token, scope replay.Scope) error {
 	if replay.Keyword(tokens, 1) == "PACKAGE" {
 		i = 1
 	}
-	if replay.TokenSequenceAt(tokens, 1, "OR", "REPLACE", "PACKAGE") {
+	if lexer.KeywordsAt(tokens, 1, "OR", "REPLACE", "PACKAGE") {
 		i = 3
 	}
 	if i < 0 {
@@ -87,7 +87,7 @@ func validateDDL(tokens []lexer.Token, scope replay.Scope) error {
 	default:
 		return refuse("object outside the dev account")
 	}
-	if kind == "MATERIALIZED" && (!replay.TokenSequenceAt(tokens, i, "MATERIALIZED", "VIEW") || replay.Keyword(tokens, i+2) == "LOG") {
+	if kind == "MATERIALIZED" && (!lexer.KeywordsAt(tokens, i, "MATERIALIZED", "VIEW") || replay.Keyword(tokens, i+2) == "LOG") {
 		return refuse("materialized view log")
 	}
 	if kind == "UNIQUE" && replay.Keyword(tokens, i+1) != "INDEX" {
@@ -102,8 +102,14 @@ func validateDDL(tokens []lexer.Token, scope replay.Scope) error {
 		return refuse("DDL target outside the dev account")
 	}
 	if !scope.TrustedSQL {
-		for _, word := range []string{"SELECT", "AS", "REFERENCES", "NEXTVAL", "CURRVAL", "EXECUTE"} {
-			if replay.ContainsIdentifier(tokens, word) {
+		for _, word := range []string{"SELECT", "AS", "REFERENCES", "EXECUTE"} {
+			if replay.ContainsKeywords(tokens, word) {
+				return refuse("reference that needs trusted SQL")
+			}
+		}
+		// A sequence's pseudo-column is a name, which quotes do not hide.
+		for _, name := range []string{"NEXTVAL", "CURRVAL"} {
+			if replay.ContainsIdentifier(tokens, name) {
 				return refuse("reference that needs trusted SQL")
 			}
 		}

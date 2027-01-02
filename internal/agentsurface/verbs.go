@@ -89,6 +89,11 @@ var verbs = map[string]Verb{
 		"drops every schema object in the database it is given"},
 	"db read": {TargetReads, ScratchNone,
 		"introspects the database and prints what it found"},
+	"db start": {TargetWrites, ScratchNone,
+		"creates a database in a new container that keeps running and runs the baseline of a docker block there; it refuses a " +
+			"container name that is taken, so no existing database is changed"},
+	"db stop": {TargetWrites, ScratchNone,
+		"removes a container that db start started, with the database in it and its data"},
 	"db vulnerabilities": {TargetReads, ScratchNone,
 		"reads the database product, server version and installed extensions, then matches them against a reviewed advisory " +
 			"snapshot it carries built in or fetches over HTTPS, naming only each scanned engine's snapshot file"},
@@ -195,8 +200,9 @@ var verbs = map[string]Verb{
 		"reads the target or replays migrations on a disposable dev database and resets it after planning"},
 	"migrations pull": {TargetNone, ScratchNone,
 		"downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk"},
-	"migrations push": {TargetNone, ScratchNone,
-		"uploads a migration directory from disk to an OCI registry"},
+	"migrations push": {TargetNone, ScratchRewrites,
+		"uploads a migration directory from disk to a registry or a bucket; with `--store-schemas` it first replays the " +
+			"directory into `--shadow-db`, which is emptied before and after"},
 	"migrations rebase": {TargetReads, ScratchNone,
 		"re-timestamps a migration to the end of history and re-hashes the directory; the " +
 			"target is read to check whether the migration has been applied"},

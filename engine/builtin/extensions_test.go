@@ -15,7 +15,9 @@ import (
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
+	"ptah.run/dialect/clickhouse/chcollection"
 	"ptah.run/dialect/clickhouse/chdiff"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/cockroachdb/crdbast"
 	"ptah.run/dialect/cockroachdb/crdbdiff"
@@ -26,6 +28,7 @@ import (
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/timescaledb/tsast"
@@ -34,6 +37,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -120,6 +124,31 @@ func clickhouseWorkloadEntityFixture() extensionFixture {
 	}}, wantSQL: "CREATE OR REPLACE WORKLOAD team IN all SETTINGS weight = 2, max_io_requests = 10 FOR io;\n"}
 }
 
+func clickhouseSettingsProfileFixture() extensionFixture {
+	return extensionFixture{payload: &chprofile.Operation{Name: "analyst", Change: chprofile.Change{
+		Before: &chprofile.Observed{Definition: chprofile.Definition{Settings: []chprofile.Setting{{Name: "max_threads", Value: "4"}}}},
+		After: &chprofile.Desired{Definition: chprofile.Definition{Inherit: []string{"default"}, To: chschema.RoleSelection{All: true, Except: []string{"admin"}},
+			Settings: []chprofile.Setting{{Name: "max_threads", Value: "8", Max: "16", Writability: chprofile.Const}}}},
+	}}, wantSQL: "ALTER SETTINGS PROFILE analyst SETTINGS INHERIT default, max_threads = 8 MAX 16 CONST TO ALL EXCEPT admin;\n"}
+}
+
+func clickhouseNamedCollectionFixture() extensionFixture {
+	return extensionFixture{payload: &chcollection.Operation{Name: "source", Change: chcollection.Change{
+		Before: &chcollection.Observed{Items: []chcollection.Held{{Key: "host"}, {Key: "port"}}}, Set: []string{"password"}, Delete: []string{"port"},
+		After: &chcollection.Desired{Items: []chcollection.Item{{Key: "host"}, {Key: "password", Overridable: new(false)}}},
+	}}, wantSQL: "ALTER NAMED COLLECTION source SET password = $PTAH_SECRET_COLLECTION_SOURCE_PASSWORD NOT OVERRIDABLE DELETE port;\n"}
+}
+
+// authoredCommandFixtures are the statements of a migration file that Ptah reads
+// and never plans, so nothing renders them.
+func authoredCommandFixtures() []extensionFixture {
+	return []extensionFixture{
+		{payload: &chprofile.Command{Name: "analyst", Drop: true}},
+		{payload: &chcollection.Command{Name: "source", Set: []string{"host"}, Delete: []string{"port"}}},
+		{payload: &pgaggregate.Command{Schema: "app", Name: "sumsq", Arguments: "float8", Drop: true}},
+	}
+}
+
 func hypertableFixture() extensionFixture {
 	return extensionFixture{payload: &tsast.CreateHypertable{Table: "items", Hypertable: tsschema.DesiredHypertable{Column: "ts", ChunkInterval: "1 day"}},
 		wantSQL: "SELECT create_hypertable('\"items\"', by_range('ts', INTERVAL '1 day'), create_default_indexes => FALSE);\n"}
@@ -148,6 +177,12 @@ func mysqlAddPartitionFixture() extensionFixture {
 		wantSQL: "ALTER TABLE `items` ADD PARTITION (PARTITION `p1` VALUES LESS THAN (20));\n\n"}
 }
 
+// mysqlSecondaryEngineFixture names a table's secondary engine, which no
+// other MySQL-family engine has.
+func mysqlSecondaryEngineFixture() extensionFixture {
+	return extensionFixture{payload: &mysqlsecondary.SetEngine{Engine: "RAPID"}, wantSQL: "ALTER TABLE `items` SECONDARY_ENGINE = RAPID;\n\n"}
+}
+
 // partitionMoveFixture attaches a table to a parent under the bound the
 // declaration gives it, the second statement of a partition move.
 func partitionMoveFixture() extensionFixture {
@@ -157,12 +192,12 @@ func partitionMoveFixture() extensionFixture {
 }
 
 func allExtensionFixtures() []extensionFixture {
-	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), cockroachDBRowTTLFixture(),
+	return append(authoredCommandFixtures(), []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), mysqlSecondaryEngineFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), clickhouseSettingsProfileFixture(), clickhouseNamedCollectionFixture(), cockroachDBRowTTLFixture(),
 		hypertableFixture(), continuousAggregateFixture(), policyFixture(), policyCommentFixture(), tableStateFixture(), securityPolicyFixture(), extendedPropertyFixture(), synonymFixture(),
-		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
+		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgAggregateFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
 		pgTypeAlterCompositeFixture(), pgTypeCreateRangeFixture(), pgTypeDropFixture(), pgTypeCommentFixture(),
 		oraTypeCreateDomainFixture(), oraTypeReplaceObjectTypeFixture(), oraTypeDropFixture(), roleSettingsFixture(),
-	}
+	}...)
 }
 
 // roleSettingsFixture sets one setting of a quoted role and resets another,
@@ -247,6 +282,15 @@ func tableStateFixture() extensionFixture {
 func pgExtensionFixture() extensionFixture {
 	return extensionFixture{payload: &pgextension.Operation{Name: "postgis", Action: pgextension.Create, Version: "3.0", IfNotExists: true},
 		wantSQL: "CREATE EXTENSION IF NOT EXISTS \"postgis\" VERSION '3.0';\n"}
+}
+
+func pgAggregateFixture() extensionFixture {
+	return extensionFixture{payload: &pgaggregate.Operation{Action: pgaggregate.Create, Schema: "app", Name: "sumsq", Commented: true,
+		Aggregate: pgaggregate.Desired{Comment: "sum of squares", Definition: pgaggregate.Definition{
+			Arguments: "double precision", StateFunc: "app.add_square", StateType: "double precision", InitialValue: new("0"),
+		}}},
+		wantSQL: "CREATE AGGREGATE \"app\".\"sumsq\"(double precision) (\n  SFUNC = \"app\".\"add_square\",\n  STYPE = double precision,\n  INITCOND = '0'\n);\n" +
+			"COMMENT ON AGGREGATE \"app\".\"sumsq\"(double precision) IS 'sum of squares';\n"}
 }
 
 func pgPublicationFixture() extensionFixture {

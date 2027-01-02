@@ -50,7 +50,7 @@ func TestReader_RecordsHiddenRoleGrants(t *testing.T) {
 					db := dbtest.Open(t, dbtest.MySQLSession(version, grants,
 						foldedPrivileges(visibleCatalog{selected: selected, databases: []string{"R_LC"}, tables: []string{"items"}}.answer)))
 
-					got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+					got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 					c.Assert(err, qt.IsNil)
 					c.Assert(got.NotDescribed.Objects, qt.Contains, coverage.Refused(coverage.Role))
@@ -85,7 +85,7 @@ func TestReader_SnapshotRefusesHiddenRoleGrants(t *testing.T) {
 				"GRANT SELECT ON mysql.user TO `app`@`%`",
 			}, foldedPrivileges(visibleCatalog{selected: "R_LC", databases: []string{"R_LC"}, tables: []string{"items"}}.answer)))
 
-			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
+			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
 
 			c.Assert(err, qt.ErrorIs, readscope.ErrSnapshotIncomplete)
 			c.Assert(err, qt.ErrorMatches, test.engine+`: a snapshot of the database would leave out what the read could not establish: `+
@@ -108,7 +108,7 @@ func TestReader_SnapshotKeepsVisibleRoleGrants(t *testing.T) {
 		foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
 	db := dbtest.Open(t, session)
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(readscope.Snapshot(t.Context()))
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Roles, qt.HasLen, 1)
@@ -138,7 +138,7 @@ func TestReader_KeepsVisibleRoleGrants(t *testing.T) {
 					foldedPrivileges(visibleCatalog{selected: "R_LC", tables: []string{"items"}}.answer)))
 			db := dbtest.Open(t, session)
 
-			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.NotDescribed.Describes(coverage.Role, "lc2_r"), qt.IsTrue)

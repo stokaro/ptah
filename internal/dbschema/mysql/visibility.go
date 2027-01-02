@@ -43,6 +43,10 @@ var (
 type sessionAccount struct {
 	name    string
 	mariaDB bool
+	// tidb marks TiDB, which speaks the mysql dialect with fewer catalogs: it
+	// has no stored routine and no mysql.procs_priv, and its COLUMNS view has
+	// no SRS_ID.
+	tidb bool
 	// version is the server's version, as VERSION() reports it.
 	version string
 	// activeRole reports that the session runs with a role active on MySQL,
@@ -63,6 +67,7 @@ func (r *Reader) readSessionAccount(ctx context.Context) (sessionAccount, error)
 		return sessionAccount{}, fmt.Errorf("failed to read the connecting account: %w", err)
 	}
 	account.mariaDB = capability.BannerPlatform(account.version) == platform.MariaDB
+	account.tidb = isTiDB(account.version)
 	if !account.mariaDB && mysqlgrants.HasRoles(account.version) {
 		var current string
 		if err := r.db.QueryRowContext(ctx, "SELECT CURRENT_ROLE()").Scan(&current); err != nil {
@@ -135,7 +140,8 @@ func (r *Reader) refuseUnseenObjects(
 
 // missingPrivileges is what the account lacks to see what the run depends on in
 // database, one line per kind. An empty privilege names the routine privilege,
-// which only the server can spell.
+// which only the server can spell. TiDB has no trigger and no routine, so it
+// needs no privilege for them.
 func (a sessionAccount) missingPrivileges(
 	ctx context.Context,
 	database string,
@@ -179,6 +185,23 @@ func (a sessionAccount) missingPrivileges(
 			privilege: "a privilege beyond SELECT, such as SHOW VIEW, on " + wholeDatabase,
 		})
 	}
+	if !a.tidb {
+		missing = append(missing, a.missingProgramPrivileges(ctx, database, schema, hiddenRoutines)...)
+	}
+	return missing
+}
+
+// missingProgramPrivileges is the part of [sessionAccount.missingPrivileges] for
+// triggers and routines.
+func (a sessionAccount) missingProgramPrivileges(
+	ctx context.Context,
+	database string,
+	schema *catalog.Database,
+	hiddenRoutines []string,
+) []missingPrivilege {
+	wholeDatabase := quoteIdent(database) + ".*"
+	authored := readscope.IsAuthored(ctx)
+	var missing []missingPrivilege
 	if readscope.Needs(ctx, readscope.Triggers) &&
 		(slices.ContainsFunc(schema.Triggers, triggerHasNoBody) ||
 			(!authored && !a.holdsOnEveryTable(database, schema.Tables, []string{"TRIGGER"}))) {

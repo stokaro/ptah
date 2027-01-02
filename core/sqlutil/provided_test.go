@@ -22,7 +22,7 @@ const providedScript = "UPSERT INTO `shop/items` (id, s) VALUES (1, @@a;b@@);\nU
 // written, since the shared rewriter reads strings by other rules. Without the
 // name the provider's engine was split by the shared rules: `@@a` and `b@@)`
 // came out as two statements.
-func TestSplitSQLStatementsForDialect_HappyPath_AProvidersScanner(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_HappyPath_AProvidersScanner(t *testing.T) {
 	c := qt.New(t)
 	release, err := lexerext.Provide(providerscan.New(scantest.Scan), "split-engine", "split-alias")
 	c.Assert(err, qt.IsNil)
@@ -34,9 +34,9 @@ func TestSplitSQLStatementsForDialect_HappyPath_AProvidersScanner(t *testing.T) 
 	for _, name := range []string{"split-engine", " Split-Alias "} {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(providedScript, name), qt.DeepEquals, want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(providedScript, name), qt.DeepEquals, want)
 			c.Assert(sqlutil.StripCommentsForDialect("SELECT @@--x@@; -- note\n", name), qt.Equals, "SELECT @@--x@@; \n")
-			c.Assert(sqlutil.SplitSQLStatementsForDialect("-- atlas:delimiter $$\nSELECT 1$$\n", name), qt.DeepEquals,
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect("-- atlas:delimiter $$\nSELECT 1$$\n", name), qt.DeepEquals,
 				[]string{"-- atlas:delimiter $$\nSELECT 1$$"})
 		})
 	}
@@ -44,8 +44,8 @@ func TestSplitSQLStatementsForDialect_HappyPath_AProvidersScanner(t *testing.T) 
 
 // A name no provider registered is read by the shared rules, as a blank
 // dialect is.
-func TestSplitSQLStatementsForDialect_FailurePath_NoProvidersScanner(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_FailurePath_NoProvidersScanner(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(providedScript, "unscanned-engine"), qt.DeepEquals, sqlutil.SplitSQLStatementsForDialect(providedScript, ""))
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(providedScript, "unscanned-engine"), qt.HasLen, 3)
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(providedScript, "unscanned-engine"), qt.DeepEquals, sqlutil.SplitStatementsWithCommentsForDialect(providedScript, ""))
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(providedScript, "unscanned-engine"), qt.HasLen, 3)
 }

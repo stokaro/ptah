@@ -280,6 +280,34 @@ func appendNewRemovals(removals, more []difftypes.ConstraintRemovalInfo) []difft
 	return removals
 }
 
+// removalsFreeingKeyNames answers the removals of the constraints whose name a
+// primary key the plan renames in place takes, where a constraint's name is taken
+// in its whole schema. The removal step runs after the additions, and the rename
+// fails while another constraint holds the name: measured on Oracle Free 23.26,
+// RENAME CONSTRAINT answers ORA-02264. A name another renamed key gives up is the
+// business of [constraintscope.OrderPrimaryKeyRenames], and a constraint that leaves
+// with its table that of [keyrename.Place].
+func (p *Planner) removalsFreeingKeyNames(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
+	if !renamesKeysInOneNamespace.Get(p.targetDialect()) {
+		return nil
+	}
+	taken := make(map[difftypes.ConstraintIdentity]bool)
+	for _, add := range diff.ConstraintsAdded {
+		if constraintscope.PrimaryKeyRename(add) {
+			taken[constraintscope.InSchema(constraintscope.Identity(semantics, add.TableName, add.Name))] = true
+		}
+	}
+	var removals []difftypes.ConstraintRemovalInfo
+	for _, info := range diff.ConstraintsRemoved {
+		if info.TableName != "" && !strings.EqualFold(info.Type, "PRIMARY KEY") &&
+			!objectlookup.Contains(diff.TablesRemoved.Names(), info.TableName, semantics) &&
+			taken[constraintscope.InSchema(constraintscope.Identity(semantics, info.TableName, info.Name))] {
+			removals = append(removals, info)
+		}
+	}
+	return removals
+}
+
 // primaryKeyRemovalsBeforeAdditions answers the removals of a table's primary
 // key that go ahead of the additions, for a target that sets
 // Grammar.Constraints.PrimaryKeyDroppedFirst: a table that gains a primary key

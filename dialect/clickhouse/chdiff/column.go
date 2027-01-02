@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // ColumnKind identifies a change to a column's CODEC or TTL.
@@ -120,53 +121,27 @@ var columnChangeShape = schemaext.ObjectShape{Name: "ClickHouse column change", 
 var columnClausesShape = schemaext.ObjectShape{Name: "ClickHouse column clauses", Allowed: []string{"codec", "ttl"}, NonEmpty: []string{"codec", "ttl"}}
 
 // ColumnCodecs returns the versioned column-change codec. A decoder accepts
-// only the spelling the encoder writes.
+// only the spelling the encoder writes. Every refusal is a
+// [schemaext.InvalidModelError].
 func ColumnCodecs() []schemaext.Codec {
-	value := func(payload schemaext.Payload) (*Column, error) {
-		v, ok := payload.(*Column)
-		if !ok {
-			return nil, fmt.Errorf("%w: expected ClickHouse column change, got %T", schemaext.ErrInvalidValue, payload)
-		}
-		if err := ValidateColumn(v); err != nil {
-			return nil, err
-		}
-		return v, nil
-	}
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		v, err := value(payload)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(v)
-	}
-	return []schemaext.Codec{{
+	return []schemaext.Codec{schemaext.ModelCodec[*Column]{
 		Prototype: &Column{}, Representation: schemaext.Change, Version: 1,
 		Definition: json.RawMessage(fmt.Sprintf(`{"operands":%s,`+
 			`"before":"the codec and TTL the server holds, an absent key for an absent clause",`+
 			`"after":"the codec and TTL the declaration states, an absent key for an absent clause"}`, chschema.ColumnWireDefinition())),
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			v, err := value(payload)
-			if err != nil {
-				return nil, err
-			}
-			return v.CloneChange(), nil
-		},
-		Encode: encode, Canonical: encode,
-		Decode: func(data json.RawMessage) (schemaext.Payload, error) {
+		Shape: func(data json.RawMessage) error {
 			fields, err := schemaext.DecodeObject(data, columnChangeShape)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			for _, side := range []string{"before", "after"} {
+			for _, side := range columnChangeShape.Required {
 				if _, err := schemaext.DecodeObject(fields[side], columnClausesShape); err != nil {
-					return nil, err
+					return err
 				}
 			}
-			result, err := schemaext.DecodeJSON[Column](data)
-			if err != nil {
-				return nil, err
-			}
-			return value(&result)
+			return nil
 		},
-	}}
+		Validate: ValidateColumn,
+		Clone:    wireshape.CloneChange[*Column],
+	}.Codec()}
 }

@@ -27,7 +27,7 @@ func TestValidateOptions_FailurePath(t *testing.T) {
 		{
 			name: "missing out",
 			opts: options{dbURL: "postgres://localhost/db", packageName: "models"},
-			want: "--out is required",
+			want: "--output is required",
 		},
 		{
 			name: "missing package",
@@ -96,7 +96,7 @@ func TestNewIntrospectCommandHelpShowsImportFlags(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(out.String(), qt.Contains, "Generate annotated Go models from a live database")
 	c.Assert(out.String(), qt.Contains, "--db-url")
-	c.Assert(out.String(), qt.Contains, "--out")
+	c.Assert(out.String(), qt.Contains, "--output")
 	c.Assert(out.String(), qt.Contains, "--package")
 	c.Assert(out.String(), qt.Contains, "--single-file")
 }

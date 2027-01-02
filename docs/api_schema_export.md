@@ -31,7 +31,7 @@ access control. Review every generated field before publishing it.
 
 This file covers the two stateless targets. The Protobuf target (`--to protobuf`,
 rendered by `internal/protobufrender`) is stateful — field numbers are persistent
-wire identifiers, so `--out` is required and the previously generated file is
+wire identifiers, so `--output` is required and the previously generated file is
 read back as committed compatibility state. Its mapping, Edition 2023 rationale,
 and the `--proto-*` policy flags are documented in
 [Protobuf schema export](./site/src/content/docs/schema/protobuf.md).
@@ -40,20 +40,20 @@ and the `--proto-*` policy flags are documented in
 
 ```bash
 # OpenAPI 3.0 — components.schemas keyed by table name
-ptah schema export --to openapi-v3 --schema-file schema.yaml --out openapi.yaml
+ptah schema export --to openapi-v3 --schema-file schema.yaml --output openapi.yaml
 
 # GraphQL SDL — data types per table, and nothing else by default
-ptah schema export --to graphql --schema-file schema.yaml --out schema.graphql
+ptah schema export --to graphql --schema-file schema.yaml --output schema.graphql
 
 # Ask for operation shapes by name
 ptah schema export --to graphql --schema-file schema.yaml \
-  --graphql-operations list,by-id,create-input --out schema.graphql
+  --graphql-operations list,by-id,create-input --output schema.graphql
 
-# Omit --out to write the schema to stdout for piping into a validator
+# Omit --output to write the schema to stdout for piping into a validator
 ptah schema export --to graphql --schema-file schema.yaml > schema.graphql
 
 # Go annotations use --root-dir instead
-ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
+ptah schema export --to openapi-v3 --root-dir ./models --output openapi.yaml
 ```
 
 | Flag | Applies to | Meaning |
@@ -62,7 +62,7 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | `--to` | all | Target format: `hcl`, `openapi-v3`, `graphql`, [`protobuf`](./site/src/content/docs/schema/protobuf.md), `markdown`, `html`, or `dbml`. |
 | `--root-dir` | all | Directory scanned for Go annotations. |
 | `--schema-file` | every target except `hcl` | YAML, HCL, SQL, or DBML schema file. Repeatable; merged with `--root-dir` when both are given. Refused for `hcl`, whose export rewrites the Go files it reads. |
-| `--out` | all | Output file. Optional for `openapi-v3`, `graphql`, `markdown`, `html` and `dbml` (stdout when omitted); required for `hcl` and for [`protobuf`](./site/src/content/docs/schema/protobuf.md), where it is also the compatibility state read back on the next run. |
+| `--output` | all | Output file. Optional for `openapi-v3`, `graphql`, `markdown`, `html` and `dbml` (stdout when omitted); required for `hcl` and for [`protobuf`](./site/src/content/docs/schema/protobuf.md), where it is also the compatibility state read back on the next run. |
 | `--include-tables` | every target except `hcl` | Comma-separated allowlist of tables. |
 | `--exclude-tables` | every target except `hcl` | Comma-separated denylist, applied after the allowlist. |
 | `--api-field-policy` | `openapi-v3`, `graphql`, `protobuf` | What an undeclared column means: `all` (default) or `allowlist`. |
@@ -71,7 +71,7 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 
 A flag that shapes the file is refused for a target that does not use it.
 `--title` and `--open` say nothing about what the file holds, so such a target
-ignores them with a warning. With `--out`, the command prints how many tables,
+ignores them with a warning. With `--output`, the command prints how many tables,
 fields and enums the written file holds.
 
 Export warnings — such as an enum whose values cannot be resolved, or a foreign

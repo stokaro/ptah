@@ -94,7 +94,7 @@ func schemaTestArgs(workspace testVerbWorkspace) []string {
 
 const migrateSeedPreamble = "      - name: migrate\n        migrate_to: latest\n"
 
-// TestCompatCommand_TestVerbsForwardSeedDirectory pins --seed-dir on both
+// TestCompatCommand_TestVerbsForwardSeedDirectory pins --seeds-dir on both
 // Atlas-shaped test verbs.
 //
 // The fixture discriminates because the same case set is run twice against the
@@ -122,7 +122,7 @@ func TestCompatCommand_TestVerbsForwardSeedDirectory(t *testing.T) {
 				`invalid test cases: .*seed requires a dir or a run-level seed directory`,
 				qt.Commentf("%s", withoutOut))
 
-			withOut, withErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--seed-dir", workspace.seedsDir))
+			withOut, withErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--seeds-dir", workspace.seedsDir))
 			c.Assert(withErr, qt.IsNil, qt.Commentf("%s", withOut))
 			c.Assert(withOut, qt.Contains, `PASS  case "seeded"`)
 			c.Assert(withOut, qt.Contains, "seeded 1 file(s)")
@@ -166,7 +166,7 @@ func TestCompatCommand_TestVerbsResolveSeedDirectoryURLForms(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			argv := append(slices.Clone(tt.argv(workspace)), "--seed-dir", tt.seedDir(workspace))
+			argv := append(slices.Clone(tt.argv(workspace)), "--seeds-dir", tt.seedDir(workspace))
 
 			out, err := atlastest.RunCompatArgs(argv)
 
@@ -194,13 +194,30 @@ func TestCompatCommand_TestVerbsRefuseADatabaseSeedDirectory(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			argv := append(slices.Clone(tt.argv(workspace)), "--seed-dir", "sqlite://"+workspace.seedsDir)
+			argv := append(slices.Clone(tt.argv(workspace)), "--seeds-dir", "sqlite://"+workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(argv)
 
 			c.Assert(err, qt.ErrorMatches,
-				`atlas (migrate|schema) test --seed-dir: a seed directory is a local path or a file:// URL`,
+				`atlas (migrate|schema) test --seeds-dir: a seed directory is a local path or a file:// URL`,
 				qt.Commentf("%s", out))
+		})
+	}
+}
+
+// The test verbs have the seed directory of the native commands, with its
+// variable, and name one that looks like it.
+func TestCompatCommand_TestVerbsReportAVariableThatSetsNoFlag(t *testing.T) {
+	for name, argv := range map[string]func(testVerbWorkspace) []string{"migrate test": migrateTestArgs, "schema test": schemaTestArgs} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			workspace := writeTestVerbWorkspace(c, "")
+			c.Setenv("PTAH_SEED_DIR", workspace.seedsDir)
+
+			_, stderr, err := atlastest.RunCompatStreams(c, argv(workspace)...)
+
+			c.Assert(err, qt.ErrorMatches, ".*seed requires a dir or a run-level seed directory")
+			c.Assert(stderr, qt.Matches, `(?s)note: ignored PTAH_SEED_DIR: the variable of --seeds-dir is PTAH_SEEDS_DIR\.\nError: .*`)
 		})
 	}
 }
@@ -235,7 +252,7 @@ func TestCompatCommand_TestVerbsForwardReportFormat(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			base := append(slices.Clone(tt.argv(workspace)), "--seed-dir", workspace.seedsDir)
+			base := append(slices.Clone(tt.argv(workspace)), "--seeds-dir", workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(append(slices.Clone(base), "--report", "json"))
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -246,9 +263,14 @@ func TestCompatCommand_TestVerbsForwardReportFormat(t *testing.T) {
 			c.Assert(report.Passed, qt.Equals, 1)
 			c.Assert(report.Failed, qt.Equals, 0)
 
-			// The value is forwarded verbatim, so the native runner stays the
-			// single place that decides which formats exist. A mapper that
-			// swallowed unknown values would run the default text report here
+			// The variable of this surface selects the format too.
+			c.Setenv("PTAH_REPORT", "json")
+			fromEnv, err := atlastest.RunCompatArgs(slices.Clone(base))
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", fromEnv))
+			c.Assert(json.Unmarshal([]byte(fromEnv), &report), qt.IsNil, qt.Commentf("%s", fromEnv))
+
+			// A value neither surface has is refused in the words of this one. A
+			// mapper that swallowed it would run the default text report here
 			// and exit 0.
 			badOut, badErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--report", "nosuch"))
 			c.Assert(badErr, qt.ErrorMatches, `invalid --report value "nosuch": expected text, json, or html`,
@@ -370,7 +392,7 @@ func TestCompatCommand_TestVerbsAnswerADevURLFlag(t *testing.T) {
 			// the refusal removed.
 			argv := append(tt.argv(workspace),
 				"--dev-url", tt.devURL,
-				"--seed-dir", workspace.seedsDir)
+				"--seeds-dir", workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(argv)
 
@@ -397,7 +419,7 @@ func TestCompatCommand_TestVerbsReachTheProvisionerFromTheEnvironment(t *testing
 			c := qt.New(t)
 			t.Setenv("PTAH_DEV_URL", "docker://notanengine/16/dev")
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			argv := append(tt.argv(workspace), "--seed-dir", workspace.seedsDir)
+			argv := append(tt.argv(workspace), "--seeds-dir", workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(argv)
 
@@ -429,7 +451,7 @@ func TestCompatCommand_TestVerbsReachTheProvisionerFromTheProjectFile(t *testing
 			out, err := atlastest.RunCompatArgs([]string{
 				tt.verb, "test", workspace.casesDir,
 				"--env", "local",
-				"--seed-dir", workspace.seedsDir,
+				"--seeds-dir", workspace.seedsDir,
 			})
 
 			c.Assert(err, qt.ErrorMatches, dockerProvisionerVerdict, qt.Commentf("%s", out))
@@ -447,7 +469,7 @@ func TestCompatCommand_TestVerbsAcceptAConnectableDevURL(t *testing.T) {
 
 	out, err := atlastest.RunCompatArgs(append(schemaTestArgs(workspace),
 		"--dev-url", atlastest.FreshDevURL(c),
-		"--seed-dir", workspace.seedsDir))
+		"--seeds-dir", workspace.seedsDir))
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")

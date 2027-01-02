@@ -4,12 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -23,12 +23,8 @@ import (
 // the view and without it, where ptah-compat reports the drop on both engines.
 func TestMigrateLintDropOfATableAViewReadsE2E(t *testing.T) {
 	c := qt.New(t)
-	root := e2eRepoRoot(t)
-	binaries := c.TempDir()
-	ptahBinary := filepath.Join(binaries, "ptah")
-	compatBinary := filepath.Join(binaries, "ptah-compat")
-	buildPtah(c, t.Context(), root, ptahBinary)
-	buildPtahCompat(c, t.Context(), root, compatBinary)
+	ptahBinary := clirun.Build(c, clirun.Ptah)
+	compatBinary := clirun.Build(c, clirun.Compat)
 	engines := []struct {
 		name   string
 		engine dbtarget.Engine

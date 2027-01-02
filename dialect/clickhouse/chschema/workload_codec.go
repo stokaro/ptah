@@ -3,7 +3,6 @@ package chschema
 import (
 	_ "embed" // Embed the exact definition bound to workload entities.
 	"encoding/json"
-	"fmt"
 	"slices"
 
 	"ptah.run/core/schemaext"
@@ -49,24 +48,22 @@ func WorkloadEntityCoverage(representation schemaext.Representation, knowledge s
 }
 
 // workloadEntityShape checks the entity's keys and its form's keys, and
-// refuses an empty list, which the encoder never writes.
+// refuses an empty parent or settings list, which the encoder never writes.
 func workloadEntityShape(data json.RawMessage) error {
-	fields, err := wireObject(data, "workload entity", []string{"resource", "workload"}, nil)
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "ClickHouse workload entity", Allowed: []string{"resource", "workload"}})
 	if err != nil {
 		return err
 	}
 	if resource, found := fields["resource"]; found {
-		if _, err := wireObject(resource, "resource", []string{"clauses"}, []string{"clauses"}); err != nil {
+		clauses := []string{"clauses"}
+		if _, err := schemaext.DecodeObject(resource, schemaext.ObjectShape{Name: "ClickHouse resource", Allowed: clauses, Required: clauses}); err != nil {
 			return err
 		}
 	}
 	if workload, found := fields["workload"]; found {
-		form, err := wireObject(workload, "workload", []string{"parent", "settings"}, nil)
-		if err != nil {
+		settings := []string{"parent", "settings"}
+		if _, err := schemaext.DecodeObject(workload, schemaext.ObjectShape{Name: "ClickHouse workload", Allowed: settings, NonEmpty: settings}); err != nil {
 			return err
-		}
-		if string(form["settings"]) == "[]" || string(form["parent"]) == `""` {
-			return fmt.Errorf("%w: a ClickHouse workload omits an empty parent or settings list", schemaext.ErrInvalidValue)
 		}
 	}
 	return nil

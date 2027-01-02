@@ -31,7 +31,7 @@ func TestMetadataRefusesUnknownFactsBeforeDispatch(t *testing.T) {
 	_, err := metadataWireLog(dbschema.MigrationLogRecord{RunID: "run", Seq: 1, Operation: "up", State: "invented", ActorSource: "unknown", At: time.Now().UTC()})
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
 	_, err = metadataWireTag(dbschema.MigrationTagRecord{Name: "release"})
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, "invalid migration metadata timestamp")
 }
 func TestMetadataRequiresServiceOnEngineAndProcess(t *testing.T) {
 	c := qt.New(t)

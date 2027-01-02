@@ -55,7 +55,7 @@ func TestSchemaApplyDryRunRefusesWhatARealRunRefuses(t *testing.T) {
 			c := qt.New(t)
 			f := newPlanFixture(c)
 			planPath := savedPlanRequiring(c, f, test.requirement)
-			args := []string{"apply", "--db-url", f.dbURL, "--plan", planPath, "--tx-mode", test.mode, "--json"}
+			args := []string{"apply", "--db-url", f.dbURL, "--plan", planPath, "--tx-mode", test.mode, "--format=json"}
 
 			dryOut, _, dryErr := runSchemaStreams(append(args, "--dry-run")...)
 			realOut, _, realErr := runSchemaStreams(append(args, "--auto-approve")...)
@@ -88,7 +88,7 @@ func TestSchemaApplyDryRunReportsAFailedRehearsal(t *testing.T) {
 	seedSQLite(c, dbPath, "INSERT INTO countries (code) VALUES ('NO');")
 	c.Assert(os.WriteFile(citiesFile, []byte("- id: 1\n  country: NO\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := runSchemaStreams("apply", "--db-url", dbURL, "--root-dir", entities, "--dry-run", "--json",
+	stdout, stderr, err := runSchemaStreams("apply", "--db-url", dbURL, "--root-dir", entities, "--dry-run", "--format=json",
 		"--dev-url", "sqlite://"+filepath.Join(dir, "dev.db"))
 
 	c.Assert(err, qt.ErrorMatches,
@@ -106,7 +106,7 @@ func TestSchemaApplyDryRunReachesThePlanItCanRun(t *testing.T) {
 	f := newPlanFixture(c)
 	dev := "sqlite://" + filepath.Join(f.dir, "dev.db")
 
-	stdout, stderr, err := runSchemaStreams("apply", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--dev-url", dev, "--dry-run", "--json")
+	stdout, stderr, err := runSchemaStreams("apply", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--dev-url", dev, "--dry-run", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)

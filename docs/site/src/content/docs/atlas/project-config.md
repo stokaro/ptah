@@ -39,6 +39,7 @@ Ptah accepts these local configuration blocks:
   [assembled from parts](#composite-schema-data-source)
 - `data "remote_schema"` and `data "remote_dir"` for artifacts in a
   [registry or object storage](#remote-schema-data-source)
+- `data "blob_dir"` for a [plain directory in a bucket](#bucket-directory-data-source)
 - the [cloud token sources](#cloud-database-tokens), such as
   `data "aws_rds_token"`
 - top-level `dev` for a prepared PostgreSQL dev database
@@ -50,6 +51,7 @@ Ptah accepts these local configuration blocks:
 - env-local `schema`, `migration`, `format`, `data`, and `diff`
 - env-local `check "migrate_apply"` holding a `drift` block; see
   [Pre-apply drift check](#pre-apply-drift-check)
+- top-level and env-local `security`; see [Vulnerability scan](#vulnerability-scan)
 
 An unknown data source type fails. A source that needs Atlas Cloud, such as
 `data "cloud_databases"`, fails when something refers to it.
@@ -134,7 +136,7 @@ that data block's `vars` scope.
 | `env.src` | Default desired schema source for `schema apply`. |
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
 | `env.schema.mode.<object>` | `false` leaves the object kinds of the setting out of the comparison; see [what each setting covers](#leave-kinds-of-object-out). |
-| `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
+| `env.schema.mode "clickhouse"` | `policies = false`, `settings_profiles = false` and `named_collections = false` leave the ClickHouse row policies, settings profiles and named collections out before their catalogs are read. |
 | `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
 | `env.schemas` | Restricts the schema universe that compatible `schema inspect`, `schema apply`, `schema diff`, `schema plan`, `schema clean`, `migrate diff`, `migrate checkpoint`, and `schema test` operate over. |
@@ -164,7 +166,7 @@ that data block's `vars` scope.
 | `format.migrate.lint` | Default `migrate lint --format`. |
 | `format.migrate.drift` | Default template for each target of `migrate drift` with `PTAH_ATLAS_MIGRATE_DRIFT=1`. |
 | `format.migrate.status` | Default `migrate status --format`. |
-| `diff.skip.drop_table` | Omits table drops from `schema apply`, `schema diff`, `schema plan` and `migrate diff`. |
+| `diff.skip.drop_table` | Omits table drops from `schema apply`, `schema diff`, `schema plan` and `migrate diff`. A primary key whose new name a kept table holds keeps its old one. |
 | `diff.skip.drop_column` | Omits column drops from the same commands. |
 | `diff.skip.drop_index` | Omits standalone index drops and their comment cleanup from the same commands. |
 | `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database the same commands would drop, with everything in it. |
@@ -176,6 +178,8 @@ that data block's `vars` scope.
 | `diff "<dialect>"` | A top-level block, or one in an env, for the dialect its label names. `allow_recreate = true` lets a ClickHouse plan create a table again, and keep its rows, where the server has no `ALTER TABLE` for the change; see [Creating a table again](../../databases/clickhouse/#creating-a-table-again). Its `skip` and `concurrent_index` apply to a plan for that dialect, as the section below says. |
 | `check "migrate_apply".drift.on_error` | Whether `migrate apply` stops on drift (`FAIL`, the default) or reports it and applies (`CONTINUE`). |
 | `check "migrate_apply".drift.exclude` | Resource exclusion filters for the drift check; they replace `env.exclude` for it. |
+| `security.min_severity`, `security.fail_on` | The lowest level `security scan` reports, and the lowest level that fails it. |
+| `security.cve.min_severity`, `security.cve.ignore` | The lowest level of the `cve` check, and the advisory IDs it accepts. |
 
 ### Labeled `diff` blocks
 
@@ -542,10 +546,10 @@ drop an object that a kept one depends on, such as a table under a view with
 | `schemas` | Every schema, or database on MySQL and MariaDB, and everything in one, whatever the other settings say. |
 | `tables` | Tables, with their columns, indexes, constraints, policies and triggers. |
 | `views` | Views, materialized views and continuous aggregates. |
-| `funcs` | Functions and procedures. |
+| `funcs` | Functions, procedures and PostgreSQL aggregates. |
 | `triggers` | Triggers. |
 | `types` | Enums, domains, composite types, range types and alias types. |
-| `objects` | Extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, collations, dictionaries, events, operators and PostgreSQL database objects such as event triggers, foreign servers, user mappings and foreign tables. |
+| `objects` | Extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, settings profiles and named collections, collations, dictionaries, events, operators and PostgreSQL database objects such as event triggers, foreign servers, user mappings and foreign tables. |
 | `roles` | Roles and users. |
 | `permissions` | Grants and default privileges. |
 
@@ -611,11 +615,22 @@ and every `clickhouse://` URL is refused as an unknown driver. Ptah carries out
 `policies = false`: it adds `*[type=row_policy]` to every exclusion the env's
 commands resolve, and a ClickHouse read then sends no query to
 `system.row_policies` (see
-[Row policies](../../databases/clickhouse/#row-policies)). A false value of an
+[Row policies](../../databases/clickhouse/#row-policies)). `settings_profiles = false`
+and `named_collections = false` leave out the
+[settings profiles](../../databases/clickhouse/#settings-profiles) and the
+[named collections](../../databases/clickhouse/#named-collections) the same way.
+
+A false value of an
 attribute the unlabeled block carries out, such as `tables` or `schemas`, is
 refused there, since Ptah cannot leave tables out of one engine alone. Other attributes are
 reported as ignored, so strict CE mode refuses them, and a label that names no
-engine Ptah knows is refused.
+engine Ptah knows is refused. `dictionaries`, `resources` and `workloads` turn on
+objects Ptah manages anyway. An attribute that turns on objects Ptah does not
+manage, such as `wasm_modules = true`, is named in the warning:
+
+```text
+warning: 2 atlas.hcl settings are ignored for Atlas compatibility and have no effect; Ptah does not manage the objects that wasm_modules would turn on; PTAH_LOG_LEVEL=debug lists them
+```
 
 `env.schema.mode.sensitive` accepts Atlas's `DENY` and `ALLOW` values, in the
 unlabeled block and in an engine's block. Ptah does not emit sensitive values
@@ -810,6 +825,52 @@ The native binary reads the same block. `ptah migrations up --config atlas.hcl
 database as the replay target. A `--check-drift` value, from the flag or from
 `PTAH_CHECK_DRIFT`, wins over the block: `--check-drift=false` turns the check
 off, and `--check-drift` refuses on drift whatever `on_error` says.
+
+## Vulnerability scan
+
+A `security` block gives `ptah-compat security scan` its thresholds:
+
+```hcl
+security {
+  fail_on = HIGH
+}
+
+env "prod" {
+  url = getenv("DATABASE_URL")
+  security {
+    min_severity = ELEVATED
+    cve {
+      ignore = ["CVE-2026-18022"]
+    }
+  }
+}
+```
+
+A level is an identifier or a string. Ptah's advisories carry a CVSS score and no
+Atlas level, so each level reads as one CVSS rating. Atlas grades a CVE on a scale
+of its own, so one CVE can have another level there.
+
+| Level | CVSS rating | Score |
+| --- | --- | --- |
+| `NORMAL` | `low` | from 0.1 |
+| `ELEVATED` | `medium` | from 4.0 |
+| `HIGH` | `high` | from 7.0 |
+| `CRITICAL` | `critical` | from 9.0 |
+
+The env's block takes each attribute it does not set from the top-level
+one, so this run reports findings from `ELEVATED` and fails from `HIGH`. A list in
+the env replaces the top-level list. Where both `security` and `cve` set
+`min_severity`, the higher level applies.
+
+`--fail-on` replaces `fail_on`, `--min-severity` replaces
+`security.min_severity`, and `--ignore` adds to the list.
+[Scan from `ptah-compat`](../../operate/vulnerability-scan/#from-ptah-compat)
+describes the command.
+
+Ptah sends no notification, so a `notify` block has no effect, and neither has
+the `timeout` of the `cve` check. The command reports both on standard error. Atlas
+CE ignores the whole block, and so does
+[strict mode](../strict-ce-mode/).
 
 ## Functions
 
@@ -1115,8 +1176,9 @@ or a local value references it. Dependencies between locals and data sources
 run first. Declaring an unreferenced source does not open a database, start a
 program, read a runtime variable, or render a directory.
 
-The lazy set also recognizes `remote_schema`, `composite_schema` and the
-three cloud token sources. `remote_schema` resolves through Ptah's OCI backend
+The lazy set also recognizes `blob_dir`, `remote_schema`, `composite_schema` and
+the three cloud token sources. `blob_dir` asks the bucket for nothing until a
+command opens the directory. `remote_schema` resolves through Ptah's OCI backend
 (see [Remote schema data source](#remote-schema-data-source)),
 `composite_schema` merges its parts (see [Composite schema data
 source](#composite-schema-data-source)), and a token source mints a password
@@ -1400,13 +1462,15 @@ resolves against the selected env's block the same way.
 An `oci://` root such as `oci://registry.example.com/acme` takes credentials
 from `ptah oci login`, `PTAH_OCI_USERNAME` and `PTAH_OCI_PASSWORD`, or Docker's
 credential configuration, and `PTAH_ATLAS_REGISTRY_PLAIN_HTTP=1` reaches a
-local registry. A bucket root such as `s3://bucket/path?region=...` takes the
+local registry. An `ecr://` root signs in to
+[a private Amazon ECR registry](../../operate/amazon-ecr/) with the AWS
+credentials of the environment. A bucket root such as `s3://bucket/path?region=...` takes the
 parameters and credentials
 [Store artifacts in object storage](../../operate/object-storage/#choose-a-reference)
 lists.
 
-A root carries no credentials: an `oci://` root with a user name or password,
-or a bucket URL with user information, is refused.
+A root carries no credentials: an `oci://` or `ecr://` root with a user name or
+password, or a bucket URL with user information, is refused.
 
 **One storage, never two.** A `url` beside `PTAH_ATLAS_REGISTRY` is refused
 rather than ranked, because either order would read from a store the other
@@ -1458,12 +1522,12 @@ a pipeline does not fall through to another store:
 
 ```text
 atlas.hcl env.migration.repo at atlas.hcl:5: the repository storage
-"ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry" uses the scheme "ecr", which Ptah
-does not support; the supported schemes are oci://, s3://, gs:// and azureblob://
+"ftp://files.example/registry" uses the scheme "ftp", which Ptah does not support; the supported
+schemes are oci://, ecr://, s3://, gs:// and azureblob://
 ```
 
 **An explicit location takes the backups too.** A `migration.dir` that names
-an `oci://`, `s3://`, `gs://` or `azureblob://` artifact beneath `url` is
+an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://` artifact beneath `url` is
 mirrored at the same path in each backup, as the `atlas://` reference naming
 that repository would be. A location outside `url` has no backup.
 
@@ -1503,7 +1567,7 @@ push` publish to a bucket; see
 `name` is type-checked and reported as having no effect.
 `PTAH_ATLAS_STRICT_COMPAT=1` leaves `url` and `backup` unread, as the community
 binary does, and so refuses them as ignored names. It also refuses a
-`migration.dir` that names an `oci://`, `s3://`, `gs://` or `azureblob://`
+`migration.dir` that names an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://`
 location, in the community binary's words, when a command opens the
 directory:
 
@@ -1523,6 +1587,57 @@ repository of a project.
 root; Atlas writes its own layout, which Ptah does not read. When you move a
 project from Atlas, publish each directory again with `ptah migrations push`
 before you point the repo block at the bucket.
+
+## Bucket directory data source
+
+`data "blob_dir"` reads a migration directory of plain `.sql` files from a bucket,
+such as one that a pipeline syncs there.
+
+```hcl
+data "blob_dir" "migrations" {
+  url = "s3://acme-migrations/team/app?region=eu-west-1"
+}
+
+env "prod" {
+  url = getenv("DATABASE_URL")
+
+  migration {
+    dir = data.blob_dir.migrations.url
+  }
+}
+```
+
+`url` names the bucket and the prefix of the files. It takes the `s3://`, `gs://`
+and `azureblob://` schemes with the
+[parameters and credentials](../../operate/object-storage/#choose-a-reference) of an
+artifact reference. It takes no tag and no digest, because the prefix holds files
+and not an artifact.
+
+The files below the prefix are read as a local directory of them is. `atlas.sum` is
+one of them, and the commands that check it for a local directory check it here:
+
+```text
+Error: checksum mismatch
+```
+
+Ptah reads the migration files and their sum, and leaves every other object in the
+bucket. A prefix that holds no object is an error, since a bucket has no empty
+directory. One that holds objects and no migration file is an empty history, as a local
+directory is, and a warning on standard error says so. A directory may have 10,000 files, 64 MiB in one file and 512 MiB
+together. A larger one is refused before a file is read.
+
+The directory is read-only, so `migrate new`, `migrate diff` and `migrate hash`
+refuse it. Write to a local directory and copy it to the bucket. To deploy a
+directory with a digest and a tag, publish it with `ptah-compat migrate push` and
+[name the storage in the repo block](#the-repo-block-names-the-storage) instead.
+
+The pinned community binary has no handler for the data source and refuses a
+project that declares one, referenced or not. `PTAH_ATLAS_STRICT_COMPAT=1` gives
+the same answer:
+
+```text
+Error: missing data source handler for "blob_dir"
+```
 
 ## SQL data source
 
@@ -1726,7 +1841,7 @@ supported.
 
 Parent-relative paths that resolve outside the project root, absolute paths
 outside it, and symbolic links that leave it fail as `outside allowed root`.
-A `migration.dir` with `oci://`, `s3://`, `gs://`, `azureblob://` or `atlas://`
+A `migration.dir` with `oci://`, `ecr://`, `s3://`, `gs://`, `azureblob://` or `atlas://`
 is read from that storage. Any other URI scheme fails when a command needs the
 value; an explicit CLI path flag still wins before URI validation. A `schema.src` value with a scheme is classified as `--to
 env://src` classifies it, and a scheme that names no source kind fails
@@ -2173,7 +2288,9 @@ test {
 Sources can be files or directories relative to the project. Missing files
 fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
 An environment's separate `script { src = "file://scripts" }` supplies the
-scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+scripts to execute with its `url`. Use `dev` for script tests. A `repo` block in it
+[names the repository of published scripts](../../reference/atlas-commands/#script-commands).
+Strict mode
 keeps the community behavior for `test`. It validates object values for
 `migrate` and `schema` but does not run cases.
 

@@ -39,12 +39,12 @@ type serverDetails struct {
 	Server   map[string]any  `json:"server"`
 }
 
-// runMigrationsUpWithDetails runs `ptah migrations up --json` with args and
+// runMigrationsUpWithDetails runs `ptah migrations up --format json` with args and
 // decodes the document.
 func runMigrationsUpWithDetails(c *qt.C, address, dir string, args ...string) (clirun.Result, serverDetailsDocument) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		append([]string{"migrations", "up", "--db-url", address, "--migrations-dir", dir, "--json"}, args...)...)
+		append([]string{"migrations", "up", "--db-url", address, "--migrations-dir", dir, "--format=json"}, args...)...)
 	var document serverDetailsDocument
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
 	return result, document

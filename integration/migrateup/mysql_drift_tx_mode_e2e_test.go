@@ -75,11 +75,11 @@ func txModeDriftNoteColumns(c *qt.C, target string) int {
 	return count
 }
 
-// txModeDriftUp runs `migrations up --json` with args against the history and
+// txModeDriftUp runs `migrations up --format json` with args against the history and
 // returns the drift check its run document carries.
 func txModeDriftUp(c *qt.C, args ...string) (clirun.Result, migrator.DriftCheck) {
 	c.Helper()
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append([]string{"migrations", "up", "--json"}, args...)...)
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append([]string{"migrations", "up", "--format=json"}, args...)...)
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -87,11 +87,11 @@ func txModeDriftUp(c *qt.C, args ...string) (clirun.Result, migrator.DriftCheck)
 	return result, *document.DriftCheck
 }
 
-// txModeDriftReport runs `migrations drift --json` with args against the
+// txModeDriftReport runs `migrations drift --format json` with args against the
 // history and returns the check its report carries.
 func txModeDriftReport(c *qt.C, args ...string) (clirun.Result, migrator.DriftCheck) {
 	c.Helper()
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append([]string{"migrations", "drift", "--json"}, args...)...)
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append([]string{"migrations", "drift", "--format=json"}, args...)...)
 	var document struct {
 		Check migrator.DriftCheck `json:"check"`
 	}

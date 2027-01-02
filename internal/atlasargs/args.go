@@ -2,6 +2,7 @@
 package atlasargs
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/flagvalue"
 )
 
 // LocalDir describes a parsed local Atlas migration directory URL.
@@ -107,6 +109,15 @@ func Uint(name, shorthand, usage string) Flag {
 func NativeString(name, shorthand, usage, nativeName string) Flag {
 	flag := String(name, shorthand, usage)
 	flag.NativeName = nativeName
+	return flag
+}
+
+// ExplicitNativeString creates a native string mapping that intentionally does
+// not read a PTAH_<FLAG> environment value, for a name the native command
+// gives another set of values.
+func ExplicitNativeString(name, shorthand, usage, nativeName string) Flag {
+	flag := NativeString(name, shorthand, usage, nativeName)
+	flag.EnvDisabled = true
 	return flag
 }
 
@@ -384,6 +395,11 @@ func mapOneArg(
 	}
 	nativeFlag := "--" + nativeFlagName(flag)
 	emitted, consumed, err = mapFlagOccurrence(flag, parsed, arrays, nativeFlag, args, index)
+	// This refusal names the flag and the value already, as the native command
+	// writes it.
+	if refusal, ok := errors.AsType[*flagvalue.Refusal](err); ok {
+		return nil, 0, refusal
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("atlas %s %s %s: %w", group, use, displayName, err)
 	}
@@ -558,19 +574,17 @@ func nativeEnvironmentPresent(flag Flag) bool {
 // It puts the added arguments before args, as [withDefaultArgs] does. A flag
 // marked [Flag.NativeEnv] falls back to its native flag's variable.
 //
-// Only a flag marked EnvDisabled opts out. No flag on this surface carries the
-// mark today: the one that did was `migrate down --skip-checks`, a waiver whose
-// name `migrate apply` had repurposed, and it stopped needing the mark when the
-// rollback capability became real rather than refused (stokaro/ptah#951). Both
-// verbs now mean "skip the pre-migration checks" by it, so one PTAH_SKIP_CHECKS
-// serving both is the right answer rather than a collision.
+// Only a flag marked EnvDisabled opts out. `security scan` marks --fail-on and
+// --min-severity: PTAH_FAIL_ON and PTAH_MIN_SEVERITY belong to the native flags
+// of those names, whose values are failure policies and CVSS ratings, and the
+// forwarded command reads them. `migrate down --skip-checks` needs no mark,
+// because `migrate apply` means the same by the name and one PTAH_SKIP_CHECKS
+// serves both.
 //
-// The mark stays, and so do [ExplicitNativeBool] and
-// [ExplicitUnsupportedBoolReason], because the shape recurs whenever a name is
-// repurposed. TestNoFlagCarriesTheEnvironmentMarkUnexplained is what keeps this
-// paragraph from becoming a count nobody rechecks: it fails when a flag takes
-// the mark, so whoever adds one has to say here why the name collides
-// (stokaro/ptah#2496).
+// [ExplicitNativeString], [ExplicitNativeBool] and
+// [ExplicitUnsupportedBoolReason] set the mark.
+// TestNoFlagCarriesTheEnvironmentMarkUnexplained fails when a flag takes it, so
+// whoever adds one has to say here why the name collides (stokaro/ptah#2496).
 func withEnvArgs(flags []Flag, args []string) ([]string, error) {
 	var added []string
 	for _, flag := range flags {

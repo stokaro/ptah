@@ -17,12 +17,14 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/chsource"
 	"ptah.run/dialect/mssql/mssqlproperty"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -32,6 +34,7 @@ import (
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/chserversource"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/pgobjects"
 	"ptah.run/internal/pgsettings"
@@ -206,6 +209,8 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(mysqlsource.PartitionCoverage()))
 	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(mysqlsecondary.Coverage(schemaext.Desired)))
+	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgobjects.Coverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgsettings.Coverage(schemaext.Desired)))
@@ -217,6 +222,12 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	combined, err = combined.Combine(must.Must(pgdefaultprivilege.CompleteCoverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgpublication.CompleteCoverage(schemaext.Desired)))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(pgaggregate.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(chserversource.ProfileCoverage()))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(chserversource.CollectionCoverage()))
 	c.Assert(err, qt.IsNil)
 	// Every table block can state the SQLite options, strict and
 	// without_rowid.

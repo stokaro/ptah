@@ -6,8 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
-	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
 
@@ -89,10 +87,10 @@ func TestVisitNode_CreateTableQuotesAMariaDBValue(t *testing.T) {
 			column := ast.NewColumn("c", test.columnType)
 			column.Default = &ast.DefaultValue{Value: test.value, ValueSet: true}
 
-			renderer := mysqllike.NewWithCapabilities("mariadb", &bufwriter.Writer{}, capability.ForDialect("mariadb"))
+			renderer := mysqllike.New("mariadb")
 			c.Assert(renderer.VisitNode(&ast.CreateTableNode{Name: "notes", Columns: []*ast.ColumnNode{column}}), qt.IsNil)
 
-			c.Assert(renderer.GetOutput(), qt.Contains, test.want+"\n")
+			c.Assert(renderer.Output(), qt.Contains, test.want+"\n")
 		})
 	}
 }
@@ -114,10 +112,9 @@ func TestVisitNode_ModifyColumnEnclosesAnExpressionDefault(t *testing.T) {
 
 func renderNode(c *qt.C, node ast.Node) string {
 	c.Helper()
-	writer := &bufwriter.Writer{}
-	renderer := mysqllike.NewWithCapabilities("mysql", writer, capability.ForDialect("mysql"))
+	renderer := mysqllike.New("mysql")
 
 	c.Assert(renderer.VisitNode(node), qt.IsNil)
 
-	return renderer.GetOutput()
+	return renderer.Output()
 }

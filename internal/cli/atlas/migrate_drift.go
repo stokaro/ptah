@@ -55,7 +55,6 @@ var atlasDriftNativeOnlyFlags = []string{
 	"atlas-env",
 	"connect-timeout",
 	"db-url",
-	"json",
 	"migration-lock-name",
 	"migration-lock-timeout",
 	"migrations-dir",
@@ -246,8 +245,7 @@ func atlasDriftExcludeFlag() atlasargs.Flag {
 // decides which database each target reads: --url or PTAH_URL for one
 // database, or each instance's url. Left live, PTAH_DB_URL would mark --db-url
 // as set and replace the url of every instance with one database, the
-// decision the adapter refuses; PTAH_JSON would print the native document in
-// place of the report this surface prints.
+// decision the adapter refuses.
 func atlasMigrateDriftTarget() *cobra.Command {
 	var format string
 	target := migrationsdrift.NewWithHistoryAdvice(migrationsdrift.HistoryAdvice{

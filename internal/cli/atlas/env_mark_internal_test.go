@@ -20,17 +20,19 @@ import (
 // PTAH_<FLAG> environment twin, with the collision that makes the opt-out
 // correct.
 //
-// It is empty, and that is the whole state of the tree: the one flag that
-// carried the mark was `migrate down --skip-checks`, and it stopped needing it
-// when the rollback capability became real rather than refused. Both verbs now
-// mean "skip the pre-migration checks", so one PTAH_SKIP_CHECKS serving both is
-// the right answer rather than a collision.
+// `migrate down --skip-checks` is not here: `migrate apply` means the same by
+// the name, so one PTAH_SKIP_CHECKS serving both is the right answer rather
+// than a collision.
 //
 // A reason rather than a bare list, for the reason withEnvArgs states: the
 // mark is not the default for a waiver. Setting PTAH_TO_TAG is a request for a
 // capability Ptah lacks and the loud refusal is correct; only a name another
 // verb has repurposed for a different capability earns the opt-out.
-var envMarkedFlags = make(map[string]string)
+var envMarkedFlags = map[string]string{
+	"fail-on": "`security scan` takes a severity level, and PTAH_FAIL_ON holds the failure policy of `ptah db vulnerabilities`",
+	"min-severity": "`security scan` takes an Atlas severity level, and PTAH_MIN_SEVERITY holds a CVSS rating of " +
+		"`ptah db vulnerabilities`",
+}
 
 // TestNoFlagCarriesTheEnvironmentMarkUnexplained keeps the paragraph above
 // withEnvArgs from becoming a count nobody rechecks.
@@ -66,7 +68,7 @@ func TestNoFlagCarriesTheEnvironmentMarkUnexplained(t *testing.T) {
 // in this package is called with.
 //
 // It reads the source rather than the built tree because the mark does not
-// survive registration: cobra carries no field for it. The two constructors are
+// survive registration: cobra carries no field for it. The Explicit constructors are
 // the only way to set it -- atlasargs.Flag.EnvDisabled is assigned nowhere else
 // -- so naming them is naming the mark.
 func environmentMarkedFlagNames() ([]string, error) {
@@ -75,7 +77,7 @@ func environmentMarkedFlagNames() ([]string, error) {
 		return nil, err
 	}
 	constructors := map[string]struct{}{
-		"ExplicitNativeBool": {}, "ExplicitUnsupportedBoolReason": {},
+		"ExplicitNativeBool": {}, "ExplicitNativeString": {}, "ExplicitUnsupportedBoolReason": {},
 	}
 	var names []string
 	fset := token.NewFileSet()

@@ -18,7 +18,11 @@ func mariaDB() descriptor.Dialect {
 		Family:            "mysql",
 		Identifiers: descriptor.Identifiers{
 			ConstraintNamesPerType: true,
-			IndexNamespace:         "table",
+			// Measured on MariaDB 11.8.10: CREATE TABLE and ALTER TABLE answer
+			// Error 1826 to a CHECK that has the name of a UNIQUE or a foreign
+			// key of the table, and take a UNIQUE beside a foreign key.
+			CheckNamesShared: true,
+			IndexNamespace:   "table",
 			// Measured on MariaDB 12.3: a table, a view or a sequence under a
 			// name another of them holds answers Error 1050, since a sequence
 			// is a table there. An index name is unique per table.
@@ -401,6 +405,7 @@ func mariaDBComparison() descriptor.Comparison {
 		DoubleQuotedStrings:            true,
 		RestrictIsNoAction:             true,
 		PrimaryKeyName:                 "PRIMARY",
+		PrimaryKeyParts:                true,
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             descriptor.RoutineTypeAliasesMySQL,

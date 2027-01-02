@@ -39,18 +39,7 @@ func canonical(expression string) string {
 
 // significant lexes text as ClickHouse SQL without whitespace and comments.
 func significant(text string) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.ClickHouse))
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.Significant(text, dialectlexer.Options(platform.ClickHouse))
 }
 
 // splitList splits tokens of text at commas outside parentheses, brackets and

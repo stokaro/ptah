@@ -115,7 +115,7 @@ func checkAPIColumn(c *qt.C, path, dialect, openapi, graphql, protobuf string) {
 		args := []string{"--schema-file", path, "--dialect", dialect, "--to", target.format}
 		out := filepath.Join(c.TempDir(), "orders.proto")
 		if target.format == "protobuf" {
-			args = append(args, "--out", out, "--proto-package", "acme.v1")
+			args = append(args, "--output", out, "--proto-package", "acme.v1")
 		}
 		stdout, stderr, err := runSchemaExport(args...)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))

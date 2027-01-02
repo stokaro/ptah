@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // The fixtures below are transcribed from live PostgreSQL 17.10 (container
@@ -365,7 +364,7 @@ func TestPostgresIndexSemantics_AxisIsDetected(t *testing.T) {
 			database := &catalog.Database{Indexes: []catalog.Index{test.database}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, platform.Postgres, builtinRules(c, platform.Postgres))
+			on(c, platform.Postgres).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 				{Name: "i", TableName: postgresIndexTable},
@@ -575,7 +574,7 @@ func TestPostgresIndexSemantics_EquivalentDefinitionsDoNotChurn(t *testing.T) {
 			database := &catalog.Database{Indexes: []catalog.Index{test.database}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, platform.Postgres, builtinRules(c, platform.Postgres))
+			on(c, platform.Postgres).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -612,7 +611,7 @@ func TestPostgresIndexSemantics_ChangeStaysInItsOwnSchema(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.IndexesWithDialect(desired, database, diff, platform.Postgres, builtinRules(c, platform.Postgres))
+	on(c, platform.Postgres).indexes(desired, database, diff)
 
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "i", TableName: "app.t"},
@@ -638,7 +637,7 @@ func TestPostgresIndexSemantics_ChangeStaysInItsOwnSchema(t *testing.T) {
 // rather than a guess borrowed from PostgreSQL. It reacts for its own reason,
 // which TestIndexes_MariaDBAccessMethod_FailurePath asserts, and the isolation
 // this control exists for is unchanged: MySQL stays in the list because its
-// catalog records the clause only on MEMORY (stokaro/ptah#2834). CockroachDB
+// catalog records the clause only on MEMORY, and no table here is one. CockroachDB
 // left it for the same reason as MariaDB: its own rules compare the access
 // method its reader reports (stokaro/ptah#4649). Each row compares with the
 // rules the built-in runtime registers for its dialect.
@@ -669,7 +668,7 @@ func TestPostgresIndexSemantics_OtherDialectsAreUnaffected(t *testing.T) {
 			}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, test.dialect, builtinRules(c, test.dialect))
+			on(c, test.dialect).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)

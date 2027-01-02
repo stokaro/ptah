@@ -1216,24 +1216,6 @@ func (p *Parser) isQuotedName(token lexer.Token) bool {
 	}
 }
 
-// matchingParenthesis answers the index of the token that closes the
-// parenthesis at open, or -1 where none does.
-func matchingParenthesis(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
 // closesAtEnd reports whether the parenthesis that opens text closes at its
 // last byte, so that the group holds the whole of text.
 func closesAtEnd(text string, options lexer.Options) bool {
@@ -1395,20 +1377,11 @@ func enclosedWhole(tokens []lexer.Token) ([]lexer.Token, bool) {
 			last = i
 		}
 	}
-	if first < 0 || first == last || !tokens[first].MatchOperatorValue("(") || !tokens[last].MatchOperatorValue(")") {
+	if first < 0 || !tokens[first].MatchOperatorValue("(") {
 		return nil, false
 	}
-	depth := 0
-	for i := first; i < last; i++ {
-		if tokens[i].MatchOperatorValue("(") {
-			depth++
-		}
-		if tokens[i].MatchOperatorValue(")") {
-			depth--
-		}
-		if depth == 0 {
-			return nil, false
-		}
+	if closing, closed := lexer.Closing(tokens, first); !closed || closing != last {
+		return nil, false
 	}
 	return tokens[first+1 : last], true
 }
@@ -1473,7 +1446,7 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported ALTER target: %s", target))
 	case "SEQUENCE":
 		return p.parseAlterSequence()
-	case "SCHEMA", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED", "PUBLICATION":
+	case "SCHEMA", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED", "PUBLICATION", "AGGREGATE":
 		return p.parseAlterOwnerTo(target)
 	case "TRIGGER":
 		if p.readsPLSQLTriggers() {

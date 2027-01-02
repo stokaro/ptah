@@ -346,7 +346,7 @@ func runAtlasMigrateApplyTarget(
 	if err := validateAtlasMigrateApplyTarget(opts); err != nil {
 		return formatOutput, err
 	}
-	driftDevURL, err := atlasApplyDriftDevURL(project.Config)
+	driftDevURL, err := atlasApplyDriftDevURL(project.Config, project.migrationFS)
 	if err != nil {
 		return formatOutput, err
 	}
@@ -396,7 +396,7 @@ func runAtlasMigrateApplyTarget(
 	}
 	dir := source.Display()
 	captured, err := atlasmigrate.CaptureApplySource(source.FS(), resolvedDirFormat)
-	closeErr := source.Close()
+	storedSchemas, closeErr := closeWithStoredSchemas(source, err)
 	if err != nil {
 		return formatOutput, errors.Join(
 			fmt.Errorf("atlas migrate apply --dir: %w", err),
@@ -527,7 +527,7 @@ func runAtlasMigrateApplyTarget(
 
 	noteAtlasMigrateApplyLockUnsupported(cmd, opts.lock, plan, conn.Info().Dialect)
 
-	drift, releaseDrift, err := prepareAtlasApplyDrift(cmd, project.Config, opts.url, driftDevURL, conn, plan, opts.migrationsEngine)
+	drift, releaseDrift, err := prepareAtlasApplyDrift(cmd, project.Config, opts.url, driftDevURL, storedSchemas, conn, plan, opts.migrationsEngine)
 	if err != nil {
 		return formatOutput, err
 	}

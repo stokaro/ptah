@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"errors"
 	"fmt"
 
 	"ptah.run/core/ast"
@@ -36,7 +37,55 @@ func (p *Parser) parseCreateDatabase() (*ast.CreateDatabaseNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.CreateDatabaseNode{Name: name, IfNotExists: ifNotExists, Charset: attributes.charset, Collate: attributes.collate}, nil
+	node := &ast.CreateDatabaseNode{Name: name, IfNotExists: ifNotExists, Charset: attributes.charset, Collate: attributes.collate}
+	if p.target.grammar.Statements.DatabaseEngine {
+		if err := p.parseDatabaseEngine(node); err != nil {
+			return nil, err
+		}
+	}
+	return node, nil
+}
+
+// parseDatabaseEngine reads the clauses ClickHouse takes after the name of a
+// database, `[ENGINE = engine [SETTINGS ...]] [COMMENT 'text']`, in the order
+// SHOW CREATE DATABASE prints them. The engine is kept as written, with its
+// arguments and settings. ON CLUSTER is refused by name: which servers run a
+// statement is not part of a schema.
+func (p *Parser) parseDatabaseEngine(node *ast.CreateDatabaseNode) error {
+	p.skipWhitespace()
+	if p.current.MatchIdentifierValue("ON") {
+		return ptaherr.At(p.current.Start, fmt.Errorf("%w: CREATE DATABASE %s ON CLUSTER: a schema file declares the database alone; "+
+			"leave ON CLUSTER out of it", ptaherr.ErrUnsupportedFeature, node.Name))
+	}
+	if p.current.MatchIdentifierValue("ENGINE") {
+		p.advance()
+		p.skipWhitespace()
+		p.skipOptionEquals()
+		engine, start, err := p.captureExpression(p.endsDatabaseEngine, "database ENGINE")
+		if err != nil {
+			return err
+		}
+		if engine == "" {
+			return ptaherr.At(start, errors.New("expected an engine after ENGINE in CREATE DATABASE"))
+		}
+		node.Engine = engine
+	}
+	if p.current.MatchIdentifierValue("COMMENT") {
+		p.advance()
+		p.skipWhitespace()
+		text, err := p.stringConstant("database comment")
+		if err != nil {
+			return err
+		}
+		node.Comment = text
+	}
+	return nil
+}
+
+// endsDatabaseEngine reports whether the current token ends the engine of a
+// CREATE DATABASE: its COMMENT clause, or the end of the statement.
+func (p *Parser) endsDatabaseEngine() bool {
+	return p.current.Type == lexer.TokenEOF || p.current.Type == lexer.TokenSemicolon || p.current.MatchIdentifierValue("COMMENT")
 }
 
 // refuseCreateExtension refuses CREATE EXTENSION. The statement reaches the

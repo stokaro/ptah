@@ -144,6 +144,12 @@ var hostFeatures = []string{
 	// the rule out, and a name holding a backslash reaches a ClickHouse-family
 	// engine as another name; see querySpelling and lexicalRules.
 	provider.QueryLexicalIdentifierEscapesFeature,
+	// The lexical rules include the engine's comment markers, its quotes,
+	// white space and escapes, and the characters of its names. Without the
+	// feature the provider leaves them out, and a file that a MySQL-compatible
+	// engine accepts, such as one that creates 1other, is refused; see
+	// lexicalRules.
+	provider.QueryLexicalTextFeature,
 	// ptah db capabilities names where an engine's connection read refined
 	// capabilities in the line its provider states; see
 	// declareCapabilitySources.

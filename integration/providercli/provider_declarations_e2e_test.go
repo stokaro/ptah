@@ -72,11 +72,15 @@ func TestProviderAuthoredRenderRefusesTheSessionSchema(t *testing.T) {
 func TestProviderAuthoredRefusalsDiscardTheCompleteSchema(t *testing.T) {
 	c := qt.New(t)
 	_, runtime := yamlProviderEnvironment(c, "operation-models", []string{"FIXTURE_RENDER_MODE=declarations"})
-	for _, name := range []string{"refused", "omitted", "cycle"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, wantErr string }{
+		{"refused", `example.org/fixture/authored-object "refused": Fixture refuses this authored object`},
+		{"omitted", `provider plan declarations failed \(Internal\)`},
+		{"cycle", `provider plan declarations failed \(Internal\)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			rendered, err := runtime.RenderSchema(c.Context(), authoredRequest(c, runtime, name))
-			c.Assert(err, qt.IsNotNil)
+			rendered, err := runtime.RenderSchema(c.Context(), authoredRequest(c, runtime, test.name))
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(rendered, qt.DeepEquals, renderer.SchemaResult{})
 		})
 	}

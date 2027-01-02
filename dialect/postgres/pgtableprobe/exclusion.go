@@ -7,14 +7,16 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/dialect/postgres/pgtablerender"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgexclude"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/sqlident"
 )
+
+var exclusionOwner = ownerservice.On("EXCLUDE", platform.Postgres)
 
 // ExclusionService attaches PostgreSQL's expression spelling to exclusion
 // declarations whose constraints the current read observes. Its zero value is
@@ -26,14 +28,8 @@ type ExclusionService struct{}
 // returned declaration has no normalization fact. Other errors and cancellation
 // discard the whole batch. Source expressions and coverage remain unchanged.
 func (ExclusionService) NormalizeObjects(ctx context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: EXCLUDE normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := exclusionOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.NormalizationResult{}, err
-	}
-	if platform.NormalizeDialect(request.Target) != platform.Postgres {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: EXCLUDE normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	objects, err := request.Desired.Objects.All()
 	if err != nil {

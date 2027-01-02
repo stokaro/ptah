@@ -59,7 +59,7 @@ func TestProviderUniqueConstraintChanges_FailurePath(t *testing.T) {
 	f := constraintsFixture(c, "unplanned", heldPairs)
 	f.declare(c, declaredPairs(""))
 
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Matches, `(?s).*changing constraint pairs_a_b_key of table (main\.)?pairs on the fixture engine, whose provider does not plan it.*`)

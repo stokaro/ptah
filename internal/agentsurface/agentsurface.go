@@ -54,8 +54,8 @@ const (
 	ScratchRewrites Scratch = "rewrites"
 )
 
-// targetFromProject names the verbs that reach their target through the
-// PROJECT FILE rather than through a flag.
+// targetWithoutFlag names the verbs that reach their target through the
+// PROJECT FILE or a container name rather than through a URL flag.
 //
 // [Walk] checks the hand-written classification against each command's flags,
 // on the premise that a verb without a target flag cannot touch a target.
@@ -72,21 +72,25 @@ const (
 // the inventory a rollout definition lists, many databases rather than one, so
 // a single URL flag has nothing to name.
 //
+// `db start` and `db stop` take the name of the container that is their target.
+//
 // This is a list rather than a field on [Verb] so that the classifications stay
 // positional literals, and a list rather than a relaxed guard so that every
 // other verb keeps the bidirectional check.
-var targetFromProject = map[string]struct{}{
+var targetWithoutFlag = map[string]struct{}{
+	"db start":                  {},
+	"db stop":                   {},
 	"project adopt":             {},
 	"migrations rollout run":    {},
 	"migrations rollout resume": {},
 }
 
-// TargetFromProject reports whether a verb reaches its target through the
-// project file instead of a flag. A caller checking a classification against a
+// TargetWithoutFlag reports whether a verb reaches its target through the
+// project file or a container name instead of a URL flag. A caller checking a classification against a
 // command's flags has to allow for these; nothing else may reach a database
 // without saying so in a flag.
-func TargetFromProject(name string) bool {
-	_, ok := targetFromProject[name]
+func TargetWithoutFlag(name string) bool {
+	_, ok := targetWithoutFlag[name]
 	return ok
 }
 

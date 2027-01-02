@@ -482,9 +482,17 @@ are told the engine's switches, as a PostgreSQL-family engine's is. The
 engine's `query_dialect` states them in `lexical`, with the names of a dialect
 descriptor's lexical section: escape strings, continued and Unicode strings,
 nested block comments, backslash escapes, a `--` that needs a space,
-executable comments, bracketed names and names that begin with `#`. The
-message has no line comment markers, so the text of such an engine has no `#`
-comments: a `#` is an operator character.
+executable comments, bracketed names and names that begin with `#`.
+
+`query.lexical-text` adds the rest of that section: the comment markers beside
+`--`, a line comment that a line feed alone ends, Oracle's `q'[...]'`, curly
+quotes, ClickHouse's string escapes, white space outside ASCII, and names that
+hold a dollar sign, begin with a digit or hold any character outside ASCII. An
+engine that is compatible with MySQL states a `#` comment this way. A `#` it does
+not state is an operator character. The feature needs provider contract 26.10. An
+older Ptah can misread a file that depends on one of these rules, and plan to
+drop a table whose `CREATE TABLE` it lost. So such a provider sets its minimum
+contract to 26.10, and an older Ptah refuses to start it.
 
 While the
 provider is selected, every reader above reads the engine's text by them, and
@@ -840,7 +848,7 @@ provider is responsible for testing that version. A best-effort line may state
 why the provider does not test it in `unprobed`. The host requires an image or
 linked engine for a line that claims testing. It cannot verify that tests run.
 
-`ptah providers check --json` lists the lines a provider declares; the text
+`ptah providers check --format json` lists the lines a provider declares; the text
 output reports the provider's status. `ptah db capabilities` reports the line
 that matches a server's version. Its label names the preset, its support level
 names the provider's claim, and its facts are the baseline compared with the
@@ -946,7 +954,7 @@ cannot prove who published the archive. To verify the publisher, check the
 artifact independently, for example with a GitHub attestation. Select the
 verified executable by absolute path and digest.
 
-Add `--json` for a
+Add `--format json` for a
 machine-readable report.
 
 ## Which provider serves an engine
@@ -1123,9 +1131,9 @@ missing provider reports `ptah providers install <engine>`.
 
 A provider's connection takes no `database/sql` call: outside a plan, a
 migration and the services the provider declares, the host can neither query
-it nor run a statement on it. `schema test`, which applies the desired schema
-that way, refuses a provider's database with "this connection does not expose
-database/sql operations".
+it nor run a statement on it, and answers "this connection does not expose
+database/sql operations". `schema test` applies the desired schema as
+`schema apply` does, through the provider's own statement service.
 
 `sessions.statements` runs a statement the operator wrote and returns its rows
 in pages. `db verify` and the `-- +ptah check` assertions of a migration run
@@ -1235,7 +1243,7 @@ provider. See [Strict CE mode](../../atlas/strict-ce-mode/).
 List catalog records and configured installations without starting a process:
 
 ```console
-ptah providers list --provider-config providers.json --json
+ptah providers list --provider-config providers.json --format json
 ```
 
 The catalog lists official identities and setup links. It does not prove an
@@ -1254,7 +1262,7 @@ Check one trusted executable without opening a database:
 
 ```console
 ptah providers check --provider-config providers.json \
-  --provider-engine fixture --json
+  --provider-engine fixture --format json
 ```
 
 Success reports `"status": "compatible"`, the executable path and any `args`
@@ -1355,7 +1363,7 @@ A provider can support `--tx-mode file` and `--tx-mode all` by advertising
 transaction sessions for the selected engine and establishing transactional DDL
 on the opened session. Otherwise these modes are refused before rehearsal,
 approval or execution, under `--dry-run` too, with the refusal code
-`transaction-unavailable` under `--json`.
+`transaction-unavailable` under `--format json`.
 
 A provider whose session establishes `ddl_inside_transaction` as false states
 that its server refuses a schema statement inside an explicit transaction. The
@@ -1380,7 +1388,7 @@ ptah schema inspect --provider-config providers.json \
   --db-url "$DATABASE_URL" --format json
 ptah schema plan --provider-config providers.json \
   --db-url "$DATABASE_URL" --schema-file schema.yaml \
-  --output verify.plan.json --json
+  --output verify.plan.json --format json
 ```
 
 Inspection reports `items`. The second command reports `"outcome": "no-changes"`.
@@ -1435,11 +1443,11 @@ Given a reviewed migration directory, apply it and read its recorded state:
 
 ```bash
 ptah migrations up --provider-config providers.json \
-  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --json
+  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --format json
 ptah migrations status --provider-config providers.json \
-  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --json
+  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --format json
 ptah migrations log --provider-config providers.json \
-  --db-url "$DATABASE_URL" --json
+  --db-url "$DATABASE_URL" --format json
 ```
 
 `up` returns a run result, including when the database is already up to date.
@@ -1760,7 +1768,7 @@ conflicting dependencies and unordered writes.
 
 A provider call that fails names the call and its gRPC code:
 `provider inspect failed (FailedPrecondition)`. When the provider lists
-`errors.reasons`, as `providers check --json` shows in `provider.features`, the
+`errors.reasons`, as `providers check --format json` shows in `provider.features`, the
 line ends with the reason the provider wrote:
 
 ```text
@@ -1777,6 +1785,20 @@ provider execution: NOT_APPLIED (0 units confirmed applied): <reason>
 provider transaction outcome is ROLLED_BACK: <reason>
 ```
 
+A refused revision table, migration log, tag or record of repeatable migrations
+names the store, and the reason follows when the provider speaks contract 26.10
+or later:
+
+```text
+provider history outcome is REFUSED: <reason>
+provider migration log outcome is REJECTED: <reason>
+provider migration tag store outcome is REJECTED: <reason>
+provider repeatable migration record outcome is REFUSED: <reason>
+```
+
+Each of these outcomes confirms that the store did not change. Correct what the
+reason names and run the command again.
+
 A request or a reply larger than one message holds fails with
 `ResourceExhausted`. A message holds 4 MiB, or 64 MiB with a provider that lists
 `transport.large-messages`. With `models.references` the host and the provider
@@ -1787,7 +1809,7 @@ the list of coverage kinds that every table of a request repeats travels once
 per message.
 
 Ptah never prints the rest of a provider's error, or the message of an
-execution or transaction result: a driver's error can quote a connection
+execution, transaction or history result: a driver's error can quote a connection
 address, a credential or a statement with its values, so only text the
 provider wrote as a reason reaches the output. The JSON documents carry the
 same sentence in their error message, and the revision of a migration whose

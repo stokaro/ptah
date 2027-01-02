@@ -90,11 +90,11 @@ A provider is compatible with the provider contract, not with particular Ptah
 versions. The contract version has two parts, MAJOR.MINOR.
 
 - **MAJOR** changes only on an incompatible change. The host and the provider
-  must have the same major version. Today it is 25, the value of the SDK's
-  `Revision`.
+  must have the same major version. It is the value of the SDK's `Revision`.
 - **MINOR** grows by one with each compatible addition, and goes back to 0 when
-  MAJOR changes. A host built on `provider-sdk` v0.2.0 speaks 25.0. The SDK work
-  in progress makes it 25.1.
+  MAJOR changes. A host built on `provider-sdk` v0.2.0 speaks 25.0. The
+  [version table of the SDK](../../provider-sdk/README.md#contract-versions)
+  names the contract of every later release.
 - A plugin declares the **minimum** contract it needs, a major and a minor
   version. The host starts it when `host.major == min.major` and
   `host.minor >= min.minor`.
@@ -112,7 +112,9 @@ versions. The contract version has two parts, MAJOR.MINOR.
   whose minimum is 25.0, 25.1, 25.2 or 25.3.
 
 The SDK README ([`provider-sdk/README.md`](../../provider-sdk/README.md)) states
-the same rules for provider authors.
+the same rules for provider authors, and
+[ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)
+says which change raises which part before Ptah 1.0.
 
 ### The release manifest: `ptah-provider.json`
 

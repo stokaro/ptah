@@ -93,11 +93,11 @@ ptah migrations push "s3://acme-migrations/team/app:prod?region=eu-west-1" \
   --migrations-dir ./migrations --version v20261210000000
 
 ptah migrations pull "s3://acme-migrations/team/app:prod?region=eu-west-1" \
-  --out ./pulled
+  --output ./pulled
 ```
 
 `ptah schema push` and `ptah schema pull` take the same references for a
-desired schema. With `--json`, both pull commands report the store in
+desired schema. With `--format json`, both pull commands report the store in
 `source`. Its value is `s3`, `gs` or `azureblob` for a bucket and `oci` for
 a registry or an image layout.
 
@@ -166,7 +166,7 @@ Served by: primary
 Served by: backup gs://acme-migrations-backup/team/app:prod (the primary was unavailable)
 ```
 
-`--json` carries the same as `served_by` (`primary` or `backup`) and `backup`,
+`--format json` carries the same as `served_by` (`primary` or `backup`) and `backup`,
 the reference that was read, and `source` names the kind of store the primary
 is: `s3`, `gs`, `azureblob`, or `oci` for a registry. A store found unavailable is not asked again
 during the pull, so every read after the fallback came from the store the
@@ -184,6 +184,10 @@ ptah migrations up \
   --db-url "$DATABASE_URL" \
   --migrations-dir "s3://acme-migrations/team/app:prod?region=eu-west-1"
 ```
+
+A directory of plain `.sql` files in a bucket is not an artifact, and
+`--migrations-dir` does not read one. An `atlas.hcl` project reads it through a
+[`data "blob_dir"` block](../../atlas/project-config/#bucket-directory-data-source).
 
 Object storage keeps no referrers, which an attached report needs. So
 `migrations up` prints a note in place of the deployment report:

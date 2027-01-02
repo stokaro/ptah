@@ -67,7 +67,7 @@ func postgresServerWideOperation(stmt string, tokens []lexer.Token, scope replay
 	case "GRANT", "REVOKE":
 		return postgresServerWidePrivilege(tokens)
 	case "REASSIGN":
-		if replay.TokenSequenceAt(tokens, 1, "OWNED") {
+		if lexer.KeywordsAt(tokens, 1, "OWNED") {
 			return "REASSIGN OWNED"
 		}
 	case "COMMENT":
@@ -82,15 +82,15 @@ func postgresServerWideCreateOrDrop(first string, tokens []lexer.Token) string {
 	if definesPostgresRoutine(tokens) {
 		return first + " routine definition"
 	}
-	if first == "DROP" && replay.TokenSequenceAt(tokens, 1, "OWNED") {
+	if first == "DROP" && lexer.KeywordsAt(tokens, 1, "OWNED") {
 		return "DROP OWNED"
 	}
 	// USER MAPPING belongs to a foreign server, which reaches past the
 	// container, so it is not a role.
-	if replay.TokenSequenceAt(tokens, 1, "USER", "MAPPING") {
+	if lexer.KeywordsAt(tokens, 1, "USER", "MAPPING") {
 		return ""
 	}
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, 1)) {
+	switch replay.Keyword(tokens, 1) {
 	case "ROLE", "USER", "GROUP", "DATABASE":
 		return first + " " + replay.NormalizedIdentifier(tokens[1])
 	}
@@ -105,14 +105,14 @@ func postgresServerWideAlter(stmt string, tokens []lexer.Token, scope replay.Sco
 	if definesPostgresRoutine(tokens) {
 		return "ALTER routine definition"
 	}
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, 1)) {
+	switch replay.Keyword(tokens, 1) {
 	case "EXTENSION":
 		if scope.Provisioned && postgresExtensionUpdate(stmt) {
 			return "ALTER EXTENSION UPDATE"
 		}
 	case "ROLE", "USER", "GROUP":
-		if replay.TokenSequenceAt(tokens, 1, "USER", "MAPPING") ||
-			replay.ContainsIdentifier(tokens[2:], "SET") || replay.ContainsIdentifier(tokens[2:], "RESET") {
+		if lexer.KeywordsAt(tokens, 1, "USER", "MAPPING") ||
+			replay.ContainsKeywords(tokens[2:], "SET") || replay.ContainsKeywords(tokens[2:], "RESET") {
 			return ""
 		}
 		return "ALTER " + replay.NormalizedIdentifier(tokens[1])
@@ -127,11 +127,11 @@ func postgresServerWideAlter(stmt string, tokens []lexer.Token, scope replay.Sco
 // postgresServerWideComment names a comment on a role or a database, and on a
 // provisioned server one on an extension or a schema.
 func postgresServerWideComment(tokens []lexer.Token, scope replay.Scope) string {
-	onIndex := findPostgresKeyword(tokens, "ON", 1)
+	onIndex := replay.FindKeyword(tokens, "ON", 1)
 	if onIndex == replay.MutationTargetNotFound || onIndex+1 >= len(tokens) {
 		return ""
 	}
-	switch target := replay.NormalizedIdentifier(tokens[onIndex+1]); target {
+	switch target := replay.Keyword(tokens, onIndex+1); target {
 	case "ROLE", "DATABASE":
 		return "COMMENT ON " + target
 	case "EXTENSION", "SCHEMA":
@@ -150,17 +150,17 @@ func postgresServerWideComment(tokens []lexer.Token, scope replay.Scope) string 
 func postgresServerWidePrivilege(tokens []lexer.Token) string {
 	first := replay.NormalizedIdentifier(tokens[0])
 	recipientKeyword := postgresPrivilegeRecipientKeyword(tokens)
-	onIndex := findPostgresKeyword(tokens, "ON", 1)
-	recipientIndex := findPostgresKeyword(tokens, recipientKeyword, 1)
+	onIndex := replay.FindKeyword(tokens, "ON", 1)
+	recipientIndex := replay.FindKeyword(tokens, recipientKeyword, 1)
 	if onIndex == replay.MutationTargetNotFound ||
 		(recipientIndex != replay.MutationTargetNotFound && onIndex > recipientIndex) {
 		return first + " role membership"
 	}
 	classIndex := onIndex + 1
-	if replay.NormalizedIdentifier(replay.TokenAt(tokens, classIndex)) == "ALL" {
+	if replay.Keyword(tokens, classIndex) == "ALL" {
 		classIndex++
 	}
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, classIndex)) {
+	switch replay.Keyword(tokens, classIndex) {
 	case "DATABASE", "LANGUAGE", "PARAMETER", "ROLE", "SCHEMA":
 		return first + " database or global privilege"
 	}

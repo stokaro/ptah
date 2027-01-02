@@ -96,24 +96,49 @@ func TestProviderInspectionCapturesObjectsAndFacets(t *testing.T) {
 	c.Assert(offlineFacets, qt.DeepEquals, facets)
 }
 
+// refusedByTheProvider is the refusal of a read that the SDK server in the
+// provider's process does not send. The host shows no reason of the server, so
+// every such read fails with the same words, and any other words below come
+// from a check of the host's own.
+const refusedByTheProvider = `provider inspect failed \(FailedPrecondition\)`
+
 func TestProviderInspectionRefusalDiscardsWholeCatalog(t *testing.T) {
 	c := qt.New(t)
 	host, _ := yamlProviderCommand(c, "observed-models")
-	for _, name := range []string{"coverage-mismatch", "bad-feature", "missing-coverage", "bad-payload", "bad-database", "bad-parent", "scoped-foreign-database", "scoped-unbound-database", "scoped-normalized-database"} {
-		t.Run(name, func(t *testing.T) {
+	const outsideDatabase = ".*observed namespace coverage outside the exact session database"
+	for _, test := range []struct{ name, wantErr string }{
+		{"coverage-mismatch", ".*normalized inspection subject differs from coverage"},
+		{"bad-feature", ".*inspection target differs from session"},
+		{"missing-coverage", refusedByTheProvider},
+		{"bad-payload", `provider normalize values failed \(Unknown\)`},
+		{"bad-database", refusedByTheProvider},
+		{"bad-parent", ".*common observed column parent identity"},
+		{"scoped-foreign-database", outsideDatabase},
+		{"scoped-unbound-database", outsideDatabase},
+		{"scoped-normalized-database", outsideDatabase},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			connection := observedConnection(c, host, name)
+			connection := observedConnection(c, host, test.name)
 			db, err := connection.Reader().ReadSchema()
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(db, qt.IsNil)
 		})
 	}
-	for _, name := range []string{"scope-missing", "scope-renamed", "scope-widened", "scope-outside", "scope-table-outside", "scope-foreign-database"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, wantErr string }{
+		{"scope-missing", refusedByTheProvider},
+		{"scope-renamed", refusedByTheProvider},
+		{"scope-widened", refusedByTheProvider},
+		{"scope-outside", refusedByTheProvider},
+		{"scope-table-outside", refusedByTheProvider},
+		{"scope-foreign-database", refusedByTheProvider},
+		{"scope-foreign-read", outsideDatabase},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			connection := observedConnection(c, host, name)
+			connection := observedConnection(c, host, test.name)
 			db, err := dbschema.ReadSchemaWithSchemas(connection, []string{"main"})
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(db, qt.IsNil)
 		})
 	}

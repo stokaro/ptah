@@ -308,7 +308,7 @@ const commands = [
     verified: ['live-database'],
     design: allSourceIds.filter((id) => id !== 'live-database'),
     limitations: { 'live-database': 'This is an output conversion to Go annotations, not a general desired-schema consumer.' },
-    suffix: '--out ./models',
+    suffix: '--output ./models',
   }),
   desiredCommand('stokaro/ptah-action', null, '.github/actions/ptah', ['.github/actions/ptah/run.sh'], {
     verified: [...localFiles, 'go-annotations', 'external-program', 'configured-external', 'oci-artifact', 'composite-source'],

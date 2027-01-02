@@ -30,8 +30,7 @@ func TestMigrationsDownPlanRecordsItsRollbackInTheLogE2E(t *testing.T) {
 	defer cancel()
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
@@ -61,7 +60,7 @@ func TestMigrationsDownPlanRecordsItsRollbackInTheLogE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", downOutput))
 
 	logOutput, err := runPtah(ctx, repoRoot, binaryPath,
-		"migrations", "log", "--db-url", targetDBURL, "--json")
+		"migrations", "log", "--db-url", targetDBURL, "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", logOutput))
 	attempts := decodeMigrationLogJSON(c, logOutput)
 	c.Assert(attempts[0].Operation, qt.Equals, "down")
@@ -148,7 +147,7 @@ func checkNamedHistoryKept(c *qt.C, target, dev string, history ...string) {
 	c.Assert(down, qt.Not(qt.Contains), "ops")
 	c.Assert(down, qt.Not(qt.Contains), "The migration log lost")
 	var recorded []migrationLogJSONAttempt
-	for _, attempt := range decodeMigrationLogJSON(c, run("log", "--json")) {
+	for _, attempt := range decodeMigrationLogJSON(c, run("log", "--format=json")) {
 		recorded = append(recorded, migrationLogJSONAttempt{Operation: attempt.Operation, Version: attempt.Version})
 	}
 	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "up", Version: 1})
@@ -156,7 +155,7 @@ func checkNamedHistoryKept(c *qt.C, target, dev string, history ...string) {
 	c.Assert(recorded, qt.Contains, migrationLogJSONAttempt{Operation: "down", Version: 2})
 }
 
-// migrationLogJSONAttempt is the shape of one attempt `ptah migrations log --json`
+// migrationLogJSONAttempt is the shape of one attempt `ptah migrations log --format json`
 // publishes,
 // read here rather than imported so the test measures the output an operator
 // parses.

@@ -10,6 +10,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
@@ -20,7 +21,9 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -33,12 +36,12 @@ type AppliedVerifyOptions struct {
 	// ShadowDatabaseURL is an ephemeral database the verification replays the
 	// applied history into. It must hold nothing the reset would drop when the
 	// verification starts, it is empty again when the verification returns,
-	// and its live realm must be distinct from TargetConn's.
+	// and its live realm must be distinct from TargetConnection's.
 	ShadowDatabaseURL string
-	// TargetConn is the already-open database whose applied history is
+	// TargetConnection is the already-open database whose applied history is
 	// checked. It is introspected and compared against, never written, and it
 	// is required.
-	TargetConn *dbschema.DatabaseConnection
+	TargetConnection *dbschema.DatabaseConnection
 	// Migrations are the migrations the target's history records as applied,
 	// in replay order, as [migrator.AppliedHistory] holds them. Empty is a
 	// history that applied nothing, and the target is then compared with an
@@ -67,9 +70,10 @@ type AppliedVerifyOptions struct {
 	// ReadURLScope resolves the scope from each connection URL when Schemas is empty.
 	ReadURLScope bool
 	// MetadataTables are the target's own bookkeeping tables, which no
-	// migration creates: the revision table and its log under the names the
-	// migrator was configured with. They are left out of the target read
-	// before the comparison. The readers already leave out the default names.
+	// migration creates: the revision table and the ones beside it, as
+	// [migrator.Migrator.MetadataTables] lists them. They are left out of the
+	// target read before the comparison. The readers already leave out the
+	// default names.
 	MetadataTables []string
 	// Scope, when set, projects both sides of the comparison: the target read
 	// and the schema the replay produced. A caller that excludes objects from
@@ -91,6 +95,12 @@ type AppliedVerifyOptions struct {
 	// engine family. An engine whose storage reaches past the shadow database is
 	// refused as a replayed statement with that engine is.
 	MigrationsEngine string
+	// Stored is the schema [ReplayHistories] read for the same Migrations and
+	// Repeatables, which the caller has established. When it is set, the target
+	// is compared with it and no shadow database is opened, so
+	// ShadowDatabaseURL, Trust and MigrationsEngine are not read. A server whose
+	// rules are not those of the target is an error; see [SameServerRules].
+	Stored *ReplayedSchema
 }
 
 // AppliedResult is what [VerifyApplied] found when it could compare the target
@@ -109,6 +119,11 @@ type AppliedResult struct {
 	// another order than the history gives them, where CompareOptions do not ask
 	// for the order. Such an order is not drift, because no plan changes it.
 	NotPlanned []string `json:"not_planned,omitempty"`
+	// NotCompared is a line for each part of an object the history creates that
+	// the two reads do not hold, such as the value of a ClickHouse named
+	// collection, which no read asks a server for. Nothing shows whether the target
+	// holds another, so it is neither drift nor undecided.
+	NotCompared []string `json:"not_compared,omitempty"`
 	// Diff is the change that brings the target to the schema its applied
 	// history produces, which Drift itemizes. It is nil when Drift is empty.
 	// It is not serialized: its owner changes encode only through the
@@ -139,6 +154,9 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	if err := validateAppliedOptions(ctx, opts); err != nil {
 		return AppliedResult{}, err
 	}
+	if opts.Stored != nil {
+		return verifyStored(ctx, opts)
+	}
 	replay, err := migrator.AppliedHistory{Migrations: opts.Migrations, Repeatables: opts.Repeatables}.ReplayProvider()
 	if err != nil {
 		return AppliedResult{}, appliedError("configuration", "replay_error", "assemble the applied migrations", err)
@@ -155,7 +173,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 
 	if err := validateConnection(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		shadowConn,
 		opts.Dialect,
 		opts.Capabilities,
@@ -163,15 +181,12 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	); err != nil {
 		return AppliedResult{}, wrapAppliedError(err)
 	}
-	targetSchemas, err := opts.readSchemas(ctx, opts.TargetConn)
+	side := replaySide{server: shadowConn.Info(), agrees: func(ctx context.Context, semantics identifier.Semantics) (bool, error) {
+		return identifierSemanticsAgree(ctx, shadowConn, opts.Dialect, semantics)
+	}}
+	targetSchema, err := opts.readTarget(ctx, side)
 	if err != nil {
-		return AppliedResult{}, appliedError("target-introspect", "target_scope_error", "resolve target schemas", err)
-	}
-	targetSchema, verr := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: targetSchemas,
-	})
-	if verr != nil {
-		return AppliedResult{}, wrapAppliedError(verr)
+		return AppliedResult{}, err
 	}
 
 	lease, err := shadowdb.Claim(ctx, shadowConn, opts.Trust.guardTrust())
@@ -194,24 +209,51 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, err
 	}
 
-	replayed, patterns, err := opts.readReplayedSchema(ctx, shadowConn, targetSchema)
+	produced, err := opts.readReplayedSchema(ctx, shadowConn)
 	if err != nil {
 		return AppliedResult{}, err
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
-	if opts.Scope != nil {
-		targetSchema, replayed, err = opts.Scope(ctx, targetSchema, replayed)
+	return opts.compare(ctx, side, targetSchema, produced)
+}
+
+// readTarget reads the target, and refuses a side that compares the names the
+// target holds in another way.
+func (o AppliedVerifyOptions) readTarget(ctx context.Context, side replaySide) (*catalog.Database, error) {
+	schemas, err := o.readSchemas(ctx, o.TargetConnection)
+	if err != nil {
+		return nil, appliedError("target-introspect", "target_scope_error", "resolve target schemas", err)
+	}
+	target, verr := readTargetSchema(ctx, side.agrees, targetRead{
+		conn: o.TargetConnection, runtime: o.Runtime, dialect: o.Dialect, schemas: schemas,
+	})
+	if verr != nil {
+		return nil, wrapAppliedError(verr)
+	}
+	return target, nil
+}
+
+// compare compares the target with produced, the schema side holds.
+func (o AppliedVerifyOptions) compare(
+	ctx context.Context, side replaySide, targetSchema, produced *catalog.Database,
+) (AppliedResult, error) {
+	replayed, patterns, err := o.convertReplayed(ctx, side.server, targetSchema, produced)
+	if err != nil {
+		return AppliedResult{}, err
+	}
+	targetSchema = revisiontable.WithoutOn(targetSchema, o.MetadataTables, o.TargetConnection.Info())
+	if o.Scope != nil {
+		targetSchema, replayed, err = o.Scope(ctx, targetSchema, replayed)
 		if err != nil {
 			return AppliedResult{}, appliedError("scope", "scope_error", "select the objects to compare", err)
 		}
 	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
-		opts.TargetConn,
+		o.TargetConnection,
 		replayed,
 		targetSchema,
-		compareReplayedPatterns(opts.CompareOptions, patterns),
-		opts.Runtime,
+		compareReplayedPatterns(o.CompareOptions, patterns),
+		o.Runtime,
 	)
 	if err != nil {
 		return AppliedResult{}, appliedError(
@@ -221,7 +263,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 			err,
 		)
 	}
-	identifierSemanticsMatch, err := identifierSemanticsAgree(ctx, shadowConn, opts.Dialect, *diff.IdentifierSemantics)
+	identifierSemanticsMatch, err := side.agrees(ctx, *diff.IdentifierSemantics)
 	if err != nil {
 		return AppliedResult{}, appliedError(
 			"identifier-semantics-check",
@@ -234,41 +276,77 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 		return AppliedResult{}, appliedError(
 			"identifier-semantics-check",
 			"identifier_semantics_mismatch",
-			fmt.Sprintf("replayed shadow identifier semantics do not match target %s catalog semantics", opts.Dialect),
+			fmt.Sprintf("replayed shadow identifier semantics do not match target %s catalog semantics", o.Dialect),
 			nil,
 		)
 	}
+	var result AppliedResult
 	if diff.HasChanges() {
 		result.Drift, result.Diff = collectMismatches(diff), diff
 	}
 	result.NotPlanned = enumrebuild.KeptOrders(diff)
 	result.Undecided = undecidedMismatches(undecided)
+	for _, entry := range unmodelednote.Entries(unmodelednote.Parts(undecided.Unstated)) {
+		result.NotCompared = append(result.NotCompared, entry.Subject+": "+entry.Reason)
+	}
 	return result, nil
 }
 
-func (o AppliedVerifyOptions) readReplayedSchema(
-	ctx context.Context,
-	shadowConn *dbschema.DatabaseConnection,
-	targetSchema *catalog.Database,
-) (*schemamodel.Database, []catalog.Grant, error) {
+func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn *dbschema.DatabaseConnection) (*catalog.Database, error) {
 	schemas, err := o.readSchemas(ctx, shadowConn)
 	if err != nil {
-		return nil, nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
+		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
 	}
-	predicted, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, schemas)
+	predicted, err := readReplayed(ctx, o.Runtime, shadowConn, schemas, o.Migrations, o.Repeatables)
 	if err != nil {
-		return nil, nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
+		return nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
+	return predicted, nil
+}
+
+func (o AppliedVerifyOptions) convertReplayed(
+	ctx context.Context,
+	source catalog.ServerInfo,
+	targetSchema, predicted *catalog.Database,
+) (*schemamodel.Database, []catalog.Grant, error) {
 	// Where a schema is a database, the replay's grants name the shadow
 	// database. They are the target's own grants, so they are compared under
 	// the target's database.
-	target := o.TargetConn.Info()
-	predicted = schemacompare.RebindDatabase(predicted, shadowConn.Info(), target)
+	target := o.TargetConnection.Info()
+	predicted = schemacompare.RebindDatabase(predicted, source, target)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
 		return nil, nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
 	return replayed, replayedGrantPatterns(targetSchema, predicted), nil
+}
+
+// readReplayed reads the schema a replay of migrations and repeatables built on
+// shadow. What the shadow server holds beside the objects the history writes is
+// no part of it; see [serverwide].
+func readReplayed(
+	ctx context.Context,
+	runtime schemaext.ModelRuntime,
+	shadow *dbschema.DatabaseConnection,
+	schemas []string,
+	migrations []*migrator.Migration,
+	repeatables []migrator.AppliedRepeatable,
+) (*catalog.Database, error) {
+	history := make([]string, 0, len(migrations)+len(repeatables))
+	for _, migration := range migrations {
+		history = append(history, migration.UpSQL)
+	}
+	for _, repeatable := range repeatables {
+		if repeatable.Migration != nil {
+			history = append(history, repeatable.Migration.UpSQL)
+		}
+	}
+	run, kinds := serverwide.Of(shadow.Info().Dialect, history), runtime.Codecs().ServerObjectKinds()
+	schema, err := dbschema.ReadSchemaWithSchemasContext(run.ReadContext(readscope.Authored(ctx), kinds), shadow, schemas)
+	if err != nil {
+		return nil, err
+	}
+	return schema, run.RefuseUnread(schema, kinds)
 }
 
 func (o AppliedVerifyOptions) readSchemas(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {
@@ -289,9 +367,8 @@ func replayApplied(
 	replay migrator.MigrationProvider,
 	engine string,
 ) error {
-	mig := shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, replay).
-		WithMigrationsEngine(engine).WithAppliedHistoryReplay())
-	metadata := []string{mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier()}
+	mig := replayMigrator(shadowConn, lease, replay, engine)
+	metadata := replayMetadata(mig)
 	lease.DropsMetadata(metadata...)
 	if err := mig.MigrateUp(ctx); err != nil {
 		return appliedError("replay", "replay_error", "replay the applied migrations", err)
@@ -300,6 +377,17 @@ func replayApplied(
 		return appliedErrorWithDisplayMessage("drop-metadata", "drop_metadata_error", err.Error(), err)
 	}
 	return nil
+}
+
+func replayMigrator(
+	shadowConn *dbschema.DatabaseConnection, lease *shadowdb.Lease, replay migrator.MigrationProvider, engine string,
+) *migrator.Migrator {
+	return shadowdb.ReplayMigrator(lease, migrator.NewMigrator(shadowConn, replay).
+		WithMigrationsEngine(engine).WithAppliedHistoryReplay())
+}
+
+func replayMetadata(mig *migrator.Migrator) []string {
+	return []string{mig.MigrationsTableIdentifier(), mig.MigrationLogTableIdentifier(), mig.RepeatableTableIdentifier()}
 }
 
 func appliedError(stage, kind, message string, err error) error {
@@ -319,8 +407,8 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 		return appliedError("configuration", "runtime_error", "select feature runtime", err)
 	}
 	dialect := opts.Dialect
-	if opts.TargetConn != nil {
-		dialect = opts.TargetConn.Info().Dialect
+	if opts.TargetConnection != nil {
+		dialect = opts.TargetConnection.Info().Dialect
 	}
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return appliedError(
@@ -330,7 +418,7 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 			err,
 		)
 	}
-	if err := targetConnectionRequiredError(opts.TargetConn, "target database connection is required"); err != nil {
+	if err := targetConnectionRequiredError(opts.TargetConnection, "target database connection is required"); err != nil {
 		return wrapAppliedError(err)
 	}
 	return nil

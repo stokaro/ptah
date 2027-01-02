@@ -76,8 +76,8 @@ func TestPlanBidirectionalSchemaDiff_DeclaredSchemaRollsBack(t *testing.T) {
 			caps := capability.ForDialect(platform.Postgres)
 			up := must.Must(builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Forward.Nodes...))
 			down := must.Must(builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...))
-			c.Assert(sqlutil.SplitSQLStatements(up), qt.DeepEquals, test.wantUp, qt.Commentf("%s", up))
-			c.Assert(sqlutil.SplitSQLStatements(down), qt.DeepEquals, test.wantDown, qt.Commentf("%s", down))
+			c.Assert(sqlutil.SplitStatementsWithComments(up), qt.DeepEquals, test.wantUp, qt.Commentf("%s", up))
+			c.Assert(sqlutil.SplitStatementsWithComments(down), qt.DeepEquals, test.wantDown, qt.Commentf("%s", down))
 		})
 	}
 }

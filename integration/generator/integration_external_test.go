@@ -16,7 +16,7 @@ import (
 // MySQL and MariaDB commit DDL independently of transaction boundaries.
 func execScript(c *qt.C, conn *dbschema.DatabaseConnection, sqlText, label string) {
 	c.Helper()
-	for _, stmt := range sqlutil.SplitStatements(sqlText) {
+	for _, stmt := range sqlutil.SplitStatementsWithoutComments(sqlText) {
 		if strings.TrimSpace(stmt) == "" {
 			continue
 		}

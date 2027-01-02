@@ -38,7 +38,7 @@ the pending sequence, applies it once approved, and reads the history again. It
 is a separate resource with its own API and state machine: one database can have
 both, and the two serialize against each other through the same lock.
 
-An executor that runs `ptah migrations up --check-drift --json` gets the drift
+An executor that runs `ptah migrations up --check-drift --format json` gets the drift
 check's answer in the run document's `drift_check`: `clean`, `drifted` or
 `unable`, with the replayed versions and each difference by object. It runs
 under the migration lock before any pending migration, and exit status 1 means

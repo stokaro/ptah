@@ -753,6 +753,7 @@ func (r *renderer) renderSchemas() {
 		r.stringAttr(1, "comment", schema.Comment)
 		r.stringAttr(1, "charset", schema.Charset)
 		r.stringAttr(1, "collate", schema.Collate)
+		r.stringAttr(1, "engine", schema.Engine)
 		r.line("}")
 		r.line("")
 	}
@@ -898,6 +899,37 @@ func (r *renderer) tableDefault(table schemamodel.Table, value string, of func(s
 	return false
 }
 
+// renderAssumptions writes the ASSUME constraints of a ClickHouse table, and the
+// empty list of a table that states it has none.
+func (r *renderer) renderAssumptions(table schemamodel.Table) {
+	if table.AssumptionsStated && len(table.Assumptions) == 0 {
+		r.rawAttr(1, "assumptions", "[]")
+	}
+	for _, assumption := range table.Assumptions {
+		r.linef("  check %s {", quote(assumption.Name))
+		r.stringAttr(2, "expr", assumption.Expression)
+		r.rawAttr(2, "assume", "true")
+		r.line("  }")
+	}
+}
+
+// tableOverrides returns the platform overrides of a table, joined with the ones
+// its owner states, and the attributes that stand directly in its block. The
+// canonical form writes an attribute the frontend reads back as an override as
+// one.
+func (r *renderer) tableOverrides(
+	overrides map[string]map[string]string, owner hclext.Table, slot ownerSlot,
+) (map[string]map[string]string, ownerSlot) {
+	if joined, found := r.overrides[hclext.Slot{Kind: hclext.SlotTable, Table: owner}]; found {
+		overrides = joined
+	}
+	if !r.canonical {
+		return overrides, slot
+	}
+	overrides, rest := atlashcl.TableOverrides(overrides, slot.texts())
+	return overrides, slot.with(rest)
+}
+
 func (r *renderer) renderTable(
 	table schemamodel.Table,
 	fields []schemamodel.Field,
@@ -908,6 +940,7 @@ func (r *renderer) renderTable(
 	owner := slotTable(table)
 	slot := r.ownerSlot(hclext.Slot{Kind: hclext.SlotTable, Table: owner}, table.Facets)
 	r.reportSlotLosses("table."+table.QualifiedName(), slot)
+	overrides, slot := r.tableOverrides(table.Overrides, owner, slot)
 	r.linef(`table %s {`, quote(table.Name))
 	r.renderTableMode(table)
 	r.renderFullText(table)
@@ -939,10 +972,6 @@ func (r *renderer) renderTable(
 		r.rawAttr(1, "checks", stringList(table.Checks))
 	}
 	r.stringAttr(1, "custom", table.CustomSQL)
-	overrides := table.Overrides
-	if joined, found := r.overrides[hclext.Slot{Kind: hclext.SlotTable, Table: owner}]; found {
-		overrides = joined
-	}
 	r.renderPlatformOverrides(1, overrides)
 	r.renderRowSecurity(rlsEnabled)
 	r.renderOwnerBlocks(hclext.WithinTable, &owner)
@@ -977,13 +1006,18 @@ func (r *renderer) renderTable(
 		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field, table.Mode)
 	}
 	r.renderPrimaryKey(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Primary: true}, table.PrimaryKeyFacets), table, fields)
-	r.renderFieldForeignKeys(table, fields, constraints)
+	if r.canonical {
+		constraints = keysAsReadBack(table, fields, constraints)
+	} else {
+		r.renderFieldForeignKeys(table, fields, constraints)
+	}
 	for _, constraint := range constraints {
 		r.renderConstraint(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Name: constraint.Name}, constraint.Facets), constraint)
 	}
 	if table.ProjectionsStated && len(table.Projections) == 0 {
 		r.rawAttr(1, "projections", "[]")
 	}
+	r.renderAssumptions(table)
 	for _, projection := range table.Projections {
 		r.linef("  projection %s {", quote(projection.Name))
 		r.stringAttr(2, "as", strings.TrimSuffix(strings.TrimPrefix(projection.Definition, "("), ")"))
@@ -1027,12 +1061,11 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field, mode *s
 	}
 	r.reportSlotLosses("column."+field.StructName+"."+field.Name, slot)
 	if r.canonical {
-		field.Overrides = atlashcl.ColumnOverrides(field.Overrides, map[string]string{
-			"on_update": slot.attributes["on_update"].Text, "charset": slot.attributes["charset"].Text,
-		})
-	} else {
-		r.slotAttr(2, slot, "on_update")
+		var rest []string
+		field.Overrides, rest = atlashcl.ColumnOverrides(field.Overrides, slot.texts())
+		slot = slot.with(rest)
 	}
+	r.slotAttr(2, slot, "on_update")
 	if field.GeneratedExpression != "" {
 		r.line("    as {")
 		r.stringAttr(3, "expr", field.GeneratedExpression)
@@ -1058,9 +1091,7 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field, mode *s
 	}
 	r.stringAttr(2, "check", field.Check)
 	r.stringAttr(2, "check_name", field.CheckName)
-	if !r.canonical {
-		r.slotAttr(2, slot, "charset")
-	}
+	r.slotAttr(2, slot, "charset")
 	r.stringAttr(2, "collate", field.Collate)
 	r.stringAttr(2, "comment", field.Comment)
 	r.slotOthers(2, slot, hclext.SlotColumn)
@@ -1101,7 +1132,22 @@ func (r *renderer) renderFieldForeignKeys(
 	fields []schemamodel.Field,
 	constraints []schemamodel.Constraint,
 ) {
+	for _, key := range fieldForeignKeys(table, fields, constraints) {
+		r.renderForeignKey(key.Name, key.Columns, key.ForeignTable, key.ForeignColumns, key.OnDelete, key.OnUpdate,
+			foreignKeyDeferral{deferrable: key.Deferrable, initially: key.Initially})
+	}
+}
+
+// fieldForeignKeys returns the foreign keys that stand on a column, in the
+// order of the columns. A key that constraints holds under its name is left to
+// them.
+func fieldForeignKeys(
+	table schemamodel.Table,
+	fields []schemamodel.Field,
+	constraints []schemamodel.Constraint,
+) []schemamodel.Constraint {
 	constraintNames := foreignKeyConstraintNames(constraints)
+	var keys []schemamodel.Constraint
 	for _, field := range fields {
 		if field.Foreign == "" {
 			continue
@@ -1114,9 +1160,80 @@ func (r *renderer) renderFieldForeignKeys(
 			continue
 		}
 		foreignTable, foreignColumns := parseForeignReference(field.Foreign)
-		r.renderForeignKey(name, []string{field.Name}, foreignTable, foreignColumns, field.OnDelete, field.OnUpdate,
-			foreignKeyDeferral{deferrable: field.Deferrable, initially: field.Initially})
+		keys = append(keys, schemamodel.Constraint{
+			Name: name, Type: "FOREIGN KEY", Columns: []string{field.Name},
+			ForeignTable: foreignTable, ForeignColumns: foreignColumns,
+			OnDelete: field.OnDelete, OnUpdate: field.OnUpdate, Deferrable: field.Deferrable, Initially: field.Initially,
+		})
 	}
+	return keys
+}
+
+// keysAsReadBack returns the constraints of table with the foreign keys of its
+// columns, in an order that the document keeps when it is read and written
+// again. The frontend puts the first key by name that covers one column on this
+// column, and every other foreign key behind the constraints of other kinds. It
+// numbers the names of the CHECK blocks without a label, so these stand in
+// front, in the order of their numbers. A canonical document is compared with
+// the one written from what was read, and any other order refuses a schema for
+// the place of its constraints alone.
+func keysAsReadBack(
+	table schemamodel.Table,
+	fields []schemamodel.Field,
+	constraints []schemamodel.Constraint,
+) []schemamodel.Constraint {
+	foreign := fieldForeignKeys(table, fields, constraints)
+	var unlabeled, labeled []schemamodel.Constraint
+	for _, constraint := range constraints {
+		switch {
+		case strings.EqualFold(constraint.Type, "FOREIGN KEY") && atlasForeignKeyConstraint(constraint):
+			foreign = append(foreign, constraint)
+		case strings.EqualFold(constraint.Type, "CHECK") && atlasCheckConstraint(constraint) && checkWithoutLabel(constraint):
+			unlabeled = append(unlabeled, constraint)
+		default:
+			labeled = append(labeled, constraint)
+		}
+	}
+	slices.SortStableFunc(foreign, func(a, b schemamodel.Constraint) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(unlabeled, func(a, b schemamodel.Constraint) int { return compareNumberedNames(a.Name, b.Name) })
+
+	ofColumn := make(map[string]schemamodel.Constraint, len(foreign))
+	var behind []schemamodel.Constraint
+	for _, key := range foreign {
+		onColumn := len(key.Columns) == 1 && !key.Disabled && key.Name != "" &&
+			slices.ContainsFunc(fields, func(field schemamodel.Field) bool { return field.Name == key.Columns[0] })
+		if _, taken := ofColumn[strings.Join(key.Columns, ",")]; taken || !onColumn {
+			behind = append(behind, key)
+			continue
+		}
+		ofColumn[key.Columns[0]] = key
+	}
+	ordered := make([]schemamodel.Constraint, 0, len(ofColumn))
+	for _, field := range fields {
+		if key, found := ofColumn[field.Name]; found {
+			ordered = append(ordered, key)
+		}
+	}
+	return slices.Concat(ordered, unlabeled, labeled, behind)
+}
+
+// checkWithoutLabel reports whether a CHECK is written as a block without a
+// label, because its author gave it no name.
+func checkWithoutLabel(constraint schemamodel.Constraint) bool {
+	return constraint.Name == "" || constraint.NameDerived
+}
+
+// compareNumberedNames orders names by their text and then by the number at
+// their end, so t_check_10 follows t_check_9.
+func compareNumberedNames(a, b string) int {
+	const digits = "0123456789"
+	textA, textB := strings.TrimRight(a, digits), strings.TrimRight(b, digits)
+	numberA, numberB := a[len(textA):], b[len(textB):]
+	return cmp.Or(
+		strings.Compare(textA, textB),
+		cmp.Compare(len(numberA), len(numberB)),
+		strings.Compare(numberA, numberB),
+	)
 }
 
 func foreignKeyConstraintNames(constraints []schemamodel.Constraint) map[string]bool {
@@ -1154,7 +1271,8 @@ func (r *renderer) renderPrimaryKey(slot ownerSlot, table schemamodel.Table, fie
 		return
 	}
 	columns := primaryKeyColumns(table, fields)
-	if primaryKeyNames.Get(r.dialect) && table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
+	// A canonical document names no dialect, and the name belongs to the schema.
+	if (r.canonical || primaryKeyNames.Get(r.dialect)) && table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
 		r.linef(`  primary_key %s {`, quote(table.PrimaryKeyName))
 	} else {
 		r.line("  primary_key {")
@@ -1224,7 +1342,7 @@ func (r *renderer) renderAtlasConstraint(slot ownerSlot, constraint schemamodel.
 		if !atlasCheckConstraint(constraint) {
 			return false
 		}
-		if constraint.Name == "" || constraint.NameDerived {
+		if checkWithoutLabel(constraint) {
 			r.line("  check {")
 		} else {
 			r.linef(`  check %s {`, quote(constraint.Name))
@@ -1610,9 +1728,9 @@ func groupTableObjects[T any](
 		result[table.QualifiedName()] = append(result[table.QualifiedName()], object)
 	}
 	for key := range result {
-		slices.SortFunc(result[key], compare)
+		slices.SortStableFunc(result[key], compare)
 	}
-	slices.SortFunc(orphan, compare)
+	slices.SortStableFunc(orphan, compare)
 	return result, orphan
 }
 

@@ -10,13 +10,13 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatements_EndsAnMLEModuleAtTheTerminatorLine cuts CREATE MLE
+// TestSplitStatementsWithComments_EndsAnMLEModuleAtTheTerminatorLine cuts CREATE MLE
 // MODULE statements, whose JavaScript code follows AS with no delimiter and
 // runs to the `/` alone on its line, as SQL*Plus reads it. The semicolons,
 // quotes and slashes inside the code end nothing. A module read from a file
 // or a large object holds no code and ends at its semicolon, as CREATE MLE
 // ENV does.
-func TestSplitSQLStatements_EndsAnMLEModuleAtTheTerminatorLine(t *testing.T) {
+func TestSplitStatementsWithComments_EndsAnMLEModuleAtTheTerminatorLine(t *testing.T) {
 	const module = "CREATE OR REPLACE MLE MODULE m LANGUAGE JAVASCRIPT AS\nexport function f(a) { const b = a + 1; return b; }"
 	const quoted = "CREATE MLE MODULE IF NOT EXISTS \"APP\".\"M\" LANGUAGE JAVASCRIPT VERSION '1.0' AS\n" +
 		"// it's a comment; with a / inside\nexport function half(a) {\n  return a / 2; // ;\n}\nconst s = 'END;';"
@@ -39,7 +39,7 @@ func TestSplitSQLStatements_EndsAnMLEModuleAtTheTerminatorLine(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -72,12 +72,12 @@ func TestVerifyUnitsTerminated_RefusesAnMLEModuleWithoutItsTerminatorLine(t *tes
 	c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta("the script ends inside a PL/SQL unit: CREATE MLE MODULE m LANGUAGE JAVASCRIPT AS; complete")+".*")
 }
 
-// TestSplitSQLStatements_MLEModulesAreOracleOnly cuts the same text on
+// TestSplitStatementsWithComments_MLEModulesAreOracleOnly cuts the same text on
 // PostgreSQL, whose scripts have no terminator line, at each semicolon.
-func TestSplitSQLStatements_MLEModulesAreOracleOnly(t *testing.T) {
+func TestSplitStatementsWithComments_MLEModulesAreOracleOnly(t *testing.T) {
 	c := qt.New(t)
 
-	got := sqlutil.SplitSQLStatementsForDialect("CREATE MLE MODULE m AS\nlet a = 1; let b = 2;\n", platform.Postgres)
+	got := sqlutil.SplitStatementsWithCommentsForDialect("CREATE MLE MODULE m AS\nlet a = 1; let b = 2;\n", platform.Postgres)
 
 	c.Assert(got, qt.DeepEquals, []string{"CREATE MLE MODULE m AS\nlet a = 1", "let b = 2"})
 }

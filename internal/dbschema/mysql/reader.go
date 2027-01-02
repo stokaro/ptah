@@ -21,6 +21,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/internal/dbschema/mysql/catalogtext"
 	"ptah.run/internal/defaultlit"
 	"ptah.run/internal/descriptortable"
@@ -39,8 +40,7 @@ import (
 
 // Reader reads schema information from MySQL/MariaDB databases
 type Reader struct {
-	db     sqlrunner.Runner
-	schema string
+	db sqlrunner.Runner
 	// caps is the target's capability set, or nil where the caller has none.
 	// Nil is not "no capabilities": it means the reader asks the catalog and
 	// reads the shape off the answer, which is what every caller did before
@@ -88,14 +88,15 @@ const (
 	// expressionsAsSQL is MariaDB's: the expression is SQL. Measured on MariaDB
 	// 11.8.9, the same CHECK reports `` `c` <> 'it\'s' ``, and on MariaDB 12.3
 	// `GENERATED ALWAYS AS (concat(c, 'it''s', 'é'))` reports
-	// ``concat(`c`,'it\'s','é')``.
+	// ``concat(`c`,'it\'s','é')``. TiDB 8.5.8 reports SQL as well, here and in
+	// STATISTICS.EXPRESSION.
 	expressionsAsSQL
 )
 
 // expressions answers how the server the account is on writes CHECK_CLAUSE
 // and GENERATION_EXPRESSION.
 func (a sessionAccount) expressions() expressionForm {
-	if a.mariaDB {
+	if a.mariaDB || a.tidb {
 		return expressionsAsSQL
 	}
 	return expressionsEscaped
@@ -136,24 +137,18 @@ type indexKey struct {
 	index string
 }
 
-// NewMySQLReader creates a new MySQL schema reader
-func NewMySQLReader(db sqlrunner.Runner, schema string) *Reader {
-	return NewMySQLReaderWithCapabilities(db, schema, capability.Capabilities{})
+// NewMySQLReader creates a MySQL schema reader. It reads the database the
+// session has selected, which each read asks the server for.
+func NewMySQLReader(db sqlrunner.Runner) *Reader {
+	return NewMySQLReaderWithCapabilities(db, capability.Capabilities{})
 }
 
 // NewMySQLReaderWithCapabilities creates a MySQL schema reader that knows the
 // shape of the target's catalog. Pass nil to keep the sniffing behavior: the
 // set only decides which spelling of a catalog read is attempted first, and
 // every fallback stays in place either way (stokaro/ptah#916).
-func NewMySQLReaderWithCapabilities(db sqlrunner.Runner, schema string, caps capability.Capabilities) *Reader {
-	if schema == "" {
-		schema = "information_schema"
-	}
-	return &Reader{
-		db:     db,
-		schema: schema,
-		caps:   caps,
-	}
+func NewMySQLReaderWithCapabilities(db sqlrunner.Runner, caps capability.Capabilities) *Reader {
+	return &Reader{db: db, caps: caps}
 }
 
 // ReadSchema is [Reader.ReadSchemaContext] under context.Background(), the
@@ -540,11 +535,11 @@ func (r *Reader) readDatabase(
 	schema.Enums = columnEnums(schema.Tables)
 
 	// Read indexes
-	indexes, err := r.readIndexes(ctx, dbName)
+	indexes, err := r.readIndexes(ctx, dbName, account.expressions())
 	if err != nil {
 		return nil, fmt.Errorf("failed to read indexes: %w", err)
 	}
-	schema.Indexes = indexes
+	schema.Indexes = account.keyExpressionsGrouped(indexes)
 	definitions := tableDefinitions{database: dbName, current: current, dialect: account.dialect(), ddl: make(map[string]string)}
 	primaryBlockSizes, err := r.readIndexBlockSizes(ctx, definitions, schema)
 	if err != nil {
@@ -552,7 +547,7 @@ func (r *Reader) readDatabase(
 	}
 
 	// Read constraints
-	constraints, err := r.readConstraints(ctx, dbName, foreignSchema, account.expressions())
+	constraints, err := r.readConstraints(ctx, account, dbName, foreignSchema)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read constraints: %w", err)
 	}
@@ -562,7 +557,7 @@ func (r *Reader) readDatabase(
 	}
 	schema.Constraints = constraints
 
-	views, err := r.readViews(ctx, dbName, account.dialect(), tableCatalog.columns)
+	views, err := r.readViews(ctx, account, dbName, tableCatalog.columns)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read views: %w", err)
 	}
@@ -605,11 +600,9 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 	schema.UnmodeledObjects = slices.Concat(versioned, events, views.unnamed)
-	partitioned, err := r.readPartitions(ctx, definitions, schema)
-	if err != nil {
+	if err := r.readTableDefinitions(ctx, account, definitions, schema); err != nil {
 		return nil, err
 	}
-	schema.UnmodeledObjects = append(schema.UnmodeledObjects, partitioned...)
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, tableCatalog.storageNotes...)
 
 	// Reconcile per-column flags after all catalog metadata is loaded.
@@ -626,6 +619,23 @@ func (r *Reader) readDatabase(
 	}
 
 	return schema, nil
+}
+
+// readTableDefinitions completes schema with what the server states in the
+// definition of a table and in no catalog: its partitioning, the clauses of a
+// secondary engine on MySQL 8.0.16, and what TiDB adds.
+func (r *Reader) readTableDefinitions(
+	ctx context.Context, account sessionAccount, definitions tableDefinitions, schema *catalog.Database,
+) error {
+	partitioned, err := r.readPartitions(ctx, definitions, schema)
+	if err != nil {
+		return err
+	}
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, partitioned...)
+	if err := r.recordSecondaryClauses(ctx, account, definitions, schema); err != nil {
+		return err
+	}
+	return r.readTiDBTables(ctx, account, definitions, schema)
 }
 
 // carryPrimaryKeyMethod puts the access method the server reports for each
@@ -694,7 +704,11 @@ func (r *Reader) readTables(
 		if table.Facets, err = mysqlschema.ObserveStorage(table.Facets, table.Charset, engine, fallback); err != nil {
 			return tableRead{}, fmt.Errorf("table %s: %w", table.Name, err)
 		}
-		result.storageNotes = append(result.storageNotes, noteTableStorage(&table, options)...)
+		notes, err := noteTableStorage(&table, options)
+		if err != nil {
+			return tableRead{}, err
+		}
+		result.storageNotes = append(result.storageNotes, notes...)
 		table.Columns = inheritTableCollation(columnsByTable[table.Name], table.Collate)
 		result.tables = append(result.tables, table)
 	}
@@ -739,7 +753,7 @@ func (r *Reader) readColumnsByTable(
 	account sessionAccount,
 ) (map[string][]catalog.Column, error) {
 	srs := "NULL"
-	if !account.mariaDB && mysqlgrants.HasRoles(account.version) {
+	if !account.mariaDB && !account.tidb && mysqlgrants.HasRoles(account.version) {
 		srs = "SRS_ID"
 	}
 	query := `
@@ -901,6 +915,13 @@ func applyMySQLColumnMetadata(
 			col.GeneratedKind = "VIRTUAL"
 		}
 		settings.OnUpdate = mysqlUpdateExpression(extra.String)
+		if strings.Contains(extraValue, "not secondary") {
+			facets, err := mysqlsecondary.WithObservedExclusion(col.Facets)
+			if err != nil {
+				return err
+			}
+			col.Facets = facets
+		}
 	}
 	if generatedExpression.Valid && generatedExpression.String != "" {
 		expression := expressions.sql(generatedExpression.String)
@@ -931,7 +952,7 @@ func mysqlUpdateExpression(extra string) string {
 		return ""
 	}
 	value := strings.TrimSpace(extra[index+len(keyword):])
-	for _, attribute := range []string{" INVISIBLE", " DEFAULT_GENERATED", " STORED GENERATED", " VIRTUAL GENERATED"} {
+	for _, attribute := range []string{" INVISIBLE", " NOT SECONDARY", " DEFAULT_GENERATED", " STORED GENERATED", " VIRTUAL GENERATED"} {
 		if until := strings.Index(strings.ToUpper(value), attribute); until >= 0 {
 			value = value[:until]
 		}
@@ -1082,6 +1103,9 @@ func isQuotedMySQLDefault(value string) bool {
 // such value is: measured on MySQL 8.4 and 26.10, `DEFAULT 'now()'` on a
 // varchar reports `now()` with an empty EXTRA, where `DEFAULT (now())` reports
 // it with DEFAULT_GENERATED.
+//
+// MySQL 8 reports the default of a BINARY or VARBINARY column as 0x6162, which
+// is a literal already. MySQL 5.7 and TiDB report its text.
 func mysqlDefaultNeedsLiteralQuotes(col *catalog.Column, value string) bool {
 	typeName := mysqlColumnType(col)
 	switch {
@@ -1091,6 +1115,8 @@ func mysqlDefaultNeedsLiteralQuotes(col *catalog.Column, value string) bool {
 		return true
 	case strings.Contains(typeName, "char"), strings.Contains(typeName, "text"):
 		return true
+	case strings.Contains(typeName, "binary"):
+		return !strings.HasPrefix(value, "0x")
 	default:
 		return false
 	}
@@ -1249,7 +1275,11 @@ type viewRead struct {
 // SQL SECURITY DEFINER. A CREATE OR REPLACE VIEW that names no DEFINER makes
 // the account that runs it the definer, so the planner compares the two to
 // refuse a replacement that hands a view to another account.
-func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns map[string][]catalog.Column) (viewRead, error) {
+//
+// TiDB reports CASCADED for a view that declares no CHECK OPTION, prints none
+// in SHOW CREATE VIEW and refuses every write to a view, so its CASCADED is
+// read as none.
+func (r *Reader) readViews(ctx context.Context, account sessionAccount, dbName string, columns map[string][]catalog.Column) (viewRead, error) {
 	query := `
 		SELECT TABLE_NAME, VIEW_DEFINITION, CHECK_OPTION, SECURITY_TYPE, DEFINER, CURRENT_USER()
 		FROM information_schema.VIEWS
@@ -1270,13 +1300,16 @@ func (r *Reader) readViews(ctx context.Context, dbName, dialect string, columns 
 		if err != nil {
 			return viewRead{}, err
 		}
+		if account.tidb && view.CheckOption == "CASCADED" {
+			view.CheckOption = "NONE"
+		}
 		if strings.TrimSpace(view.Body) == "" {
 			// The catalog also returns empty definitions where the account
 			// cannot inspect a view. The privilege check reports those names.
 			read.views = append(read.views, view)
 			continue
 		}
-		if view.Body, err = namedViewQuery(view.Body, dialect, columns[view.Name]); err != nil {
+		if view.Body, err = namedViewQuery(view.Body, account.dialect(), columns[view.Name]); err != nil {
 			read.unnamed = append(read.unnamed, viewcolumns.Unnamed("", view.Name, err))
 		}
 		read.views = append(read.views, view)
@@ -1343,7 +1376,7 @@ type routineRead struct {
 // MariaDB 12.3.2 with an account holding only SELECT and EXECUTE on the database,
 // every function it could name came back with a NULL body. Coalescing that to the
 // empty string turns "I am not allowed to know" into "the author wrote nothing":
-// [compare.FunctionDefinitions] then reports body drift against every desired
+// the schema comparison then reports body drift against every desired
 // function, and the planner answers it with the destructive DROP-then-CREATE
 // pair. So the names come back too, and [Reader.refuseUnseenObjects] refuses the
 // read unless the run leaves routines out.
@@ -1785,8 +1818,9 @@ func indexKeyPartsQuery() string {
 		ORDER BY s.TABLE_NAME, s.INDEX_NAME, s.SEQ_IN_INDEX`
 }
 
-// readIndexes reads all indexes, assembling each key from its parts.
-func (r *Reader) readIndexes(ctx context.Context, dbName string) ([]catalog.Index, error) {
+// readIndexes reads all indexes, assembling each key from its parts, the server
+// writing the expression of a functional key part in form.
+func (r *Reader) readIndexes(ctx context.Context, dbName string, form expressionForm) ([]catalog.Index, error) {
 	invisible, expression, err := r.statisticsProjections(ctx)
 	if err != nil {
 		return nil, err
@@ -1836,7 +1870,7 @@ func (r *Reader) readIndexes(ctx context.Context, dbName string) ([]catalog.Inde
 			})
 			indexTypes = append(indexTypes, indexType)
 		}
-		addIndexKeyPart(&indexes[position], indexKeyPartRow{column: columnName, subPart: subPart, collation: collation, expression: expr}, indexType)
+		addIndexKeyPart(&indexes[position], indexKeyPartRow{column: columnName, subPart: subPart, collation: collation, expression: expr}, indexType, form)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1918,20 +1952,21 @@ type indexKeyPartRow struct {
 // addIndexKeyPart records one key part of an index.
 //
 // A NULL COLUMN_NAME is a functional key part -- `KEY idx ((b + 1))` on MySQL
-// 8.0.13 and later. Its expression is recorded, as SQL, where the server
+// 8.0.13 and later. TiDB reports the text NULL there, so a stated expression
+// decides. Its expression is recorded, as SQL, where the server
 // reports it in STATISTICS.EXPRESSION. A server that does not is recorded as
 // having a part missing from Columns rather than dropping it silently: a
 // comparison that read Columns as the whole key would plan a rebuild of a key
 // that never changed. See [catalog.Index.KeyPartsIncomplete].
-func addIndexKeyPart(index *catalog.Index, row indexKeyPartRow, indexType string) {
+func addIndexKeyPart(index *catalog.Index, row indexKeyPartRow, indexType string, form expressionForm) {
 	desc := indexKeyIsDescending(row.collation)
-	if !row.column.Valid {
-		if !row.expression.Valid || strings.TrimSpace(row.expression.String) == "" {
-			index.KeyPartsIncomplete = true
-			return
-		}
-		// Only MySQL reports EXPRESSION, escaped as its other expressions are.
-		index.Parts = append(index.Parts, catalog.IndexPart{Expr: catalogtext.SQL(row.expression.String), Desc: desc})
+	stated := row.expression.Valid && strings.TrimSpace(row.expression.String) != ""
+	if !row.column.Valid && !stated {
+		index.KeyPartsIncomplete = true
+		return
+	}
+	if stated {
+		index.Parts = append(index.Parts, catalog.IndexPart{Expr: form.sql(row.expression.String), Desc: desc})
 		return
 	}
 	index.Columns = append(index.Columns, row.column.String)
@@ -1940,6 +1975,24 @@ func addIndexKeyPart(index *catalog.Index, row indexKeyPartRow, indexType string
 		Prefix: indexKeyPrefix(row.subPart, indexType),
 		Desc:   desc,
 	})
+}
+
+// keyExpressionsGrouped is indexes with the expression of each functional key
+// part in parentheses, as MySQL reports it. TiDB reports `n` + 1 for the key
+// part ((n + 1)), which is not a key part when it is written back in one pair
+// of parentheses. The indexes of another server are returned as they are.
+func (a sessionAccount) keyExpressionsGrouped(indexes []catalog.Index) []catalog.Index {
+	if !a.tidb {
+		return indexes
+	}
+	for _, index := range indexes {
+		for position := range index.Parts {
+			if part := &index.Parts[position]; part.Expr != "" {
+				part.Expr = "(" + part.Expr + ")"
+			}
+		}
+	}
+	return indexes
 }
 
 // indexKeyIsDescending reads STATISTICS.COLLATION, which both engines fill with
@@ -1993,11 +2046,11 @@ func indexKeyPrefix(subPart sql.NullInt64, indexType string) string {
 // foreignSchema answers for the database of the table it references.
 func (r *Reader) readConstraints(
 	ctx context.Context,
+	account sessionAccount,
 	dbName string,
 	foreignSchema foreignSchemaRule,
-	form expressionForm,
 ) ([]catalog.Constraint, error) {
-	checkClauses, err := r.readCheckConstraintClauses(ctx, dbName, form)
+	checkClauses, err := r.readCheckConstraintClauses(ctx, dbName, account.expressions())
 	if err != nil {
 		return nil, fmt.Errorf("read check constraint clauses: %w", err)
 	}
@@ -2013,7 +2066,7 @@ func (r *Reader) readConstraints(
 			COALESCE(rc.DELETE_RULE, '') as DELETE_RULE,
 			COALESCE(rc.UPDATE_RULE, '') as UPDATE_RULE,
 			COALESCE(rc.MATCH_OPTION, '') as MATCH_OPTION,
-			` + r.enforcedExpr() + ` as ENFORCED
+			` + r.enforcedExpr(account) + ` as ENFORCED
 		FROM information_schema.TABLE_CONSTRAINTS tc
 		LEFT JOIN information_schema.KEY_COLUMN_USAGE kcu ON
 			tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME AND
@@ -2190,8 +2243,10 @@ func newConstraint(name, tableName, constraintType string, refs constraintRefs, 
 // ENFORCED; MariaDB 11.8.9 has no such column and answers ERROR 1054, and no
 // server there keeps a constraint it does not check, so the projection is a
 // constant where [capability.NotEnforcedChecks] is false (stokaro/ptah#3853).
-func (r *Reader) enforcedExpr() string {
-	if r.caps.Has(capability.NotEnforcedChecks) {
+// TiDB has no such column either, and states it in the definition of the table
+// ([Reader.readTiDBTables]).
+func (r *Reader) enforcedExpr(account sessionAccount) string {
+	if r.caps.Has(capability.NotEnforcedChecks) && !account.tidb {
 		return "COALESCE(tc.ENFORCED, 'YES')"
 	}
 	return "'YES'"

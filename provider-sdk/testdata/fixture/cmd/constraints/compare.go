@@ -73,6 +73,7 @@ func (o *owner) CompareChecks(ctx context.Context, request *protocol.CompareChec
 func (o *owner) PrepareTables(ctx context.Context, request *protocol.PrepareTablesRequest) (*protocol.PreparedTables, error) {
 	nulls := slices.Contains(request.GetTargetFeatures(), provider.IndexNullsOrderFeature)
 	predicates := slices.Contains(request.GetTargetFeatures(), provider.IndexPredicatesFeature)
+	storage := slices.Contains(request.GetTargetFeatures(), provider.IndexStorageParametersFeature)
 	result := &protocol.PreparedTables{Complete: true}
 	for _, input := range request.GetTables() {
 		if err := ctx.Err(); err != nil {
@@ -86,7 +87,7 @@ func (o *owner) PrepareTables(ctx context.Context, request *protocol.PrepareTabl
 			}
 		}
 		for _, index := range declared.GetIndexes() {
-			if !nulls && !predicates {
+			if !nulls && !predicates && !storage {
 				break
 			}
 			prepared := &protocol.PreparedIndex{Name: index.GetName()}
@@ -97,6 +98,9 @@ func (o *owner) PrepareTables(ctx context.Context, request *protocol.PrepareTabl
 			}
 			if predicates && strings.TrimSpace(index.GetCondition()) != "" {
 				prepared.Condition = predicateSpelling(index.GetCondition())
+			}
+			if storage {
+				prepared.StorageParameters = canonicalStorageParameters(index.GetStorageParameters())
 			}
 			output.Indexes = append(output.Indexes, prepared)
 		}

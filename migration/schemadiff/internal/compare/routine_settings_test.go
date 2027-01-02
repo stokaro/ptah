@@ -6,8 +6,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestFunctionDefinitions_SettingsAreCompared pins that a property the
@@ -57,10 +57,8 @@ func TestFunctionDefinitions_SettingsAreCompared(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitions(
-				schemamodel.Function{Name: "f", Settings: row.declared},
-				catalog.Function{Name: "f", Settings: row.reported},
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Settings: row.declared},
+				catalog.Function{Name: "f", Settings: row.reported})
 
 			_, changed := diff.Changes["settings"]
 			c.Assert(changed, qt.Equals, row.wantChange,
@@ -87,7 +85,7 @@ func TestRoutinePropertiesTheTargetCannotStore(t *testing.T) {
 			c := qt.New(t)
 			declared := schemamodel.Function{Name: "f", Kind: test.kind, Volatility: test.volatility, DataAccess: test.access, Settings: test.settings}
 			held := catalog.Function{Name: "f", Kind: test.kind, Volatility: test.heldVolatility}
-			diff := compare.FunctionDefinitionsWithDialect(declared, held, test.target)
+			diff := on(c, test.target).function(c, declared, held)
 			c.Assert(diff.Changes["settings"], qt.Equals, "")
 			c.Assert(diff.Changes["data_access"], qt.Equals, "")
 			c.Assert(diff.Changes["volatility"], qt.Equals, "")

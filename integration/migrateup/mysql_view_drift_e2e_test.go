@@ -92,7 +92,7 @@ func mysqlViewDriftRunOn(
 		[]byte("DROP TABLE view_drift_pending;\n"), 0o600), qt.IsNil)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
 		"migrations", "up", "--db-url", target, "--migrations-dir", dir,
-		"--check-drift", "--shadow-db", shadow, "--trust-replay-sql", "--json")
+		"--check-drift", "--shadow-db", shadow, "--trust-replay-sql", "--format=json")
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))

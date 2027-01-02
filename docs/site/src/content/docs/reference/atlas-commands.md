@@ -107,10 +107,14 @@ listed.
 | `ptah-compat script` | Run a declared data operation | group |
 | `ptah-compat script exec` | Run a declared exec script | — |
 | `ptah-compat script loop` | Run a declared loop script | — |
+| `ptah-compat script push` | Publish script files to their configured repository | — |
 | `ptah-compat script query` | Run a declared query script | — |
 | `ptah-compat script test` | Run script tests against a dev database | — |
 | `ptah-compat security` | Security checks of connected databases | group, hidden |
 | `ptah-compat security scan` | Report known server vulnerabilities of connected databases | — |
+| `ptah-compat tool` | Tools for working with databases | group |
+| `ptah-compat tool docker` | Start a named database container and print its URL | group |
+| `ptah-compat tool docker kill` | Remove a database container that tool docker started, with its data | — |
 | `ptah-compat version` | Print Ptah version information | — |
 <!-- END GENERATED COMPAT COMMANDS -->
 
@@ -129,12 +133,13 @@ rename.
 
 ## Push receipts
 
-On `migrate push` and `schema push`, pass `--format '{{ json . }}'` to write
-one JSON document after publication. The template accepts the report
+On `migrate push`, `schema push` and `script push`, pass `--format '{{ json . }}'`
+to write one JSON document after publication. The template accepts the report
 functions, including `upper`. `URL` pins the artifact by digest. `Slug` and
 `Name` identify the repository. `Link` is empty because an OCI registry
 offers no standard artifact page. `Tag`, `Digest` and `Version` identify the
-published content.
+published content. `script push` has no `Slug` and no `Version`. Its `Files` counts
+the published files, and `Backups` lists the backup repositories.
 
 ## Script commands
 
@@ -147,6 +152,40 @@ requires exactly one matching script of the requested kind to prevent an
 unintended write. Use `--var name=value` for inputs, `-q` for quiet mode
 and `--format '{{ json . }}'` for a structured report. Strict mode removes
 the group.
+
+`script push` publishes script files, so that a job runs them by name and carries
+no copy of them:
+
+```bash
+ptah-compat script push --env prod --file file://scripts db-monitors
+ptah-compat script query --env prod --file atlas://db-monitors --run '^pending_orders$'
+```
+
+The `repo` block of the env's `script` block says where the repository is kept. Its
+`url` is an `oci://` or `ecr://` registry or a bucket, `backup` lists mirrors, and
+`name` is the repository that a push without an argument writes:
+
+```hcl
+env "prod" {
+  url = getenv("DATABASE_URL")
+  script {
+    src = "file://scripts"
+    repo {
+      name = "db-monitors"
+      url  = "oci://ghcr.io/acme"
+    }
+  }
+}
+```
+
+Without a `url`, the repository is beneath `PTAH_ATLAS_REGISTRY`. A push writes the
+tag in its argument, such as `db-monitors:v2`, or `latest`. A published file keeps
+its base name, so two files with one base name are refused. It is published as it is
+written, with its literals and the defaults of its variables, so give a secret to the run
+with `--var` and not to the file. `--file` and
+`script.src` also accept an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://`
+reference, and refuse an artifact that holds a migration directory or a desired
+schema.
 
 Ptah rejects unknown attributes and nested blocks with the file and line
 before connecting. Put `expect_rows` on an `exec` step and `use` or an inline
@@ -216,7 +255,10 @@ to native database tests.
 [server vulnerability scan](../../operate/vulnerability-scan/#from-ptah-compat)
 against each `-u`/`--url`, and reads an `atlas.hcl` environment's `url` under
 `--env`. The env's `url` outranks the native `PTAH_DB_URL`, which names the
-database only when no flag, `PTAH_URL` or env does. The group is hidden and off by default: until
+database only when no flag, `PTAH_URL` or env does. `--fail-on` and
+`--min-severity` take the levels `NORMAL`, `ELEVATED`, `HIGH` and `CRITICAL`, and
+`--ignore` takes an advisory ID. Without `--fail-on`, findings do not fail the run.
+The group is hidden and off by default: until
 [`PTAH_ATLAS_SECURITY_SCAN=1`](../extension-variables/#ptah_atlas_security_scan)
 is set, every spelling of `security` is the unknown command the community CLI
 reports, `help security` prints the root's help, and shell completion offers
@@ -392,10 +434,14 @@ the file name it was installed as.
 | `ptah-compat script` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script exec` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script loop` | unknown command | `1` | stderr | `ptah-compat script` |
+| `ptah-compat script push` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script query` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat script test` | unknown command | `1` | stderr | `ptah-compat script` |
 | `ptah-compat security` | unknown command | `1` | stderr | `ptah-compat security` |
 | `ptah-compat security scan` | unknown command | `1` | stderr | `ptah-compat security` |
+| `ptah-compat tool` | unknown command | `1` | stderr | `ptah-compat tool` |
+| `ptah-compat tool docker` | unknown command | `1` | stderr | `ptah-compat tool` |
+| `ptah-compat tool docker kill` | unknown command | `1` | stderr | `ptah-compat tool` |
 
 </div>
 
@@ -1120,8 +1166,8 @@ Over an env with `for_each`, each target reads the `dir` its instance names.
 The `migration` block's `format`, `revisions_schema` and `lock_timeout` must be
 the same on every target or be given as a flag, because this surface forwards
 each once for the run. `migration.lock_name` sets the lock name for a
-target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, such as `--db-url`, `--shadow-db` and
-`--json`, are refused, and their variables, such as `PTAH_DB_URL`, are not
+target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, such as `--db-url` and
+`--shadow-db`, are refused, and their variables, such as `PTAH_DB_URL`, are not
 read. `--trust-replay-sql` is refused too, but `PTAH_TRUST_REPLAY_SQL=1` is
 read: it trusts the SQL the replay runs on the dev database, as it does on
 [`migrate down`](#ptah-compat-migrate-down) and

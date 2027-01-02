@@ -695,10 +695,29 @@ func TestCreateNamespaceStatements(t *testing.T) {
 	out := render(t,
 		&ast.CreateSchemaNode{Name: "events", IfNotExists: true},
 		&ast.CreateDatabaseNode{Name: "analytics"},
+		&ast.CreateSchemaNode{Name: "raw", IfNotExists: true, Engine: "Lazy(60)", Comment: "it's"},
+		&ast.CreateDatabaseNode{Name: "scratch", Engine: "Memory", Comment: "x"},
 	)
 
 	c.Assert(out, qt.Contains, "CREATE DATABASE IF NOT EXISTS `events`;")
 	c.Assert(out, qt.Contains, "CREATE DATABASE `analytics`;")
+	c.Assert(out, qt.Contains, "CREATE DATABASE IF NOT EXISTS `raw` ENGINE = Lazy(60) COMMENT 'it''s';")
+	c.Assert(out, qt.Contains, "CREATE DATABASE `scratch` ENGINE = Memory COMMENT 'x';")
+}
+
+// A parsed CREATE TABLE ... AS renders as the statement it was read from. Only
+// a schema file's table states the columns it took.
+func TestCreateTableCopy(t *testing.T) {
+	c := qt.New(t)
+	plain := ast.NewCreateTable("same")
+	plain.StructureFrom = "app.events"
+	remote := ast.NewCreateTable("events_all").SetIfNotExists().SetOption("ENGINE", "Distributed('c', 'app', 'events')")
+	remote.StructureFrom, remote.CommentStated = "events", true
+
+	out := render(t, plain, remote)
+
+	c.Assert(out, qt.Contains, "CREATE TABLE `same` AS `app`.`events`;")
+	c.Assert(out, qt.Contains, "CREATE TABLE IF NOT EXISTS `events_all` AS `events` ENGINE = Distributed('c', 'app', 'events') COMMENT '';")
 }
 
 func TestCreateTableSelectTailWithEngine(t *testing.T) {
@@ -849,11 +868,10 @@ func TestDialectAndOutputHelpers(t *testing.T) {
 	c := qt.New(t)
 	r := clickhouse.New()
 	c.Assert(r.Dialect(), qt.Equals, "clickhouse")
-	c.Assert(r.GetDialect(), qt.Equals, "clickhouse")
 	out, err := r.Render(ast.NewComment("hello"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(out, qt.Equals, "-- hello\n")
-	c.Assert(r.GetOutput(), qt.Equals, r.Output())
+	c.Assert(r.Output(), qt.Equals, out)
 }
 
 func executableLines(output string) []string {

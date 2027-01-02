@@ -72,7 +72,7 @@ func TestReader_RecordsTheCharacterSetFacts(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, sessionCharsetFacts(test.selected, test.utf8mb4, test.utf8))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.CharsetDefaultCollations, qt.DeepEquals, test.wantDefaults)

@@ -28,7 +28,7 @@ func rollbackStatements(c *qt.C, desired *schemamodel.Database, current *catalog
 	plan := must.Must(generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
 		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: platform.Postgres,
 	}))
-	return sqlutil.SplitSQLStatements(must.Must(builtin.RenderSQLWithCapabilities(platform.Postgres, capability.ForDialect(platform.Postgres), plan.Reverse.Nodes...)))
+	return sqlutil.SplitStatementsWithComments(must.Must(builtin.RenderSQLWithCapabilities(platform.Postgres, capability.ForDialect(platform.Postgres), plan.Reverse.Nodes...)))
 }
 
 // givenBack is statement, which gives an object back to role, with the comment

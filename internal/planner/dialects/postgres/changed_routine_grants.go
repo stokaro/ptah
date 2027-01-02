@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/routineargs"
 )
@@ -29,7 +30,7 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 		restored := grant
 		restored.ObjectName = change.Desired.Name
 		restored.ObjectType = routineObjectType(change.Desired.Kind)
-		restored.Arguments = routineargs.InputTypes(change.Desired.Parameters)
+		restored.Arguments = routineargs.AddressedTypes(change.Desired.Parameters)
 		removed := routineGrantIn(diff.GrantsRemoved, grant, semantics) || routineGrantIn(diff.GrantsRemoved, restored, semantics)
 		if grant.Role == "PUBLIC" && grant.Privilege == "EXECUTE" && !removed {
 			public = true
@@ -47,10 +48,10 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 	// was revoked; the new routine must not reopen that access.
 	if diff.CurrentGrants != nil && !public {
 		nodes = append(nodes, ast.NewRevokePrivilege("PUBLIC", routineObjectType(change.Desired.Kind), change.Desired.Name, []string{"EXECUTE"}).
-			SetArguments(routineargs.InputTypes(change.Desired.Parameters)))
+			SetArguments(routineargs.AddressedTypes(change.Desired.Parameters)))
 	}
 	replacement := heldRoutine{RoutineChange: difftypes.RoutineChange{Function: change.Desired, Signature: &change.Desired.Parameters}}
-	return append(nodes, surplusRoutinePrivileges(diff, change.Desired, routineargs.InputTypes(change.Desired.Parameters),
+	return append(nodes, surplusRoutinePrivileges(diff, change.Desired, routineargs.AddressedTypes(change.Desired.Parameters),
 		heldRoutineOwner(diff, change.Desired.Kind, held.Name, *change.CurrentSignature, semantics),
 		func(grant difftypes.GrantRef) bool {
 			// A revoke on the replacement runs in the grant phase. A revoke
@@ -59,6 +60,29 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 			return replacement.grantedBy(grant, semantics) ||
 				held.grantedBy(grant, semantics) && !routineGrantIn(diff.GrantsRemoved, grant, semantics)
 		}, semantics)...)
+}
+
+// recreatedRoutineGrants gives each routine an owner drops and creates again,
+// such as a PostgreSQL aggregate, the privileges it held, as
+// [changedRoutineGrants] does for a function the host replaces.
+func recreatedRoutineGrants(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
+	var nodes []ast.Node
+	for _, change := range diff.FeatureChanges {
+		creator, ok := change.Value.(schemaext.RoutineCreator)
+		if !ok {
+			continue
+		}
+		created, found := creator.CreatedRoutine(change.Subject)
+		if !found || !created.Recreated {
+			continue
+		}
+		name, arguments := schemamodel.QualifyTableName(created.ID.Schema.Authored(), created.ID.Name.Source), created.Arguments()
+		nodes = append(nodes, changedRoutineGrants(difftypes.FunctionDiff{
+			FunctionName: name, Changes: map[string]string{"returns": "the routine is created again"},
+			Desired: schemamodel.Function{Name: name, Parameters: arguments}, CurrentSignature: &arguments,
+		}, diff, semantics)...)
+	}
+	return nodes
 }
 
 // modifiedRoutineBefore is the overload a modification replaces, under the

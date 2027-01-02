@@ -13,6 +13,7 @@ generated: false
 searchAliases:
   - MySQL supported versions
   - MariaDB supported versions
+  - TiDB
 overlaps: []
 disposition: keep
 ---
@@ -140,7 +141,9 @@ SQL:
   builds and where a method has somewhere to live. `BTREE` is not carried: `INDEX_TYPE` reports it for a
   declared `USING BTREE` and for an index that asked for nothing alike, so the
   two are one index to every reader Ptah has, and emitting it would put the
-  clause into the DDL of every index read back from a server. `HASH` is
+  clause into the DDL of every index read back from a server. On a `MEMORY`
+  table the server's own choice is `HASH`, so there `USING BTREE` is lost and
+  the index is built as `HASH`. `HASH` is
   carried, and whether the server honors it belongs to the storage engine
   rather than to the dialect: on InnoDB, MySQL 8.4 records `BTREE` and drops
   the clause from `SHOW CREATE TABLE` while MariaDB 11.8 records `HASH` and
@@ -148,11 +151,11 @@ SQL:
   every engine that takes an index -- `InnoDB`, `MEMORY`, `MyISAM` and `Aria`
   all report `HASH`, and `ARCHIVE` refuses an index at all -- so there a desired
   `HASH` against a server reporting otherwise is a real difference and is
-  reported. MySQL records it only on `MEMORY`, so the comparison stays quiet
-  there for the same reason the undeclared type above is not compared: on the
-  default engine a desired `HASH` reads back as `BTREE`, and reporting it would
-  plan a rebuild MySQL immediately undoes. Deciding the MySQL case properly
-  needs the table's storage engine, which the index comparison does not have.
+  reported. MySQL records it only on `MEMORY`, so the comparison reads the
+  table's storage engine: on `MEMORY` a desired `HASH` over a `BTREE` index
+  plans a rebuild of the index, and on any other engine the index MySQL built
+  is accepted. There a desired `HASH` reads back as `BTREE`, and reporting it
+  would plan a rebuild MySQL immediately undoes.
   A primary key is compared the same way; where its method differs, the plan
   drops the key and adds it with the method. Other dialects have no clause for
   a primary key's method, so a schema asking for one is refused there.
@@ -215,7 +218,9 @@ SQL:
   keep their supporting index.
 - Inspection preserves primary-key prefix lengths and descending parts.
   Plans that would change a key with these options report the unsupported
-  change before writing SQL.
+  change before writing SQL. A Go annotation, a YAML file and a `PRIMARY KEY`
+  written on its column cannot state a prefix length or a direction, so the key
+  is kept as it is, and a warning names it.
 - MySQL and MariaDB create a full index when a shared schema declares a
   partial index. Apply reports the omitted predicate, and a repeated apply
   recognizes the full index.
@@ -875,7 +880,7 @@ SQL:
   without `--plan` there. The `--dev-url` rehearsal refuses a plan that holds a
   backslash when the dev session and the target session disagree on
   `NO_BACKSLASH_ESCAPES`; give the dev database the target's `sql_mode`. A plan
-  without a backslash runs on either session. With `--json`, both refusals end
+  without a backslash runs on either session. With `--format json`, both refusals end
   the run as `refused` with the code `backslash-mode`.
 - `ptah-compat` writes these literals the same way, so on a
   `NO_BACKSLASH_ESCAPES` session it stores the declared value. The community
@@ -934,9 +939,15 @@ attributes, for MySQL and MariaDB alike. An engine or a character set that is
 not a name of letters, digits and underscores, and an auto-increment value
 that is not a whole number, is refused where it is written.
 
+A YAML table states the engine as `engine`, beside `columns`. That one, and the
+`engine` attribute of a Go annotation or an HCL table, hold for every target.
+An engine in the platform group of a target goes before them on that target.
+
 The engine and the starting auto-increment value apply when a table is
 created. A declared engine that differs from the live one produces a
 diagnostic because the planner cannot convert a table to another engine.
+The comparison knows the other names the server accepts, such as `HEAP` for
+`MEMORY`. A table declared with no engine accepts the one the database holds.
 Inspection keeps a non-default engine and an explicitly set
 `ROW_FORMAT` so a copy uses the same storage. A read also keeps the default
 collation and the character set it names. HCL table blocks omit a character
@@ -947,6 +958,65 @@ Inspection names storage options that it cannot describe, such as a table's
 table with an `INVISIBLE` or `SRID` column is refused, because a later
 `MODIFY COLUMN` would remove the attribute. Exclude that table to read the
 rest of the database.
+
+## A secondary engine (MySQL HeatWave)
+
+A MySQL HeatWave table names its analytics engine with `SECONDARY_ENGINE`, and
+`NOT SECONDARY` keeps a column out of it. Ptah declares, reads, compares and
+plans both on MySQL 8.0.16 and later. A community server stores them too,
+without the engine they name. MySQL 8.0.16 shows both only in `SHOW CREATE TABLE`,
+and Ptah reads them there. In a SQL schema file:
+
+```sql
+CREATE TABLE orders (
+  id BIGINT NOT NULL PRIMARY KEY,
+  note TEXT NOT SECONDARY
+) SECONDARY_ENGINE = RAPID;
+```
+
+An HCL document writes the spellings Atlas documents:
+
+```hcl
+table "orders" {
+  secondary_engine = RAPID
+  column "id" {
+    type = bigint
+  }
+  column "note" {
+    type      = text
+    secondary = false
+  }
+}
+```
+
+Go annotations and YAML state them as platform properties of the `mysql`
+target: `platform.mysql.secondary_engine="RAPID"` on a table and
+`platform.mysql.secondary="false"` on a field, and the same keys in a YAML
+`platform: {mysql: {...}}` group.
+
+A plan adds and changes what the declaration states. What the declaration
+leaves out stays as the database has it:
+
+| The declaration | The plan |
+| --- | --- |
+| names an engine the table does not name | `ALTER TABLE ... SECONDARY_ENGINE = name`, after the table's other changes |
+| names another engine than the table | `SECONDARY_ENGINE = NULL` first, then the new name, because the server refuses a second engine (`ERROR 3889`) |
+| leaves the engine out | nothing; the table keeps its engine |
+| states `SECONDARY_ENGINE = NULL`, or `"NULL"` in HCL, YAML and Go | `ALTER TABLE ... SECONDARY_ENGINE = NULL` |
+| adds `NOT SECONDARY` to a column | `MODIFY COLUMN` with the whole definition |
+| leaves `NOT SECONDARY` out | nothing, and a `MODIFY COLUMN` for another reason keeps the attribute |
+| states `secondary = true`, which SQL has no spelling for | `MODIFY COLUMN` without the attribute |
+
+Ptah never loads a table into the engine and never unloads one. Run
+`ALTER TABLE ... SECONDARY_LOAD` yourself, for example in a migration of its
+own.
+
+MariaDB has neither clause. A MariaDB SQL or HCL schema that states one is
+refused, and so is a table or a column that carries one on MySQL before 8.0.16:
+
+```text
+SECONDARY_ENGINE needs MySQL 8.0.16 or later, and the target lacks capability secondary_engine
+```
 
 ## A database's character set
 
@@ -2029,7 +2099,7 @@ change. Declare `DEFINER` to change it, and the plan runs as usual. Keeping the
 mode in silence would ignore an author who removed it on purpose. `schema drift`
 plans nothing, so it reports the difference under `views_modified` and does not
 refuse, and a rollback migration that restores the earlier mode is not refused
-either. Under `--json`, `schema plan` and `schema apply` report the refusal as
+either. Under `--format json`, `schema plan` and `schema apply` report the refusal as
 `outcome: refused` with the code `view-security-option`, and `view_options`
 names the view with the option `sql_security`. The rule matches the one for
 [PostgreSQL view options](../postgresql/#a-security-option-the-declaration-leaves-out).
@@ -2051,7 +2121,7 @@ A read that did not record the definer or the connected account is refused
 too, since nothing says the account stays the same. A view held as `INVOKER`
 runs with its caller's privileges until the change, and a view declared
 `INVOKER` runs with them after it, so the plan replaces either one and the
-connected account becomes the definer. Under `--json` the refusal is `outcome:
+connected account becomes the definer. Under `--format json` the refusal is `outcome:
 refused` with the code `view-definer`, and `view_definers` names each `view`
 with its `definer` and the `account` the plan would make its definer.
 `schema drift` reports the difference and does not refuse.
@@ -2125,7 +2195,7 @@ GRANT SET_USER_ID ON *.* TO 'deploy'@'%';
 GRANT SET USER ON *.* TO 'deploy'@'%';
 ```
 
-`SUPER` covers both on MySQL. Under `--json` the refusal is `outcome:
+`SUPER` covers both on MySQL. Under `--format json` the refusal is `outcome:
 refused` with the code `definer-privilege`, and `definer_privileges` names
 each `object` with its `definer`, the `account` and the `privilege`. A
 statement that names the connected account or `CURRENT_USER` needs no
@@ -3633,6 +3703,54 @@ the `NULL` rows in a migration of their own first. A `MODIFY` that repeats
 `NOT NULL` for a column that already has it, because its type or default
 changed, is judged by that change instead.
 
+## TiDB
+
+TiDB speaks the MySQL protocol, so a `mysql://` URL reaches it and the dialect
+is `mysql`. Ptah recognizes the server by its version string, such as
+`8.0.11-TiDB-v8.5.8`, and plans with the `TiDB75` capability preset. Support is
+best effort: the integration suite runs a small set of tests on TiDB 8.5, and
+the [support matrix](../support-matrix/) has no line for it. Use TiDB 7.5 or
+later.
+
+Reading, planning, applying and cleaning a schema, drift, and migrations with a
+dev or shadow database work for tables, indexes, foreign keys, views and
+generated columns. These rules differ from MySQL:
+
+- TiDB has no stored routines, triggers or events, so a read needs no privilege
+  on them.
+- A `CHECK` exists only where the global variable `tidb_enable_check_constraint`
+  is on. While it is off, TiDB drops the clause, and Ptah leaves the constraint
+  out of the plan with a warning.
+- An index that keeps its name is dropped and created in two statements. TiDB
+  refuses both in one `ALTER TABLE`. It also refuses to drop an index that a
+  foreign key uses, so drop and add the foreign key in migrations of their own.
+- TiDB stores some definitions in another form than the one you write, and each
+  plan then changes the object again. Write the stored form in the schema: a key
+  part without `DESC`, an integer without `ZEROFILL`, and in a view an explicit
+  `JOIN` in place of a comma, `CAST(a AS CHAR(20) CHARSET utf8mb4)` in place of
+  `CAST(a AS CHAR)`, and no hexadecimal or exponent literal and no `LIKE ...
+  ESCAPE`.
+- A change of a table's collation needs two runs. The first one changes the
+  table, and the second one its columns.
+- `AUTO_RANDOM`, TTL, placement policies, `NONCLUSTERED` keys and sequences are
+  not modeled. An inspection names each one it leaves out, so add it to the
+  inspected schema yourself before you build another database from it. A global
+  temporary table is read as an ordinary one.
+- The cleanup of a database takes no table locks, because TiDB ignores `LOCK
+  TABLES`. Stop other sessions that change the schema before you run it, and turn
+  off `CACHE` on a cached table, which TiDB does not drop.
+- A check before a migration runs in an ordinary transaction that is rolled back,
+  because TiDB has no read-only one. A check that calls `NEXTVAL` or `SETVAL` is
+  refused, because a rollback does not take a sequence back.
+- Run one migration or plan at a time on a server. TiDB keeps the advisory locks
+  in a table, and two runs can end with `pessimistic lock retry limit reached`,
+  also on different databases.
+- TiDB refuses to change a primary key and to add `AUTO_INCREMENT` to a column.
+  The plan holds the statement, and the server stops it.
+- A migration that names an account, such as `GRANT SELECT ON t TO app`, is
+  refused on a dev database. TiDB has no `APPLICABLE_ROLES` view, so Ptah cannot
+  tell that account from its own.
+
 ## Online DDL for large tables
 
 For large tables, `ptah migrations up` and `down` can route `ALTER TABLE`
@@ -3666,7 +3784,7 @@ Project-supplied `online_ddl.args` require `--allow-config-exec`.
 
 Comments between the keywords or around the table name do not change routing.
 With an explicit tool directive, an unreadable target or missing clause stops the
-migration. With `--json`, tool output goes to standard error. With `--log-format json`,
+migration. With `--format json`, tool output goes to standard error. With `--log-format json`,
 each line becomes a log record.
 
 Ptah refuses an `ALTER TABLE` routed to gh-ost if it adds a primary or unique

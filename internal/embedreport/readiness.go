@@ -164,11 +164,12 @@ func VerifyGeneration(
 	if err != nil {
 		return embedverify.Report{}, err
 	}
-	active, err := ActivePointer(ctx, backend.Store(), physical.Target.Schema, physical.Target.Table)
-	if err != nil {
+	// A verification is what a cutover rests on, and a cutover compares this
+	// pointer. One that cannot be read stops both here.
+	if _, err := ActivePointer(ctx, backend.Store(), physical.Target.Schema, physical.Target.Table); err != nil {
 		return embedverify.Report{}, err
 	}
-	structure, err := backend.ReadStructure(ctx, spec, active)
+	structure, err := backend.ReadStructure(ctx, spec)
 	if err != nil {
 		return embedverify.Report{}, err
 	}
@@ -288,7 +289,7 @@ func BuildCutoverPlan(
 	if err != nil {
 		return embedcutover.Plan{}, embedcutover.Observed{}, err
 	}
-	structure, err := backend.ReadStructure(ctx, spec, active)
+	structure, err := backend.ReadStructure(ctx, spec)
 	if err != nil {
 		return embedcutover.Plan{}, embedcutover.Observed{}, err
 	}
@@ -359,9 +360,8 @@ func BuildCutoverPlan(
 	// answer to a question with one.
 	return plan, embedcutover.Observed{
 		ActivePointer: active, DifferentEmbedding: different, ConsistencyWatermark: run.CatchUpWatermark,
-		IndexReady:  ready,
-		Permissions: []embedcutover.Permission{embedcutover.PermissionCutover},
-		Now:         now.UTC(),
+		IndexReady: ready,
+		Now:        now.UTC(),
 	}, nil
 }
 

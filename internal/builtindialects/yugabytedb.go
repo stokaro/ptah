@@ -186,14 +186,24 @@ func yugabyteDB() descriptor.Dialect {
 			OperatorPrecedence:   descriptor.OperatorPrecedencePostgres,
 			AggregateNamesColumn: true,
 
-			DeclaredSchemas:    true,
-			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},
-			BareTypes:          descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2},
-			ExpressionProbes:   descriptor.ExpressionProbesPostgres,
-			RolePasswords:      true,
-			RoutineTypeAliases: descriptor.RoutineTypeAliasesPostgres,
-			RoutineOverloads:   true,
-			QualifiedTypeNames: true,
+			DeclaredSchemas: true,
+			// Measured on YugabyteDB 2026.1.2.0: RENAME CONSTRAINT renames a
+			// primary key, one a foreign key references included.
+			PrimaryKeyRenames: true,
+			// Measured on YugabyteDB 2026.1.2.0: ALTER COLUMN adds, changes
+			// and drops an identity and sets its options, as on PostgreSQL. A
+			// cache below 100 is raised to it and read back as 100
+			// (ysql_sequence_cache_minval).
+			IdentityColumns:         true,
+			IdentitySequenceOptions: true,
+			IdentityCacheFloor:      100,
+			TimePrecision:           descriptor.TimePrecision{Compared: true, Default: 6},
+			BareTypes:               descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24, MoneyScale: 2},
+			ExpressionProbes:        descriptor.ExpressionProbesPostgres,
+			RolePasswords:           true,
+			RoutineTypeAliases:      descriptor.RoutineTypeAliasesPostgres,
+			RoutineOverloads:        true,
+			QualifiedTypeNames:      true,
 			// The kind GeneratedColumnDefault creates a column declared with
 			// none, so such a declaration compares equal to the column Ptah
 			// built.

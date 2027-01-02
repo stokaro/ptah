@@ -106,7 +106,7 @@ func TestSchemaInspectE2E_AnEmptyEnumRoundTrips(t *testing.T) {
 		target := scratchBuiltFrom(c, dbtarget.PostgreSQL, emptyEnum, emptyEnumTable)
 		models := filepath.Join(c.TempDir(), "models")
 
-		out, err := runPtahNativeOutcome("introspect", "--db-url", target, "--out", models)
+		out, err := runPtahNativeOutcome("introspect", "--db-url", target, "--output", models)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		out, err = runPtahNativeOutcome("schema", "compare", "--db-url", target, "--root-dir", models)
 

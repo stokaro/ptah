@@ -415,6 +415,14 @@ type Database struct {
 	// When it is false, the text of such an object is all there is.
 	ColumnReadersRead bool `json:"-"`
 
+	// RoutineUses are the routines of the read that a routine an owner defines,
+	// such as a PostgreSQL aggregate, calls, one entry for each pair. The
+	// server refuses to drop such a routine while its caller exists, and the
+	// caller may be in a schema the read does not cover or be left out by the
+	// run's selection, so the read records the pair beside the objects. Like
+	// RemovalBlockers it is a fact about the read, never serialized.
+	RoutineUses []RoutineUse `json:"-"`
+
 	// SchemaRemovalBlockers maps a schema name, as the read spells it, to one
 	// object a selection left outside the description that the schema holds.
 	// Dropping the schema would remove the object too, so a comparison does
@@ -535,6 +543,15 @@ type Database struct {
 	// that names none takes.
 	CurrentCharset string `json:"-"`
 	CurrentCollate string `json:"-"`
+
+	// ConnectedSchema is the database the read is of, with its engine and its
+	// comment, where the read is of one database and its objects carry no
+	// schema, as a ClickHouse read of one database is. A comparison reports a
+	// declared engine or comment that differs from it. Nil from a read of a
+	// whole server, whose Schemas hold them, from a reader that does not record
+	// it, and from a description that did not come from a live read. Like
+	// CurrentAccount, it is never serialized.
+	ConnectedSchema *Schema `json:"-"`
 
 	// ConnectedRole is the role the reading connection ran as, spelled the way
 	// [RoleMembership] spells a role, which on the MySQL family leaves out the
@@ -767,6 +784,25 @@ type Schema struct {
 	Comment string           `json:"comment,omitempty"`
 	Charset string           `json:"charset,omitempty"`
 	Collate string           `json:"collate,omitempty"`
+	// Engine is the database's engine with its arguments, such as "Atomic" or
+	// "Lazy(60)", on an engine where a database has one, as ClickHouse's has.
+	// Empty for the default, Atomic, and from every other reader.
+	Engine string `json:"engine,omitempty"`
+}
+
+// RoutineUse is a routine another routine calls by its definition rather than
+// in a body, as a PostgreSQL aggregate calls its state function.
+type RoutineUse struct {
+	// Schema, Name and Arguments identify the called routine as a [Function] of
+	// the same read does: its schema as the read records one, its name, and its
+	// identity arguments.
+	Schema    string `json:"schema"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	// By is the caller, a function with its argument types, and Label how a
+	// report names it, such as "aggregate sumsq(double precision)".
+	By    objectidentity.ID `json:"by"`
+	Label string            `json:"label"`
 }
 
 // Table represents a database table

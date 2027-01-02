@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
-	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/cli/internal/outputformat"
 )
 
 type reportWriter struct {
@@ -33,11 +33,11 @@ func installJSONFailures(cmd *cobra.Command) {
 		installJSONFailures(child)
 	}
 	run := cmd.RunE
-	if run == nil {
+	if run == nil || cmd.Flags().Lookup(outputformat.FlagName) == nil {
 		return
 	}
 	cmd.RunE = func(verb *cobra.Command, args []string) error {
-		if !jsonRequested(verb) {
+		if !outputformat.Requested(verb.Flags()) {
 			return run(verb, args)
 		}
 		out := &reportWriter{Writer: verb.OutOrStdout()}
@@ -51,12 +51,4 @@ func installJSONFailures(cmd *cobra.Command) {
 		cmdutil.WriteJSONFailure(verb, strings.TrimPrefix(verb.CommandPath(), "ptah "), err)
 		return err
 	}
-}
-
-func jsonRequested(cmd *cobra.Command) bool {
-	flags := cmd.Flags()
-	enabled, _ := flags.GetBool("json")
-	format, _ := flags.GetString("format")
-	report, _ := flags.GetString("report")
-	return enabled || flagvalue.Is(format, "json") || flagvalue.Is(report, "json")
 }

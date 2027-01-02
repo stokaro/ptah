@@ -7,6 +7,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // ViewSecurityKind identifies a change to the security clause of a view.
@@ -153,9 +154,7 @@ func ViewSecurityCodecs() []schemaext.Codec {
 			`"before":"observed view security, or null for a view without a clause",`+
 			`"after":"desired view security, or null for a view without a clause",`+
 			`"constraint":"at least one side is non-null; access is required"}`, chschema.ViewSecurityWireDefinition(), schemaext.AccessEffectSchema())),
-		Shape: func(data json.RawMessage) error {
-			return operandsShape(data, "ClickHouse view security change", chschema.ViewSecurityCodecs())
-		},
+		Shape:    wireshape.Change(optionalSides("ClickHouse view security change", "access"), chschema.ViewSecurityCodecs()),
 		Validate: ValidateViewSecurity,
 		Clone:    (*ViewSecurity).Copy,
 	}.Codec()}

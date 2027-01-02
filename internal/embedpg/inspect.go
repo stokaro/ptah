@@ -19,9 +19,9 @@ import (
 // right up until they do not, and the case that matters -- an index that exists
 // and is not VALID -- is invisible from the rendering side.
 func ReadStructure(
-	ctx context.Context, db *sql.DB, spec embedgen.Spec, activePointer string,
+	ctx context.Context, db *sql.DB, spec embedgen.Spec,
 ) (embedverify.Structure, error) {
-	structure := embedverify.Structure{ActivePointer: activePointer}
+	structure := embedverify.Structure{}
 	extension, err := extensionInstalled(ctx, db, "vector")
 	if err != nil {
 		return embedverify.Structure{}, err

@@ -205,9 +205,17 @@ refusals are all generations whose tables are perfectly present: never verified,
 no longer maintained, too stale for the policy, or with the index dropped —
 which makes going back the same queries against a sequential scan.
 
-Retirement is a third decision with its own permission and its own digest, and
-that digest binds what is destroyed rather than what is named. Approving the
-removal of an index does not authorize the removal of the column.
+Retirement is a third decision with its own digest, and that digest binds what is
+destroyed rather than what is named. Approving the removal of an index does not
+authorize the removal of the column.
+
+The approval is the authority for a cutover and for a retirement. The policy in
+the specification says whether one is required, and whether it has to be signed.
+Ptah keeps no list of permissions: it cannot know who the caller is, so a list it
+filled in itself would refuse nobody. Without a required approval, whoever can
+write to the database can run either command. A rollback takes no approval. It
+goes back only to the generation the pointer records, and only while the
+measurement above allows it.
 
 ## 10. Consequences
 

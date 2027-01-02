@@ -265,7 +265,7 @@ func TestGenerateCommand_EndsEverySQLServerBatch(t *testing.T) {
 
 	c.Assert(err, qt.IsNil, qt.Commentf("generate stderr:\n%s", stderr))
 	c.Assert(outputStatementContaining(stdout, "CREATE TRIGGER"), qt.Contains, "AS SET NOCOUNT ON;\nGO\n")
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(stdout, "sqlserver"), qt.HasLen, 3)
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(stdout, "sqlserver"), qt.HasLen, 3)
 }
 
 // TestGenerateCommand_NumbersASQLServerColumnCheckPastTheSchema renders a

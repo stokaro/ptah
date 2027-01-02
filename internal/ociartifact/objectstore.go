@@ -14,18 +14,19 @@ import (
 	"oras.land/oras-go/v2/registry"
 
 	"ptah.run/internal/artifactstore"
+	"ptah.run/internal/ecrref"
 	"ptah.run/internal/rundiag"
 )
 
 // IsArtifactRef reports whether raw names an artifact Ptah pulls through this
-// package: an oci:// registry reference or an object-storage reference
-// (s3://, gs://, azureblob://).
+// package: an oci:// or ecr:// registry reference, or an object-storage
+// reference (s3://, gs://, azureblob://).
 func IsArtifactRef(raw string) bool {
 	trimmed := strings.TrimSpace(raw)
-	return strings.HasPrefix(trimmed, Scheme) || artifactstore.IsReference(trimmed)
+	return IsRegistryRef(trimmed) || artifactstore.IsReference(trimmed)
 }
 
-// ParseArtifactRef parses a reference [IsArtifactRef] accepts. An oci://
+// ParseArtifactRef parses a reference [IsArtifactRef] accepts. An oci:// or ecr://
 // reference is read by [ParseRef]; an s3://, gs:// or azureblob:// one by the
 // object-storage grammar, and [Reference.IsObjectStorage] reports it. Either
 // kind with no selector resolves to :latest.
@@ -180,33 +181,59 @@ func (c *Client) planBackup(ctx context.Context, raw, selector string) (string, 
 			return "", nil, err
 		}
 		return ref.String(), func() (oras.Target, error) { return artifactstore.Open(ctx, ref) }, nil
-	case strings.HasPrefix(raw, Scheme):
-		// The parser repeats a malformed repository or tag in its error, and
-		// the query is part of either; refused first, it is repeated nowhere.
-		if strings.ContainsAny(raw, "?#") {
-			return "", nil, fmt.Errorf("%w: query strings and fragments are not supported", ErrInvalidReference)
-		}
-		parsed, err := registry.ParseReference(strings.TrimPrefix(raw, Scheme))
-		if err != nil {
-			return "", nil, fmt.Errorf("%w: %v", ErrInvalidReference, err)
-		}
-		if parsed.Reference != "" {
-			return "", nil, errBackupSelector(raw)
-		}
-		separator := ":"
-		if strings.Contains(selector, ":") {
-			separator = "@"
-		}
-		ref, err := ParseRef(raw + separator + selector)
+	case IsRegistryRef(raw):
+		ref, err := registryBackup(raw, selector)
 		if err != nil {
 			return "", nil, err
 		}
 		return ref.String(), func() (oras.Target, error) { return c.repository(ref) }, nil
 	default:
 		return "", nil, fmt.Errorf(
-			"%w: a backup is an %s repository or an object-storage reference (s3://, gs://, azureblob://)",
-			ErrInvalidReference, Scheme)
+			"%w: a backup is an %s or %s repository, or an object-storage reference (s3://, gs://, azureblob://)",
+			ErrInvalidReference, Scheme, ecrref.Scheme)
 	}
+}
+
+// registryBackup reads one registry repository, which names no tag or digest of
+// its own, and returns the reference to selector in it.
+func registryBackup(raw, selector string) (Reference, error) {
+	suffix := ":" + selector
+	if strings.Contains(selector, ":") {
+		suffix = "@" + selector
+	}
+	if ecrref.Is(raw) {
+		parsed, err := ecrref.Parse(raw)
+		if err != nil {
+			return Reference{}, fmt.Errorf("%w: %w", ErrInvalidReference, err)
+		}
+		if err := refuseBackupSelector(raw, parsed.Registry+"/"+parsed.Path); err != nil {
+			return Reference{}, err
+		}
+		parsed.Path += suffix
+		return ParseRef(parsed.String())
+	}
+	// The parser repeats a malformed repository or tag in its error, and the
+	// query is part of either; refused first, it is repeated nowhere.
+	if strings.ContainsAny(raw, "?#") {
+		return Reference{}, fmt.Errorf("%w: query strings and fragments are not supported", ErrInvalidReference)
+	}
+	if err := refuseBackupSelector(raw, strings.TrimPrefix(raw, Scheme)); err != nil {
+		return Reference{}, err
+	}
+	return ParseRef(raw + suffix)
+}
+
+// refuseBackupSelector refuses a backup whose repository carries a tag or a
+// digest. raw is how the caller wrote it.
+func refuseBackupSelector(raw, repository string) error {
+	parsed, err := registry.ParseReference(repository)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidReference, err)
+	}
+	if parsed.Reference != "" {
+		return errBackupSelector(raw)
+	}
+	return nil
 }
 
 // lazyTarget opens a backup on its first use; see [backupsForRead]. An open

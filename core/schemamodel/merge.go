@@ -183,6 +183,7 @@ func restoreCompositeHelperDefinitions(result *Database) {
 
 func finalizeAccumulatedDatabase(result *Database) error {
 	NormalizeTableScopedNames(result)
+	settleAssumptions(result)
 	if err := ValidateFieldHosts(result); err != nil {
 		return err
 	}

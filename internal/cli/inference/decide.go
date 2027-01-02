@@ -669,6 +669,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 			Missing:     rows.Missing,
 			DropColumns: plan.DropsColumn,
 			DropTable:   plan.DropsTable,
+			ApprovedBy:  approverName(approval),
 		})
 	if err != nil {
 		return err
@@ -822,24 +823,19 @@ func retirementContext(
 			"so nothing here preserves it", state.IsRollbackTargetFor)))
 }
 
-// retirementFacts reads what is true about a generation somebody wants gone.
-//
-// IsActive is deliberately left alone and the pointer answers instead. Both
-// fields say whether queries read this generation, and this caller has one
-// source for that -- filling in two would be two answers to one question, and
-// whichever the decision happened to read would be the only one anybody could
-// test.
-//
-// The rollback dependency is the field that matters here. A generation the
-// pointer records as the one before the active generation is somebody's way
-// back, and destroying it while that is still true removes a rollback the
-// operator believes they have.
+// retirementSnapshot is what is true about a generation somebody wants gone.
 type retirementSnapshot struct {
 	state    embedcutover.RetirementState
 	observed embedcutover.Observed
 	pointer  embedstore.Pointer
 }
 
+// retirementFacts reads a [retirementSnapshot].
+//
+// The rollback dependency is what matters here. A generation the pointer
+// records as the one before the active generation is somebody's way back, and
+// destroying it while that is still true removes a rollback the operator
+// believes they have.
 func retirementFacts(
 	ctx context.Context, opened *session, registered embedstore.Generation, generation string,
 ) (retirementSnapshot, error) {
@@ -861,7 +857,6 @@ func retirementFacts(
 		state: state,
 		observed: embedcutover.Observed{
 			ActivePointer: pointer.Active,
-			Permissions:   []embedcutover.Permission{embedcutover.PermissionRetire},
 			Now:           time.Now().UTC(),
 		},
 		pointer: pointer,

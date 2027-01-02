@@ -62,12 +62,12 @@ func (g indexGuard) SameDefinition(
 	if err := execDefinitionProbe(ctx, q, create); err != nil {
 		return false, fmt.Errorf("failed to compare the definition of index %s: %w", quotedName(state), err)
 	}
-	rows, err := q.QueryContext(ctx, sqlutil.Rebind(platform.Postgres, `
+	rows, err := q.QueryContext(ctx, sqlutil.Rebind(`
 		SELECT e.indisunique = p.indisunique
 		   AND substr(pg_get_indexdef(e.indexrelid), strpos(pg_get_indexdef(e.indexrelid), ' USING '))
 		     = substr(pg_get_indexdef(p.indexrelid), strpos(pg_get_indexdef(p.indexrelid), ' USING '))
 		FROM pg_index e, pg_index p
-		WHERE e.indexrelid = ?::regclass AND p.indexrelid = ?::regclass`),
+		WHERE e.indexrelid = ?::regclass AND p.indexrelid = ?::regclass`, platform.Postgres),
 		quotedName(state), definitionProbeIndex)
 	if err != nil {
 		return false, fmt.Errorf("failed to compare the definition of index %s: %w", quotedName(state), err)

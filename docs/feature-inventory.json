@@ -13,7 +13,7 @@
   ],
   "generator": "scripts/check-feature-inventory.sh --write",
   "claimed_floor": 79,
-  "claimed": 105,
+  "claimed": 107,
   "rows": [
     {
       "id": "cli-ptah-assist-context",
@@ -104,6 +104,18 @@
       "kind": "native-verb",
       "surface": "ptah db read",
       "claimed_by": "docs/site/src/content/docs/direct/inspect.md"
+    },
+    {
+      "id": "cli-ptah-db-start",
+      "kind": "native-verb",
+      "surface": "ptah db start",
+      "claimed_by": "docs/site/src/content/docs/operate/local-database.md"
+    },
+    {
+      "id": "cli-ptah-db-stop",
+      "kind": "native-verb",
+      "surface": "ptah db stop",
+      "claimed_by": "docs/site/src/content/docs/operate/local-database.md"
     },
     {
       "id": "cli-ptah-db-verify",
@@ -934,6 +946,12 @@
       "claimed_by": null
     },
     {
+      "id": "gopkg-dialect-clickhouse-chcollection",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/clickhouse/chcollection",
+      "claimed_by": null
+    },
+    {
       "id": "gopkg-dialect-clickhouse-chcompare",
       "kind": "public-package",
       "surface": "ptah.run/dialect/clickhouse/chcompare",
@@ -973,6 +991,12 @@
       "id": "gopkg-dialect-clickhouse-chprobe",
       "kind": "public-package",
       "surface": "ptah.run/dialect/clickhouse/chprobe",
+      "claimed_by": null
+    },
+    {
+      "id": "gopkg-dialect-clickhouse-chprofile",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/clickhouse/chprofile",
       "claimed_by": null
     },
     {
@@ -1228,6 +1252,12 @@
       "claimed_by": null
     },
     {
+      "id": "gopkg-dialect-mysql-mysqlsecondary",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/mysql/mysqlsecondary",
+      "claimed_by": null
+    },
+    {
       "id": "gopkg-dialect-mysql-mysqlsource",
       "kind": "public-package",
       "surface": "ptah.run/dialect/mysql/mysqlsource",
@@ -1381,6 +1411,12 @@
       "id": "gopkg-feature-oratype",
       "kind": "public-package",
       "surface": "ptah.run/feature/oratype",
+      "claimed_by": null
+    },
+    {
+      "id": "gopkg-feature-pgaggregate",
+      "kind": "public-package",
+      "surface": "ptah.run/feature/pgaggregate",
       "claimed_by": null
     },
     {

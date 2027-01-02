@@ -148,6 +148,8 @@ func TestReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 				Columns: []string{"name", "comment", "sorting_key", "primary_key", "engine_full", "partition_key", "sampling_key", "create_table_query"},
 				Rows:    tableRows,
 			}, nil
+		case strings.Contains(query, "FROM system.databases"):
+			return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 		default:
 			return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 		}
@@ -276,6 +278,8 @@ func catalogServer(columnRows, tableRows [][]driver.Value) func(string, []driver
 				Columns: []string{"name", "comment", "sorting_key", "primary_key", "engine_full", "partition_key", "sampling_key", "create_table_query"},
 				Rows:    tableRows,
 			}, nil
+		case strings.Contains(query, "FROM system.databases"):
+			return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 		default:
 			return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 		}
@@ -309,6 +313,8 @@ func keyedTableServer(
 					"CREATE TABLE default.t (`a` UInt64, `b` UInt64) ENGINE = MergeTree ORDER BY a",
 				}},
 			}, nil
+		case strings.Contains(query, "FROM system.databases"):
+			return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 		default:
 			return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 		}

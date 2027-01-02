@@ -58,7 +58,7 @@ func TestProviderOfABuiltInEngineNameComparesAHeldView_HappyPath(t *testing.T) {
 		"--auto-approve")
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 
-	planned := f.success(c, "plan", "--provider-engine", "postgres", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	planned := f.success(c, "plan", "--provider-engine", "postgres", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 	c.Assert(planned, qt.Contains, `"outcome": "no-changes"`)
 	c.Assert(tables(c, f.databasePath), qt.DeepEquals, []string{"items"})
 	c.Assert(heldViewDefinitions(c, f.databasePath), qt.DeepEquals, []string{`recent: CREATE VIEW "recent" AS SELECT id FROM items`})

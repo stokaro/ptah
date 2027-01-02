@@ -166,7 +166,7 @@ func TestMigrateUpExpectSequence(t *testing.T) {
 		dir, dbPath := setup(c)
 		seqRestoreBackwards(c, dbPath, 3)
 		out, err := runUpThroughRoot("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir,
-			"--expect-sequence", seqWriteExpected(c, 4), "--json")
+			"--expect-sequence", seqWriteExpected(c, 4), "--format=json")
 		c.Assert(err, qt.IsNotNil)
 		start := strings.Index(out, "{")
 		c.Assert(start >= 0, qt.IsTrue, qt.Commentf("no JSON document in:\n%s", out))

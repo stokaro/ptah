@@ -226,12 +226,5 @@ func matchesWord(token lexer.Token, words []string) bool {
 // significantTokens are the T-SQL tokens of text without white space and
 // comments.
 func significantTokens(text string) []lexer.Token {
-	var tokens []lexer.Token
-	scanner := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(text, dialectlexer.Options(platform.SQLServer))
 }

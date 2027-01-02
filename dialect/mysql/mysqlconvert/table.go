@@ -5,9 +5,9 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // TableService converts table options. An observation becomes a declaration
@@ -67,28 +67,10 @@ type optionConversion[D, O schemaext.Value] struct {
 }
 
 func (c optionConversion[D, O]) convert(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: conversion requires a context", schemaext.ErrInvalidValue)
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return nil, fmt.Errorf("%w: %s conversion on %q", ptaherr.ErrUnsupportedDialect, c.name, request.Target)
-	}
-	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||
-		(request.To != schemaext.Desired && request.To != schemaext.Observed) || request.From == request.To {
-		return nil, fmt.Errorf("%w: invalid %s conversion direction", schemaext.ErrInvalidValue, c.name)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := c.one(request.From, request.Target, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return ownerservice.On(c.name, platform.MySQL, platform.MariaDB).Convert(ctx, request,
+		func(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+			return c.one(from, request.Target, value)
+		})
 }
 
 func (c optionConversion[D, O]) one(from schemaext.Representation, target string, value schemaext.Value) (schemaext.Value, error) {

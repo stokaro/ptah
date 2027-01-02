@@ -79,11 +79,16 @@ func (s atlasPlanSource) verify(ctx context.Context, conn *dbschema.DatabaseConn
 	}
 	// Reuse the resolved model. A second execution of an ORM program could
 	// return a different schema between the hash check and rehearsal.
-	current, err := atlasschema.PreparePlanFile(ctx, conn, atlasschema.PlanFileOptions{
+	current, undecided, err := atlasschema.PreparePlanFileReportingUndecided(ctx, conn, atlasschema.PlanFileOptions{
 		Runtime: s.runtime, Desired: desired, DevURL: s.devURL, SkipUnusedDevURL: true, Policy: policy,
 		Include: plan.Include, Exclude: plan.Exclude, Schemas: plan.Schemas,
 	})
 	if err != nil {
+		return err
+	}
+	// The fingerprint needs every object, and nothing of what the database does
+	// not show of one.
+	if err := undecided.Unknown().Err(); err != nil {
 		return err
 	}
 	if current.ToFingerprint != plan.ToFingerprint {
@@ -109,6 +114,7 @@ func (t atlasSchemaPlanTransitionFlags) open(ctx context.Context, runtime atlass
 	source := atlasPlanSource{set: set, runtime: runtime, vars: vars}
 	base, err := atlasschema.OpenPlanBase(ctx, atlasschema.PlanBaseOptions{
 		DevURL: t.devURL, ProjectURL: t.env.Config.StringValue(projectconfig.StringDatabaseURL).Value, ConnectTimeout: dbcli.DefaultConnectTimeout, Runtime: runtime, Roots: roots, Load: source.resolve,
+		Disposable: t.devServerDisposable,
 	})
 	if err != nil {
 		return nil, nil, err

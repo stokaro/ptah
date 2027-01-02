@@ -48,6 +48,17 @@ type ViewRead struct {
 	Materialized bool   `json:"materialized,omitempty"`
 }
 
+// ViewSource is the relation a resolved view selects from. A view can read a
+// relation without one of its columns, as count(*) does, and no edge names the
+// relation then.
+type ViewSource struct {
+	Relation string
+	ByView   string
+	// Function reports that the FROM clause calls a function of that name, so
+	// the rows come from no relation.
+	Function bool
+}
+
 // Undecided records a view body this package could not fully resolve, and why.
 //
 // It names the view rather than a column because the whole body is what went
@@ -64,6 +75,9 @@ type Result struct {
 	Edges     []Edge      `json:"edges"`
 	Reads     []ViewRead  `json:"reads,omitempty"`
 	Undecided []Undecided `json:"undecided,omitempty"`
+	// Sources are the relations of the resolved views. No document holds them:
+	// the reader of one learns a relation from its edges.
+	Sources []ViewSource `json:"-"`
 }
 
 // Derive returns the column-level edges a schema's views declare.
@@ -130,6 +144,7 @@ func deriveForReading(db *schemamodel.Database, reading bodyReading) Result {
 		}
 		return a.Column < b.Column
 	})
+	sort.Slice(result.Sources, func(i, j int) bool { return result.Sources[i].ByView < result.Sources[j].ByView })
 	sort.Slice(result.Undecided, func(i, j int) bool {
 		return result.Undecided[i].View < result.Undecided[j].View
 	})
@@ -140,6 +155,7 @@ func (r *Result) absorb(other Result) {
 	r.Edges = append(r.Edges, other.Edges...)
 	r.Reads = append(r.Reads, other.Reads...)
 	r.Undecided = append(r.Undecided, other.Undecided...)
+	r.Sources = append(r.Sources, other.Sources...)
 }
 
 // columnIndex keeps a qualified key for each table. A bare name resolves

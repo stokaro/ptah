@@ -12,9 +12,9 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgtypename"
 )
@@ -71,19 +71,15 @@ func (p pair) held() bool {
 	return p.observedDomain != nil || p.observedComposite != nil || p.observedRange != nil
 }
 
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL user type", Serves: platform.IsPostgresFamily}
+
 // CompareObjects returns one change per type that differs, in identity order,
 // and counts the types it compared under each kind's change: the ones both
 // sides hold, the creations and the drops. A type it leaves alone or cannot
 // decide is counted on neither side. Inputs remain unchanged.
 func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: PostgreSQL user type comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.Kinds) == 0 || slices.ContainsFunc(request.Kinds, func(kind schemaext.Kind) bool { return !slices.Contains(pgtype.Kinds(), kind) }) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported user type comparison kinds", schemaext.ErrInvalidValue)

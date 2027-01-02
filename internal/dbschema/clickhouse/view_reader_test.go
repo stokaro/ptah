@@ -102,6 +102,17 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{Columns: []string{"name", "storage"}}, nil
 	case strings.Contains(query, "FROM system.role_grants"):
 		return dbtest.QueryResult{Columns: []string{"granted_role_name", "role_name", "with_admin_option"}}, nil
+	// The server objects beside the databases answer as an account with every
+	// privilege sees them on a server that holds none; these tests are not about
+	// them.
+	case strings.Contains(query, "FROM system.settings_profiles"), strings.Contains(query, "FROM system.settings_profile_elements"):
+		return dbtest.QueryResult{Columns: []string{"name"}}, nil
+	case strings.Contains(query, "table = 'named_collections'"):
+		return dbtest.QueryResult{Columns: []string{"name"}}, nil
+	case strings.HasPrefix(query, "CHECK GRANT"):
+		return dbtest.QueryResult{Columns: []string{"result"}, Rows: [][]driver.Value{{uint8(1)}}}, nil
+	case strings.Contains(query, "FROM system.named_collections"):
+		return dbtest.QueryResult{Columns: []string{"name", "source", "create_query", "keys", "digests"}}, nil
 	case strings.Contains(query, "FROM system.grants"):
 		return dbtest.QueryResult{Columns: []string{
 			"grantee", "privilege", "database_name", "table_name", "is_partial_revoke", "grant_option",
@@ -110,6 +121,8 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{Columns: []string{
 			"short_name", "table", "select_filter", "is_restrictive", "apply_to_all", "apply_to_list", "apply_to_except",
 		}}, nil
+	case strings.Contains(query, "FROM system.databases"):
+		return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 	default:
 		return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 	}
@@ -147,9 +160,10 @@ func TestReaderReadSchema_LoadsPlainViews(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	// The catalog reads include checking system.grants for wildcard
 	// support and system.tables for objects missing from the first read.
-	// The reader lists SQL functions from system.functions.
+	// The reader lists SQL functions from system.functions, and reads the
+	// engine of the database from system.databases.
 	// Both views state column types and need a DESCRIBE.
-	c.Assert(db.QueryCount(), qt.Equals, 16)
+	c.Assert(db.QueryCount(), qt.Equals, 17)
 	types, err := schemaext.NewFacets(&chschema.ObservedViewStorage{StoredColumns: "`id` UInt64, `name` String"})
 	c.Assert(err, qt.IsNil)
 	types, err = types.WithTargetScope(chschema.ViewStorageKind, "clickhouse")

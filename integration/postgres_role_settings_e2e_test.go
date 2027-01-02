@@ -414,7 +414,7 @@ func TestRoleSettingsExportToHCL_WarnsAndLeavesThemOut(t *testing.T) {
 		`//ptah:schema:role name="app" login="true" settings="statement_timeout = '30s'" reset_settings="work_mem"`+"\ntype Role struct{}\n")
 	target := filepath.Join(c.TempDir(), "schema.hcl")
 
-	out, err := runPtahNativeWithError("schema", "export", "--to", "hcl", "--root-dir", filepath.Dir(source), "--out", target)
+	out, err := runPtahNativeWithError("schema", "export", "--to", "hcl", "--root-dir", filepath.Dir(source), "--output", target)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("export:\n%s", out))
 	c.Assert(out, qt.Contains, "feature facet ptah.run/postgres/role-settings is not represented in HCL")

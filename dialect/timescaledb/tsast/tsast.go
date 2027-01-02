@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/wireshape"
 )
 
 const (
@@ -151,7 +152,8 @@ func (v *ContinuousAggregate) SchemaChange() ast.ExtensionChange {
 	}
 }
 
-// Codecs returns the version-one operation codecs.
+// Codecs returns the version-one operation codecs. Every refusal is a
+// [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
 	hypertable := tsschema.HypertableCodecs()[0]
 	change := tsdiff.ContinuousAggregateCodec()
@@ -159,112 +161,22 @@ func Codecs() []schemaext.Codec {
 		operationCodec(&CreateHypertable{},
 			fmt.Sprintf(`{"type":"object","required":["table","hypertable"],"additionalProperties":false,`+
 				`"properties":{"table":{"type":"string","minLength":1},"integer_dimension":{"type":"boolean"},"hypertable":%s}}`, hypertable.Definition),
-			func(payload schemaext.Payload) error {
-				value, ok := payload.(*CreateHypertable)
-				if !ok {
-					return fmt.Errorf("%w: expected a hypertable operation, got %T", schemaext.ErrInvalidValue, payload)
-				}
-				return value.Validate()
-			}, decodeCreateHypertable),
+			wireshape.Operation(schemaext.ObjectShape{Name: "TimescaleDB hypertable operation",
+				Allowed: []string{"integer_dimension", "table", "hypertable"}, Required: []string{"table", "hypertable"}}, "hypertable", hypertable)),
 		operationCodec(&ContinuousAggregate{},
 			fmt.Sprintf(`{"type":"object","required":["schema","name","change"],"additionalProperties":false,`+
 				`"properties":{"schema":{"type":"string"},"name":{"type":"string","minLength":1},"change":%s}}`, change.Definition),
-			func(payload schemaext.Payload) error {
-				value, ok := payload.(*ContinuousAggregate)
-				if !ok {
-					return fmt.Errorf("%w: expected a continuous aggregate operation, got %T", schemaext.ErrInvalidValue, payload)
-				}
-				return value.Validate()
-			}, decodeContinuousAggregate),
+			wireshape.Operation(schemaext.ObjectShape{Name: "TimescaleDB continuous aggregate operation",
+				Allowed: []string{"schema", "name", "change"}, Required: []string{"schema", "name", "change"}}, "change", change)),
 	}
 }
 
-func operationCodec(prototype ast.ExtensionPayload, definition string, validate func(schemaext.Payload) error,
-	decode func(json.RawMessage) (schemaext.Payload, error),
-) schemaext.Codec {
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		if err := validate(payload); err != nil {
-			return nil, err
-		}
-		return json.Marshal(payload)
-	}
-	return schemaext.Codec{
+func operationCodec[T interface {
+	ast.ExtensionPayload
+	Validate() error
+}](prototype T, definition string, shape func(json.RawMessage) error) schemaext.Codec {
+	return schemaext.ModelCodec[T]{
 		Prototype: prototype, Representation: schemaext.Operation, Version: 1, Definition: json.RawMessage(definition),
-		Encode: encode, Canonical: encode, Decode: decode,
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			if err := validate(payload); err != nil {
-				return nil, err
-			}
-			return payload.(ast.ExtensionPayload).CloneExtension(), nil
-		},
-	}
-}
-
-func decodeCreateHypertable(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := operationFields(data, "hypertable operation", "integer_dimension", "table", "hypertable")
-	if err != nil {
-		return nil, err
-	}
-	declared, err := tsschema.HypertableCodecs()[0].Decode(fields["hypertable"])
-	if err != nil {
-		return nil, err
-	}
-	table, err := schemaext.DecodeJSON[string](fields["table"])
-	if err != nil {
-		return nil, err
-	}
-	value := &CreateHypertable{Table: table, Hypertable: *declared.(*tsschema.DesiredHypertable)}
-	if encoded, ok := fields["integer_dimension"]; ok {
-		value.IntegerDimension, err = schemaext.DecodeJSON[bool](encoded)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if err := value.Validate(); err != nil {
-		return nil, err
-	}
-	return value, nil
-}
-
-func decodeContinuousAggregate(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := operationFields(data, "continuous aggregate operation", "", "schema", "name", "change")
-	if err != nil {
-		return nil, err
-	}
-	operands, err := tsdiff.ContinuousAggregateCodec().Decode(fields["change"])
-	if err != nil {
-		return nil, err
-	}
-	schema, err := schemaext.DecodeJSON[string](fields["schema"])
-	if err != nil {
-		return nil, err
-	}
-	name, err := schemaext.DecodeJSON[string](fields["name"])
-	if err != nil {
-		return nil, err
-	}
-	value := &ContinuousAggregate{Schema: schema, Name: name, Change: *operands.(*tsdiff.ContinuousAggregate)}
-	if err := value.Validate(); err != nil {
-		return nil, err
-	}
-	return value, nil
-}
-
-func operationFields(data json.RawMessage, model, optional string, names ...string) (map[string]json.RawMessage, error) {
-	fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
-	if err != nil {
-		return nil, err
-	}
-	if optional != "" && len(fields[optional]) != 0 {
-		names = append(names, optional)
-	}
-	if len(fields) != len(names) {
-		return nil, fmt.Errorf("%w: a TimescaleDB %s requires exactly %s", schemaext.ErrInvalidValue, model, strings.Join(names, ", "))
-	}
-	for _, name := range names {
-		if len(fields[name]) == 0 || strings.TrimSpace(string(fields[name])) == "null" {
-			return nil, fmt.Errorf("%w: a TimescaleDB %s requires %s", schemaext.ErrInvalidValue, model, name)
-		}
-	}
-	return fields, nil
+		Shape: shape, Validate: T.Validate, Clone: wireshape.CloneOperation[T],
+	}.Codec()
 }

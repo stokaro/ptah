@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // ordersSchema declares the table orders(id, total) and one view with body.
@@ -29,11 +28,11 @@ func storedView(body string) *catalog.Database {
 	return &catalog.Database{Views: []catalog.View{{Name: "big", Schema: "public", Body: body}}}
 }
 
-// TestViewsWithDialect_ASelectStarMatchesTheColumnsTheServerStores pins
+// TestViews_ASelectStarMatchesTheColumnsTheServerStores pins
 // stokaro/ptah#3633: a view declared with `*` and the column list PostgreSQL
 // stores in its place are the same view. The stored bodies are what
 // `pg_get_viewdef` printed on PostgreSQL 18.6 for each declaration.
-func TestViewsWithDialect_ASelectStarMatchesTheColumnsTheServerStores(t *testing.T) {
+func TestViews_ASelectStarMatchesTheColumnsTheServerStores(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -66,14 +65,14 @@ func TestViewsWithDialect_ASelectStarMatchesTheColumnsTheServerStores(t *testing
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.ViewsWithDialect(ordersSchema(test.declared, "id", "total"), storedView(test.stored), diff, platform.Postgres)
+			on(c, platform.Postgres).views(c, ordersSchema(test.declared, "id", "total"), storedView(test.stored), diff)
 
 			c.Assert(diff.ViewsModified, qt.HasLen, 0)
 		})
 	}
 }
 
-// TestViewsWithDialect_ASelectStarStillReportsARealChange is the other half: a
+// TestViews_ASelectStarStillReportsARealChange is the other half: a
 // star is expanded to the DESIRED columns, so a view created before the table
 // gained a column is different, and a star the comparison cannot resolve to
 // one declared relation is compared as written.
@@ -81,7 +80,7 @@ func TestViewsWithDialect_ASelectStarMatchesTheColumnsTheServerStores(t *testing
 // The last two rows are the scope, not a goal: a star over a join and a star in
 // a subquery are left as written, so such a view still re-plans. Their stored
 // bodies are what PostgreSQL 18.6 printed.
-func TestViewsWithDialect_ASelectStarStillReportsARealChange(t *testing.T) {
+func TestViews_ASelectStarStillReportsARealChange(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -125,7 +124,7 @@ func TestViewsWithDialect_ASelectStarStillReportsARealChange(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.ViewsWithDialect(ordersSchema(test.declared, test.columns...), storedView(test.stored), diff, platform.Postgres)
+			on(c, platform.Postgres).views(c, ordersSchema(test.declared, test.columns...), storedView(test.stored), diff)
 
 			c.Assert(diff.ViewsModified, qt.HasLen, 1)
 			c.Assert(diff.ViewsModified[0].Changes["body"], qt.Not(qt.Equals), "")
@@ -133,10 +132,10 @@ func TestViewsWithDialect_ASelectStarStillReportsARealChange(t *testing.T) {
 	}
 }
 
-// TestMaterializedViewsWithDialect_ASelectStarMatchesTheStoredColumns pins the
+// TestMaterializedViews_ASelectStarMatchesTheStoredColumns pins the
 // materialized view, where a body mismatch plans a drop and a create: on
 // PostgreSQL that discards the view's data on every run.
-func TestMaterializedViewsWithDialect_ASelectStarMatchesTheStoredColumns(t *testing.T) {
+func TestMaterializedViews_ASelectStarMatchesTheStoredColumns(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{
 		Tables:            []schemamodel.Table{{StructName: "Order", Name: "orders"}},
@@ -148,7 +147,7 @@ func TestMaterializedViewsWithDialect_ASelectStarMatchesTheStoredColumns(t *test
 	}}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViewsWithDialect(desired, current, diff, platform.Postgres)
+	on(c, platform.Postgres).materializedViews(c, desired, current, diff)
 
 	c.Assert(diff.MaterializedViewsModified, qt.HasLen, 0)
 }

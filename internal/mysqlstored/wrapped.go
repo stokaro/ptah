@@ -18,9 +18,9 @@ import "ptah.run/internal/lexer"
 // replay guard reads either held statement as its own.
 func Wrapped(tokens []lexer.Token) (int, bool) {
 	switch {
-	case isWord(tokens, 0, "SET") && isWord(tokens, 1, "STATEMENT"):
+	case lexer.KeywordsAt(tokens, 0, "SET") && lexer.KeywordsAt(tokens, 1, "STATEMENT"):
 		return statementAfterFor(tokens)
-	case isWord(tokens, 0, "ANALYZE"):
+	case lexer.KeywordsAt(tokens, 0, "ANALYZE"):
 		return analyzedStatement(tokens)
 	default:
 		return 0, false
@@ -38,7 +38,7 @@ func statementAfterFor(tokens []lexer.Token) (int, bool) {
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && isWord(tokens, index, "FOR") && !InName(tokens, index):
+		case depth == 0 && lexer.KeywordsAt(tokens, index, "FOR") && !InName(tokens, index):
 			return index + 1, true
 		}
 	}
@@ -68,10 +68,10 @@ func InName(tokens []lexer.Token, at int) bool {
 func analyzedStatement(tokens []lexer.Token) (int, bool) {
 	at := 1
 	switch {
-	case at >= len(tokens), isWord(tokens, at, "TABLE"), isWord(tokens, at, "TABLES"),
-		isWord(tokens, at, "NO_WRITE_TO_BINLOG"), isWord(tokens, at, "LOCAL"):
+	case at >= len(tokens), lexer.KeywordsAt(tokens, at, "TABLE"), lexer.KeywordsAt(tokens, at, "TABLES"),
+		lexer.KeywordsAt(tokens, at, "NO_WRITE_TO_BINLOG"), lexer.KeywordsAt(tokens, at, "LOCAL"):
 		return 0, false
-	case isWord(tokens, at, "FORMAT"):
+	case lexer.KeywordsAt(tokens, at, "FORMAT"):
 		at += 3
 	}
 	if at >= len(tokens) {

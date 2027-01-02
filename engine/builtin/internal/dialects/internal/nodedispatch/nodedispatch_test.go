@@ -8,9 +8,8 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
-	"ptah.run/engine/builtin/internal/dialects/mariadb"
 	"ptah.run/engine/builtin/internal/dialects/mssql"
-	"ptah.run/engine/builtin/internal/dialects/mysql"
+	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 	"ptah.run/engine/builtin/internal/dialects/oracle"
 	"ptah.run/engine/builtin/internal/dialects/postgres"
 	"ptah.run/engine/builtin/internal/dialects/sqlite"
@@ -34,8 +33,8 @@ func TestVisitNode_RefusesASerialSequenceOnEveryOtherTarget(t *testing.T) {
 		{name: "sqlite", visitor: sqlite.New(), wantErr: `.* unavailable on this sqlite target`},
 		{name: "oracle", visitor: oracle.New(), wantErr: `.* unavailable on this oracle target`},
 		{name: "sqlserver", visitor: mssql.New(), wantErr: `.* unavailable on this sqlserver target`},
-		{name: "mysql", visitor: mysql.New(), wantErr: `.* unavailable on this mysql target`},
-		{name: "mariadb", visitor: mariadb.New(), wantErr: `.* unavailable on this mariadb target`},
+		{name: "mysql", visitor: mysqllike.New("mysql"), wantErr: `.* unavailable on this mysql target`},
+		{name: "mariadb", visitor: mysqllike.New("mariadb"), wantErr: `.* unavailable on this mariadb target`},
 		{name: "postgres", visitor: postgres.New(), wantErr: `.* unavailable on this postgres target`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

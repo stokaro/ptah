@@ -800,6 +800,9 @@ var PresetsWithoutCell = map[string]string{
 	"SQLite352": "describes SQLite 3.35 through 3.52, which has no ALTER TABLE ... ALTER COLUMN ... SET NOT " +
 		"NULL or DROP NOT NULL. The engine Ptah links is pinned above that step, so no cell can name this " +
 		"preset: it exists for an offline render pinned with --server-version at an older consumer",
+	"TiDB75": "describes TiDB 7.5 and newer, another product that speaks the MySQL protocol. Ptah serves it on a " +
+		"best-effort basis, so no cell claims it and no probe job is spent on it; the integration suite runs its own " +
+		"few tests against TiDB",
 	"MariaDB102":  "describes MariaDB 10.2, outside the probed lines and without sequences",
 	"MariaDB104":  "describes MariaDB 10.4 through 10.5.1, outside the probed lines and without RENAME COLUMN",
 	"MariaDB1052": "describes MariaDB 10.5 from 10.5.2, outside the probed lines and without IGNORED indexes",

@@ -100,6 +100,8 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `db capabilities` | reads | none | `--db-url` | reads the server's version and catalogs to report the capability profile Ptah resolves |
 | `db drop-all` | **writes** | none | `--db-url` | drops every schema object in the database it is given |
 | `db read` | reads | none | `--db-url` | introspects the database and prints what it found |
+| `db start` | **writes** | none | — | creates a database in a new container that keeps running and runs the baseline of a docker block there; it refuses a container name that is taken, so no existing database is changed |
+| `db stop` | **writes** | none | — | removes a container that db start started, with the database in it and its data |
 | `db verify` | reads | none | `--db-url` | evaluates release assertions against the database it is given; every assertion is proved to be a read-only SELECT before it is sent, and the session is opened read-only wherever the engine has such a mode |
 | `db vulnerabilities` | reads | none | `--db-url` | reads the database product, server version and installed extensions, then matches them against a reviewed advisory snapshot it carries built in or fetches over HTTPS, naming only each scanned engine's snapshot file |
 | `help` | none | none | — | prints the help text of the verb it names, or of the root when it names none; the verb itself is not run and nothing is opened |
@@ -137,7 +139,7 @@ to rule out — so they are named here, where a claim nothing measures belongs.
 | `migrations ls` | none | none | — | lists the migration files in a directory, reading nothing but the directory |
 | `migrations plan` | reads | **rewrites** | `--db-url`, `--dev-url` | reads the target or replays migrations on a disposable dev database and resets it after planning |
 | `migrations pull` | none | none | — | downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk |
-| `migrations push` | none | none | — | uploads a migration directory from disk to an OCI registry |
+| `migrations push` | none | **rewrites** | `--shadow-db` | uploads a migration directory from disk to a registry or a bucket; with `--store-schemas` it first replays the directory into `--shadow-db`, which is emptied before and after |
 | `migrations rebase` | reads | none | `--db-url` | re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied |
 | `migrations repair` | **writes** | none | `--db-url` | rewrites revision metadata in the target's tracking table |
 | `migrations rm` | reads | none | `--db-url` | deletes a migration's file pair and re-hashes the directory; the target is read to check whether the migration has been applied |
@@ -240,7 +242,6 @@ permission.
 | `migrations log` | reads the target's record of past migration operations and prints it, changing nothing |
 | `migrations ls` | lists the migration files in a directory, reading nothing but the directory |
 | `migrations pull` | downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk |
-| `migrations push` | uploads a migration directory from disk to an OCI registry |
 | `migrations rebase` | re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied |
 | `migrations rm` | deletes a migration's file pair and re-hashes the directory; the target is read to check whether the migration has been applied |
 | `migrations rollout plan` | validates a rollout definition and prints its stages and targets; no database and no registry is opened |

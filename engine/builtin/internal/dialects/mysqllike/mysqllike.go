@@ -78,27 +78,23 @@ func databaseOf(name string) string {
 }
 
 // ReportOmissionsTo directs this renderer's omission records to sink.
-//
-// The MySQL and MariaDB wrappers delegate here rather than holding a sink of
-// their own, for the reason their shared writer is held by pointer: a second
-// copy of this state is one that nothing ever reads.
 func (r *Renderer) ReportOmissionsTo(sink *renderdiag.Sink) {
 	r.sink = sink
 }
 
-// New creates a new MySQL-like renderer. The target capabilities are resolved
-// from the dialect name (capability.ForDialect), so "mysql" gets the strict
-// MySQL preset and "mariadb" the MariaDB one.
-func New(dialect string, buf *bufwriter.Writer) *Renderer {
-	return NewWithCapabilities(dialect, buf, capability.ForDialect(dialect))
+// New creates a renderer for dialect, "mysql" or "mariadb", with the
+// capabilities the dialect has by default ([capability.ForDialect]): the strict
+// MySQL preset or the MariaDB one.
+func New(dialect string) *Renderer {
+	return NewWithCapabilities(dialect, capability.ForDialect(dialect))
 }
 
-// NewWithCapabilities creates a new MySQL-like renderer for a concrete target
-// capability set. Live database paths should pass the set resolved from the
-// server version; offline paths use New and therefore the dialect default.
-func NewWithCapabilities(dialect string, buf *bufwriter.Writer, caps capability.Capabilities) *Renderer {
+// NewWithCapabilities creates a renderer for dialect with the capabilities of
+// a concrete target. Live database paths pass the set resolved from the server
+// version; offline paths use New and therefore the dialect default.
+func NewWithCapabilities(dialect string, caps capability.Capabilities) *Renderer {
 	return &Renderer{
-		w:            buf,
+		w:            &bufwriter.Writer{},
 		dialect:      dialect,
 		dialectUpper: strings.ToUpper(dialect),
 		caps:         caps,
@@ -451,6 +447,7 @@ func (r *Renderer) renderCreateType(node *ast.CreateTypeNode) error {
 
 // renderCreateSchema renders a CREATE SCHEMA statement.
 func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
+	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.DatabaseEngineProperty, node.Engine)
 	guard := ""
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"
@@ -516,16 +513,6 @@ func (r *Renderer) Render(node ast.Node) (string, error) {
 	return r.Output(), nil
 }
 
-// GetDialect returns the database dialect (alias for Dialect for compatibility)
-func (r *Renderer) GetDialect() string {
-	return r.Dialect()
-}
-
-// GetOutput returns the current generated SQL output (alias for Output for compatibility)
-func (r *Renderer) GetOutput() string {
-	return r.Output()
-}
-
 func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 	return fmt.Errorf("%w: %s: upsert rendering is not implemented", ptaherr.ErrUnsupportedFeature, r.dialect)
 }
@@ -534,10 +521,15 @@ func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 // createTableTail returns the options and the partitioning clause a CREATE
 // TABLE writes after its body. The options a declaration states are the MySQL
 // owner's facet; a node built without one carries them as options.
-func createTableTail(node *ast.CreateTableNode) (map[string]string, string, error) {
+func (r *Renderer) createTableTail(node *ast.CreateTableNode) (map[string]string, string, error) {
 	tableOptions, err := mysqlrender.CreateTableOptions(node.Facets, node.Options)
 	if err != nil {
 		return nil, "", err
+	}
+	if engine, err := mysqlrender.SecondaryEngineOption(node.Facets, r.caps); err != nil {
+		return nil, "", err
+	} else if engine != "" {
+		tableOptions["SECONDARY_ENGINE"] = engine
 	}
 	partitioning, err := mysqlrender.PartitionClause(node.Facets)
 	if err != nil {
@@ -557,7 +549,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"
 	}
-	tableOptions, partitioning, err := createTableTail(node)
+	tableOptions, partitioning, err := r.createTableTail(node)
 	if err != nil {
 		return fmt.Errorf("table %q: %w", node.Name, err)
 	}
@@ -1189,6 +1181,13 @@ func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) ([]s
 	if _, onUpdate := columnSettings(column); onUpdate != "" {
 		parts = append(parts, "ON UPDATE", onUpdate)
 	}
+	// Before the CHECK, whose NOT ENFORCED the server would read the NOT of
+	// this attribute as.
+	if clause, err := mysqlrender.NotSecondaryClause(column.Facets, r.caps); err != nil {
+		return nil, err
+	} else if clause != "" {
+		parts = append(parts, clause)
+	}
 
 	// Check constraint. When `check_name=` is provided, emit the explicit
 	// `CONSTRAINT <name> CHECK (...)` form so the constraint round-trips
@@ -1644,7 +1643,7 @@ func (r *Renderer) writeIndexAlteration(node *ast.AlterTableNode, operation ast.
 // Putting it here puts two statements in one element of
 // [renderer.GetOrderedCreateStatements], and that list is not always split
 // before it is executed. [planner.GenerateSchemaDiffSQLStatements] runs
-// sqlutil.SplitSQLStatements over its output, which is why the planner path
+// sqlutil.SplitStatementsWithComments over its output, which is why the planner path
 // survives it; the compatibility dev-database path does not. `materializeOnDev`
 // passes each element unchanged to ExecuteSQL, and convertMySQLURL does not
 // enable go-sql-driver's multiStatements option, so materializing any desired
@@ -1903,27 +1902,18 @@ var externalLanguages = descriptortable.New(func(described descriptor.Dialect) [
 	return described.Grammar.Routines.ExternalLanguages
 })
 
-// renderCreatePolicy renders CREATE POLICY statements for MySQL-like databases (no-op)
+// renderCreatePolicy names the policy Ptah does not generate for this target:
+// neither engine has row-level security. Every row-level security node is
+// reported this way, as a comment and an omission record.
 func (r *Renderer) renderCreatePolicy(node *ast.CreatePolicyNode) error {
-	// MySQL-like databases don't support Row-Level Security policies
-	// Add a comment to indicate this feature is not supported
-	if node.Comment != "" {
-		r.w.WriteLinef("-- CREATE POLICY %s not supported in %s: %s", node.Name, r.dialect, node.Comment)
-	} else {
-		r.w.WriteLinef("-- CREATE POLICY %s not supported in %s", node.Name, r.dialect)
-	}
+	r.notGenerated("CREATE POLICY", node.Name)
 	return nil
 }
 
-// renderAlterTableEnableRLS renders ALTER TABLE ENABLE RLS statements for MySQL-like databases (no-op)
+// renderAlterTableEnableRLS names the row-level security change Ptah does not
+// generate for this target.
 func (r *Renderer) renderAlterTableEnableRLS(node *ast.AlterTableEnableRLSNode) error {
-	// MySQL-like databases don't support Row-Level Security
-	// Add a comment to indicate this feature is not supported
-	if node.Comment != "" {
-		r.w.WriteLinef("-- ALTER TABLE %s ENABLE ROW LEVEL SECURITY not supported in %s: %s", node.Table, r.dialect, node.Comment)
-	} else {
-		r.w.WriteLinef("-- ALTER TABLE %s ENABLE ROW LEVEL SECURITY not supported in %s", node.Table, r.dialect)
-	}
+	r.notGenerated("ENABLE ROW LEVEL SECURITY on", node.Table)
 	return nil
 }
 

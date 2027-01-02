@@ -2,6 +2,7 @@ package embedengine_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -111,7 +112,7 @@ func newHarnessState(
 	return &harness{
 		engine: &embedengine.Engine{
 			Spec: desired, Source: source, Provider: provider, Target: target, Store: store,
-			Bounds: bounds, Worker: "worker-a", Now: func() time.Time { return at },
+			Bounds: bounds, Worker: "worker-a",
 		},
 		source: source, provider: provider, target: target, store: store,
 	}
@@ -347,7 +348,7 @@ func TestBackfill_AFailureIsRecordedInTheTrail(t *testing.T) {
 	_, _, err := h.engine.Backfill(context.Background(), "run-1")
 	c.Assert(err, qt.IsNotNil)
 
-	events, err := h.store.Events(context.Background(), "run-1")
+	events, err := h.store.Events(context.Background(), "run-1", 0)
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.HasLen, 2)
 	c.Assert(string(events[0].Kind), qt.Equals, "checkpoint")
@@ -393,6 +394,7 @@ func TestBackfill_ATakenOverRunStopsRatherThanFightingForIt(t *testing.T) {
 	c.Assert(run.LeaseOwner, qt.Equals, "worker-b")
 	c.Assert(h.target.commits, qt.HasLen, 1)
 	c.Assert(run.Status, qt.Not(qt.Equals), embedrun.StatusFailed)
+	assertTheRefusalIsInTheTrail(c, h, run)
 }
 
 // TestBackfill_AnEmptySourceCompletesWithoutAskingTheProvider is the degenerate
@@ -626,7 +628,7 @@ func TestBackfill_AProviderFailureIsStillAProviderFailure(t *testing.T) {
 // failedRunEvents counts the run's failure events.
 func failedRunEvents(c *qt.C, h *harness, runID string) int {
 	c.Helper()
-	events, err := h.store.Events(context.Background(), runID)
+	events, err := h.store.Events(context.Background(), runID, 0)
 	c.Assert(err, qt.IsNil)
 	count := 0
 	for _, event := range events {
@@ -664,6 +666,21 @@ func TestBackfill_ATakeoverDuringTheWalksLastWriteIsStillAHandoff(t *testing.T) 
 	c.Assert(err, qt.ErrorIs, embedengine.ErrFenced)
 	c.Assert(run.LeaseOwner, qt.Equals, "worker-b")
 	c.Assert(run.Status, qt.Not(qt.Equals), embedrun.StatusFailed)
+	assertTheRefusalIsInTheTrail(c, h, run)
+}
+
+// assertTheRefusalIsInTheTrail reads the evidence that two workers held one run:
+// who was turned away, and under which token.
+func assertTheRefusalIsInTheTrail(c *qt.C, h *harness, run embedrun.Run) {
+	c.Helper()
+	events, err := h.store.Events(c.Context(), run.ID, 1)
+	c.Assert(err, qt.IsNil)
+	c.Assert(events, qt.HasLen, 1)
+	c.Assert(events[0].Kind, qt.Equals, embedrun.EventFenced)
+	c.Assert(events[0].Actor, qt.Equals, "worker-a")
+	c.Assert(events[0].FencingToken < run.FencingToken, qt.IsTrue)
+	c.Assert(events[0].Detail, qt.Equals, fmt.Sprintf(
+		"a write under fencing token %d was refused, because the run is at %d", events[0].FencingToken, run.FencingToken))
 }
 
 // stealAfterLastCommit takes the run over once every row has been committed.

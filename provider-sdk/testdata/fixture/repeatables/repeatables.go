@@ -29,6 +29,9 @@ type Provider struct {
 	// schema.reserved-repeatable-record. Without it a read reports the
 	// record as a table.
 	ReservedRecord bool
+	// Refusal is the reason the provider gives for refusing to prepare the
+	// record, and empty where it prepares it.
+	Refusal string
 }
 
 // Open opens a session that, with ReservedRecord, states the reservation of
@@ -146,6 +149,11 @@ func repeatableResult(scope *protocol.RepeatableScope, id string, outcome protoc
 func (p *Provider) PrepareRepeatables(ctx context.Context, request *protocol.PrepareRepeatablesRequest) (*protocol.RepeatableResult, error) {
 	if err := provider.ValidatePrepareRepeatablesRequest(request); err != nil {
 		return nil, err
+	}
+	if p.Refusal != "" {
+		refused := repeatableResult(request.GetScope(), request.GetRequestId(), protocol.RepeatableResult_REFUSED)
+		refused.Diagnostic = &protocol.ProviderDiagnostic{Reason: p.Refusal}
+		return refused, nil
 	}
 	table, err := repeatableTable(request.GetScope())
 	if err != nil {

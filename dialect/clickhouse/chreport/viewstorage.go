@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // The metrics of a view that carries storage of its own to report: the table
@@ -35,20 +36,22 @@ func ViewStorageDefinitions() []schemaext.ReportDefinition {
 // Invalid values, nil context, and cancellation
 // return no partial batch.
 func (ViewStorageService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	reports, err := countValues(ctx, request, "view storage", chschema.ViewStorageKind, viewTargets, validateViewStorageValue)
-	if err != nil {
-		return nil, err
+	return ownerservice.Report(ctx, request, reportViewStorage)
+}
+
+func reportViewStorage(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	if err := validateViewStorageValue(value, as); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	for i, value := range request.Values {
-		engines, targets := 0, 1
-		if plainColumns(value) {
-			targets = 0
-		} else if statesInner(value) {
-			engines, targets = 1, 0
-		}
-		reports[i].Counts = []schemaext.MetricCount{{Name: viewEngines, Value: engines}, {Name: viewTargets, Value: targets}}
+	engines, targets := 0, 1
+	if plainColumns(value) {
+		targets = 0
+	} else if statesInner(value) {
+		engines, targets = 1, 0
 	}
-	return reports, nil
+	return schemaext.ValueReport{Kind: chschema.ViewStorageKind, Counts: []schemaext.MetricCount{
+		{Name: viewEngines, Value: engines}, {Name: viewTargets, Value: targets},
+	}}, nil
 }
 
 func statesInner(value schemaext.Value) bool {

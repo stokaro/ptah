@@ -279,7 +279,7 @@ func (m *Migrator) resumeRollback(
 func (m *Migrator) deleteRolledBackRevision(ctx context.Context, migration *Migration) error {
 	recordCtx, cancelRecord := durableRevisionWriteContext(ctx)
 	defer cancelRecord()
-	deleteSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.deleteMigrationSQL())
+	deleteSQL := sqlutil.Rebind(m.deleteMigrationSQL(), m.conn.Info().Dialect)
 	if err := m.deleteMigrationRevisionOn(recordCtx, m.conn, migration, deleteSQL); err != nil {
 		return fmt.Errorf("failed to record migration reversion %d: %w", m.versionText(migration.Version), err)
 	}

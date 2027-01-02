@@ -581,6 +581,65 @@ func (d databaseURL) identity() (databaseIdentity, error) {
 	return networkDatabaseIdentity(d.parsed, d.dialect)
 }
 
+// Server is the server and the database that one URL names.
+type Server struct {
+	Dialect  string
+	Host     string
+	Port     string
+	Database string
+}
+
+// ServerOf reads the server that rawURL names, as the driver of its engine reads
+// the address, with the port the driver connects to where the URL names none. It
+// reports false where no host and port say which server it is: for a file, a
+// socket, a route over several servers, a named instance without a port, or an
+// engine whose driver chooses the port by other rules.
+func ServerOf(rawURL string) (Server, bool) {
+	named, err := parseDatabaseURL(rawURL)
+	if err != nil || NamesAFile(rawURL) {
+		return Server{}, false
+	}
+	server := Server{Dialect: named.dialect}
+	if named.mysql != nil {
+		host, port, tcp := named.mysql.HostPort()
+		if !tcp {
+			return Server{}, false
+		}
+		server.Host, server.Port, server.Database = host, port, named.mysql.Database()
+		return server.complete("")
+	}
+	server.Host, server.Port = named.parsed.Hostname(), named.parsed.Port()
+	server.Database = strings.Trim(named.parsed.Path, "/")
+	reader := builtin.Lookup(named.dialect).Endpoints
+	if reader == nil {
+		return server.complete("")
+	}
+	described, _ := platform.Lookup(named.dialect)
+	selected, err := reader.Select(named.parsed, described)
+	if err != nil {
+		return Server{}, false
+	}
+	server.Database = selected.Database
+	servers := slices.Compact(selected.Endpoints)
+	if len(servers) != 1 {
+		return Server{}, false
+	}
+	server.Host, server.Port = servers[0].Host, servers[0].Port
+	return server.complete(servers[0].Instance)
+}
+
+// complete adds the port of the engine. An instance without a port has one that
+// only the server's browser service knows.
+func (s Server) complete(instance string) (Server, bool) {
+	if s.Port == "" && instance == "" {
+		s.Port = defaultPorts.Get(s.Dialect)
+	}
+	if s.Host == "" || s.Port == "" || posixpath.IsAbs(s.Host) {
+		return Server{}, false
+	}
+	return s, true
+}
+
 // mysqlDatabaseIdentity reads the server and the database from what the driver
 // connects to, so a socket URL is compared by its socket and its `database`
 // parameter rather than by a path that names the socket.

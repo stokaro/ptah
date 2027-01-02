@@ -69,9 +69,9 @@ func TestSchemaApplyKeepsAnOwnerAnExcludeSelectorMatchesE2E(t *testing.T) {
 			exclude := target.expand(selector.exclude)
 
 			planned := runPtahIn(c, "schema", "plan", "--db-url", address, "--schema-file", schema,
-				"--exclude", exclude, "--dry-run", "--json")
+				"--exclude", exclude, "--dry-run", "--format=json")
 			applied := runPtahIn(c, "schema", "apply", "--db-url", address, "--schema-file", schema,
-				"--exclude", exclude, "--auto-approve", "--json")
+				"--exclude", exclude, "--auto-approve", "--format=json")
 
 			assertRunExited(c, planned, 0)
 			assertRunExited(c, applied, 0)
@@ -127,7 +127,7 @@ func TestSchemaApplyRehearsesTheOwnerAnExcludeSelectorMatchesE2E(t *testing.T) {
 	c.Assert(os.WriteFile(schema, []byte(target.expand(excludedOwnerSchema)), 0o600), qt.IsNil)
 
 	applied := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--schema-file", schema,
-		"--exclude", target.expand("{other}[type=role]"), "--dev-url", excludedOwnerDockerDevURL, "--auto-approve", "--json")
+		"--exclude", target.expand("{other}[type=role]"), "--dev-url", excludedOwnerDockerDevURL, "--auto-approve", "--format=json")
 
 	assertRunExited(c, applied, 0)
 	var apply beforePlanDocument

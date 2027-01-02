@@ -27,6 +27,8 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -34,7 +36,6 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/dispatchwitness"
 	"ptah.run/internal/errorkind"
-	"ptah.run/internal/mysqldefiner"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/schemafile"
@@ -62,7 +63,6 @@ const (
 	applyProtectedTableFlag  = "protected-table"
 	applyPlanFlag            = "plan"
 	applyRequireApprovalFlag = "require-approval"
-	applyJSONFlag            = "json"
 )
 
 type schemaApplyOptions struct {
@@ -231,7 +231,7 @@ and the caller's --run-reference. An apply that sent nothing writes nothing,
 and a write the database refuses never fails the apply. Set schema_apply.log
 to false in ptah.yaml to keep no such table.
 
---json prints one versioned JSON document on standard output once the run
+--format json prints one versioned JSON document on standard output once the run
 starts, on success and on failure: the outcome, the statements the run listed,
 the plan file's name and digest with --plan, a typed refusal code when the
 apply refused before anything reached the database, the position and the
@@ -240,7 +240,7 @@ the schema apply log came to, with the run reference they carry. Everything
 written for a person, including the confirmation prompt, goes to standard
 error. A command line refused before the run starts -- an unknown flag, a flag
 value that does not parse, flags that cannot be combined, a positional
-argument -- prints no document. --json reads no environment variable and
+argument -- prints no document. --format json reads no environment variable and
 cannot be combined with --edit.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -287,8 +287,8 @@ cannot be combined with --edit.`,
 		"OpenSSH allowed_signers file listing approvers (default: ./.ptah/allowed_signers)")
 	flags.StringVar(&opts.approvalSigner, approvalSignerFlag, "",
 		"Require the approval to belong to this principal")
-	flags.BoolVar(&opts.jsonOutput, applyJSONFlag, false,
-		"Print the run's result as one versioned JSON document, on success and on failure")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput,
+		"the run's result, on success and on failure")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
@@ -307,7 +307,6 @@ cannot be combined with --edit.`,
 	if err := cmdflags.DisableEnvBinding(flags, applyAutoApproveFlag); err != nil {
 		panic(err)
 	}
-	disableJSONEnvBinding(flags, applyJSONFlag)
 	cmd.MarkFlagsMutuallyExclusive(applyToFlag, applyRootDirFlag)
 	cmd.MarkFlagsMutuallyExclusive(applyToFlag, applySchemaFileFlag)
 	tablerebuild.Register(cmd)
@@ -403,7 +402,7 @@ func runSchemaApplyWithLockSession(
 // applyLogName is what the flags call the log `schema apply` writes.
 const applyLogName = "schema apply log"
 
-// applyRun is where one apply writes for a person, the evidence its --json
+// applyRun is where one apply writes for a person, the evidence its --format json
 // document reports, and the log it keeps in the target.
 type applyRun struct {
 	human    io.Writer
@@ -483,7 +482,7 @@ func applyLogOutcome(report atlasschema.ApplyReport) migrator.SchemaApplyLogOutc
 	return entry
 }
 
-// refuseEditWithJSON refuses --edit under --json. The document is for a
+// refuseEditWithJSON refuses --edit under --format json. The document is for a
 // program, and the editor waits for a person on the terminal. Whatever the
 // editor writes shares standard output with the document, and a caller with no
 // terminal has nobody to finish the edit.
@@ -499,8 +498,8 @@ func refuseEditWithJSON(cmd *cobra.Command, opts schemaApplyOptions) error {
 		spelling = envName
 	}
 	return fmt.Errorf(
-		"%s cannot be combined with --%s: the JSON document is read by a program, and --%s waits for a person in an editor",
-		spelling, applyJSONFlag, applyEditFlag)
+		"%s cannot be combined with %s: the JSON document is read by a program, and --%s waits for a person in an editor",
+		spelling, outputformat.JSONSpelling, applyEditFlag)
 }
 
 // applySchema runs one apply and says how it ended. The outcome is empty when
@@ -727,7 +726,6 @@ func applySchema(
 	return outcome, nil
 }
 
-//nolint:gocyclo // Keep every write inside the lock held by this session.
 func runSchemaApplyOnLockedSession(
 	ctx context.Context,
 	cmd *cobra.Command,
@@ -792,92 +790,58 @@ func runSchemaApplyOnLockedSession(
 		return applyNativeSchemaPlan(ctx, cmd, opts, conn, plan, run)
 	}
 
-	sqlText, err := plan.SQL()
-	if err != nil {
-		return "", err
-	}
-	statements, err := plan.Statements()
-	if err != nil {
-		return "", err
-	}
 	units, err := plan.SQLUnitReports()
 	if err != nil {
 		return "", err
 	}
+	var edit func(string) (string, error)
 	if opts.edit {
-		edited, err := editSchemaApplySQL(ctx, sqlText)
-		if err != nil {
-			return "", err
-		}
-		sqlText = edited
-		statements = atlasschema.SplitApplyStatements(sqlText, conn.Info())
-		if len(statements) == 0 {
-			return "", fmt.Errorf("the edited plan contains no SQL statement. Nothing was applied")
-		}
+		edit = func(sqlText string) (string, error) { return editor.SQL(ctx, "schema apply", sqlText) }
+	}
+	sqlText, statements, err := plan.EditedSQL(conn.Info(), edit)
+	if err != nil {
+		return "", err
+	}
+	if opts.edit {
 		// An edited statement may do something other than what was planned, so
 		// the edited units carry no effects.
 		units = atlasschema.SQLApplyUnitReports(statements)
 	}
-	if err := opts.checks.SchemaCheck(statements); err != nil {
-		return "", err
-	}
-	printSchemaApplyPlan(run.human, sqlText)
-	run.evidence.Units = units
-	if err := plan.PreflightExecution(sqlText); err != nil {
-		return "", err
-	}
-	if err := plan.PreflightSQLTransaction(statements); err != nil {
-		return "", err
-	}
-	if err := mysqldefiner.Check(ctx, conn, "", statements); err != nil {
-		return "", err
+	apply := opts.applyRun(cmd, conn, run, func() (atlasschema.PlanRating, error) { return plan.RatingOfSQL(ctx, sqlText) })
+	apply.ShowPlan = func() error {
+		printSchemaApplyPlan(run.human, sqlText)
+		run.evidence.Units = units
+		return nil
 	}
 	// The dev database rehearses the exact ordered statements that would be
-	// applied — including edited SQL — and a failed rehearsal refuses the
-	// apply before the target is touched.
-	if err := plan.SimulateOnDev(ctx, atlasschema.SimulateOptions{
-		DevURL:              opts.devURL,
-		Names:               dbcli.URLNames(cmd, applyDBURLFlag, applyDevURLFlag, opts.devURL),
-		TargetURL:           opts.dbURL,
-		DesiredURLs:         opts.toURLs,
-		Statements:          statements,
-		DevServerDisposable: opts.devServerDisposable,
-	}); err != nil {
-		return "", err
+	// applied, edited SQL included, and a failed rehearsal refuses the apply
+	// before the target is touched.
+	apply.Rehearse = func(ctx context.Context, statements []string) error {
+		return plan.SimulateOnDev(ctx, atlasschema.SimulateOptions{
+			DevURL:              opts.devURL,
+			Names:               dbcli.URLNames(cmd, applyDBURLFlag, applyDevURLFlag, opts.devURL),
+			TargetURL:           opts.dbURL,
+			DesiredURLs:         opts.toURLs,
+			Statements:          statements,
+			DevServerDisposable: opts.devServerDisposable,
+		})
 	}
-	// Every check a real run makes ahead of its prompt sits above this exit, so a
-	// dry run refuses what the real run refuses, in the same words and under the
-	// same outcome. A statement the writer would refuse, or one that gives an
-	// object to a role the server cannot take it, is asked here on a real run
-	// too: asked only as the statement is sent, the refusal follows the prompt
-	// and the apply log's started entry, and --keep-log records a run that sent
-	// nothing. The run asks again as it sends.
-	if err := plan.CheckStatements(ctx, statements); err != nil {
-		return "", fmt.Errorf("apply schema changes: %w", err)
-	}
-	if opts.dryRun {
-		return atlasschema.ApplyOutcomeDryRun, nil
-	}
+	return apply.Computed(ctx, plan, sqlText, statements)
+}
 
-	ok, err := confirmSchemaApply(cmd, opts, run.human, func() (atlasschema.PlanRating, error) {
-		return plan.RatingOfSQL(ctx, sqlText)
-	})
-	if err != nil {
-		return "", err
+// applyRun is what the native command line does in the shared sequence of an
+// apply, for a computed and a saved plan. rate rates the plan for the prompt.
+func (o schemaApplyOptions) applyRun(
+	cmd *cobra.Command, conn *dbschema.DatabaseConnection, run *applyRun, rate func() (atlasschema.PlanRating, error),
+) atlasschema.ApplyRun {
+	return atlasschema.ApplyRun{
+		Conn:        conn,
+		DryRun:      o.dryRun,
+		SchemaCheck: o.checks.SchemaCheck,
+		Confirm:     func(context.Context) (bool, error) { return confirmSchemaApply(cmd, o, run.human, rate) },
+		Recheck:     !o.autoApprove,
+		Executing:   func(ctx context.Context) context.Context { return run.dispatching(ctx, conn) },
 	}
-	if !ok {
-		return atlasschema.ApplyOutcomeCanceled, nil
-	}
-
-	if !opts.autoApprove {
-		if err := plan.RecheckTarget(ctx, statements); err != nil {
-			return "", err
-		}
-	}
-	if err := plan.ExecuteSQL(run.dispatching(ctx, conn), sqlText); err != nil {
-		return "", fmt.Errorf("apply schema changes: %w", err)
-	}
-	return atlasschema.ApplyOutcomeApplied, nil
 }
 
 // applySchemaPlanFile runs one apply of a saved plan file and says how it
@@ -1010,48 +974,7 @@ func runSchemaApplyPlanFileOnLockedSession(
 		}
 		return runSchemaApplyNativePlanFile(ctx, cmd, opts, conn, plan, txMode, run)
 	}
-	if err := opts.checks.SchemaCheck(plan.StatementSQL()); err != nil {
-		return "", err
-	}
-	if err := plan.PreflightTransaction(txMode, conn); err != nil {
-		return "", err
-	}
-	info := conn.Info()
-	if err := atlasschema.PreflightApplyTransaction(
-		info.Dialect, info.Capabilities, txMode, plan.StatementSQL(),
-	); err != nil {
-		return "", err
-	}
-	if err := mysqldefiner.Check(ctx, conn, "", plan.StatementSQL()); err != nil {
-		return "", err
-	}
-	// As on a computed plan: the checks of a real run sit above this exit, and
-	// the statement checks are asked here on a real run too.
-	if err := atlasschema.CheckApplyStatements(ctx, conn, plan.StatementSQL()); err != nil {
-		return "", fmt.Errorf("apply schema changes: %w", err)
-	}
-	if opts.dryRun {
-		return atlasschema.ApplyOutcomeDryRun, nil
-	}
-	ok, err := confirmSchemaApply(cmd, opts, run.human, savedPlanRating(ctx, opts, conn, plan))
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return atlasschema.ApplyOutcomeCanceled, nil
-	}
-
-	if !opts.autoApprove {
-		plan, err = atlasschema.VerifyPlanTarget(ctx, conn, plan, opts.runtime)
-		if err != nil {
-			return "", err
-		}
-	}
-	conn.SchemaWriter().SetDryRun(false)
-	if err := plan.Execute(run.dispatching(ctx, conn), conn, txMode); err != nil {
-		return "", fmt.Errorf("apply schema changes: %w", err)
-	}
-	return atlasschema.ApplyOutcomeApplied, nil
+	return opts.applyRun(cmd, conn, run, savedPlanRating(ctx, opts, conn, plan)).Saved(ctx, plan, txMode, opts.runtime)
 }
 
 // validateSchemaApplyPlanOptions rejects flags that would recompute or
@@ -1109,34 +1032,6 @@ func validateSchemaApplyPlanOptions(cmd *cobra.Command) error {
 	return nil
 }
 
-// editSchemaApplySQL round-trips the planned SQL through the operator's
-// editor ($VISUAL, then $EDITOR) via a temporary file and returns the edited
-// text, which replaces the prepared plan for display, policy validation, and
-// execution.
-func editSchemaApplySQL(ctx context.Context, sqlText string) (string, error) {
-	file, err := os.CreateTemp("", "ptah-schema-apply-*.sql")
-	if err != nil {
-		return "", fmt.Errorf("create schema apply edit file: %w", err)
-	}
-	path := file.Name()
-	defer os.Remove(path)
-	if _, err := file.WriteString(sqlText); err != nil {
-		_ = file.Close()
-		return "", fmt.Errorf("write schema apply edit file: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("close schema apply edit file: %w", err)
-	}
-	if err := editor.Open(ctx, "", path); err != nil {
-		return "", err
-	}
-	edited, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read edited schema apply SQL: %w", err)
-	}
-	return string(edited), nil
-}
-
 // printNothingPlanned says that no statement was planned. It says the schema is
 // synced only when the comparison withheld nothing and the plan holds no note:
 // with an undecided object, the read did not look at something the desired
@@ -1178,17 +1073,7 @@ func confirmSchemaApply(cmd *cobra.Command, opts schemaApplyOptions, prompt io.W
 		return true, nil
 	}
 	atlasschema.WritePlanRating(prompt, rate)
-	fmt.Fprint(prompt, "Apply these schema changes? Type 'YES' to confirm: ")
-	var confirmation string
-	if _, err := fmt.Fscan(cmd.InOrStdin(), &confirmation); err != nil {
-		return false, fmt.Errorf("read schema apply confirmation: %w", err)
-	}
-	if confirmation != "YES" {
-		fmt.Fprintln(prompt, "Schema apply canceled.")
-		return false, nil
-	}
-	fmt.Fprintln(prompt)
-	return true, nil
+	return schemaops.ConfirmApply(prompt, cmd.InOrStdin())
 }
 
 // savedPlanRating rates a plan file for the prompt that approves it.

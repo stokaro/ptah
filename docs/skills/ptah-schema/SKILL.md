@@ -34,7 +34,8 @@ Look for these before you change anything:
   example `postgres`, `mysql`, `sqlite` or `clickhouse`.
 
 If none of these exist, the project does not manage its schema with Ptah. Stop
-and ask before you add it.
+and ask before you add it. When the person agrees and the database already has
+tables, continue with the `ptah-adopt` skill. `ptah skill install` installs it.
 
 ## Choose the workflow before running commands
 

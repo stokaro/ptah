@@ -26,7 +26,7 @@ import (
 // the name bare or quoted. A value written any other way, a name or an
 // expression, is refused too: the guard reads only the literal.
 func foreignDialectSetting(tokens []lexer.Token) bool {
-	if len(tokens) == 0 || replay.NormalizedIdentifier(tokens[0]) != "SET" || tokens[0].Type != lexer.TokenIdentifier {
+	if len(tokens) == 0 || replay.Keyword(tokens, 0) != "SET" || tokens[0].Type != lexer.TokenIdentifier {
 		return false
 	}
 	for index, token := range tokens {

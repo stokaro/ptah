@@ -143,7 +143,7 @@ func TestSQLServerLiveColumnDefaultChangesApply(t *testing.T) {
 	applyDeclared(c, conn, before, schemaName)
 	// The starting table reads back as declared, so every statement below is
 	// one of the changes rather than drift the starting table carried.
-	c.Assert(planDocumentAgainstLive(c, conn, before, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, before, schemaName), qt.HasLen, 0)
 
 	statements, assessments := applyDeclared(c, conn, after, schemaName)
 
@@ -174,7 +174,7 @@ func TestSQLServerLiveColumnDefaultChangesApply(t *testing.T) {
 	// DROP CONSTRAINT reads as.
 	c.Assert(safety.HasDestructiveAssessment(assessments), qt.IsFalse)
 	c.Assert(safety.HighestAssessment(assessments), qt.Equals, safety.Warning)
-	c.Assert(planDocumentAgainstLive(c, conn, after, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, after, schemaName), qt.HasLen, 0)
 }
 
 // SQL Server may spell a built-in default function differently in its catalog.
@@ -201,5 +201,5 @@ func TestSQLServerLiveTemporalDefaultsConverge(t *testing.T) {
 		schemamodel.Field{Name: "precise", Type: "DATETIME2", Nullable: true, DefaultExpr: "SYSDATETIME()"},
 	)
 	applyDeclared(c, conn, declared, schemaName)
-	c.Assert(planDocumentAgainstLive(c, conn, declared, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, declared, schemaName), qt.HasLen, 0)
 }

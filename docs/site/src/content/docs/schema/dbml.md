@@ -45,7 +45,7 @@ ptah migrations generate --schema-file ./schema.dbml --db-url "$DATABASE_URL" \
 ## Write one
 
 ```bash
-ptah schema export  --schema-file ./schema.hcl --to dbml --out ./schema.dbml
+ptah schema export  --schema-file ./schema.hcl --to dbml --output ./schema.dbml
 ptah schema inspect --db-url "$DATABASE_URL" --format dbml > schema.dbml
 ```
 
@@ -143,7 +143,7 @@ DBML cannot represent export metadata "api_name" on a table; use YAML, HCL, or G
 
 Going the other direction is fail-closed too. Exporting any desired schema that
 already carries API metadata to DBML fails before stdout is written or an
-existing `--out` file is opened. Use [YAML](../yaml/), [HCL](../hcl/), or
+existing `--output` file is opened. Use [YAML](../yaml/), [HCL](../hcl/), or
 [Go annotations](../go-annotations/) when the source must own API names, type
 overrides, or exposure. A DBML source without that metadata can still generate
 OpenAPI, GraphQL, and Protobuf; Ptah derives the contract from persistence
@@ -157,7 +157,7 @@ or policy is kept when its declaration is absent from the document.
 Going the other way, an export names what it left behind:
 
 ```console
-$ ptah schema export --schema-file ./schema.hcl --to dbml --out ./schema.dbml
+$ ptah schema export --schema-file ./schema.hcl --to dbml --output ./schema.dbml
 warning: DBML cannot express views (2); the export leaves them out
 warning: DBML cannot express triggers (1); the export leaves them out
 ```
@@ -171,7 +171,7 @@ names each of them:
 
 ```console
 $ ptah schema export --schema-file ./schema.sql --dialect postgres --to dbml \
-    --exclude-tables customers --out ./orders.dbml
+    --exclude-tables customers --output ./orders.dbml
 warning: foreign key orders_customer_id_fkey of table orders references table customers; the table filter leaves that table out, so the export leaves the key out
 ```
 

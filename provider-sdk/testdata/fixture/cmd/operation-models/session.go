@@ -15,6 +15,7 @@ func (p *owner) Open(ctx context.Context, request *protocol.OpenRequest) (*proto
 	if err != nil {
 		return nil, err
 	}
+	session.Features = contextReads(ctx, session.GetFeatures())
 	session.Capabilities = map[string]bool{"transactional_ddl": p.transactionalDDL}
 	if p.refusesDDLTransactions {
 		session.Capabilities["ddl_inside_transaction"] = false

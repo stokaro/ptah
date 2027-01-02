@@ -22,7 +22,7 @@ import (
 	"ptah.run/internal/dbtarget"
 )
 
-// noChanges and changes are the outcomes `ptah schema plan --json` reports.
+// noChanges and changes are the outcomes `ptah schema plan --format json` reports.
 const (
 	noChanges = "no-changes"
 	changes   = "changes"
@@ -124,7 +124,7 @@ func applySchema(c *qt.C, target string, source ...string) {
 // returns the outcome the plan reports.
 func planOutcome(c *qt.C, target string, source ...string) string {
 	c.Helper()
-	out := runPtah(c, slices.Concat([]string{"schema", "plan", "--db-url", target, "--dry-run", "--json"}, source)...)
+	out := runPtah(c, slices.Concat([]string{"schema", "plan", "--db-url", target, "--dry-run", "--format=json"}, source)...)
 	var report struct {
 		Outcome string `json:"outcome"`
 	}

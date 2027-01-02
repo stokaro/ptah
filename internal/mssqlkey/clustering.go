@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/sqlext"
 	"ptah.run/engine"
+	"ptah.run/internal/ownerservice"
 )
 
 // Owner is the SQL Server provider's codec namespace.
@@ -116,19 +117,18 @@ func ValidateFacets(facets schemaext.Facets) error {
 
 type service struct{}
 
+var serviceOwner = ownerservice.On("SQL Server key layout", platform.SQLServer)
+
 func (service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	values := make([]schemaext.Value, len(request.Values))
-	for i, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		layout, _ := value.(*Clustering)
-		if err := validate(layout); err != nil {
-			return nil, err
-		}
-		values[i] = layout.Clone()
+	return serviceOwner.Convert(ctx, request, convertLayout)
+}
+
+func convertLayout(_ schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+	layout, _ := value.(*Clustering)
+	if err := validate(layout); err != nil {
+		return nil, err
 	}
-	return values, ctx.Err()
+	return layout.Clone(), nil
 }
 
 // Codecs returns the desired and observed SQL Server key layout codecs.
@@ -201,18 +201,15 @@ func (service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 }
 
 func (service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	reports := make([]schemaext.ValueReport, len(request.Values))
-	for i, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		layout, _ := value.(*Clustering)
-		if err := validate(layout); err != nil {
-			return nil, err
-		}
-		reports[i] = schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: layoutMetric, Value: 1}}}
+	return ownerservice.Report(ctx, request, reportLayout)
+}
+
+func reportLayout(_ schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	layout, _ := value.(*Clustering)
+	if err := validate(layout); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	return reports, ctx.Err()
+	return ownerservice.Count(Kind, layoutMetric), nil
 }
 
 // KeepClusteredIndexSlot gives an unspecified primary key the remaining

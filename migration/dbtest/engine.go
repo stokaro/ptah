@@ -158,6 +158,9 @@ type StepResult struct {
 	// failure a case expected, which passed BECAUSE something went wrong
 	// (stokaro/ptah#2866).
 	Kind StepKind `json:"kind,omitempty"`
+	// Workload is what the traffic beside the step met. It is nil for a step
+	// without a [Workload], and for one whose workload could not start.
+	Workload *WorkloadResult `json:"workload,omitempty"`
 }
 
 // StepKind labels a step outcome that Passed alone describes wrongly.
@@ -526,7 +529,12 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if place, used := firstStepOfKind(opts.Cases, stepKindMigrateTo); used && strings.TrimSpace(opts.MigrationsDir) == "" {
 		return nil, fmt.Errorf("%s: migrate_to requires a migrations directory", place)
 	}
+	isolation := isolationOf(opts.Profile != nil, opts.IsolateEachCase, opts.Cases)
+	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
+		return nil, err
+	}
+	if err := refuseUnservedWorkload(ctx, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
 	datasets, datasetEngine, err := openDatasets(ctx, opts.DBURL, opts.Cases)
@@ -548,6 +556,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 		r := &runner{
 			runtime:         opts.Runtime,
 			conn:            target.conn,
+			url:             target.url,
 			migrationsDir:   opts.MigrationsDir,
 			migrationsFS:    opts.MigrationsFS,
 			dirFormat:       dirFormat,
@@ -567,7 +576,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	// own migrations via migrate_to.
 	return runCases(ctx, runPlan{
 		dbURL: opts.DBURL, kind: "MIGRATION", cases: opts.Cases, parallelism: opts.Parallelism,
-		isolateEachCase: opts.Profile != nil || opts.IsolateEachCase && !anyParallel(opts.Cases),
+		isolation: isolation,
 	}, nil, run)
 }
 
@@ -591,12 +600,42 @@ type runPlan struct {
 	dbURL, kind string
 	cases       []Case
 	parallelism int
-	// isolateEachCase runs every case, one at a time, in a database of its
-	// own on the server dbURL names, whether or not the case asks for
-	// parallel. Profiling sets it: the collector instruments only a
-	// database the run created, and a case measured while another runs
-	// beside it on the same server measures both.
-	isolateEachCase bool
+	isolation   isolation
+}
+
+// isolation says which cases run, one at a time, in a database of their own on
+// the server the run names, whether or not they ask for parallel. The collector
+// of a profile instruments only a database the run created, and a case measured
+// while another runs beside it on the same server measures both.
+type isolation int
+
+const (
+	// isolateParallel leaves that to the cases that ask for parallel.
+	isolateParallel isolation = iota
+	// isolateMeasured adds the cases with a step that carries limits of its own.
+	// The others share the caller's database, as in a run without such a case.
+	isolateMeasured
+	// isolateEvery holds for every case.
+	isolateEvery
+)
+
+// isolationOf reads the isolation of a run from the caller's wishes and its
+// cases, before limits that the steps carry turn profiling on. A caller that asks
+// for a profile gets a run that writes nothing into the database it names. Once a
+// case asks for parallel, every case has a database of its own already.
+func isolationOf(profile, each bool, cases []Case) isolation {
+	parallel := anyParallel(cases)
+	limited := func(c Case) bool { return !c.Skip && slices.ContainsFunc(c.Steps, Step.limited) }
+	shared := func(c Case) bool { return !c.Skip && !limited(c) }
+	switch {
+	case profile, each && !parallel:
+		return isolateEvery
+	case !slices.ContainsFunc(cases, limited):
+		return isolateParallel
+	case parallel, !slices.ContainsFunc(cases, shared):
+		return isolateEvery
+	}
+	return isolateMeasured
 }
 
 // provisionFunc sets up a freshly connected database once, before any case runs
@@ -623,7 +662,7 @@ func runCases(
 	run caseRunner,
 ) (*Report, error) {
 	dbURL, kind, cases, parallelism := plan.dbURL, plan.kind, plan.cases, plan.parallelism
-	if plan.isolateEachCase {
+	if plan.isolation == isolateEvery {
 		return runIsolatedCases(ctx, plan, provision, run)
 	}
 	// A file that asks for parallel opts into per-case isolation, and that is
@@ -639,26 +678,15 @@ func runCases(
 		return runParallelCases(ctx, kind, cases, dbURL, parallelism, provision, run)
 	}
 	if dbURL != "" {
-		return runExplicitCases(ctx, dbURL, kind, cases, provision, run)
+		return runExplicitCases(ctx, plan, provision, run)
 	}
 
-	report := &Report{Cases: make([]CaseResult, 0, len(cases)), kind: kind}
-	for i := range cases {
-		if cases[i].Skip {
-			report.Cases = append(report.Cases, skippedCaseResult(cases[i]))
-			continue
-		}
-		result, err := runEphemeralCase(ctx, cases[i], dbURL, provision, run)
-		if err != nil {
-			return nil, withWarnings(err, append(report.Cases, result))
-		}
-		report.Cases = append(report.Cases, result)
-	}
-	return report, nil
+	return runIsolatedCases(ctx, plan, provision, run)
 }
 
 // runIsolatedCases runs every case in document order, each in a database of
-// its own on the server plan.dbURL names.
+// its own: on the server plan.dbURL names, or an ephemeral SQLite database when
+// plan names none.
 func runIsolatedCases(ctx context.Context, plan runPlan, provision provisionFunc, run caseRunner) (*Report, error) {
 	report := &Report{Cases: make([]CaseResult, 0, len(plan.cases)), kind: plan.kind}
 	for i := range plan.cases {
@@ -683,25 +711,27 @@ func runIsolatedCases(ctx context.Context, plan runPlan, provision provisionFunc
 func withWarnings(err error, results []CaseResult) error {
 	errs := []error{err}
 	for _, warning := range (&Report{Cases: results}).Warnings() {
-		errs = append(errs, errors.New("warning: "+warning))
+		errs = append(errs, leftover(warning))
 	}
 	return errors.Join(errs...)
 }
 
-func runExplicitCases(
-	ctx context.Context,
-	dbURL,
-	kind string,
-	cases []Case,
-	provision provisionFunc,
-	run caseRunner,
-) (*Report, error) {
-	database, err := shadowdb.Open(ctx, dbURL, "")
+// leftover is a warning in the error of a run.
+type leftover string
+
+func (l leftover) Error() string { return "warning: " + string(l) }
+
+// LeftOnServer tells a caller that reports a canceled run in one word, as the
+// command line does, that this part of the error is not about the cancellation.
+func (l leftover) LeftOnServer() bool { return true }
+
+func runExplicitCases(ctx context.Context, plan runPlan, provision provisionFunc, run caseRunner) (*Report, error) {
+	database, err := shadowdb.Open(ctx, plan.dbURL, "")
 	if err != nil {
 		return nil, fmt.Errorf("connect to test database: %w", err)
 	}
 
-	report, runErr := runConnectedCases(ctx, caseTarget{conn: database.Connection(), url: dbURL}, kind, cases, provision, run)
+	report, runErr := runConnectedCases(ctx, database.Connection(), plan, provision, run)
 	closeErr := database.Close()
 	if closeErr != nil {
 		closeErr = fmt.Errorf("close test database: %w", closeErr)
@@ -712,29 +742,36 @@ func runExplicitCases(
 	return report, nil
 }
 
+// runConnectedCases runs the cases in document order on conn, the connection to
+// the database plan.dbURL names, and each case the plan isolates in one of its own.
 func runConnectedCases(
 	ctx context.Context,
-	target caseTarget,
-	kind string,
-	cases []Case,
+	conn *dbschema.DatabaseConnection,
+	plan runPlan,
 	provision provisionFunc,
 	run caseRunner,
 ) (*Report, error) {
 	if provision != nil {
-		if err := provision(ctx, target.conn); err != nil {
+		if err := provision(ctx, conn); err != nil {
 			return nil, err
 		}
 	}
 
-	report := &Report{Cases: make([]CaseResult, 0, len(cases)), kind: kind}
-	for i := range cases {
-		if cases[i].Skip {
-			report.Cases = append(report.Cases, skippedCaseResult(cases[i]))
+	report := &Report{Cases: make([]CaseResult, 0, len(plan.cases)), kind: plan.kind}
+	for _, c := range plan.cases {
+		if c.Skip {
+			report.Cases = append(report.Cases, skippedCaseResult(c))
 			continue
 		}
-		result, err := run(ctx, target, cases[i])
+		var result CaseResult
+		var err error
+		if plan.isolation == isolateMeasured && c.measured() {
+			result, err = runEphemeralCase(ctx, c, plan.dbURL, provision, run)
+		} else {
+			result, err = run(ctx, caseTarget{conn: conn, url: plan.dbURL}, c)
+		}
 		if err != nil {
-			return nil, err
+			return nil, withWarnings(err, append(report.Cases, result))
 		}
 		report.Cases = append(report.Cases, result)
 	}
@@ -769,17 +806,14 @@ func runEphemeralCase(
 	// The drop runs on a context the run's cancellation does not reach. On
 	// the canceled context it cannot connect, and the database the case
 	// created would stay on the server. A drop that fails anyway leaves the
-	// database there, and the report says so: the case's verdict stands,
-	// and the operator learns what to remove by hand.
+	// database there, and a warning of the case says so, in the report or in the
+	// error of the run: the case's verdict stands, and the operator learns what
+	// to remove by hand.
 	defer func() {
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
 		defer cancel()
-		dropErr := scratch.Close(dropCtx)
-		switch {
-		case dropErr == nil:
-		case err != nil:
-			err = errors.Join(err, dropErr)
-		default:
+		if dropErr := scratch.Close(dropCtx); dropErr != nil {
+			result.Name = c.Name
 			result.Warnings = append(result.Warnings, dropErr.Error())
 		}
 	}()
@@ -819,18 +853,30 @@ type runner struct {
 	shape   planext.StatementShape
 	runtime engine.SchemaRuntime
 	conn    *dbschema.DatabaseConnection
+	// url opens another connection to the database of conn. It is empty for a
+	// database that exists only behind its one connection.
+	url string
+	// warnings collects what went wrong around the steps without deciding
+	// them.
+	warnings []string
 	// migrationSession lets migrate_to see the databases the case attached.
 	migrationSession *dbschema.DatabaseConnection
 	// operator is the handle exec and assert steps run on, and
 	// releaseOperator releases it; see [runner.statements].
 	operator        dbschema.OperatorStatements
 	releaseOperator func() error
-	migrationsDir   string
-	migrationsFS    fs.FS
-	dirFormat       migrationfile.DirFormat
-	atlasEnv        string
-	desiredSchema   *schemamodel.Database
-	seedDir         string
+	// sessionLost is set in the cleanup of a canceled run, once the session of
+	// the case is known to be gone. No other one takes its place.
+	sessionLost bool
+	// unopened is set when the session could not be opened, or the run was
+	// canceled before a step of the case needed one.
+	unopened      bool
+	migrationsDir string
+	migrationsFS  fs.FS
+	dirFormat     migrationfile.DirFormat
+	atlasEnv      string
+	desiredSchema *schemamodel.Database
+	seedDir       string
 	// externalTimeout bounds one external step. Zero selects
 	// [DefaultExternalTimeout].
 	externalTimeout time.Duration
@@ -896,7 +942,7 @@ func (r *runner) runMigrationCase(ctx context.Context, profile *ProfileOptions, 
 // non-nil and the case marks one. Every other case runs exactly as
 // [runner.runCase] runs it.
 func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, url string, c Case) (CaseResult, error) {
-	if profile == nil || !caseProfilesAStep(c) {
+	if profile == nil || !c.measured() {
 		return r.runCase(ctx, c)
 	}
 	profiler, err := openCaseProfiler(ctx, profile, url)
@@ -911,9 +957,18 @@ func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, u
 
 func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 	result := CaseResult{Name: c.Name, Passed: true, Steps: make([]StepResult, 0, len(c.Steps))}
+	started := ctx.Err() == nil
 	bodyErr := r.runCaseBody(ctx, c, &result)
-	r.runCaseCleanup(ctx, c, &result)
+	// A case that the run was canceled before has made nothing to clean up, and
+	// its cleanup would remove what it finds under the same names.
+	if started {
+		r.runCaseCleanup(ctx, c, &result)
+	}
+	if err := ctx.Err(); err != nil && bodyErr == nil {
+		bodyErr = fmt.Errorf("clean up test case %q: %w", c.Name, err)
+	}
 	r.finishSQL(ctx, &result)
+	result.Warnings = append(result.Warnings, r.warnings...)
 	if err := errors.Join(bodyErr, r.releaseStatements()); err != nil {
 		return result, err
 	}
@@ -924,6 +979,9 @@ func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 // A pool can discard an open transaction between calls. A single-session
 // database already uses one connection and other steps need its pool too.
 func (r *runner) statements(ctx context.Context) (dbschema.OperatorStatements, error) {
+	if r.sessionLost {
+		return nil, errors.New("the session of the case is gone")
+	}
 	if r.operator != nil {
 		return r.operator, nil
 	}
@@ -943,6 +1001,7 @@ func (r *runner) statements(ctx context.Context) (dbschema.OperatorStatements, e
 	}
 	session, err := pool.Conn(ctx)
 	if err != nil {
+		r.unopened = true
 		return nil, errors.Join(err, release())
 	}
 	r.operator = session
@@ -1007,27 +1066,13 @@ func (r *runner) query(ctx context.Context, query string) (*sql.Rows, error) {
 func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) error {
 	for i := range c.Steps {
 		step := c.Steps[i]
-		var passed bool
-		var detail string
-		switch {
-		case r.profiler != nil && step.Profile:
-			passed, detail = r.profiler.measure(ctx, i+1, step, func(ctx context.Context) (bool, string) {
-				return r.execStep(ctx, step)
-			})
-		default:
-			passed, detail = r.execStep(ctx, step)
-			if r.profiler != nil {
-				r.profiler.recordPreparation(i+1, step, passed, r)
-			}
-		}
-		outcome := StepResult{Name: step.Name, Passed: passed, Detail: detail}
-		outcome.Kind = stepOutcomeKind(step, outcome)
+		outcome := r.runStep(ctx, i+1, step)
 		result.Steps = append(result.Steps, outcome)
 		if err := ctx.Err(); err != nil {
 			result.Passed = false
 			return fmt.Errorf("run test case %q: %w", c.Name, err)
 		}
-		if !passed {
+		if !outcome.Passed {
 			// Stop at the first failure: later steps almost always depend on the
 			// state the failed step was supposed to establish, so running them
 			// would produce noise rather than signal.
@@ -1036,6 +1081,39 @@ func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) er
 		}
 	}
 	return nil
+}
+
+// runStep runs one step of the body, beside its workload when it has one, and
+// measures it when the run profiles it.
+func (r *runner) runStep(ctx context.Context, index int, step Step) StepResult {
+	profiled := r.profiler != nil && step.measured()
+	perform := func(started, ended func()) (passed bool, detail string) {
+		run := func(ctx context.Context) (bool, string) {
+			started()
+			defer ended()
+			return r.execStep(ctx, step)
+		}
+		if profiled {
+			return r.profiler.measure(ctx, index, step, run)
+		}
+		return run(ctx)
+	}
+	outcome := StepResult{Name: step.Name}
+	if step.Workload == nil {
+		outcome.Passed, outcome.Detail = perform(func() {}, func() {})
+	} else {
+		if profiled {
+			// The workload writes rows, and the fingerprint is of the rows the
+			// case prepared.
+			r.profiler.finishPreparation(ctx)
+		}
+		outcome.Passed, outcome.Detail, outcome.Workload = r.runWorkload(ctx, step.Workload, perform)
+	}
+	if r.profiler != nil && !profiled {
+		r.profiler.recordPreparation(index, step, outcome.Passed, r)
+	}
+	outcome.Kind = stepOutcomeKind(step, outcome)
+	return outcome
 }
 
 // cleanupGrace bounds a cleanup that runs after the caller has already given
@@ -1058,30 +1136,85 @@ const cleanupGrace = 30 * time.Second
 // A canceled run still cleans up, against a context detached from the
 // cancellation and bounded by [cleanupGrace]. Running teardown on the canceled
 // context instead would make every statement fail instantly, which reports as a
-// cleanup that ran and failed rather than as one that never had a chance.
+// cleanup that ran and failed rather than as one that never had a chance. Such a
+// run returns an error and no report, so a step that fails becomes a warning.
+//
+// The cancellation usually takes the session of the case with it, because a
+// driver closes the connection under a statement it gives up on. The SQL steps then
+// do not run. On another session they would act without the search path, the role,
+// the database and the temporary tables the case had set, and DROP TABLE orders
+// would reach a table the case never made. A case that was canceled in front of its
+// first SQL step has set none of them either. A warning names the steps instead.
 func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult) {
-	if len(c.Cleanup) == 0 {
-		return
-	}
-	if ctx.Err() != nil {
-		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
-		defer cancel()
-		ctx = detached
-	}
-
-	for _, step := range slices.Backward(c.Cleanup) {
-		passed, detail := r.execStep(ctx, step)
-		result.Steps = append(result.Steps, StepResult{
-			Name:   step.Name,
-			Passed: passed,
-			Detail: detail,
-			Kind:   StepKindCleanup,
-		})
-		if !passed {
-			result.Passed = false
-			result.CleanupFailed = true
+	for index, step := range slices.Backward(c.Cleanup) {
+		// The cancellation can also arrive between two cleanup steps.
+		if ctx.Err() != nil {
+			// A case opens its session for the first SQL step.
+			r.unopened = r.unopened || r.operator == nil && slices.ContainsFunc(c.Steps, Step.onCaseSession)
+			r.cleanUpCanceled(ctx, c.Cleanup[:index+1], result)
+			return
+		}
+		if failure := r.cleanUp(ctx, index, step, result); failure != "" && ctx.Err() != nil {
+			r.warnings = append(r.warnings, failure)
 		}
 	}
+}
+
+// cleanUpCanceled runs the cleanup steps that are left when the run is canceled.
+func (r *runner) cleanUpCanceled(ctx context.Context, steps []Step, result *CaseResult) {
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
+	defer cancel()
+	var notRun []string
+	for index, step := range slices.Backward(steps) {
+		if step.onCaseSession() && r.loseSession(detached) {
+			notRun = append(notRun, cleanupLabel(index, step))
+			continue
+		}
+		if failure := r.cleanUp(detached, index, step, result); failure != "" {
+			r.warnings = append(r.warnings, failure)
+		}
+	}
+	if len(notRun) > 0 {
+		result.Passed, result.CleanupFailed = false, true
+		cause := "the cancellation ended the session of the case"
+		if r.operator == nil {
+			cause = "the run was canceled before the case had a session"
+		}
+		r.warnings = append(r.warnings, strings.Join(notRun, ", ")+" did not run: "+cause+", "+
+			"and another session has neither its search path, role and database nor its temporary tables")
+	}
+}
+
+// cleanUp runs one cleanup step, and returns what went wrong.
+func (r *runner) cleanUp(ctx context.Context, index int, step Step, result *CaseResult) (failure string) {
+	passed, detail := r.execStep(ctx, step)
+	result.Steps = append(result.Steps, StepResult{Name: step.Name, Passed: passed, Detail: detail, Kind: StepKindCleanup})
+	if passed {
+		return ""
+	}
+	result.Passed, result.CleanupFailed = false, true
+	return cleanupLabel(index, step) + " failed: " + detail
+}
+
+// cleanupLabel names a cleanup step by its place in the file.
+func cleanupLabel(index int, step Step) string {
+	label := "cleanup step " + strconv.Itoa(index+1)
+	if step.Name != "" {
+		label += " " + strconv.Quote(step.Name)
+	}
+	return label
+}
+
+// loseSession reports whether the session of the case is gone, and keeps the case
+// from opening another one if it is. A session that could not be opened counts: a
+// step that would have set it up did not run. A case without an SQL step so far has
+// no session to lose.
+func (r *runner) loseSession(ctx context.Context) bool {
+	if session, pooled := r.operator.(*sql.Conn); pooled {
+		r.sessionLost = r.sessionLost || session.PingContext(ctx) != nil
+	}
+	r.sessionLost = r.sessionLost || r.operator == nil && r.unopened
+	return r.sessionLost
 }
 
 func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail string) {
@@ -1124,7 +1257,7 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 // A pool operation can wait forever on a lock held by this case's SQL
 // session. Require the case to end that transaction itself first.
 func (r *runner) checkPoolStep(kind stepKind) error {
-	if r.operator == nil || r.conn.SingleSession() || (kind == stepKindMigrateTo && r.migrationSession != nil) {
+	if r.operator == nil || r.sessionLost || r.conn.SingleSession() || (kind == stepKindMigrateTo && r.migrationSession != nil) {
 		return nil
 	}
 	if r.conn.PoolLimit() == 1 {
@@ -1289,7 +1422,7 @@ func (r *runner) runAssert(ctx context.Context, a *Assertion) (passed bool, deta
 	case a.RowCount != nil:
 		return r.assertRowCount(ctx, a.Query, *a.RowCount)
 	case a.Scalar != nil:
-		return r.assertScalar(ctx, a.Query, *a.Scalar)
+		return r.assertScalar(ctx, a)
 	case a.ResultSet != nil:
 		return r.assertResultSet(ctx, a.Query, *a.ResultSet, a.ResultLayout)
 	case a.Match != "":
@@ -1325,38 +1458,13 @@ func (r *runner) assertRowCount(ctx context.Context, query string, want int) (pa
 	return true, fmt.Sprintf("row_count %d", got)
 }
 
-func (r *runner) assertScalar(ctx context.Context, query, want string) (passed bool, detail string) {
-	rows, err := r.query(ctx, query)
+func (r *runner) assertScalar(ctx context.Context, a *Assertion) (passed bool, detail string) {
+	got, err := r.scanFirstValue(ctx, a)
 	if err != nil {
 		return false, fmt.Sprintf("scalar query failed: %v", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	cols, err := rows.Columns()
-	if err != nil {
-		return false, fmt.Sprintf("scalar query failed to report columns: %v", err)
-	}
-	if len(cols) == 0 {
-		return false, "scalar query returned no columns"
-	}
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return false, fmt.Sprintf("scalar query failed while reading rows: %v", err)
-		}
-		return false, "scalar query returned no rows"
-	}
-
-	dests := make([]any, len(cols))
-	for i := range dests {
-		dests[i] = new(any)
-	}
-	if err := rows.Scan(dests...); err != nil {
-		return false, fmt.Sprintf("scalar query failed to scan row: %v", err)
-	}
-
-	got := normalizeScalar(*(dests[0].(*any)))
-	if got != want {
-		return false, fmt.Sprintf("expected scalar %q, got %q", want, got)
+	if got != *a.Scalar {
+		return false, fmt.Sprintf("expected scalar %q, got %q", *a.Scalar, got)
 	}
 	return true, fmt.Sprintf("scalar %q", got)
 }
@@ -1774,9 +1882,7 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 	if step.Assert != nil {
 		text = step.Assert.Query
 	}
-	dialect := r.conn.Info().Dialect
-	parts := sqlutil.SplitSQLStatementsForDialect(text, dialect)
-	parts = slices.DeleteFunc(parts, func(s string) bool { return strings.TrimSpace(sqlutil.StripCommentsForDialect(s, dialect)) == "" })
+	parts := stepStatements(text, r.conn.Info().Dialect)
 	if len(parts) == 0 {
 		return false, "the step has no SQL statement"
 	}
@@ -1791,6 +1897,16 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 	assertion := *step.Assert
 	assertion.Query = last
 	return r.runAssert(ctx, &assertion)
+}
+
+// stepStatements splits the SQL of a step, or of one entry of its workload, into
+// the statements to send. Their comments stay, because the server reads some of
+// them, such as an optimizer hint. A part that holds only comments is left out.
+func stepStatements(text, dialect string) []string {
+	parts := sqlutil.SplitStatementsWithCommentsForDialect(text, dialect)
+	return slices.DeleteFunc(parts, func(part string) bool {
+		return strings.TrimSpace(sqlutil.StripCommentsForDialect(part, dialect)) == ""
+	})
 }
 
 // stepSession reports prefix errors through the same assertion as the

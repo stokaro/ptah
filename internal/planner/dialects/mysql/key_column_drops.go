@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/keyrelease"
 )
 
@@ -71,7 +72,7 @@ func (p *Planner) keyColumnDropsOf(diff *difftypes.SchemaDiff, released keyrelea
 			continue
 		}
 		for _, key := range diff.ConstraintsRemoved {
-			if _, gone := elsewhere[key.Identity]; gone || !strings.EqualFold(key.Type, "PRIMARY KEY") ||
+			if elsewhere.Has(key.Identity, key.Type) || !strings.EqualFold(key.Type, "PRIMARY KEY") ||
 				drops.tableKey(key.TableName) != drops.tableKey(table.TableName) {
 				continue
 			}
@@ -176,11 +177,11 @@ func (d keyColumnDrops) droppedWith(table, column string, caps capability.Capabi
 
 // keysDroppedWithColumns keys the primary keys the column drops hold, which the
 // constraint removals leave out.
-func (d keyColumnDrops) keysDroppedWithColumns() map[constraintHostKey]struct{} {
-	dropped := make(map[constraintHostKey]struct{})
+func (d keyColumnDrops) keysDroppedWithColumns() constraintplan.Drops {
+	dropped := make(constraintplan.Drops)
 	for _, drop := range d.byTable {
 		if !drop.replaced {
-			dropped[drop.key.Identity] = struct{}{}
+			dropped.Claim(drop.key.Identity, drop.key.Type)
 		}
 	}
 	return dropped

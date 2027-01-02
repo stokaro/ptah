@@ -78,7 +78,7 @@ ELSE SELECT COUNT(*) FROM #ptah_transaction WHERE id = ?`
 // rollback, so the row is there only when something committed it.
 func committed(ctx context.Context, session migratorext.Queryer, mark string) bool {
 	var rows int
-	err := session.QueryRowContext(ctx, sqlutil.Rebind(platform.SQLServer, readMark), mark).Scan(&rows)
+	err := session.QueryRowContext(ctx, sqlutil.Rebind(readMark, platform.SQLServer), mark).Scan(&rows)
 	return err == nil && rows > 0
 }
 

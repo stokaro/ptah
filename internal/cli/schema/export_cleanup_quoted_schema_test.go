@@ -63,7 +63,7 @@ type D struct{}
 `), 0o600), qt.IsNil)
 			out := filepath.Join(dir, "schema.hcl")
 
-			stdout, stderr, err := runSchemaExportCleanup(c, "--to", "hcl", "--root-dir", dir, "--out", out,
+			stdout, stderr, err := runSchemaExportCleanup(c, "--to", "hcl", "--root-dir", dir, "--output", out,
 				"--cleanup-go-annotations")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))

@@ -90,7 +90,7 @@ func TestProviderOperationRenderExecuteAndInspect(t *testing.T) {
 	_, err = runtime.Codecs().Encode(c.Context(), schemaext.Operation, []schemaext.Payload{cloned})
 	c.Assert(err, qt.IsNil)
 	failed, err := runtime.Codecs().Decode(c.Context(), encoded)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(failed, qt.IsNil)
 }
 
@@ -113,7 +113,7 @@ func TestProviderOperationRenderingRefusesWholeBatch(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			result, err := runtime.Render(c.Context(), renderer.Request{Target: "fixture", Capabilities: test.capabilities, Nodes: test.nodes})
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, `provider render failed \(Unknown\)`)
 			c.Assert(result, qt.DeepEquals, renderer.Result{})
 		})
 	}
@@ -137,7 +137,7 @@ func TestProviderOperationDecodingRejectsInvalidOwnerInput(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			values, err := runtime.Codecs().Decode(c.Context(), []schemaext.Envelope{operationEnvelope(c, runtime, "records", test.payload)})
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, `provider normalize values failed \(Unknown\)`)
 			c.Assert(values, qt.IsNil)
 		})
 	}

@@ -107,3 +107,21 @@ func TestFeatureLimitsNameTheModelByItsLabel(t *testing.T) {
 		})
 	}
 }
+
+// A limit on a part of an object is said and does not fail the run. Without a
+// stream to say it on, and for an object nobody read, the run fails.
+func TestErr_PassesAPartThatWasReported(t *testing.T) {
+	c := qt.New(t)
+	hidden := schemaext.UndecidedChange{Kind: "test/collection", Label: "named collection", Reason: "its values are hidden", Partial: true,
+		Subject: objectidentity.ID{Kind: "test/collection", Name: objectidentity.Part{Source: "source", Normalized: "source"}}}
+	part := schemadiff.Diagnostics{Features: []schemaext.UndecidedChange{hidden}}
+	unread := schemadiff.Diagnostics{Features: []schemaext.UndecidedChange{hidden, {Kind: "test/collection", Reason: "it was not read"}}}
+	var output strings.Builder
+
+	undecidednote.Report(c.Context(), &output, part, "the shadow database", "the desired schema")
+
+	c.Assert(output.String(), qt.Equals, "warning: named collection source was compared in part between the shadow database and the desired schema: its values are hidden\n")
+	c.Assert(undecidednote.Err(&output, part), qt.IsNil)
+	c.Assert(undecidednote.Err(nil, part), qt.ErrorIs, schemadiff.ErrIncompleteComparison)
+	c.Assert(undecidednote.Err(&output, unread), qt.ErrorIs, schemadiff.ErrIncompleteComparison)
+}

@@ -49,7 +49,7 @@ func TestSchemaRenderPostgresTakesDeclaredGrantOptionsE2E(t *testing.T) {
 
 			rendered := renderOptionDocument(c, "postgres", "GRANT "+test.target+" TO "+role+" WITH GRANT OPTION;\n"+
 				"REVOKE GRANT OPTION FOR "+test.target+" FROM "+role+";\n")
-			statements := sqlutil.SplitSQLStatementsForDialect(rendered, "postgres")
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(rendered, "postgres")
 			c.Assert(statements, qt.HasLen, 2)
 			dev.exec(c, statements)
 
@@ -75,7 +75,7 @@ func TestSchemaRenderPostgresKeepsAColumnOptionAfterATableRevokeE2E(t *testing.T
 		"GRANT SELECT (kept) ON t48 TO " + role + " WITH GRANT OPTION;\n"
 
 	rendered := renderOptionDocument(c, "postgres", document)
-	dev.exec(c, sqlutil.SplitSQLStatementsForDialect(rendered, "postgres"))
+	dev.exec(c, sqlutil.SplitStatementsWithCommentsForDialect(rendered, "postgres"))
 
 	var tableOption, columnOption bool
 	c.Assert(dev.conn.QueryRowContext(c.Context(), "SELECT has_table_privilege($1, 't48', 'SELECT WITH GRANT OPTION'), "+
@@ -142,7 +142,7 @@ func TestSchemaRenderSQLServerKeepsBasePermissionsAfterOptionRevokesE2E(t *testi
 					"REVOKE GRANT OPTION FOR " + scope.target + " FROM [" + server.role + "];\n"
 
 				rendered := renderOptionDocument(c, "sqlserver", document)
-				statements := sqlutil.SplitSQLStatementsForDialect(rendered, "sqlserver")
+				statements := sqlutil.SplitStatementsWithCommentsForDialect(rendered, "sqlserver")
 				c.Assert(statements, qt.HasLen, 2)
 				for _, statement := range statements {
 					_, err := server.conn.ExecContext(c.Context(), statement)
@@ -175,7 +175,7 @@ func TestSchemaRenderSQLServerKeepsAColumnOptionAfterATableRevokeE2E(t *testing.
 		"GRANT SELECT (name) ON dbo.t1 TO reader WITH GRANT OPTION;\n"
 
 	rendered := renderOptionDocument(c, "sqlserver", document)
-	statements := sqlutil.SplitSQLStatementsForDialect(rendered, "sqlserver")
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(rendered, "sqlserver")
 	c.Assert(statements, qt.HasLen, 3)
 	server.exec(c, statements)
 

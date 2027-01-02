@@ -7,12 +7,15 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var columnOwner = ownerservice.On("ClickHouse column", platform.ClickHouse)
 
 // ColumnService compares the CODEC and TTL of each column both sides have.
 // A column without a [chschema.ColumnKind] value holds neither clause, so a
@@ -29,20 +32,15 @@ type ColumnService struct{}
 // column whose clauses differ. It refuses another target, another kind and an
 // owner that is not a column.
 func (ColumnService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := columnOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse column comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.ColumnKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse column comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if owner.Subject.Kind != objectidentity.KindColumn {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse column storage attached to %s", schemaext.ErrInvalidValue, owner.Subject)
@@ -50,11 +48,11 @@ func (ColumnService) CompareFacets(ctx context.Context, request schemaext.FacetC
 		if !owner.Desired || !owner.Current {
 			continue
 		}
-		declared, err := chschema.Column(values(request.Desired, owner.Subject))
+		declared, err := chschema.Column(indexed.DesiredValues(owner.Subject))
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		held, err := chschema.Column(values(request.Current, owner.Subject))
+		held, err := chschema.Column(indexed.CurrentValues(owner.Subject))
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}

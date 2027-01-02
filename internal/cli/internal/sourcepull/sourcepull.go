@@ -13,10 +13,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/envbinding"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/gitsource"
 	"ptah.run/internal/httpsource"
@@ -34,7 +37,7 @@ const (
 	TagFlag                  = "tag"
 	CommitFlag               = "commit"
 	KnownHostsFlag           = "known-hosts-file"
-	FormatFlag               = "format"
+	ArchiveFormatFlag        = "archive-format"
 	ExpectDownloadDigestFlag = "expect-download-digest"
 )
 
@@ -63,7 +66,7 @@ const (
 
 // Register adds the Git and HTTPS flags of a pull that selects kind.
 func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
-	path := "Git: the schema file in the commit's tree; HTTPS: the file's name with --format file, or the schema file in the archive (required for Git and HTTPS)"
+	path := "Git: the schema file in the commit's tree; HTTPS: the file's name with --archive-format file, or the schema file in the archive (required for Git and HTTPS)"
 	if kind == Directory {
 		path = `Git: the migration directory in the commit's tree; HTTPS: the migration directory in the archive; "." for the root (required for Git and HTTPS)`
 	}
@@ -79,9 +82,23 @@ func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
 	if kind == Directory {
 		format = "HTTPS: the archive the migration directory comes in: tar.gz or zip (required for HTTPS)"
 	}
-	flags.StringVar(&f.Format, FormatFlag, "", format)
-	envbinding.BindAs(flags.Lookup(FormatFlag), "archive-format")
+	flags.StringVar(&f.Format, ArchiveFormatFlag, "", format)
 	flags.StringVar(&f.ExpectDownloadDigest, ExpectDownloadDigestFlag, "", "HTTPS: the sha256:... of the exact bytes the URL serves (required for HTTPS)")
+}
+
+// RegisterDocument adds the --format of a pull command. Call it after the
+// command is configured. A word that names an archive belongs to
+// --archive-format, and its refusal says so.
+func RegisterDocument(cmd *cobra.Command, document *bool) {
+	outputformat.RegisterDocument(cmd.Flags(), document, "what was pulled")
+	refuse := cmd.FlagErrorFunc()
+	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok && invalid.GetFlag().Name == outputformat.FlagName &&
+			slices.ContainsFunc(sourcearchive.Formats, func(format sourcearchive.Format) bool { return flagvalue.Is(invalid.GetValue(), format) }) {
+			err = fmt.Errorf("%v; the type of an archive goes to --%s", invalid.Unwrap(), ArchiveFormatFlag)
+		}
+		return refuse(cmd, err)
+	})
 }
 
 // Source is the kind of reference a pull reads.
@@ -111,7 +128,7 @@ func SourceOf(reference string) Source {
 var (
 	sharedFlags = []string{PathFlag, ExpectDigestFlag, CAFileFlag}
 	gitFlags    = []string{BranchFlag, TagFlag, CommitFlag, KnownHostsFlag}
-	httpsFlags  = []string{FormatFlag, ExpectDownloadDigestFlag}
+	httpsFlags  = []string{ArchiveFormatFlag, ExpectDownloadDigestFlag}
 )
 
 // Names are every Git and HTTPS flag name.
@@ -229,11 +246,11 @@ func writeFiles(root *os.Root, files []sourcecontent.File, write func(*os.Root, 
 // anything.
 func absent(out string) (string, error) {
 	if out == "" {
-		return "", errors.New("--out is required")
+		return "", errors.New("--output is required")
 	}
 	output, err := pathguard.ResolveCLIPath(out)
 	if err != nil {
-		return "", fmt.Errorf("resolve --out: %w", err)
+		return "", fmt.Errorf("resolve --output: %w", err)
 	}
 	if _, err := os.Lstat(output); err == nil {
 		return "", fmt.Errorf("the output already exists: %s", output)

@@ -39,7 +39,7 @@ func (opts GenerateMigrationOptions) refuseNativeOptions(format string) error {
 		what string
 	}{
 		{opts.CheckDestructive, "a destructive-statement check (--check-destructive), which reads SQL statements"},
-		{opts.ReportFormat != "", "a safety report (--report), which assesses SQL statements"},
+		{opts.ReportFormat != "", "a safety report (--format), which assesses SQL statements"},
 		{opts.ShadowDatabaseURL != "", "shadow verification (--shadow-db), which replays SQL migrations"},
 		{opts.SchemaQualifier != "", "a schema qualifier (--qualifier), which rewrites the names in SQL statements"},
 	} {

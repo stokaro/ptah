@@ -20,6 +20,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/convert/dbschematogo"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/sqlident"
 )
 
@@ -38,13 +39,13 @@ func TestPostgresExclusionOwnerConverges(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schema := newFormsSchema(c)
+			conn, schema := newDocumentSchema(c, dbtarget.PostgreSQL)
 			initial := exclusionOwnerSource(c, schema, "room WITH =", "room > 0", "Initial comment", "")
-			creation := planDocumentAgainstLive(c, conn, initial, schema)
+			creation := planDeclared(c, conn, initial, schema)
 			c.Assert(strings.Join(creation, "\n"), qt.Contains, `CONSTRAINT "no_overlap" EXCLUDE`)
 			c.Assert(strings.Join(creation, "\n"), qt.Contains, "ADD CONSTRAINT")
 			applyExclusionPlan(c, conn, creation)
-			c.Assert(planDocumentAgainstLive(c, conn, initial, schema), qt.HasLen, 0)
+			c.Assert(planDeclared(c, conn, initial, schema), qt.HasLen, 0)
 			before, _ := exclusionOwnerIdentity(c, conn, schema)
 
 			live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{schema})
@@ -55,39 +56,39 @@ func TestPostgresExclusionOwnerConverges(t *testing.T) {
 			exported, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live, "postgres", builtintest.Runtime())
 			c.Assert(err, qt.IsNil)
 			c.Assert(exported.Indexes, qt.HasLen, 0)
-			c.Assert(planDocumentAgainstLive(c, conn, exported, schema), qt.HasLen, 0)
+			c.Assert(planDeclared(c, conn, exported, schema), qt.HasLen, 0)
 
 			desired := exclusionOwnerSource(c, schema, test.elements, test.condition, test.comment, test.timing)
-			statements := planDocumentAgainstLive(c, conn, desired, schema)
+			statements := planDeclared(c, conn, desired, schema)
 			c.Assert(statements, qt.Not(qt.HasLen), 0)
 			c.Assert(strings.Join(statements, "\n"), qt.Not(qt.Contains), "DROP INDEX")
 			applyExclusionPlan(c, conn, statements)
 			after, comment := exclusionOwnerIdentity(c, conn, schema)
 			c.Assert(after == before, qt.Equals, test.retainsIdentity)
 			c.Assert(comment, qt.Equals, test.comment)
-			c.Assert(planDocumentAgainstLive(c, conn, desired, schema), qt.HasLen, 0)
+			c.Assert(planDeclared(c, conn, desired, schema), qt.HasLen, 0)
 		})
 	}
 }
 
 func TestPostgresExclusionOwnerRemovalConverges(t *testing.T) {
 	c := qt.New(t)
-	conn, schema := newFormsSchema(c)
+	conn, schema := newDocumentSchema(c, dbtarget.PostgreSQL)
 	desired := exclusionOwnerSource(c, schema, "room WITH =", "room > 0", "", "")
-	applyExclusionPlan(c, conn, planDocumentAgainstLive(c, conn, desired, schema))
+	applyExclusionPlan(c, conn, planDeclared(c, conn, desired, schema))
 	desired.FeatureObjects = desired.FeatureObjects.Select(func(ref objectidentity.ID) bool { return ref.Kind != objectidentity.Kind(pgtable.ExclusionKind) })
-	statements := planDocumentAgainstLive(c, conn, desired, schema)
+	statements := planDeclared(c, conn, desired, schema)
 	c.Assert(strings.Join(statements, "\n"), qt.Contains, `DROP CONSTRAINT "no_overlap"`)
 	c.Assert(strings.Join(statements, "\n"), qt.Not(qt.Contains), "DROP INDEX")
 	applyExclusionPlan(c, conn, statements)
 	oid, _ := exclusionOwnerIdentity(c, conn, schema)
 	c.Assert(oid, qt.Equals, int64(0))
-	c.Assert(planDocumentAgainstLive(c, conn, desired, schema), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, desired, schema), qt.HasLen, 0)
 }
 
 func TestPostgresPartitionExclusionCopiesConverge(t *testing.T) {
 	c := qt.New(t)
-	conn, schema := newFormsSchema(c)
+	conn, schema := newDocumentSchema(c, dbtarget.PostgreSQL)
 	requirePartitionExclusions(c, conn)
 	const ddl = `
 CREATE TABLE %[1]s.booking (
@@ -108,7 +109,7 @@ ALTER TABLE %[1]s.booking_first ADD CONSTRAINT local_excl EXCLUDE USING btree (r
 		names = append(names, ref.Name.Source)
 	}
 	c.Assert(names, qt.ContentEquals, []string{"booking_excl", "local_excl"})
-	c.Assert(planFormsDocument(c, conn, schema, map[string]string{"schema.sql": ddl}), qt.HasLen, 0)
+	c.Assert(planDocument(c, conn, schema, map[string]string{"schema.sql": ddl}), qt.HasLen, 0)
 }
 
 func requirePartitionExclusions(c *qt.C, conn *dbschema.DatabaseConnection) {
@@ -122,7 +123,7 @@ func requirePartitionExclusions(c *qt.C, conn *dbschema.DatabaseConnection) {
 
 func TestPostgresExclusionOwnerQuotedNamesConverge(t *testing.T) {
 	c := qt.New(t)
-	conn, parent := newFormsSchema(c)
+	conn, parent := newDocumentSchema(c, dbtarget.PostgreSQL)
 	schema := parent + ".Space"
 	_, err := conn.ExecContext(c.Context(), "CREATE SCHEMA "+sqlident.Quote("postgres", schema))
 	c.Assert(err, qt.IsNil)
@@ -141,12 +142,12 @@ type Room struct {
 `, schema, comment)
 		desired, err := goschema.ParseSource(builtintest.Runtime().Annotations(), "schema.go", source)
 		c.Assert(err, qt.IsNil)
-		plan := planDocumentAgainstLive(c, conn, &desired, schema)
+		plan := planDeclared(c, conn, &desired, schema)
 		c.Assert(plan, qt.Not(qt.HasLen), 0)
 		applyExclusionPlan(c, conn, plan)
 		_, actualComment := exclusionOwnerIdentity(c, conn, schema)
 		c.Assert(actualComment, qt.Equals, comment)
-		c.Assert(planDocumentAgainstLive(c, conn, &desired, schema), qt.HasLen, 0)
+		c.Assert(planDeclared(c, conn, &desired, schema), qt.HasLen, 0)
 	}
 }
 
@@ -194,9 +195,9 @@ func TestPostgresExclusionOwnerEquivalentNamesInMigration(t *testing.T) {
 	for _, elements := range []string{"room WITH =", "(room::integer) WITH ="} {
 		t.Run(elements, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schema := newFormsSchema(c)
+			conn, schema := newDocumentSchema(c, dbtarget.PostgreSQL)
 			desired := exclusionOwnerPairSource(c, schema, elements)
-			statements := planDocumentAgainstLive(c, conn, desired, schema)
+			statements := planDeclared(c, conn, desired, schema)
 			verifyExclusionPair(c, conn, schema, desired, statements)
 		})
 	}
@@ -206,7 +207,7 @@ func TestPostgresExclusionOwnerEquivalentNamesInRenderedSchema(t *testing.T) {
 	for _, elements := range []string{"room WITH =", "(room::integer) WITH ="} {
 		t.Run(elements, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schema := newFormsSchema(c)
+			conn, schema := newDocumentSchema(c, dbtarget.PostgreSQL)
 			desired := exclusionOwnerPairSource(c, schema, elements)
 			statements, err := builtin.GetOrderedCreateStatementsWithCapabilities(desired, "postgres", capability.Postgres18())
 			c.Assert(err, qt.IsNil)
@@ -248,7 +249,7 @@ func verifyExclusionPair(c *qt.C, conn *dbschema.DatabaseConnection, schema stri
 	}
 	c.Assert(rows.Err(), qt.IsNil)
 	c.Assert(comments, qt.DeepEquals, map[string]string{"first": "First comment", "second": "Second comment"})
-	c.Assert(planDocumentAgainstLive(c, conn, desired, schema), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, desired, schema), qt.HasLen, 0)
 	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{schema})
 	c.Assert(err, qt.IsNil)
 	c.Assert(live.Indexes, qt.HasLen, 2)
@@ -258,5 +259,5 @@ func verifyExclusionPair(c *qt.C, conn *dbschema.DatabaseConnection, schema stri
 	exported, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), live, "postgres", builtintest.Runtime())
 	c.Assert(err, qt.IsNil)
 	c.Assert(exported.Indexes, qt.HasLen, 0)
-	c.Assert(planDocumentAgainstLive(c, conn, exported, schema), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, exported, schema), qt.HasLen, 0)
 }

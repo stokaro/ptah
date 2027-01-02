@@ -19,6 +19,7 @@ import (
 
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/sqlutil"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -190,9 +191,7 @@ func TestSchemaRenderAndPlanCatalogAgreementE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 
-	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	tests := []renderPlanCatalogCase{
 		{name: "postgres", dialect: "postgres", engine: dbtarget.PostgreSQL},
@@ -390,7 +389,7 @@ func applyAndCensus(
 	c.Assert(err, qt.IsNil)
 	defer db.Close()
 
-	statements := sqlutil.SplitSQLStatementsForDialect(surfaceSQL, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(surfaceSQL, dialect)
 
 	// Control on the split: a surface reduced to nothing would apply nothing and
 	// still census cleanly.

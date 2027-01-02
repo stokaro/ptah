@@ -92,7 +92,7 @@ func TestReadCheckConstraintClauses_CapabilityChoosesTheFirstSpelling(t *testing
 			c := qt.New(t)
 			catalog := &checkConstraintCatalog{}
 			db := dbtest.Open(c, catalog.answer)
-			reader := NewMySQLReaderWithCapabilities(db.SQL, "app", test.caps)
+			reader := NewMySQLReaderWithCapabilities(db.SQL, test.caps)
 
 			clauses, err := reader.readCheckConstraintClauses(t.Context(), "app", expressionsEscaped)
 
@@ -118,7 +118,7 @@ func TestReadCheckConstraintClauses_MariaDBKeepsTheCheckLevel(t *testing.T) {
 			},
 		}, nil
 	})
-	reader := NewMySQLReaderWithCapabilities(db.SQL, "app", capability.MariaDB1011())
+	reader := NewMySQLReaderWithCapabilities(db.SQL, capability.MariaDB1011())
 	clauses, err := reader.readCheckConstraintClauses(t.Context(), "app", expressionsAsSQL)
 	c.Assert(err, qt.IsNil)
 	c.Assert(clauses.byTableName[checkClauseKey("t", "c")], qt.Equals, "`c` > 0")

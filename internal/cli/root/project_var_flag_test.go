@@ -24,6 +24,7 @@ import (
 // have passed with thirteen still broken. A new entry here is a new command
 // that must also answer --var.
 var projectEnvCommandPaths = []string{
+	"ptah db start",
 	"ptah migrations checkpoint",
 	"ptah migrations down",
 	"ptah migrations drift",

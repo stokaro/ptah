@@ -457,13 +457,13 @@ func (p protection) protectedNameAt(class catalogClass) func([]lexer.Token, int)
 // whose name belongs to its table, and the rest. A privilege written with no
 // kind, `GRANT SELECT ON name`, is on a table.
 func objectKindClass(tokens []lexer.Token, index int) (catalogClass, bool) {
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, index)) {
+	switch replay.Keyword(tokens, index) {
 	case "TABLE", "VIEW", "SEQUENCE", "INDEX", "UNIQUE", "COLUMN":
 		return classRelation, true
 	case "MATERIALIZED":
-		return classRelation, replay.TokenSequenceAt(tokens, index, "MATERIALIZED", "VIEW")
+		return classRelation, lexer.KeywordsAt(tokens, index, "MATERIALIZED", "VIEW")
 	case "FOREIGN":
-		return classRelation, replay.TokenSequenceAt(tokens, index, "FOREIGN", "TABLE")
+		return classRelation, lexer.KeywordsAt(tokens, index, "FOREIGN", "TABLE")
 	case "FUNCTION", "PROCEDURE", "ROUTINE", "AGGREGATE":
 		return classRoutine, true
 	case "TYPE", "DOMAIN":
@@ -473,13 +473,13 @@ func objectKindClass(tokens []lexer.Token, index int) (catalogClass, bool) {
 	case "CONVERSION":
 		return classConversion, true
 	case "OPERATOR":
-		if replay.TokenSequenceAt(tokens, index, "OPERATOR", "CLASS") ||
-			replay.TokenSequenceAt(tokens, index, "OPERATOR", "FAMILY") {
+		if lexer.KeywordsAt(tokens, index, "OPERATOR", "CLASS") ||
+			lexer.KeywordsAt(tokens, index, "OPERATOR", "FAMILY") {
 			return classOperatorClass, true
 		}
 		return classOperator, true
 	case "TEXT":
-		return classTextSearch, replay.TokenSequenceAt(tokens, index, "TEXT", "SEARCH")
+		return classTextSearch, lexer.KeywordsAt(tokens, index, "TEXT", "SEARCH")
 	case "STATISTICS":
 		return classStatistics, true
 	}
@@ -497,9 +497,9 @@ func (p protection) copyTargetNamespace(tokens []lexer.Token) string {
 	}
 	_, next := replay.QualifiedIdentifierAt(tokens, 1)
 	if next < len(tokens) && tokens[next].MatchOperatorValue("(") {
-		next = closingParenthesis(tokens, next) + 1
+		next = afterParentheses(tokens, next)
 	}
-	if replay.TokenSequenceAt(tokens, next, "TO") {
+	if lexer.KeywordsAt(tokens, next, "TO") {
 		return ""
 	}
 	target, _ := replay.QualifiedIdentifierAt(tokens, 1)
@@ -508,24 +508,6 @@ func (p protection) copyTargetNamespace(tokens []lexer.Token) string {
 	}
 	folded, _ := foldedNameAt(tokens, 1)
 	return p.graphReach(folded)
-}
-
-// closingParenthesis returns the index of the parenthesis that closes the one
-// at open, or the last index when none does.
-func closingParenthesis(tokens []lexer.Token, open int) int {
-	depth := 0
-	for index := open; index < len(tokens); index++ {
-		switch {
-		case tokens[index].MatchOperatorValue("("):
-			depth++
-		case tokens[index].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return index
-			}
-		}
-	}
-	return len(tokens) - 1
 }
 
 // unqualifiedRemedy ends the refusal of a name written without a schema that
@@ -553,4 +535,24 @@ func refuseProtectedNamespace(dialect, operation, unqualified, through string) e
 	default:
 		return replay.Refuse(dialect, operation)
 	}
+}
+
+// afterParentheses is the index after the parentheses that open at open. A pair
+// that nothing closes takes the rest of the statement.
+func afterParentheses(tokens []lexer.Token, open int) int {
+	closing, closed := lexer.Closing(tokens, open)
+	if !closed {
+		return len(tokens)
+	}
+	return closing + 1
+}
+
+// inParentheses reports whether one pair of parentheses, which opens at open,
+// runs to the end of tokens.
+func inParentheses(tokens []lexer.Token, open int) bool {
+	if open >= len(tokens) || !tokens[open].MatchOperatorValue("(") {
+		return false
+	}
+	closing, closed := lexer.Closing(tokens, open)
+	return closed && closing == len(tokens)-1
 }

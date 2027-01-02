@@ -9,9 +9,9 @@
 // [sqlutil.SourceStatement.Sensitive].
 //
 // ClickHouse takes the credentials of an integration in the text of a statement,
-// as in s3('url', 'key', 'secret'), and hides them in its own logs. So such a
-// statement needs no directive: its secrets are hidden wherever a marked
-// statement's are ([chsecret.Shown]).
+// as in s3('url', 'key', 'secret'), and the values of a named collection, and
+// hides them in its own logs. So such a statement needs no directive: its secrets
+// are hidden wherever a marked statement's are ([chsecret.Shown]).
 package sensitivesql
 
 import (
@@ -81,6 +81,7 @@ func Of(body, dialect string) Marks {
 					shown[spelling] = text
 					values = append(values, secrets...)
 				}
+				regions = append(regions, chsecret.Cuttable(dialect, spelling)...)
 				continue
 			}
 			hidden := reader.hiddenIn(spelling)
@@ -157,20 +158,30 @@ func (m Marks) Text(text string) string {
 // [errors.Unwrap] reaches reads the same way, and [errors.Is] and [errors.As]
 // answer for the original chain, whose own fields still hold what the server
 // sent.
+//
+// The messages are made here rather than when one is read, so that the error a
+// caller hands to a log does not carry the values it hides.
 func (m Marks) Error(err error) error {
-	if err == nil || m.Text(err.Error()) == err.Error() {
+	if err == nil {
+		return nil
+	}
+	text := m.Text(err.Error())
+	if text == err.Error() {
 		return err
 	}
-	return &hiddenError{err: err, marks: m}
+	return &hiddenError{text: text, below: m.Error(errors.Unwrap(err)), err: err}
 }
 
 type hiddenError struct {
+	// text is the message without the values, and below the next error of the
+	// chain in the same form.
+	text  string
+	below error
 	err   error
-	marks Marks
 }
 
-func (e *hiddenError) Error() string        { return e.marks.Text(e.err.Error()) }
-func (e *hiddenError) Unwrap() error        { return e.marks.Error(errors.Unwrap(e.err)) }
+func (e *hiddenError) Error() string        { return e.text }
+func (e *hiddenError) Unwrap() error        { return e.below }
 func (e *hiddenError) Is(target error) bool { return errors.Is(e.err, target) }
 func (e *hiddenError) As(target any) bool   { return errors.As(e.err, target) }
 

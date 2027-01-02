@@ -12,14 +12,19 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -29,21 +34,31 @@ import (
 // BaselineVerifyOptions configures shadow verification before metadata
 // baselining.
 type BaselineVerifyOptions struct {
-	// MetadataTables lists the target revision table and its companions.
-	// An empty slice excludes only the reader's built-in bookkeeping names.
+	// MetadataTables lists the target's revision table and the tables beside
+	// it, as [migrator.Migrator.MetadataTables] returns them. An empty slice
+	// excludes only the reader's built-in bookkeeping names and the Atlas
+	// revision table.
 	MetadataTables []string
+	// MetadataSchema names the schema MetadataTables are in, and empty is the
+	// target connection's own. A table with one of their names in another schema
+	// is the user's, and the verification compares it.
+	MetadataSchema string
+	// RevisionTableFormat is the revision table layout of the target. The Atlas
+	// layout keeps its table in a schema of its own where MetadataSchema is
+	// empty and the connection names none. Empty is Ptah's own layout.
+	RevisionTableFormat migrator.RevisionTableFormat
 
 	// Runtime selects feature services and codecs for verification. It is required.
 	Runtime schemadiff.DatabaseRuntime
 	// ShadowDatabaseURL is an ephemeral database the verification replays the
 	// history into. It must hold nothing the reset would drop when the
 	// verification starts, it is empty again when the verification returns,
-	// and its live realm must be distinct from TargetConn's.
+	// and its live realm must be distinct from TargetConnection's.
 	ShadowDatabaseURL string
-	// TargetConn is the already-open database whose metadata would be
+	// TargetConnection is the already-open database whose metadata would be
 	// baselined. It is introspected and compared against, never written, and
 	// it is required.
-	TargetConn *dbschema.DatabaseConnection
+	TargetConnection *dbschema.DatabaseConnection
 	// MigrationsDir names the migration directory in messages and is opened
 	// as the history when MigrationsFS is nil.
 	MigrationsDir string
@@ -98,6 +113,22 @@ type BaselineVerifyOptions struct {
 	MigrationsEngine string
 }
 
+// withoutHistory returns the target without the tables the migrator keeps its
+// records in. A table the replayed migrations create is compared.
+func (o BaselineVerifyOptions) withoutHistory(target *catalog.Database, desired *schemamodel.Database) (*catalog.Database, error) {
+	var selections selectext.Set
+	if runtime, ok := o.Runtime.(interface{ Selections() selectext.Set }); ok {
+		selections = runtime.Selections()
+	}
+	history := atlasfilter.NewHistoryTables(selections, o.TargetConnection.Info(),
+		revisiontable.NamedIn(string(o.RevisionTableFormat), o.MetadataSchema, o.MetadataTables))
+	selectors, err := history.In(target, desired)
+	if err != nil {
+		return nil, err
+	}
+	return history.Observed(target, selectors)
+}
+
 // VerifyBaseline replays migrations up to Version on the shadow database
 // and compares the resulting schema with the target database. Failures support
 // errors.As with [VerificationError], including the complete structured
@@ -126,7 +157,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 
 	if err := validateConnection(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		shadowConn,
 		opts.Dialect,
 		opts.Capabilities,
@@ -183,19 +214,21 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		return baselineErrorWithDisplayMessage("drop-metadata", "drop_metadata_error", err.Error(), err)
 	}
 
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
+	shadowSchema, err := readReplayed(ctx, opts.Runtime, shadowConn, opts.Schemas, migrations, nil)
 	if err != nil {
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
-	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConn.Info().Dialect, opts.Runtime)
+	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConnection.Info())
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConnection.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return baselineError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
+	if targetSchema, err = opts.withoutHistory(targetSchema, desired); err != nil {
+		return baselineError("schema-match", "history_tables_error", "leave the history tables out of the target", err)
+	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		desired,
 		targetSchema,
 		compareReplayedPatterns(opts.CompareOptions, replayedGrantPatterns(targetSchema, shadowSchema)),
@@ -234,6 +267,8 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	if kept := enumrebuild.KeptOrders(diff); opts.OnNotPlanned != nil && len(kept) > 0 {
 		opts.OnNotPlanned(kept)
 	}
+	// The error names what could not be decided, and these parts are in none.
+	undecidednote.Report(ctx, opts.Diagnostics, schemadiff.Diagnostics{Unstated: undecided.Unstated}, "the database", "the replayed migrations")
 	return baselineMatchError(diff, undecided)
 }
 
@@ -268,8 +303,11 @@ func validateBaselineTargetIdentifierSemantics(
 	shadowConn *dbschema.DatabaseConnection,
 	opts BaselineVerifyOptions,
 ) (*catalog.Database, error) {
-	targetSchema, err := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
+	agrees := func(ctx context.Context, semantics identifier.Semantics) (bool, error) {
+		return identifierSemanticsAgree(ctx, shadowConn, opts.Dialect, semantics)
+	}
+	targetSchema, err := readTargetSchema(ctx, agrees, targetRead{
+		conn: opts.TargetConnection, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
 	})
 	if err != nil {
 		return nil, wrapBaselineError(err)
@@ -287,15 +325,15 @@ type targetRead struct {
 }
 
 // readTargetSchema reads the target and refuses a shadow database whose
-// identifier semantics differ from the target's catalog: a comparison between
-// the two would then report names that only fold differently.
+// identifier semantics differ from the target's catalog, as agrees reports: a
+// comparison between the two would then report names that only fold differently.
 //
 // It asks the target only how it compares the names the target holds. What the
 // read could not describe is no obstacle to that question: the comparison with
 // the replay reports it, for the objects the replay created.
 func readTargetSchema(
 	ctx context.Context,
-	shadowConn *dbschema.DatabaseConnection,
+	agrees func(ctx context.Context, semantics identifier.Semantics) (bool, error),
 	target targetRead,
 ) (*catalog.Database, *VerificationError) {
 	targetSchema, err := dbschema.ReadSchemaWithSchemasContext(ctx, target.conn, target.schemas)
@@ -315,7 +353,7 @@ func readTargetSchema(
 			err,
 		)
 	}
-	identifierSemanticsMatch, err := identifierSemanticsAgree(ctx, shadowConn, target.dialect, semantics)
+	identifierSemanticsMatch, err := agrees(ctx, semantics)
 	if err != nil {
 		return nil, newVerificationError(
 			"identifier-semantics-check",
@@ -360,8 +398,8 @@ func validateBaselineOptions(ctx context.Context, opts BaselineVerifyOptions) er
 		return baselineError("configuration", "runtime_error", "select feature runtime", err)
 	}
 	dialect := opts.Dialect
-	if opts.TargetConn != nil {
-		dialect = opts.TargetConn.Info().Dialect
+	if opts.TargetConnection != nil {
+		dialect = opts.TargetConnection.Info().Dialect
 	}
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return baselineError(
@@ -371,7 +409,7 @@ func validateBaselineOptions(ctx context.Context, opts BaselineVerifyOptions) er
 			err,
 		)
 	}
-	if err := targetConnectionRequiredError(opts.TargetConn, "target database connection is required"); err != nil {
+	if err := targetConnectionRequiredError(opts.TargetConnection, "target database connection is required"); err != nil {
 		return wrapBaselineError(err)
 	}
 	return nil

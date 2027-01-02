@@ -5,11 +5,14 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/cockroachdb/crdbrender"
 	"ptah.run/dialect/mssql/mssqlproperty"
@@ -24,6 +27,7 @@ import (
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -122,8 +126,8 @@ func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 
 // validateRowPolicyObjects accepts the row policies a ClickHouse table
 // declares, which the renderer writes after the table's CREATE TABLE, and the
-// workload entities the ClickHouse owner plans, and refuses every other named
-// object.
+// workload entities, the settings profiles and the named collections their
+// owners plan, and refuses every other named object.
 func validateRowPolicyObjects(dialect string, objects schemaext.Objects) error {
 	all, err := objects.All()
 	if err != nil {
@@ -132,6 +136,18 @@ func validateRowPolicyObjects(dialect string, objects schemaext.Objects) error {
 	for _, object := range all {
 		if entity, ok := object.Value.(*chschema.DesiredWorkloadEntity); ok {
 			if _, err := chschema.DesiredWorkloadEntityObject(object.Ref, *entity); err != nil {
+				return err
+			}
+			continue
+		}
+		if profile, ok := object.Value.(*chprofile.Desired); ok {
+			if _, err := chprofile.DesiredObject(object.Ref.Name.Source, profile); err != nil {
+				return err
+			}
+			continue
+		}
+		if collection, ok := object.Value.(*chcollection.Desired); ok {
+			if _, err := chcollection.DesiredObject(object.Ref.Name.Source, collection); err != nil {
 				return err
 			}
 			continue
@@ -207,6 +223,8 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 		if _, err := pgpublication.DesiredObject(object.Ref, *value); err != nil {
 			return err
 		}
+	case *pgaggregate.Desired:
+		return validateAggregateObject(dialect, object.Ref, value)
 	case *pgextension.DesiredExtension:
 		if err := pgextension.ValidateRef(object.Ref); err != nil {
 			return err
@@ -219,6 +237,17 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 		return fmt.Errorf("%w: feature objects are not registered for target %q", ptaherr.ErrUnsupportedFeature, dialect)
 	}
 	return nil
+}
+
+func validateAggregateObject(dialect string, ref objectidentity.ID, value *pgaggregate.Desired) error {
+	if !slices.Contains(pgaggregate.Targets(), platform.NormalizeDialect(dialect)) {
+		return fmt.Errorf("%w: aggregate %s on target %q: only PostgreSQL and YugabyteDB have CREATE AGGREGATE",
+			ptaherr.ErrUnsupportedFeature, pgaggregate.Name(ref), dialect)
+	}
+	if err := pgaggregate.ValidateRef(ref); err != nil {
+		return err
+	}
+	return pgaggregate.ValidateDesired(value)
 }
 
 func prepareFacets(dialect string, facets schemaext.Facets) (schemaext.Facets, error) {

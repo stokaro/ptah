@@ -207,6 +207,27 @@ also declares its database. The plan leaves undeclared databases and their
 tables alone. It orders views and materialized views after the objects
 they read across databases.
 
+A declared database may state its engine and a comment. SQL takes both as
+`SHOW CREATE DATABASE` prints them, HCL as `engine = Atomic` or
+`engine = sql("SQLite('archive.db')")` in a `schema` block, and Go as
+`//ptah:schema:schema name="raw" engine="Atomic"`. YAML declares no databases.
+
+```sql
+CREATE DATABASE raw ENGINE = Atomic COMMENT 'landing zone';
+```
+
+Ptah writes both into the `CREATE DATABASE` of a database it creates, and plans no
+change of either on a database that exists. Where the server holds another engine
+or comment, the comparison says so and the plan goes on:
+
+```text
+UNMANAGED: database raw: the engine Atomic is kept, and the schema declares Memory; no plan changes the engine of a database
+```
+
+An inspection leaves out `Atomic`, the engine a database has when its statement
+names none. `CREATE DATABASE ... ON CLUSTER` is refused: which servers run a
+statement is set by [the cluster plan](#cluster-plans), not by the schema.
+
 For a URL naming one database, a document may leave a table unqualified,
 or name that database. A YAML
 table names its database in its `schema` key; a bare table key such as `app.t` is
@@ -1546,8 +1567,8 @@ table "events" {
 
 Both `sort` and `partition` take a `columns` list or ordered `on` blocks.
 A column can use `default_kind = MATERIALIZED` with `default = sql("...")`.
-HCL refuses an unsupported `assume`, view `definer`, materialized view
-`to`, schema `engine`, `resource` or `workload` by name on this target.
+HCL refuses an unsupported view `definer`, materialized view
+`to`, `resource` or `workload` by name on this target.
 
 A table with no projection declaration keeps its projections. The comparison
 reports them as unmanaged. Declaring at least one projection manages the set,
@@ -1556,6 +1577,40 @@ HCL to remove every projection. Ptah drops and adds a changed projection.
 On an existing table, each addition has a separate `MATERIALIZE PROJECTION`
 step. This mutation builds the projection on existing parts and can take
 time on large tables.
+
+### The structure of another table
+
+A SQL file may give a table the structure of one it declares earlier, which is the
+usual way to put a `Distributed` table over a local one:
+
+```sql
+CREATE TABLE events (id UInt64, day Date) ENGINE = MergeTree ORDER BY id;
+CREATE TABLE events_all AS events ENGINE = Distributed('main', currentDatabase(), 'events');
+```
+
+Ptah writes the columns out in the statement it plans, and takes what the server
+takes. Measured alike on 24.10 and 26.12:
+
+- Without an `ENGINE`, the new table has everything the other one has.
+- With an `ENGINE`, it has the columns with their defaults, codecs and comments,
+  the `CHECK` and `ASSUME` constraints, and the table comment unless the statement
+  writes its own.
+- An engine of the MergeTree family also takes the column TTLs, the data-skipping
+  indexes, the projections, and each of `PARTITION BY`, `PRIMARY KEY`, `ORDER BY`
+  and `SAMPLE BY` the statement does not write. The table `TTL` and the `SETTINGS`
+  are not taken.
+
+An `ALTER TABLE` between the two statements counts. Ptah refuses by name the forms
+whose columns a schema file does not state:
+
+- `AS` a view, or a table the file declares later or not at all;
+- `AS` a table function, such as `numbers(3)`;
+- `CLONE AS`, which copies rows;
+- an engine with no column list, such as `CREATE TABLE ts ENGINE = TimeSeries`;
+- `AS` a table with a clause such as `ORDER BY` and no `ENGINE`, which 24.10 and
+  26.12 read as different tables.
+
+### Replicated engines without coordinates
 
 A `Replicated*MergeTree` engine written without its Keeper path and replica
 name, such as `ENGINE = ReplicatedMergeTree` or
@@ -2151,7 +2206,8 @@ from the table during the copy would come back; the table's own merges can remov
 rows when its engine merges rows or it has a `TTL`, so that half is left out for
 such a table. Either way the table is as it was.
 
-The new table keeps every `ASSUME` constraint and takes the declared
+The new table takes the declared `ASSUME` constraints, and keeps the ones the
+table has where the schema declares none. It takes the declared
 projections. If you leave projections unmanaged, the copy keeps the
 projections of the source. A check compares the projections before copying
 rows. For a changed set, it checks both tables against the planned names.
@@ -2180,7 +2236,8 @@ something is refused before anything is created:
 
 - a column with `STATISTICS` or `SETTINGS`, which Ptah does not carry;
 - a projection that uses a column the declaration drops;
-- an `ASSUME` constraint that uses a column the declaration drops.
+- an `ASSUME` constraint the schema does not declare, over a column the
+  declaration drops.
 
 The columns follow the declaration:
 
@@ -2449,9 +2506,72 @@ constraints before its column changes and adds them after. `ADD COLUMN` has no
 `CHECK`, so a column added with a `check` takes its constraint from an
 `ADD CONSTRAINT` of its own.
 
-ClickHouse also has `ASSUME`, a constraint the query optimizer reads and no row is
-checked against. No schema source declares one. Ptah reads it, and a table rebuild
-carries it onto the new table; see [Creating a table again](#creating-a-table-again).
+## ASSUME constraints
+
+An `ASSUME` constraint is a condition the query optimizer takes as true. The server
+checks no row against it, so a query over rows that break the condition can answer
+wrongly. Every source but DBML declares one:
+
+<Tabs syncKey="schema-source">
+<TabItem label="SQL">
+
+```sql
+CREATE TABLE events (
+  id UInt64,
+  url String,
+  domain String,
+  CONSTRAINT domain_of_url ASSUME domain = domain(url)
+) ENGINE = MergeTree ORDER BY id;
+```
+
+</TabItem>
+<TabItem label="YAML">
+
+```yaml
+constraints:
+  domain_of_url:
+    table: events
+    type: ASSUME
+    check: domain = domain(url)
+```
+
+</TabItem>
+<TabItem label="HCL">
+
+```hcl
+check "domain_of_url" {
+  expr   = "domain = domain(url)"
+  assume = true
+}
+```
+
+</TabItem>
+<TabItem label="Go annotations">
+
+```go
+//ptah:schema:constraint name="domain_of_url" type="ASSUME" table="events" check="domain = domain(url)"
+```
+
+</TabItem>
+</Tabs>
+
+The constraint needs a name. A table has one name for its `CHECK` and `ASSUME`
+constraints together, so a schema that gives one name to both is refused. Every
+target but ClickHouse refuses an `ASSUME` constraint.
+
+A plan drops an `ASSUME` constraint before its column changes and adds one after
+them, as it does for a `CHECK`, and a changed condition is a drop and an addition.
+The plan scans no rows for it, and a comment above each addition says so:
+
+```sql
+-- CLICKHOUSE: no row of events is checked against the ASSUME constraint domain_of_url; the query optimizer takes it as true
+ALTER TABLE `events` ADD CONSTRAINT `domain_of_url` ASSUME (domain = domain(url));
+```
+
+A table that declares no `ASSUME` constraint keeps the ones it has, and the
+comparison reports each as unmanaged. Declaring at least one manages the set, so
+Ptah drops a constraint the set leaves out. Write `assumptions = []` in the HCL
+`table` block to remove every one.
 
 ## Data-skipping indexes
 
@@ -3491,9 +3611,7 @@ An error, a log line of a migration run and a row of the revision table show the
 statement with `[HIDDEN]`. The SQL that `ptah schema apply` and
 `ptah schema plan` write for review holds the credential of the declaration,
 because it is the SQL that runs. To keep the credential of an integration out of
-both, create a
-[named collection](https://clickhouse.com/docs/operations/named-collections) on
-the server and name it in the query:
+both, declare a [named collection](#named-collections) and name it in the query:
 
 ```sql
 CREATE VIEW remote_orders AS
@@ -3576,14 +3694,15 @@ reports for the role on the table, whatever the release calls it.
 `DROP ROLE IF EXISTS` has a rendering for a schema source that spells one out,
 but comparison never plans it — see "Roles are never dropped" below.
 
-What Ptah manages here is roles and grants, and nothing else in ClickHouse's
-access control:
+What Ptah manages here is roles and grants. Row policies and
+[settings profiles](#settings-profiles) have sections of their own, and the rest
+of ClickHouse's access control is not managed:
 
 | Not managed | What that means for you |
 | --- | --- |
 | Users | No user is created, altered, or read, so no credential enters a description, a plan, or a log. Provision users outside Ptah and grant them a managed role. |
 | Role membership of a user | A user is not managed, so `GRANT <role> TO <user>` is not modeled. Role-in-role membership is: see below. |
-| Quotas, settings profiles | Outside the schema model entirely; a declaration cannot express them and a read does not report them. |
+| Quotas | Outside the schema model entirely; a declaration cannot express them and a read does not report them. |
 | Column-scoped grants | `GRANT SELECT(id) ON db.t` is refused when declared and excluded when read. Grants are managed at database and table scope. |
 | Wildcard and global scopes | `*.*`, `db.prefix_*` and `db*.*` are refused when declared. Such a grant reaches objects no declared schema describes. See below for one the server holds. |
 | Privilege names the server rewrites | `ALL`, `CREATE`, `DROP`, `SYSTEM`, `SYSTEM FLUSH`, `ACCESS MANAGEMENT`, `SHOW ACCESS`, `SHOW FILESYSTEM CACHES`, and — at table scope only — `SHOW` and `ALTER`. See below. |
@@ -4167,6 +4286,9 @@ with SQL; Ptah does not read them.
 Dev-database replay keeps refusing `CREATE RESOURCE` and `CREATE WORKLOAD`,
 even for trusted SQL, because replaying one on a dev server changes that
 server's scheduling. Planning reads a declaration without replaying it.
+`ptah schema inspect --schema-file` with a `--dev-url` writes the file to the dev
+database, and it is refused when the file declares an entity the dev server does not
+hold. It is accepted on a server the run owns or trusts the SQL on.
 
 ### Limitations
 
@@ -4180,6 +4302,313 @@ server's scheduling. Planning reads a declaration without replaying it.
   them on the target. Replay refuses entities, so
   the dev server holds only those created on it by hand. Use a dev server that
   holds none, or leave the kind out with `--exclude '*[type=workload_entity]'`.
+
+## Settings profiles
+
+A settings profile holds settings with their limits, and names the users and
+roles they apply to. It belongs to the server, not to a database. Declare one in
+any of the four formats:
+
+<Tabs>
+<TabItem label="SQL">
+
+```sql title="schema.sql"
+CREATE ROLE analyst;
+CREATE SETTINGS PROFILE analyst_limits
+SETTINGS INHERIT base, max_memory_usage = 10000000000 MAX 20000000000 CONST
+TO analyst;
+```
+
+</TabItem>
+<TabItem label="HCL">
+
+```hcl title="schema.hcl"
+role "analyst" {}
+
+settings_profile "analyst_limits" {
+  setting "max_memory_usage" {
+    value       = 10000000000
+    max         = 20000000000
+    writability = CONST
+  }
+  inherit = ["base"]
+  to      = [role.analyst]
+}
+```
+
+</TabItem>
+<TabItem label="YAML">
+
+```yaml title="schema.yaml"
+roles:
+  analyst: {}
+settings_profiles:
+  analyst_limits:
+    inherit: [base]
+    settings:
+      max_memory_usage: {value: 10000000000, max: 20000000000, writability: CONST}
+    to: analyst
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="schema.go"
+//ptah:schema:role name="analyst"
+//ptah:schema:settingsprofile name="analyst_limits" settings="max_memory_usage = 10000000000 MAX 20000000000 CONST" inherit="base" to="analyst"
+type Access struct{}
+```
+
+</TabItem>
+</Tabs>
+
+A setting takes a value, a minimum, a maximum and a writability: `CONST`,
+`WRITABLE` or `CHANGEABLE_IN_READONLY`. A profile applies to the users and roles it
+names, to `ALL`, or to `ALL EXCEPT` some.
+
+### What a declared profile manages
+
+A declaration describes the whole profile. A setting, an inherited profile or a
+role it leaves out is taken off the profile on the server. A change is one
+`ALTER SETTINGS PROFILE` that writes the clauses that differ, `SETTINGS` or `TO`.
+A new profile is created after the roles it applies to and after the profiles it
+inherits.
+
+Ptah compares a value with what the server stores for it. `'10G'` is the same as
+`10000000000`, `false` is the same as `0`, and `'auto'` is the same as the number
+the server chose. Inherited profiles are written before the settings, so a setting
+of the profile wins over an inherited one. ClickHouse 24.10 lets an inherited
+profile win when a statement wrote it after the setting, and Ptah writes such a
+profile again.
+
+A profile the schema does not declare is kept and reported:
+
+```text title="stderr"
+UNMANAGED: ClickHouse settings profile etl: the schema does not declare it, so nothing is planned for it; DROP SETTINGS PROFILE in a migration removes it
+```
+
+The profiles of the server's `users.xml`, `default` and `readonly` in the official
+image, cannot be changed by a statement. Ptah does not report them. If you declare
+one, the plan says that it could not compare it, and changes nothing.
+
+### Reads, scope and refused forms
+
+Ptah reads `system.settings_profiles` and `system.settings_profile_elements`. An
+account without `SELECT` on both leaves the profiles not inspected. A declared
+profile is then reported as not compared, and a schema that `ptah schema inspect`
+writes starts with `ptah:not-described settings_profile`.
+
+A declaration refuses `IF NOT EXISTS`, `OR REPLACE`, `ON CLUSTER`,
+`IN <access storage>` and `TO CURRENT_USER`. The selector
+`*[type=settings_profile]` leaves every profile out of a run, and so does
+`settings_profiles = false` in the `mode "clickhouse"` block of `atlas.hcl`. Dev-database
+replay refuses `CREATE SETTINGS PROFILE`, with [trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust)
+too, because a profile can limit the run's own work.
+
+`ptah schema inspect` also describes the roles a profile names, so the document can
+be applied to a server that has neither the profile nor the roles.
+
+## Named collections
+
+A named collection holds the connection parameters of an integration under one
+name, such as the address and the password a `Kafka` or `MySQL` table uses. It
+belongs to the server. Ptah treats every value of a collection as a secret.
+
+<Tabs>
+<TabItem label="SQL">
+
+```sql title="schema.sql"
+CREATE NAMED COLLECTION orders_db AS
+  host = 'orders.internal',
+  user = 'reader',
+  password = $PTAH_SECRET_ORDERS_PASSWORD NOT OVERRIDABLE;
+CREATE TABLE orders (id UInt64) ENGINE = MySQL(orders_db, table = 'orders');
+```
+
+</TabItem>
+<TabItem label="HCL">
+
+```hcl title="schema.hcl"
+variable "orders_password" {
+  type = string
+}
+
+named_collection "orders_db" {
+  item "host" {
+    value = "orders.internal"
+  }
+  item "user" {
+    value = "reader"
+  }
+  item "password" {
+    value       = var.orders_password
+    overridable = DENY
+  }
+}
+```
+
+</TabItem>
+<TabItem label="YAML">
+
+```yaml title="schema.yaml"
+named_collections:
+  orders_db:
+    items:
+      host: orders.internal
+      user: reader
+      password: {value: $PTAH_SECRET_ORDERS_PASSWORD, overridable: false}
+```
+
+</TabItem>
+<TabItem label="Go">
+
+```go title="schema.go"
+//ptah:schema:namedcollection name="orders_db" items="host = 'orders.internal', user = 'reader', password = $PTAH_SECRET_ORDERS_PASSWORD NOT OVERRIDABLE"
+type Integrations struct{}
+```
+
+</TabItem>
+</Tabs>
+
+The server needs a user with `named_collection_control` in its configuration. No
+`GRANT` gives that right.
+
+### Where a value comes from
+
+A value is a literal, an HCL variable, or a reference to an environment variable
+whose name starts with `PTAH_SECRET_`. No statement Ptah prints or writes holds a
+value. It holds a reference:
+
+```sql title="Planned statement"
+CREATE NAMED COLLECTION orders_db AS host = $PTAH_SECRET_COLLECTION_ORDERS_DB_HOST, user = $PTAH_SECRET_COLLECTION_ORDERS_DB_USER, password = $PTAH_SECRET_ORDERS_PASSWORD NOT OVERRIDABLE;
+```
+
+Ptah writes the value in place of the reference right before it sends the
+statement. `ptah schema apply` and `ptah schema test` take a literal and an HCL variable
+from the schema they read. A saved plan and a migration file hold no value, so the run that applies one
+reads each from the environment. The variable of a literal is
+`PTAH_SECRET_COLLECTION_`, the name of the collection and the key, in upper case and
+with an underscore for every other character.
+
+A reference stands without quotes, as `$PTAH_SECRET_ORDERS_PASSWORD`. Every schema
+format refuses `${PTAH_SECRET_ORDERS_PASSWORD}` and a prefix in lower case, and a SQL
+file refuses a reference inside quotes, because the server would store that text as
+the value.
+
+A run checks the variables before its first statement, and is refused when one is
+not set. So is a replay of migrations on a dev database, before it changes the dev
+server. ClickHouse itself refuses a statement with a reference, so a migration file
+run without Ptah stores nothing wrong. A migration written by hand may hold a
+literal. Ptah then shows the statement with `[HIDDEN]` in its log lines, errors and
+revision table.
+
+### Changes and hidden values
+
+A declaration describes every key of the collection. Ptah adds, changes and deletes
+keys in place. A collection is written before the tables, dictionaries and views
+that may use it. A key and a collection are removed after them, since ClickHouse
+26.12 refuses to drop a collection a table uses.
+
+The server shows a value only to an account with
+`SHOW NAMED COLLECTIONS SECRETS`. ClickHouse 26.12 also hides every value unless the
+server setting `display_secrets_in_show_and_select` is on. Ptah never overwrites a
+value because it could not read it:
+
+| The declaration holds | The server shows the value | The plan |
+| --- | --- | --- |
+| A literal or an HCL variable | Yes | Writes the declared value where it differs. |
+| A literal or an HCL variable | No | Leaves the value as it is. |
+| A `$PTAH_SECRET_` reference | Either | Leaves the value as it is. |
+
+In the last two cases nothing was compared, so the server can hold another value.
+Every command that compares, plans or verifies a schema then names the collection
+and the key, and never a value. `ptah schema drift`, `ptah schema compare` and
+`ptah migrations drift` list the key of a reference in their report, and
+`ptah schema test` in the step. Any other note is a warning on standard error:
+
+```text title="Warning of ptah schema apply"
+warning: 1 named collection value was not compared between the database and the desired schema: "orders_db.password": the schema names an environment variable in place of the value, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration
+```
+
+A reference changes no exit status. A literal the server hides counts as an
+undecided object, so `ptah schema drift` and `ptah schema compare --exit-code` exit
+with 1 for it.
+
+To write a new value, use a migration:
+
+```sql title="migrations/20270101000001_rotate.up.sql"
+ALTER NAMED COLLECTION orders_db SET password = $PTAH_SECRET_ORDERS_PASSWORD;
+```
+
+Ptah does not fetch values for the comparison. It asks the server for a salted
+digest of each. `ptah schema inspect` writes a reference for every value, and so does
+`ptah schema export`. An export of Go annotations that state a value themselves names
+the variable to set, and refuses `--cleanup-go-annotations`, which would remove the
+one copy of the value.
+
+`ptah schema diff` between two schema files compares what the files state. Another
+literal is a change, and so is another variable. A diff between a schema file and a
+database compares a literal of the file, whichever side the file is on.
+
+Two values that are both on a server are never compared, since Ptah reads neither.
+That is so for a diff between two databases, and for migrations or a schema file that
+a command replays on a dev database. The keys are compared and named as above:
+
+```text title="Output of ptah migrations drift"
+No drift: the database matches the schema its 1 applied migration produces.
+
+Not compared: named collection value "orders_db.password": Ptah reads no value from a server, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration
+```
+
+A plan does not change the `OVERRIDABLE` flag of a key when the declaration states
+none. ClickHouse 24.10 does not show the flag, so a declared one is reported as not
+compared there.
+
+`ptah migrations generate` writes a down file that gives an earlier value back from
+the variable of its key, and a `Recovery limit` comment that names the variables to
+set first. The earlier values are not recorded.
+
+### Scope and limits
+
+A collection the schema does not declare is kept and reported, as a
+[settings profile](#settings-profiles) is, and `DROP NAMED COLLECTION` in a migration
+removes one. A collection of the server's configuration files cannot be changed by a
+statement, so a declaration of one is reported as not compared.
+
+The server lists only the collections an account may see. On ClickHouse 26.12 an
+account without `SHOW NAMED COLLECTIONS` on all of them leaves the kind not
+inspected, and a collection it does not see is not planned. ClickHouse 24.10 does
+not say whether the list is whole. There Ptah plans the collection as new, and the
+server refuses the statement if the name is taken.
+
+ClickHouse 24.10 also does not say whether a statement created a collection or a
+configuration file defines it. Ptah describes the collection there and warns about it.
+Leave a collection of a configuration file out of the schema: a statement that changes
+one fails.
+
+### On a dev database
+
+Settings profiles and named collections belong to the whole dev server. A command that
+replays migrations or a schema file on a dev database describes the ones the migrations
+or the file write, and no other object of that server. A rehearsal of a plan leaves out
+each one of the target that the plan does not write. So the two servers need not hold
+the same objects, and an account that may not list them stops a run only where the
+schema or a migration names one.
+
+`ptah schema inspect --schema-file` with a `--dev-url` refuses a file that declares a
+collection or a settings profile the dev server does not hold, so no credential is
+left on a shared dev server. It is accepted on a server the run owns, such as one of
+a `docker://` URL. A named collection is also accepted on a server the run trusts the
+SQL on.
+
+Such a replay needs the variables of the values, since the dev server stores them. The
+collection stays on a server the run does not own, and the next replay of the same
+migrations fails because the name is taken. Drop it, or use a `docker://` URL. A
+checkpoint names the variable of the collection and the key, whatever variable the
+migrations name.
+
+A table that uses a collection needs it on the dev server. Create the collection there
+before a rehearsal of a plan that changes the table.
 
 ## The revision table's storage engine
 

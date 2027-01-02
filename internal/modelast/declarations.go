@@ -48,6 +48,11 @@ type Lowering struct {
 	// its grant. SQL Server removes an ordinary grant when the option revoke
 	// runs on it, so the grant must restore the declared base permission.
 	GrantOptionRevokesFirst bool
+	// KeyGrantsFirst places the grants of REFERENCES on a declared table before
+	// the foreign keys ([tablelookup.IsKeyGrant]). Oracle answers
+	// ORA-00942 to a key into a table of another account while the owner of the
+	// referencing table has no REFERENCES on it.
+	KeyGrantsFirst bool
 }
 
 // grantName binds GrantPath to the lowering's database path, and is nil where
@@ -88,6 +93,7 @@ func walkDeclarations(database schemamodel.Database, target string, lowering Low
 	if err != nil {
 		return err
 	}
+	sequence.readRoutines(schemaext.DefinedRoutines(database.FeatureObjects), lowering.ResolvesBodyAtCreate)
 	nodes, typeStart, typeEnd := sequence.nodes, sequence.typeStart, sequence.typeEnd
 	common, metadata := declarationCommonGraph(nodes, sequence.metadata)
 	semantics := identifier.ForDialect(target)
@@ -187,6 +193,37 @@ func captureCommonSequence(tables schemamodel.Database, target string, lowering 
 	}
 	sequence.metadata = metadata
 	return sequence.withoutDeclaredObjectPermissions(objects), nil
+}
+
+// readRoutines adds to the metadata of each CREATE FUNCTION whose body the
+// server resolves when it runs the statement, and of each CREATE VIEW, a read of
+// each routine an owner defines that the body names, such as an aggregate. The
+// read orders the statement after the owner's.
+func (s commonSequence) readRoutines(defined []schemaext.DefinedRoutine, resolves deporder.BodyResolution) {
+	if resolves == nil || len(defined) == 0 {
+		return
+	}
+	for i, node := range s.nodes {
+		var body string
+		switch created := node.(type) {
+		case *ast.CreateFunctionNode:
+			if resolves(schemamodel.Function{Language: created.Language}) {
+				body = created.Body
+			}
+		case *ast.CreateViewNode:
+			body = created.Body
+		case *ast.CreateMaterializedViewNode:
+			body = created.Body
+		}
+		if body == "" || len(s.metadata[i].Effects) == 0 {
+			continue
+		}
+		for _, routine := range defined {
+			if deporder.ReferencesIdentifier(body, routine.ID.Name.Source) {
+				s.metadata[i].Effects = append(s.metadata[i].Effects, plangraph.Effect{Subject: routine.ID, Action: plangraph.Read})
+			}
+		}
+	}
 }
 
 // withoutDeclaredObjectPermissions takes out of the sequence each GRANT and

@@ -21,7 +21,7 @@ func TestMigrateDownServerDetails_HappyPath(t *testing.T) {
 	f := newDocumentRollback(c)
 	c.Assert(os.WriteFile(filepath.Join(f.dir, "0000000002_orders.down.sql"), []byte("DELETE FROM missing;\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := f.down("--target", "0", "--confirm", "--json", "--server-details")
+	stdout, stderr, err := f.down("--target", "0", "--confirm", "--format=json", "--server-details")
 
 	c.Assert(err, qt.IsNotNil)
 	decoder := json.NewDecoder(strings.NewReader(stdout))
@@ -45,7 +45,7 @@ func TestMigrateDownWithoutServerDetails(t *testing.T) {
 	f := newDocumentRollback(c)
 	c.Assert(os.WriteFile(filepath.Join(f.dir, "0000000002_orders.down.sql"), []byte("DELETE FROM missing;\n"), 0o600), qt.IsNil)
 
-	stdout, stderr, err := f.down("--target", "0", "--confirm", "--json")
+	stdout, stderr, err := f.down("--target", "0", "--confirm", "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(decodeRunDocument(c, stdout).Failure, qt.DeepEquals, &migrator.RunFailure{Version: 2, VersionKey: "2", Statement: 1, Statements: 1})

@@ -4,20 +4,17 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbreset"
-	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/dbschema/schematx"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
 )
@@ -89,12 +86,9 @@ type realmCleanupPlan struct {
 	keptSchema   string
 }
 
-type transactionWriter struct {
-	beginContext     context.Context
-	canceledRollback bool
-	mu               sync.Mutex
-	tx               *sql.Tx
-	dryRun           bool
+// executer runs a statement on the writer's own connection or in a transaction.
+type executer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
 func NewSQLServerWriter(db *sql.DB, schema string) *Writer {
@@ -112,105 +106,39 @@ func NewSQLServerWriterForRunner(runner sqlrunner.Runner, schema string) *Writer
 
 func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
+		schematx.LogStatement(ctx, sqlExpr, args)
 		return nil
 	}
 	if w.db == nil {
 		return fmt.Errorf("no database connection")
 	}
-	if _, err := w.db.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return fmt.Errorf("sqlserver: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
-	}
-	return nil
-}
-
-func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would begin transaction")
-		return &transactionWriter{dryRun: true}, nil
-	}
-	if w.db == nil {
-		return nil, fmt.Errorf("no database connection")
-	}
-	tx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	return &transactionWriter{beginContext: ctx, tx: tx}, nil
-}
-
-func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
-	_, err := w.ExecContext(ctx, sqlExpr, args...)
+	_, err := execute(ctx, w.db, sqlExpr, args)
 	return err
 }
 
-// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
-// that writes inside the transaction can count the rows its statement matched.
-// A dry run counts zero.
-func (w *transactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return driver.RowsAffected(0), nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil, fmt.Errorf("transaction is closed")
-	}
-	result, err := w.tx.ExecContext(ctx, sqlExpr, args...)
+// execute runs one statement on target and names it in a failure.
+func execute(ctx context.Context, target executer, sqlExpr string, args []any) (sql.Result, error) {
+	result, err := target.ExecContext(ctx, sqlExpr, args...)
 	if err != nil {
 		return nil, fmt.Errorf("sqlserver: SQL execution failed: %w\nSQL: %s", err, sqlExpr)
 	}
 	return result, nil
 }
 
-// ScanRow reads one row in the transaction into dest, so a caller that writes
-// there can read back what it wrote. A query that finds no row returns
-// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
-func (w *transactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
+func (w *Writer) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
-		return sql.ErrNoRows
+		return schematx.RowTransaction{Transaction: schematx.DryRun("transaction")}, nil
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
+	tx, err := schematx.Begin(ctx, schematx.On(w.db), schematx.Steps{
+		Execute: func(ctx context.Context, open *schematx.Open, sqlExpr string, args []any) (sql.Result, error) {
+			return execute(ctx, open.Tx, sqlExpr, args)
+		},
+	})
+	if err != nil {
+		return nil, err
 	}
-	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
+	return schematx.RowTransaction{Transaction: tx}, nil
 }
-
-func (w *transactionWriter) Commit() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would commit transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	err := w.tx.Commit()
-	w.tx = nil
-	return err
-}
-
-func (w *transactionWriter) Rollback() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would rollback transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil
-	}
-	err := w.tx.Rollback()
-	w.canceledRollback = w.beginContext != nil && w.beginContext.Err() != nil
-	w.tx = nil
-	return err
-}
-
-func (w *transactionWriter) IsDryRun() bool { return w.dryRun }
 
 func (w *Writer) DropAllTables(ctx context.Context) (resultErr error) {
 	if w.dryRun {
@@ -1589,14 +1517,6 @@ func (w *Writer) SetDryRun(dryRun bool) { w.dryRun = dryRun }
 
 func (w *Writer) IsDryRun() bool { return w.dryRun }
 
-// RolledBackByCancellation reports cancellation of the database/sql transaction
-// context observed after Rollback. A canceled statement context is insufficient.
-func (w *transactionWriter) RolledBackByCancellation() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.canceledRollback
-}
-
 // databaseRole is one database role beyond the fixed roles and public.
 type databaseRole struct {
 	id   int
@@ -1698,16 +1618,6 @@ func collectStatements(ctx context.Context, tx *sql.Tx, query string) ([]string,
 		statements = append(statements, statement)
 	}
 	return statements, rows.Err()
-}
-
-// SchemaQueryRunner binds schema and data reads to this live transaction.
-func (w *transactionWriter) SchemaQueryRunner() sqlrunner.Runner {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.dryRun || w.tx == nil {
-		return nil
-	}
-	return sqlrunner.NewTx(w.tx)
 }
 
 // RealmSchemas lists the schemas a database-wide read covers.

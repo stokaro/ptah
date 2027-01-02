@@ -37,6 +37,20 @@ var propertyTargets = descriptortable.NewIndex(func(dialects []descriptor.Dialec
 	return targets
 })
 
+// The attributes of MySQL alone: a table's secondary engine, and whether a
+// column belongs to it. Another target's document does not read them, MariaDB's
+// included.
+const (
+	secondaryEngineAttribute = "secondary_engine"
+	secondaryAttribute       = "secondary"
+)
+
+// readsProperty reports whether the document's target reads the attribute
+// name of block, as every document that names no target does.
+func (p *parser) readsProperty(block propertyBlock, name string) bool {
+	return p.dialect == "" || slices.Contains(propertyTargets.Get()[block][name], p.dialect)
+}
+
 // atlasProperties states options of a block, such as a table's
 // auto_increment and charset, which only the MySQL family has, or its strict
 // and without_rowid, which only SQLite has, as the platform properties of
@@ -69,9 +83,19 @@ func atlasProperties(overrides map[string]map[string]string, block propertyBlock
 }
 
 // ColumnOverrides maps direct column settings to the same target overrides
-// as an HCL read. The artifact writer uses it to produce stable bytes.
-func ColumnOverrides(overrides map[string]map[string]string, settings map[string]string) map[string]map[string]string {
-	return atlasProperties(overrides, columnProperties, settings)
+// as an HCL read. The artifact writer uses it to produce stable bytes. rest is
+// the names of settings that no target reads as a property of a column.
+func ColumnOverrides(overrides map[string]map[string]string, settings map[string]string) (joined map[string]map[string]string, rest []string) {
+	return atlasProperties(overrides, columnProperties, settings), unreadProperties(columnProperties, settings)
+}
+
+// TableOverrides is [ColumnOverrides] for the direct settings of a table.
+func TableOverrides(overrides map[string]map[string]string, settings map[string]string) (joined map[string]map[string]string, rest []string) {
+	return atlasProperties(overrides, tableProperties, settings), unreadProperties(tableProperties, settings)
+}
+
+func unreadProperties(block propertyBlock, settings map[string]string) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(settings)), func(name string) bool { return len(propertyTargets.Get()[block][name]) > 0 })
 }
 
 // IndexOverrides maps direct index settings to the target overrides

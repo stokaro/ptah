@@ -59,12 +59,21 @@ func addsUnnamedKey(diff *difftypes.SchemaDiff, table schemacapture.TableObserva
 
 func constraintTransitions(diff *difftypes.SchemaDiff, before, after schemacapture.TableObservation, columns []catalog.Constraint, semantics identifier.Semantics) []schemaprojection.ConstraintChange {
 	parent := semantics.QualifiedTableIdentityKey(before.Table.QualifiedName())
-	var names []string
-	seen := make(map[string]bool)
+	type constraintName struct{ name, kind string }
+	var names []constraintName
+	seen := make(map[constraintName]bool)
 	selectName := func(table, name, kind string) {
-		key := semantics.IndexIdentityKey(name)
-		if kind != "CHECK" && semantics.QualifiedTableIdentityKey(table) == parent && !seen[key] {
-			names = append(names, name)
+		if kind == "CHECK" || semantics.QualifiedTableIdentityKey(table) != parent {
+			return
+		}
+		// One name is one constraint, unless the engine keeps the names of
+		// each kind apart.
+		if !semantics.ConstraintNamesPerType {
+			kind = anyKind
+		}
+		key := constraintName{name: semantics.IndexIdentityKey(name), kind: kind}
+		if !seen[key] {
+			names = append(names, constraintName{name: name, kind: kind})
 			seen[key] = true
 		}
 	}
@@ -78,17 +87,20 @@ func constraintTransitions(diff *difftypes.SchemaDiff, before, after schemacaptu
 		selectName(added.QualifiedTableName(), added.Name, added.Type)
 	}
 	var changes []schemaprojection.ConstraintChange
-	for _, name := range names {
+	for _, selected := range names {
 		changes = append(changes, schemaprojection.ConstraintChange{
-			Before: capturedConstraint(before.Constraints, name, semantics), After: capturedConstraint(after.Constraints, name, semantics),
+			Before: capturedConstraint(before.Constraints, selected.name, selected.kind, semantics),
+			After:  capturedConstraint(after.Constraints, selected.name, selected.kind, semantics),
 		})
 	}
 	return changes
 }
 
-func capturedConstraint(constraints []catalog.Constraint, name string, semantics identifier.Semantics) *catalog.Constraint {
+// capturedConstraint is the constraint called name, of kind unless kind is
+// [anyKind].
+func capturedConstraint(constraints []catalog.Constraint, name, kind string, semantics identifier.Semantics) *catalog.Constraint {
 	for _, constraint := range constraints {
-		if semantics.IndexIdentityKey(constraint.Name) == semantics.IndexIdentityKey(name) {
+		if semantics.IndexIdentityKey(constraint.Name) == semantics.IndexIdentityKey(name) && (kind == anyKind || constraint.Type == kind) {
 			return new(constraint.Clone())
 		}
 	}

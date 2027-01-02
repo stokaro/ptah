@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/planner/columnchange"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/keyrelease"
 )
 
@@ -66,7 +67,7 @@ func (p *Planner) behindTheirKeys(
 // full-text index and from an index that cannot hold its new width or type.
 // The replacement is created after the type change using the regular index
 // phase. An index still needed by a foreign key or counter keeps its ordering.
-func (p *Planner) releaseIncompatibleIndexes(diff *difftypes.SchemaDiff, droppedKeys map[constraintHostKey]struct{}, keys autoIncrementKeys) keyrelease.Releases {
+func (p *Planner) releaseIncompatibleIndexes(diff *difftypes.SchemaDiff, droppedKeys constraintplan.Drops, keys autoIncrementKeys) keyrelease.Releases {
 	if !p.isMySQLFamily() {
 		return keyrelease.Releases{}
 	}
@@ -114,14 +115,14 @@ func largeVarchar(dataType string) bool {
 	return err == nil && length > 768
 }
 
-func indexHeldByForeignKey(diff *difftypes.SchemaDiff, index catalog.Index, dropped map[constraintHostKey]struct{}, keys autoIncrementKeys) bool {
+func indexHeldByForeignKey(diff *difftypes.SchemaDiff, index catalog.Index, dropped constraintplan.Drops, keys autoIncrementKeys) bool {
 	onTable := keys.tableKey(index.QualifiedTableName())
 	covers := func(table string, columns []string) bool {
 		return keys.tableKey(table) == onTable && len(columns) > 0 && len(columns) <= len(index.Columns) &&
 			slices.EqualFunc(columns, index.Columns[:len(columns)], keys.sameColumn)
 	}
 	return slices.ContainsFunc(diff.DeclaredForeignKeys, func(fk difftypes.ForeignKeyDeclaration) bool {
-		_, released := dropped[constraintscope.Identity(keys.semantics, fk.TableName, fk.Name)]
+		released := dropped.Has(constraintscope.Identity(keys.semantics, fk.TableName, fk.Name), "FOREIGN KEY")
 		columns := fk.ForeignColumns
 		if len(columns) == 0 && fk.ForeignColumn != "" {
 			columns = []string{fk.ForeignColumn}

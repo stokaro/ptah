@@ -9,7 +9,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
@@ -90,7 +89,7 @@ var uninspectedTopics = []schemaext.KindCoverage{{Model: topicModel,
 // keeps whatever the source claims about its kind keeps its grants too, as
 // the YDB engine built into the host at 74de0b65b kept the grant on a resource
 // pool a source leaves out; without the rule the comparison revokes it.
-func TestGrantsWithObjects_AnUndescribedObjectKeepsItsGrants(t *testing.T) {
+func TestGrants_AnUndescribedObjectKeepsItsGrants(t *testing.T) {
 	for _, test := range []ownedObjectsTest{
 		{name: "no claim about the kind"},
 		{name: "the kind not described", kinds: uninspectedTopics},
@@ -104,7 +103,7 @@ func TestGrantsWithObjects_AnUndescribedObjectKeepsItsGrants(t *testing.T) {
 			database := &catalog.Database{Roles: []catalog.Role{{Name: "reader"}}, Grants: []catalog.Grant{heldTopicGrant}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithObjects(desired, database, diff, identifier.ForDialect("ydb"), test.objects())
+			provided("ydb").grantsOn(desired, database, diff, test.objects())
 
 			c.Assert(diff.GrantsRemoved, qt.HasLen, 0)
 			c.Assert(diff.GrantsAdded, qt.HasLen, 0)
@@ -116,7 +115,7 @@ func TestGrantsWithObjects_AnUndescribedObjectKeepsItsGrants(t *testing.T) {
 // manages the grants on it: an entry it leaves out of a managed role is
 // revoked. Where the object is described, not declared and not kept, the plan
 // drops it, and its owner accounts for the revoke in the drop.
-func TestGrantsWithObjects_ADescribedObjectLosesAGrantLeftOut(t *testing.T) {
+func TestGrants_ADescribedObjectLosesAGrantLeftOut(t *testing.T) {
 	for _, test := range []ownedObjectsTest{
 		{name: "the object declared", declared: []schemaext.Object{{Ref: eventsTopic, Value: topicValue{}}}},
 		{name: "the object declared and kept", declared: keptTopic, effective: keptTopic},
@@ -130,7 +129,7 @@ func TestGrantsWithObjects_ADescribedObjectLosesAGrantLeftOut(t *testing.T) {
 			database := &catalog.Database{Roles: []catalog.Role{{Name: "reader"}}, Grants: []catalog.Grant{heldTopicGrant}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.GrantsWithObjects(desired, database, diff, identifier.ForDialect("ydb"), test.objects())
+			provided("ydb").grantsOn(desired, database, diff, test.objects())
 
 			c.Assert(diff.GrantsRemoved, qt.DeepEquals, []difftypes.GrantRef{revokedTopicGrant})
 			c.Assert(diff.GrantsAdded, qt.HasLen, 0)
@@ -140,14 +139,14 @@ func TestGrantsWithObjects_ADescribedObjectLosesAGrantLeftOut(t *testing.T) {
 
 // A revoke the source writes out is planned on an object it does not
 // describe: the revoke is its own claim about that one entry.
-func TestGrantsWithObjects_ARevokeOnAnUndescribedObjectIsPlanned(t *testing.T) {
+func TestGrants_ARevokeOnAnUndescribedObjectIsPlanned(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "reader"}},
 		RevokedGrants: []schemamodel.Grant{{Role: "reader", Privileges: []string{"ydb.granular.select_row"}, OnObject: "app.events", ObjectKind: "TOPIC"}}}
 	database := &catalog.Database{Roles: []catalog.Role{{Name: "reader"}}, Grants: []catalog.Grant{heldTopicGrant}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithObjects(desired, database, diff, identifier.ForDialect("ydb"), ownedObjectsTest{kinds: uninspectedTopics}.objects())
+	provided("ydb").grantsOn(desired, database, diff, ownedObjectsTest{kinds: uninspectedTopics}.objects())
 
 	c.Assert(diff.GrantsRemoved, qt.DeepEquals, []difftypes.GrantRef{revokedTopicGrant})
 }
@@ -155,14 +154,14 @@ func TestGrantsWithObjects_ARevokeOnAnUndescribedObjectIsPlanned(t *testing.T) {
 // A grant on an object no owner names is compared as it is without owners: a
 // table's entry a managed role holds and the source leaves out is revoked,
 // whatever the source claims about the owner's kinds.
-func TestGrantsWithObjects_ACommonObjectIsNotAnOwnersObject(t *testing.T) {
+func TestGrants_ACommonObjectIsNotAnOwnersObject(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{Roles: []schemamodel.Role{{Name: "reader"}}}
 	database := &catalog.Database{Roles: []catalog.Role{{Name: "reader"}},
 		Grants: []catalog.Grant{{Role: "reader", Privilege: "ydb.granular.select_row", ObjectType: "TABLE", Schema: "app", ObjectName: "events"}}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.GrantsWithObjects(desired, database, diff, identifier.ForDialect("ydb"), ownedObjectsTest{kinds: uninspectedTopics}.objects())
+	provided("ydb").grantsOn(desired, database, diff, ownedObjectsTest{kinds: uninspectedTopics}.objects())
 
 	c.Assert(diff.GrantsRemoved, qt.DeepEquals, []difftypes.GrantRef{{Role: "reader", Privilege: "YDB.GRANULAR.SELECT_ROW", ObjectType: "TABLE", ObjectName: "app.events"}})
 }

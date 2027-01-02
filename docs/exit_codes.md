@@ -34,7 +34,7 @@ correct the order.
 
 ## Why a Command Failed
 
-When a native verb runs with `--json`, `--format json` or `--report json`,
+When a native verb runs with `--format json`,
 read one JSON document from standard output. Exit `1` keeps the result, such
 as lint findings. On exit `2`, Ptah writes an `error:` diagnostic to standard
 error. It keeps a report the command has already produced. For example,
@@ -91,8 +91,8 @@ code is `2` for every kind.
 
 ## Where a Run Stopped
 
-`ptah schema apply --json`, `ptah migrations up --json` and
-`ptah migrations down --json` carry a `failure`
+`ptah schema apply --format json`, `ptah migrations up --format json` and
+`ptah migrations down --format json` carry a `failure`
 object when a statement reached the database and failed, or the commit that ends
 the statements did. `error.message` can quote a row of data and ends with the
 statement, so a caller that must not publish data reads this object instead. It
@@ -195,7 +195,7 @@ against a database it fully migrated: there was nothing left for the signal to
 stop, and reporting the run as interrupted would send an operator looking for a
 migration that never failed. `ptah schema apply` and `ptah schema plan` follow
 the same rule, so an apply whose statements committed before the interrupt
-exits `0`, in agreement with a `--json` document that says `applied`. A command
+exits `0`, in agreement with a `--format json` document that says `applied`. A command
 that ends *because* it was interrupted keeps the signal status -- `ptah schema
 serve` returns from its own shutdown and exits `130`.
 
@@ -269,12 +269,14 @@ root-level command spellings are removed instead of preserved.
 | `ptah schema render` | Schema rendered. | Not used. | Usage error, parse error, unsupported dialect, or render error. |
 | `ptah schema export` | Schema exported. | Not used. | Usage, path, parse, render, write, cleanup, empty-export, or Protobuf compatibility failure. See details below. |
 | `ptah schema annotations` | Annotation metadata printed or written. | Not used. | Usage error or write error. |
-| `ptah schema inspect` | Inspected schema printed, or written under `--out-dir`. | Not used. | Usage error, connection failure, parse failure, dev-database failure, schema-read failure, render error, or write error. |
+| `ptah schema inspect` | Inspected schema printed, or written under `--output`. | Not used. | Usage error, connection failure, parse failure, dev-database failure, schema-read failure, render error, or write error. |
 | `ptah viz` | Schema diagram rendered. | Not used. | Usage error, invalid paths, parse error, unsupported format/theme, missing Graphviz for SVG, SVG render error, or write error. |
 | `ptah db read` | Schema read and printed. | Not used. | Usage error, connection failure, or schema-read failure. |
 | `ptah db vulnerabilities` | Every target was scanned and no result meets `--fail-on`. | On some target, a result meets `--fail-on`: `findings` fails on an unsuppressed finding at or above `--fail-severity` or a stale advisory snapshot, `incomplete` on any coverage gap, a due or stale snapshot included, and `both` on either. A snapshot is due for 7 days after its `valid_until` and stale after them, or 30 days after retrieval. | Usage error, invalid or missing advisory or suppression input, a target that could not be connected to or read, or report error. The report still lists every target. |
 | `ptah db capabilities` | Capability profile printed as text or JSON. | Not used. | Usage error (missing `--db-url`, an invalid `--format` value, an unparsable `--connect-timeout`, or an unknown flag), or connection failure. |
 | `ptah db drop-all` | Objects dropped, dry-run output printed, or operation canceled by the user. | Not used. | Usage error, connection failure, input read error, or drop failure. |
+| `ptah db start` | The container runs and its URL is printed. | Not used. | Usage error, a URL that is not a `docker://` URL, no container runtime, a container name that is taken, a database that is not empty, or a server or baseline that failed. No container is left. |
+| `ptah db stop` | The container is removed with its data. | Not used. | Usage error, no container of that name, a container that `ptah db start` did not start, or a removal that failed. |
 | `ptah db verify` | Every assertion ran and held. | An assertion ran and did not hold, or the checks path holds no assertions: nothing was verified, which is not a pass. | Usage error, connection failure, an unreadable or malformed checks path, or an assertion that could not run. |
 | `ptah schema compare` | Diff printed, or no diff. | Non-empty diff, or an undecided object or generated column, when `--exit-code` is set. | Usage error, connection failure, parse failure, or diff generation failure. |
 | `ptah schema drift` | No drift or undecided object that meets `--severity`, or `--exit-code=false`. | Drift, or a declared object the comparison could not decide, meets `--severity` while `--exit-code=true`. | Usage error, connection failure, parse failure, or report error. |
@@ -303,7 +305,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah migrations data` | Data migration written, dry-run output printed, or no row has drifted. | Not used. | Usage error, connection failure, unreadable annotations or row files, a refused update, delete or protected table, or write error. |
 | `ptah migrations import` | Migrations converted and written, or dry-run output printed. | Not used. | Usage error, a source tool that is unknown or not detected, a source that cannot be converted, or write error. |
 | `ptah migrations baseline` | Existing migrations recorded as applied, or dry-run output printed. | Not used. | Usage error, connection failure, migration directory error, verification failure (including a declared object the verification could not check, unless `--force` is set), or write error. |
-| `ptah migrations up` | Pending migrations applied, or dry-run output printed, including when the migration log lost an entry, which `--json` reports. | The drift check, asked for by `--check-drift` or an `atlas.hcl` `check "migrate_apply"` block, found that the database schema differs from the schema its applied migrations produce; nothing was applied. | Usage error, connection failure, migration directory error, integrity verification failure, a drift check that could not compare the database with its history, lint/safety gate failure, pre-migration check failure, pre-flight hook failure, lock failure, or migration execution failure. |
+| `ptah migrations up` | Pending migrations applied, or dry-run output printed, including when the migration log lost an entry, which `--format json` reports. | The drift check, asked for by `--check-drift` or an `atlas.hcl` `check "migrate_apply"` block, found that the database schema differs from the schema its applied migrations produce; nothing was applied. | Usage error, connection failure, migration directory error, integrity verification failure, a drift check that could not compare the database with its history, lint/safety gate failure, pre-migration check failure, pre-flight hook failure, lock failure, or migration execution failure. |
 | `ptah migrations rollout plan` | The definition is valid, and its stages are printed. | Not used. | Usage error, or an unreadable or invalid definition. |
 | `ptah migrations rollout run` | Every stage succeeded. | The rollout ran, and a stage failed or was blocked; the state file says which target did what. | Usage error, invalid definition, a refused `PTAH_*` variable, an existing state file, a held state lock, or a release that cannot be bound. |
 | `ptah migrations rollout resume` | Every stage succeeded. | The rollout ran, and a stage failed or was blocked; the state file says which target did what. | Usage error, invalid definition, a refused `PTAH_*` variable, a missing or unreadable state file, a held state lock, or a plan or release that does not match the state. |
@@ -321,7 +323,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah migrations edit` | Migration edited and the integrity file rewritten. | Not used. | Usage error, invalid directory or version, missing migration, refused because already applied without `--force`, database connection failure, editor failure, or write error. |
 | `ptah migrations rebase` | Migration re-timestamped to the end of history and the integrity file rewritten. | Not used. | Usage error, invalid directory or version, missing migration, already last, refused because already applied without `--force`, database connection failure, or write error. |
 | `ptah migrations rm` | Migration deleted and the integrity file rewritten. | Not used. | Usage error, invalid directory or version, missing migration, refused because already applied without `--force`, database connection failure, or write error. |
-| `ptah migrations push` | Artifact published and its receipt printed. | Not used. | Usage error, migration directory error, integrity verification failure under `--verify-sum`, registry or storage failure, or a write-once version tag that already names other content. |
+| `ptah migrations push` | Artifact published and its receipt printed. | Not used. | Usage error, migration directory error, integrity verification failure under `--verify-sum`, a replay under `--store-schemas` that failed, registry or storage failure, or a write-once version tag that already names other content. |
 | `ptah migrations pull` | Directory written. | Not used. | Usage error, an output that already exists, registry or storage failure, an artifact that fails validation, or write error. |
 | `ptah oci login` | Credential verified and stored. | Not used. | Usage error, a credential the registry refused, registry failure, or write error. |
 | `ptah oci logout` | Stored credential removed. | Not used. | Usage error, or no stored credential for the registry. |

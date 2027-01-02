@@ -51,7 +51,7 @@ func runUpExit(c *qt.C, args ...string) (string, int) {
 	return out.String(), code
 }
 
-// runUpDocument runs with --json and decodes the run document from standard
+// runUpDocument runs with --format json and decodes the run document from standard
 // output.
 func runUpDocument(c *qt.C, args ...string) (migrator.RunResult, string, int) {
 	c.Helper()
@@ -59,7 +59,7 @@ func runUpDocument(c *qt.C, args ...string) (migrator.RunResult, string, int) {
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
-	code := root.RunContext(context.Background(), cmd, append([]string{"migrations", "up", "--json"}, args...)...)
+	code := root.RunContext(context.Background(), cmd, append([]string{"migrations", "up", "--format=json"}, args...)...)
 	var result migrator.RunResult
 	c.Assert(json.Unmarshal(stdout.Bytes(), &result), qt.IsNil, qt.Commentf("stdout: %s\nstderr: %s", stdout.String(), stderr.String()))
 	return result, stderr.String(), code
@@ -126,7 +126,7 @@ func TestMigrateUpCheckDriftHappyPathDocumentsTheCheck(t *testing.T) {
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeApplied)
 	c.Assert(result.DriftCheck, qt.DeepEquals, &migrator.DriftCheck{
-		Outcome: migrator.DriftClean, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
+		Outcome: migrator.DriftClean, ExpectedSchema: migrator.ExpectedReplayed, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
 	})
 }
 
@@ -306,7 +306,7 @@ func TestMigrateUpCheckDriftFailurePathDocumentsTheDrift(t *testing.T) {
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeFailed)
 	c.Assert(result.Applied, qt.HasLen, 0)
 	c.Assert(result.DriftCheck, qt.DeepEquals, &migrator.DriftCheck{
-		Outcome: migrator.DriftDrifted, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
+		Outcome: migrator.DriftDrifted, ExpectedSchema: migrator.ExpectedReplayed, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
 		Findings: []migrator.DriftFinding{{
 			Kind: "extra_column", Object: "users.nickname", Table: "users", Column: "nickname", Message: "extra column users.nickname",
 		}},

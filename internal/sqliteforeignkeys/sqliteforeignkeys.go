@@ -110,9 +110,8 @@ const byteOrderMark = "\ufeff"
 // without whitespace and comments.
 func significantTokens(sqlText string) []string {
 	var tokens []string
-	scanner := lexer.NewLexerWithOptions(sqlText, dialectlexer.Options(platform.SQLite))
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment && token.Value != byteOrderMark {
+	for _, token := range lexer.Significant(sqlText, dialectlexer.Options(platform.SQLite)) {
+		if token.Value != byteOrderMark {
 			tokens = append(tokens, token.Value)
 		}
 	}

@@ -9,10 +9,12 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL user type", Serves: platform.IsPostgresFamily}
 
 // Service converts user types. Its zero value is ready for concurrent use and
 // never reads a database.
@@ -25,31 +27,7 @@ type Service struct{}
 // declaration that keeps it as it is, such as [pgtype.ObservedDomain.Desired].
 // Any error, including cancellation, returns no partial result.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: conversion requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return nil, fmt.Errorf("%w: PostgreSQL user type conversion on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||
-		(request.To != schemaext.Desired && request.To != schemaext.Observed) || request.From == request.To {
-		return nil, fmt.Errorf("%w: invalid user type conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convert(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return serviceOwner.Convert(ctx, request, convert)
 }
 
 // convert projects one value of the from representation, refusing a value of

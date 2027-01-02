@@ -37,6 +37,9 @@ Set `PTAH_OCI_REGISTRY` when a job talks to more than one registry, so that the
 credential for one is not offered to the other. `docker.io` and
 `registry-1.docker.io` both name Docker Hub.
 
+An [`ecr://` reference](../../operate/amazon-ecr/) reads none of them. It signs in
+with the AWS credential chain.
+
 There is no password flag. A password on a command line lands in the shell
 history and in the process list.
 

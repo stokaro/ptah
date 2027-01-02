@@ -2,7 +2,11 @@
 // 25.3: views, roles and groups, grants and comments, with
 // FIXTURE_MATERIALIZED_VIEWS=true materialized views, and with
 // FIXTURE_VIEW_QUERIES=exact or context its own comparison of view queries,
-// and with FIXTURE_VIEW_OWNER the owner of every view.
+// and with FIXTURE_VIEW_OWNER the owner of every view. FIXTURE_VIEW_CHECK_OPTIONS=true
+// has it keep the level of a view's check option, FIXTURE_ROLES_OUT_OF_SCOPE_REASON
+// is the reason it gives for the roles it leaves out, and with
+// FIXTURE_SEQUENCE_START_IS_NEXT=true the start it reports of its sequence is
+// the value the counter gives out next.
 // FIXTURE_DEV_ENGINE serves the engine under another name, as the provider
 // FIXTURE_DEV_PROVIDER_ID names when it is set, as the devdb program does.
 //
@@ -53,6 +57,19 @@ func commonKinds() []protocol.CommonObjectSupport_Kind {
 // completely; without it the program reports no owner.
 func viewOwner() string { return os.Getenv("FIXTURE_VIEW_OWNER") }
 
+// viewCheckOptions reports FIXTURE_VIEW_CHECK_OPTIONS=true. SQLite has no
+// check option, so the program keeps its level beside the database. Without it
+// the program refuses a view that states one.
+func viewCheckOptions() bool { return os.Getenv("FIXTURE_VIEW_CHECK_OPTIONS") == "true" }
+
+// sequenceStartIsNext reports FIXTURE_SEQUENCE_START_IS_NEXT=true: the start
+// the program reports of its sequence is the value the counter gives out next.
+func sequenceStartIsNext() bool { return os.Getenv("FIXTURE_SEQUENCE_START_IS_NEXT") == "true" }
+
+// roleScopeReason is FIXTURE_ROLES_OUT_OF_SCOPE_REASON, why a read leaves out
+// the roles that FIXTURE_ROLES_OUT_OF_SCOPE names.
+func roleScopeReason() string { return os.Getenv("FIXTURE_ROLES_OUT_OF_SCOPE_REASON") }
+
 // servedEngine is the engine the program serves: fixture, or the name
 // FIXTURE_DEV_ENGINE gives, such as postgres for a provider that serves an
 // engine Ptah builds in.
@@ -80,6 +97,15 @@ func main() {
 	added := []string{provider.CommonObjectsFeature, provider.LocksFeature}
 	if viewOwner() != "" {
 		added = append(added, provider.CommonAccessFeature)
+	}
+	if viewCheckOptions() {
+		added = append(added, provider.ViewCheckOptionsFeature)
+	}
+	if roleScopeReason() != "" {
+		added = append(added, provider.RoleScopeReasonsFeature)
+	}
+	if sequenceStartIsNext() {
+		added = append(added, provider.SequenceStartIsNextValueFeature)
 	}
 	description.Features = append(description.Features, added...)
 	engine := description.Engines[0]

@@ -480,7 +480,7 @@ func TestClickHouseWorkloadMigrationsRoundTripE2E(t *testing.T) {
 // the statement its catalog describes the root with.
 func TestClickHouseWorkloadEntitiesE2E_LeavesOutWhatTheServerCreates(t *testing.T) {
 	c := qt.New(t)
-	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	url := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s"+dropTail, renameInPath)
 	c.Assert(catalogReadBack(c, url, []string{"SELECT name FROM system.workloads WHERE source = 'implicit' ORDER BY name"}),
 		qt.DeepEquals, [][]string{{"", "default"}})
 	rebuildExec(c, connectDevDialect(c, url), "CREATE TABLE kept (id UInt64) ENGINE = MergeTree ORDER BY id")

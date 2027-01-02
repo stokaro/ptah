@@ -18,8 +18,8 @@ const goldenPlanDigest = "2103bbdf2126a8d93fd3f620925c861c98ca280ddf52f4a3ff6b64
 var preparedAt = time.Date(2026, 8, 27, 10, 0, 0, 0, time.UTC)
 
 // ready is a cutover that should go ahead: verification passed, the index is
-// built, the pointer is where the plan expects it, the caller holds the
-// permission and the approval is bound to this exact plan.
+// built, the pointer is where the plan expects it and the approval is bound to
+// this exact plan.
 //
 // Every test below breaks exactly one of those.
 func ready() (embedcutover.Plan, embedcutover.Policy, embedcutover.Observed, *embedcutover.Approval) {
@@ -48,7 +48,6 @@ func ready() (embedcutover.Plan, embedcutover.Policy, embedcutover.Observed, *em
 		ActivePointer:        "gen-old",
 		ConsistencyWatermark: "lsn-42",
 		IndexReady:           true,
-		Permissions:          []embedcutover.Permission{embedcutover.PermissionCutover},
 		Now:                  preparedAt.Add(5 * time.Minute),
 	}
 	approval := &embedcutover.Approval{
@@ -234,19 +233,6 @@ func TestDecide_AnUnnamedApproverIsRefused(t *testing.T) {
 	c.Assert(decision.Blockers, qt.Contains, "the approval names no approver")
 }
 
-// TestDecide_TheCallerNeedsThePermission keeps an approval from standing in for
-// authority the caller does not have.
-func TestDecide_TheCallerNeedsThePermission(t *testing.T) {
-	c := qt.New(t)
-	plan, policy, observed, approval := ready()
-	observed.Permissions = []embedcutover.Permission{embedcutover.PermissionRollback}
-
-	decision := embedcutover.Decide(plan, policy, observed, approval)
-
-	c.Assert(decision.Allowed, qt.IsFalse)
-	c.Assert(decision.Blockers, qt.Contains, "the caller does not hold inference:cutover")
-}
-
 // TestDecide_ChangingAnyBoundInputInvalidatesTheApproval is the epic's rule,
 // tested end to end.
 //
@@ -328,14 +314,11 @@ func TestDecide_EveryBlockerIsReported(t *testing.T) {
 	plan.Evidence.VerificationPassed = false
 	plan.Evidence.IndexReady = false
 	observed.ActivePointer = "gen-someone-else"
-	observed.Permissions = nil
 
 	decision := embedcutover.Decide(plan, policy, observed, nil)
 
-	c.Assert(decision.Blockers, qt.HasLen, 5)
 	c.Assert(decision.Blockers, qt.DeepEquals, []string{
 		`queries read "gen-someone-else" and the plan was built to replace "gen-old"`,
-		"the caller does not hold inference:cutover",
 		"the required index is absent, invalid or still building",
 		"this policy requires an approval and none was given",
 		"verification did not pass and nothing was accepted",

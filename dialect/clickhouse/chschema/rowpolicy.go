@@ -119,6 +119,15 @@ func (*DesiredRowPolicy) Kind() schemaext.Kind { return RowPolicyKind }
 // Kind returns the row policy model identity.
 func (*ObservedRowPolicy) Kind() schemaext.Kind { return RowPolicyKind }
 
+// NamedRoles returns the users and roles the policy applies to and the ones it
+// leaves out; see [schemaext.RoleNamer].
+func (v *ObservedRowPolicy) NamedRoles() []string {
+	if v == nil {
+		return nil
+	}
+	return slices.Concat(v.Roles.Names, v.Roles.Except)
+}
+
 // FilterText returns the USING condition as the server prints it, which may hide
 // the arguments of an encryption function, and nil for a policy without one.
 func (v *ObservedRowPolicy) FilterText() *string { return v.Filter }

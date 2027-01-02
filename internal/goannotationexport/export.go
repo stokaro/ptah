@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/goschema"
 	"ptah.run/core/hclext"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/annotationmeta"
 	"ptah.run/internal/atlashcl"
@@ -267,6 +269,11 @@ func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) 
 	}
 	diagnostics := append([]atlashclrender.Diagnostic(nil), rendered.Diagnostics...)
 	diagnostics = append(diagnostics, opaqueSQLDiagnostics(db, diagnostics)...)
+	secrets, err := unwrittenSecretDiagnostics(db)
+	if err != nil {
+		return renderedExport{}, err
+	}
+	diagnostics = append(diagnostics, secrets...)
 	sortDiagnostics(diagnostics)
 	canonicalHCL, exportedDB, err := canonicalRoundTrip(ctx, rendered.Data, plan.options.Annotations.CoverageVocabulary(), plan.options.HCL)
 	if err != nil {
@@ -288,6 +295,29 @@ func renderExport(ctx context.Context, plan exportPlan) (renderedExport, error) 
 		hcl:         canonicalHCL,
 		diagnostics: diagnostics,
 	}, nil
+}
+
+// unwrittenSecretDiagnostics reports each secret an annotation states itself and
+// an owner writes as a reference to an environment variable, such as a value of a
+// ClickHouse named collection. The annotation is then the one place that holds
+// it, so a cleanup refuses.
+func unwrittenSecretDiagnostics(db *schemamodel.Database) ([]atlashclrender.Diagnostic, error) {
+	objects, err := db.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	var diagnostics []atlashclrender.Diagnostic
+	for _, object := range objects {
+		declarer, ok := object.Value.(schemaext.SecretDeclarer)
+		if !ok {
+			continue
+		}
+		for _, variable := range slices.Sorted(maps.Keys(declarer.DeclaredSecrets(object.Ref))) {
+			diagnostics = append(diagnostics, atlashclrender.Diagnostic{Severity: atlashclrender.SeverityWarning, Path: object.Ref.Path(),
+				Message: "a secret the annotation states is not written; the exported schema reads it from the environment variable " + variable})
+		}
+	}
+	return diagnostics, nil
 }
 
 func (p exportPlan) parseError(err error) error {

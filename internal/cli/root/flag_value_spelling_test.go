@@ -40,15 +40,30 @@ var fixedValueFlags = []struct {
 	{"mcp allow-delete", agentWorkspace, "allow-delete", "tests"},
 	{"mcp database-class", slices.Concat(agentDatabase, []string{"--allow-database-inspect", "ask"}), "database-class", "production"},
 	{"mcp allow-database-inspect", slices.Concat(agentDatabase, []string{"--database-class", "production"}), "allow-database-inspect", "ask"},
-	{"migrations generate", []string{"migrations", "generate", "--schema-file", "s.sql"}, "report", "json"},
+	{"migrations generate", []string{"migrations", "generate", "--schema-file", "s.sql"}, "format", "json"},
 	{"migrations import", []string{"migrations", "import", "--source-dir", "flyway", "--from", "flyway", "--dry-run"}, "repeatables", "on-change"},
 	{"migrations lint format", []string{"migrations", "lint"}, "format", "github-actions"},
 	{"migrations lint fail-on", []string{"migrations", "lint"}, "fail-on", "any"},
-	{"migrations plan", []string{"migrations", "plan", "--db-url", "sqlite://t.db", "--schema-file", "s.sql"}, "report", "json"},
+	{"migrations plan", []string{"migrations", "plan", "--db-url", "sqlite://t.db", "--schema-file", "s.sql"}, "format", "json"},
 	{"migrations show", []string{"migrations", "show", "--version", "1"}, "direction", "down"},
 	{"migrations status", []string{"migrations", "status", "--db-url", "sqlite://t.db", "--migrations-dir", "migrations"}, "log-format", "json"},
-	{"migrations test", []string{"migrations", "test", "--dir", "tests", "--db-url", "sqlite://:memory:"}, "report", "json"},
+	{"migrations test", []string{"migrations", "test", "--dir", "tests", "--db-url", "sqlite://:memory:"}, "format", "json"},
 	{"migrations push", []string{"migrations", "push", "oci-layout://layout:v1"}, "format", "text"},
+	{"migrations down", []string{"migrations", "down", "--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--target", "0", "--dry-run"}, "format", "json"},
+	{"migrations drift", []string{"migrations", "drift", "--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--shadow-db", "sqlite://shadow.db"}, "format", "json"},
+	{"migrations log", []string{"migrations", "log", "--db-url", "sqlite://t.db"}, "format", "json"},
+	{"migrations pull", []string{"migrations", "pull", "oci-layout://absent:v1", "--output", "out"}, "format", "json"},
+	{"migrations rollout plan", []string{"migrations", "rollout", "plan", "--definition", "absent.yaml"}, "format", "json"},
+	{"migrations rollout resume", []string{"migrations", "rollout", "resume", "--definition", "absent.yaml", "--migrations-dir", "migrations"}, "format", "json"},
+	{"migrations rollout run", []string{"migrations", "rollout", "run", "--definition", "absent.yaml", "--migrations-dir", "migrations"}, "format", "json"},
+	{"migrations status format", []string{"migrations", "status", "--db-url", "sqlite://t.db", "--migrations-dir", "migrations"}, "format", "json"},
+	{"migrations up", []string{"migrations", "up", "--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--dry-run"}, "format", "json"},
+	{"providers check", []string{"providers", "check", "ydb"}, "format", "json"},
+	{"providers install", []string{"providers", "install", "nosuch"}, "format", "json"},
+	{"providers list", []string{"providers", "list"}, "format", "json"},
+	{"schema apply", []string{"schema", "apply", "--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--dry-run"}, "format", "json"},
+	{"schema plan", []string{"schema", "plan", "--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--dry-run"}, "format", "json"},
+	{"schema pull format", []string{"schema", "pull", "oci-layout://absent:v1", "--output", "out"}, "format", "json"},
 	{"oci referrers format", []string{"oci", "referrers", "oci-layout://absent:v1"}, "format", "json"},
 	{"oci referrers type", []string{"oci", "referrers", "oci-layout://absent:v1"}, "type", "lint"},
 	{"oci tags", []string{"oci", "tags", "oci-layout://absent:v1"}, "format", "json"},
@@ -68,12 +83,12 @@ var fixedValueFlags = []struct {
 	{"schema export proto-split", protobufExport, "proto-split", "none"},
 	{"schema export proto-type-removal", protobufExport, "proto-type-removal", "drop"},
 	{"schema inspect format", []string{"schema", "inspect", "--db-url", "sqlite://t.db"}, "format", "json"},
-	{"schema inspect split", []string{"schema", "inspect", "--db-url", "sqlite://t.db", "--out-dir", "out"}, "split", "schema"},
+	{"schema inspect split", []string{"schema", "inspect", "--db-url", "sqlite://t.db", "--output", "out"}, "split", "schema"},
 	{"schema lineage", []string{"schema", "lineage", "--schema-file", "s.sql", "--dialect", "sqlite"}, "format", "json"},
-	{"schema pull", []string{"schema", "pull", "https://127.0.0.1:9/x", "--out", "p.sql", "--path", "p.sql", "--expect-download-digest", "x"}, "format", "file"},
+	{"schema pull", []string{"schema", "pull", "https://127.0.0.1:9/x", "--output", "p.sql", "--path", "p.sql", "--expect-download-digest", "x"}, "archive-format", "file"},
 	{"schema security format", []string{"schema", "security", "--db-url", "sqlite://t.db"}, "format", "json"},
 	{"schema security fail-on", []string{"schema", "security", "--db-url", "sqlite://t.db"}, "fail-on", "any"},
-	{"schema test", []string{"schema", "test", "--dir", "tests", "--schema-file", "s.sql", "--db-url", "sqlite://:memory:"}, "report", "json"},
+	{"schema test", []string{"schema", "test", "--dir", "tests", "--schema-file", "s.sql", "--db-url", "sqlite://:memory:"}, "format", "json"},
 	{"schema test profile-require", []string{"schema", "test", "--dir", "tests", "--schema-file", "s.sql", "--db-url", "sqlite://:memory:", "--profile"}, "profile-require", "locks"},
 	{"sql lint", []string{"sql", "lint", "s.sql"}, "format", "json"},
 	{"viz format", []string{"viz", "--schema-file", "s.sql"}, "format", "dot"},
@@ -86,7 +101,7 @@ var (
 	// The class these runs name is one the flag cannot grant, so no server
 	// starts.
 	agentDatabase  = []string{"mcp", "--database-url", "sqlite://t.db", "--database-name", "main"}
-	protobufExport = []string{"schema", "export", "--to", "protobuf", "--from", "sql", "--schema-file", "s.sql", "--proto-package", "a.v1", "--out", "o.proto"}
+	protobufExport = []string{"schema", "export", "--to", "protobuf", "--from", "sql", "--schema-file", "s.sql", "--proto-package", "a.v1", "--output", "o.proto"}
 )
 
 // inFixtureProject runs the rest of the test in a directory that holds what the

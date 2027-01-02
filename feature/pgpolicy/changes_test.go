@@ -8,17 +8,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemaext"
-	"ptah.run/engine"
 	"ptah.run/feature/pgpolicy"
 )
-
-func allCodecs(c *qt.C) schemaext.Registry {
-	c.Helper()
-	runtime, err := engine.New(engine.Provider{ID: pgpolicy.Owner,
-		Codecs: append(append(pgpolicy.Codecs(), pgpolicy.ChangeCodecs()...), pgpolicy.OperationCodecs()...)})
-	c.Assert(err, qt.IsNil)
-	return runtime.Codecs()
-}
 
 var (
 	permissive  = &pgpolicy.ObservedPolicy{Command: pgpolicy.CommandAll, Roles: []pgpolicy.RoleSelector{{Name: "reader"}}, Using: &tenant, Composition: pgpolicy.Permissive}
@@ -128,7 +119,7 @@ func TestTableStateAccess(t *testing.T) {
 // codec with its assessment and comment-only finding.
 func TestChanges_RoundTripThroughTheCodecs(t *testing.T) {
 	c := qt.New(t)
-	codecs := allCodecs(c)
+	codecs := registry(c)
 	changes := []schemaext.Payload{
 		&pgpolicy.PolicyChange{After: declared("", ""), Access: pgpolicy.PolicyAccess(nil, declared("", ""), pgpolicy.ExpressionsSame)},
 		&pgpolicy.PolicyChange{Before: permissive, Access: pgpolicy.PolicyAccess(permissive, nil, pgpolicy.ExpressionsSame)},
@@ -258,7 +249,7 @@ func TestChanges_Effects(t *testing.T) {
 // its codec, and that a comment operation reports no access change.
 func TestOperations_RoundTripThroughTheCodecs(t *testing.T) {
 	c := qt.New(t)
-	codecs := allCodecs(c)
+	codecs := registry(c)
 	operations := []schemaext.Payload{
 		&pgpolicy.PolicyOperation{Schema: "app", Table: "orders", Name: "tenant",
 			Change: pgpolicy.PolicyChange{Before: permissive, After: declared(pgpolicy.CommandSelect, ""), Access: pgpolicy.PolicyAccess(permissive, declared(pgpolicy.CommandSelect, ""), pgpolicy.ExpressionsSame)}},
@@ -311,7 +302,7 @@ func TestChanges_EncodeOperandsAsTheirModelsDo(t *testing.T) {
 // operation is independent of the value it was taken from.
 func TestPayloads_SnapshotSharesNothing(t *testing.T) {
 	c := qt.New(t)
-	codecs := allCodecs(c)
+	codecs := registry(c)
 	policyChange := func() *pgpolicy.PolicyChange {
 		return &pgpolicy.PolicyChange{
 			Before: &pgpolicy.ObservedPolicy{Command: pgpolicy.CommandAll, Roles: []pgpolicy.RoleSelector{{Name: "reader"}}, Using: new(tenant), Composition: pgpolicy.Permissive},

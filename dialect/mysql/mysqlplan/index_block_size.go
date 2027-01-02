@@ -12,15 +12,16 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqldiff"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var blockSizeOwner = ownerservice.On("MySQL index block size", platform.MySQL, platform.MariaDB)
 
 // IndexBlockSizeService plans a change to the KEY_BLOCK_SIZE hint of an
 // index or a primary key that survives, and accounts for the hints of every
@@ -43,58 +44,25 @@ type IndexBlockSizeService struct{}
 // PlanFeatures returns complete receipts or a completed refusal with no
 // usable prefix. Errors describe invalid requests or cancellation.
 func (IndexBlockSizeService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := blockSizeOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return featureplan.Result{}, fmt.Errorf("%w: MySQL index block size planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{mysqlschema.IndexBlockSizeKind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported MySQL index block size parent kinds", schemaext.ErrInvalidValue)
 	}
-	result := featureplan.Result{Complete: true}
-	for i, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return featureplan.Result{}, err
-		}
-		contribution, plan, err := planBlockSize(request, record, i)
-		if err != nil {
-			return blockSizeRefusal(mysqldiff.IndexBlockSizeKind, err, new(i), nil), nil
-		}
-		if len(contribution.Steps) > 0 {
-			result.Contributions = append(result.Contributions, contribution)
-		}
-		result.Changes = append(result.Changes, plan)
-	}
-	for i, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		strategy, err := blockSizeStrategy(table.Action)
-		if err != nil {
-			return blockSizeRefusal(mysqlschema.IndexBlockSizeKind, err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: mysqlschema.IndexBlockSizeKind, Action: table.Action, Strategy: strategy})
-	}
-	return result, ctx.Err()
+	return blockSizePlanner.Plan(ctx, request, blockSizeStrategies, planBlockSize)
 }
 
-func blockSizeStrategy(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE writes the declared block size of each index and of the primary key", nil
-	case featureplan.AlterTable:
-		return "an index or the primary key keeps the block size it holds unless a planned change, or the common plan's replacement of it, writes the declared one", nil
-	case featureplan.DropTable:
-		return "remove the block sizes of the indexes and the primary key with the table", nil
-	case featureplan.RebuildTable:
-		return "the rebuilt table's indexes and primary key are created with their declared block sizes", nil
-	default:
-		return "", fmt.Errorf("MySQL index block sizes have no plan for parent action %q", action)
-	}
+// blockSizePlanner refuses what the service cannot plan.
+var blockSizePlanner = ownerservice.Planner{Feature: "MySQL index block size planning", Model: mysqlschema.IndexBlockSizeKind, Change: mysqldiff.IndexBlockSizeKind}
+
+// blockSizeStrategies says what the common table operations do with the hints.
+var blockSizeStrategies = ownerservice.Strategies{
+	Subject: "MySQL index block sizes have",
+	Create:  "CREATE TABLE writes the declared block size of each index and of the primary key",
+	Alter:   "an index or the primary key keeps the block size it holds unless a planned change, or the common plan's replacement of it, writes the declared one",
+	Drop:    "remove the block sizes of the indexes and the primary key with the table",
+	Rebuild: "the rebuilt table's indexes and primary key are created with their declared block sizes",
 }
 
 func planBlockSize(request featureplan.Request, record schemaext.ChangeRecord, position int) (plangraph.Contribution[featureplan.Operation], featureplan.ChangePlan, error) {
@@ -282,12 +250,4 @@ func commonWrites(request featureplan.Request, subject objectidentity.ID) (bool,
 // indexOf reports whether index names an index or the primary key of table.
 func indexOf(index, table objectidentity.ID) bool {
 	return table.Kind == objectidentity.KindTable && index.SameNamespace(table) && index.Parent.Normalized == table.Name.Normalized
-}
-
-func blockSizeRefusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(kind),
-			Feature: "MySQL index block size planning", Message: err.Error()},
-		Change: change, Parent: parent,
-	}}}
 }

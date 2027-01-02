@@ -78,9 +78,11 @@ func TestList_HappyPath(t *testing.T) {
 	shipped, err := skills.List()
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(shipped, qt.HasLen, 1)
-	c.Assert(shipped[0].Name, qt.Equals, "ptah-schema")
-	c.Assert(shipped[0].Description, qt.Matches, `^Change a database schema in a project that uses Ptah\. .*ptah\.sum or atlas\.sum\.$`)
+	c.Assert(shipped, qt.HasLen, 2)
+	c.Assert(shipped[0].Name, qt.Equals, "ptah-adopt")
+	c.Assert(shipped[0].Description, qt.Matches, `^Bring an existing database under Ptah\. .*use ptah-schema\.$`)
+	c.Assert(shipped[1].Name, qt.Equals, "ptah-schema")
+	c.Assert(shipped[1].Description, qt.Matches, `^Change a database schema in a project that uses Ptah\. .*ptah\.sum or atlas\.sum\.$`)
 }
 
 func TestParseAgent_HappyPath(t *testing.T) {
@@ -214,7 +216,7 @@ func TestInstall_FailurePath(t *testing.T) {
 			installed, err := skills.Install([]skills.Target{{Name: name, Dir: dir}}, skills.InstallOptions{})
 
 			c.Assert(err, qt.ErrorIs, skills.ErrUnknownSkill)
-			c.Assert(err, qt.ErrorMatches, `unknown skill ".*"; Ptah ships ptah-schema`)
+			c.Assert(err, qt.ErrorMatches, `unknown skill ".*"; Ptah ships ptah-adopt, ptah-schema`)
 			c.Assert(installed, qt.IsNil)
 			left, err := os.ReadDir(dir)
 			c.Assert(err, qt.IsNil)

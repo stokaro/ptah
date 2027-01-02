@@ -215,6 +215,24 @@ func TestLoadCases(t *testing.T) {
 	c.Assert(cases[1].Name, qt.Equals, "second")
 }
 
+// A relative script file belongs to the test file that names it, whichever
+// function loads the directory.
+func TestLoadCases_ReadsAScriptBesideItsTestFile(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "a.yaml"),
+		[]byte("cases:\n  - name: one\n    steps:\n      - script: {kind: query, file: report.hcl}\n"), 0o600), qt.IsNil)
+
+	yamlOnly, err := dbtest.LoadCases(dir)
+	c.Assert(err, qt.IsNil)
+	ofKind, err := dbtest.LoadCasesOfKind(dir, dbtest.AtlasTestKindSchema)
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(yamlOnly, qt.HasLen, 1)
+	c.Assert(yamlOnly[0].Steps[0].Script.File, qt.Equals, filepath.Join(dir, "report.hcl"))
+	c.Assert(ofKind[0].Steps[0].Script.File, qt.Equals, filepath.Join(dir, "report.hcl"))
+}
+
 func TestLoadCases_MissingDir(t *testing.T) {
 	c := qt.New(t)
 	_, err := dbtest.LoadCases(filepath.Join(t.TempDir(), "does-not-exist"))

@@ -25,6 +25,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/datamigrate"
 	"ptah.run/internal/dburldisplay"
@@ -116,7 +117,7 @@ func NewDriftCommand() *cobra.Command {
 	cmd.Flags().StringVar(&schemaCmd, "schema-cmd", "", `External program whose stdout is the desired schema; run without a shell, split on whitespace. Example: "go run ./loader"`)
 	cmd.Flags().StringVar(&schemaFormat, "schema-format", "sql", "Format of the --schema-cmd output: sql, hcl, or yaml")
 	cmd.Flags().StringVar(&dbURL, "db-url", "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	cmd.Flags().StringVar(&format, "format", formatText, "Output format: text, json, github-actions")
+	outputformat.Register(cmd.Flags(), &format, formatText, "Output format: text, json, github-actions")
 	cmd.Flags().StringVar(&severity, "severity", severityAll, "Failing drift threshold: all or destructive")
 	cmd.Flags().StringArrayVar(&ignored, "ignore", nil, "Ignore drift for a scope, for example tables=audit_log,auth.users")
 	// One scope lists its names with commas, so PTAH_IGNORE holds one scope.
@@ -328,7 +329,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		return fail(cmd, opts.format, err)
 	}
 
-	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), result.Undecided, "the database", "the desired schema")
+	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecidednote.Limits(result.Undecided), "the database", "the desired schema")
 	schemascope.WarnUndescribed(cmd.ErrOrStderr(), result.Undescribed)
 	schemacompare.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(cmd.ErrOrStderr(), result.Diff.KeptTablesDeclared)
@@ -345,7 +346,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 	// `--format json` piped to a parser produced an EMPTY stdout on a drifted
 	// database, and the parser saw "no output" rather than "drift".
 	//
-	// The sibling verb settles it: `migrations status --json --exit-code`
+	// The sibling verb settles it: `migrations status --format json --exit-code`
 	// writes its document to stdout and exits 1. Both are the same contract --
 	// exit 1 is an expected negative result, per docs/exit_codes.md -- so both
 	// put the document in the same place (stokaro/ptah#852).

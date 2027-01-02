@@ -32,13 +32,13 @@ so what a pull reports here is what the operator binds a plan to.
 
 ## Pull a schema file
 
-Ptah writes the file in a temporary directory beside `--out`. A failed
+Ptah writes the file in a temporary directory beside `--output`. A failed
 write leaves the output path free for a retry. If another process creates
 the destination first, Ptah refuses to overwrite it.
 
 ```sh
 ptah schema pull git+https://git.example.com/acme/app.git \
-  --branch main --path db/schema.hcl --out schema.hcl
+  --branch main --path db/schema.hcl --output schema.hcl
 ```
 
 The output names the commit the branch pointed at and the content digest of
@@ -52,13 +52,13 @@ Content digest: sha256:dd0b...
 
 The file's bytes are written as they are in the repository: no line ending,
 encoding or format is changed. A schema file's format comes from its
-extension, so give `--out` the same one.
+extension, so give `--output` the same one.
 
 ## Pull a migration directory
 
 ```sh
 ptah migrations pull git+https://git.example.com/acme/app.git \
-  --tag v1.4.0 --path db/migrations --out migrations
+  --tag v1.4.0 --path db/migrations --output migrations
 ```
 
 Every file under `db/migrations` is written under `migrations`, at its path
@@ -105,12 +105,12 @@ digest:
 ```sh
 ptah migrations pull git+https://git.example.com/acme/app.git \
   --branch main --commit 3f1c... --expect-digest sha256:9a4e... \
-  --path db/migrations --out migrations
+  --path db/migrations --output migrations
 ```
 
 ## Read the report as JSON
 
-`--json` prints one document instead of the text:
+`--format json` prints one document instead of the text:
 
 ```json
 {
@@ -126,7 +126,7 @@ ptah migrations pull git+https://git.example.com/acme/app.git \
 }
 ```
 
-`files` lists every file read, sorted by path. An OCI pull with `--json`
+`files` lists every file read, sorted by path. An OCI pull with `--format json`
 reports `source`, `reference`, `digest` and `written` instead.
 
 ## Authenticate and pin the server
@@ -161,7 +161,7 @@ even during the handshake.
 PTAH_GIT_SSH_KEY_FILE=/run/secrets/deploy-key \
 ptah schema pull git+ssh://git@git.example.com/acme/app.git \
   --branch main --path db/schema.hcl \
-  --known-hosts-file /run/secrets/known_hosts --out schema.hcl
+  --known-hosts-file /run/secrets/known_hosts --output schema.hcl
 ```
 
 ## What a pull refuses

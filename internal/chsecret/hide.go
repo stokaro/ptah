@@ -8,13 +8,16 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/chddl"
+	"ptah.run/internal/chnamedcollection"
 	"ptah.run/internal/lexer"
 )
 
 // Hide returns sql with [Hidden] in place of each secret it holds as a literal,
-// as the server writes such a definition: the literals [Find] finds, and the
-// arguments of an encryption function after its mode. The host and the path of
-// an address stay.
+// as the server writes such a definition: the literals [Find] finds, the
+// arguments of an encryption function after its mode, and the values of a named
+// collection. The host and the path of an address stay, but for one that is a
+// value of a named collection.
 //
 // It is for a text about a statement, such as an error, and for a definition a
 // server prints with a secret in it: 24.10 shows the password in
@@ -24,6 +27,9 @@ func Hide(sql string) string {
 	var edits []edit
 	for _, literal := range hiddenLiterals(sql) {
 		edits = append(edits, edit{start: literal.Start, end: literal.End, text: "'" + withoutSecret(strings.Trim(literal.Value, "'")) + "'"})
+	}
+	for _, literal := range chnamedcollection.Literals(sql) {
+		edits = append(edits, edit{start: literal.Start, end: literal.End, text: "'" + Hidden + "'"})
 	}
 	return apply(sql, edits)
 }
@@ -55,17 +61,40 @@ func Values(sql string) []string {
 		}
 		values = append(values, text)
 	}
-	return values
+	for _, word := range chnamedcollection.Words(sql) {
+		written := strings.Trim(word, "'")
+		values = append(values, written)
+		if text, quoted := chddl.Text(word); quoted && text != written {
+			values = append(values, text)
+		}
+	}
+	return slices.DeleteFunc(values, func(text string) bool { return text == "" })
 }
 
 // Shown returns a statement for a text about it, and the secrets that are not in
 // that text ([Hide], [Values]). A statement for another dialect than ClickHouse
 // is returned as it is.
 func Shown(dialect, statement string) (string, []string) {
-	if platform.NormalizeDialect(dialect) != platform.ClickHouse {
+	if !served(dialect) {
 		return statement, nil
 	}
 	return Hide(statement), Values(statement)
+}
+
+// Cuttable returns the values of a named collection as statement spells them,
+// quotes included. A syntax error of ClickHouse quotes the statement from the
+// token it stopped at and cuts it, so the error can end inside one of them. A
+// statement for another dialect than ClickHouse has none.
+func Cuttable(dialect, statement string) []string {
+	if !served(dialect) {
+		return nil
+	}
+	return chnamedcollection.Words(statement)
+}
+
+// served reports whether the package reads statements for dialect.
+func served(dialect string) bool {
+	return platform.NormalizeDialect(dialect) == platform.ClickHouse
 }
 
 // hiddenLiterals returns the literals of sql that hold a secret, each once.

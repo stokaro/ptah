@@ -6,13 +6,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -35,9 +35,7 @@ func TestNativeMigrationsLintAdvisesTheHypertableRemedyE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	repoRoot := e2eRepoRoot(t)
-	nativeBinary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, nativeBinary)
+	nativeBinary := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)

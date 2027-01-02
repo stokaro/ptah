@@ -134,7 +134,7 @@ else differs, the report starts with `No differences planned, but 1 declared
 object could not be decided:`. `ptah schema apply`, `ptah schema plan`, `ptah
 migrations plan` and `ptah migrations generate` print the same warning on
 standard error, and none of them says the schema is synced while an object is
-undecided. The `--json` documents of `schema plan` and `schema apply` list the
+undecided. The `--format json` documents of `schema plan` and `schema apply` list the
 objects under [`undecided`](../apply/#undecided-objects).
 
 On Oracle the report also names each

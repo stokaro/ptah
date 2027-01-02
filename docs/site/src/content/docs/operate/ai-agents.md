@@ -99,7 +99,7 @@ are the controls.
 
 ## Common next tasks
 
-- [Install the agent skill](../ai-agent-skill/)
+- [Install the agent skills](../ai-agent-skill/)
 - [Connect an MCP client](../ai-agent-connect/)
 - [Configure agent permissions](../ai-agent-permissions/)
 - [Review and apply an agent patch](../ai-agent-changes/)

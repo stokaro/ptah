@@ -54,7 +54,7 @@ func TestProviderValidationPreservesRefusalAndDiscardsMalformedSuffix(t *testing
 	c.Assert(result.Err("fixture"), qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	request.Schema.Tables = append(request.Schema.Tables, schemamodel.Table{Name: "malformed", StructName: "Malformed"})
 	result, err = runtime.ValidateSchema(c.Context(), request)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider validate schema failed \(Internal\)`)
 	c.Assert(result.Complete, qt.IsFalse)
 	c.Assert(result.Diagnostics, qt.HasLen, 0)
 	ctx, cancel := context.WithCancel(c.Context())

@@ -122,9 +122,10 @@ func TestCodecs_FailurePath(t *testing.T) {
 	}
 }
 
-// TestCodecs_DefineEachModelOnce pins that the six codecs are the three
-// models in both representations, each once.
-func TestCodecs_DefineEachModelOnce(t *testing.T) {
+// TestCodecs_DefineEachKindOnce pins that the codecs are those of the three
+// models in both representations, of their three changes and of the operations,
+// each once.
+func TestCodecs_DefineEachKindOnce(t *testing.T) {
 	c := qt.New(t)
 	seen := make(map[string]bool)
 
@@ -134,5 +135,5 @@ func TestCodecs_DefineEachModelOnce(t *testing.T) {
 		seen[key] = true
 	}
 
-	c.Assert(seen, qt.HasLen, 6)
+	c.Assert(seen, qt.HasLen, 6+len(pgtype.ChangeCodecs())+len(pgtype.OperationCodecs()))
 }

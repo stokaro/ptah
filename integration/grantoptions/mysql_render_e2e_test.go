@@ -108,7 +108,7 @@ func TestSchemaRenderMySQLFamilyTakesOneObjectGrantOptionE2E(t *testing.T) {
 				c.Assert(mysqlOptionRows(c, dev, engine.host), qt.DeepEquals, test.before)
 
 				rendered := renderOptionDocument(c, engine.dialect, strings.ReplaceAll(test.document, "{role}", dev.role))
-				statements := sqlutil.SplitSQLStatementsForDialect(rendered, engine.dialect)
+				statements := sqlutil.SplitStatementsWithCommentsForDialect(rendered, engine.dialect)
 				c.Assert(statements, qt.HasLen, test.statements)
 				c.Assert(strings.Count(rendered, "REVOKE GRANT OPTION ON"), qt.Equals, 1)
 				dev.exec(c, statements)

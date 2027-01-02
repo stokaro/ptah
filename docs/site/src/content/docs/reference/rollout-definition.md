@@ -103,7 +103,7 @@ dependency chain of a failed stage still runs.
 `succeeded` and `no-op` count toward a stage's `require`. `failed`, `partial`
 and `unknown` are failures, and a stage with `on_failure: stop` starts nothing
 further after one. The status comes from the run document of
-`ptah migrations up --json`, whose outcome reads the revision table after the
+`ptah migrations up --format json`, whose outcome reads the revision table after the
 run; the process exit status is not consulted.
 
 During resume the rollout reads status with `--exit-code=false`.
@@ -133,7 +133,7 @@ Pending migrations remain a valid status even if the environment sets
 
 The state file is one JSON document, written when `run` starts and replaced
 after every change, so a process that dies leaves the last thing it recorded.
-`--json` prints the same document on standard output. Its top-level fields:
+`--format json` prints the same document on standard output. Its top-level fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -149,7 +149,7 @@ after every change, so a process that dies leaves the last thing it recorded.
 Each target carries its settings, `status`, `attempts`, `started_at` and
 `finished_at`, the version keys its last run `planned` and `applied`, the
 `version` its revision table records, and the run's `error` and `failure`
-objects as `ptah migrations up --json` reports them. `note` says why a status
+objects as `ptah migrations up --format json` reports them. `note` says why a status
 is what it is when the run's own outcome does not: a skip, a block, or what a
 resume read back.
 
@@ -179,7 +179,7 @@ nor `PTAH_DB_URL`. It receives its own URL as `PTAH_DB_URL`, and under its own
 other target's credentials.
 
 The rollout passes the database URL in the run's environment rather than on its
-command line, and passes `--migrations-dir`, `--json`, `--log-format=text` and
+command line, and passes `--migrations-dir`, `--format json`, `--log-format=text` and
 an empty `--metrics-addr` as flags, which outrank the corresponding variables.
 
 ## Exit codes

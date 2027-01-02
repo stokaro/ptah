@@ -9,6 +9,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestLiquibaseImportDroppedRollbackE2E_HappyPath drives the shipped
@@ -22,8 +24,7 @@ func TestLiquibaseImportDroppedRollbackE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	compat := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), compat)
+	compat := clirun.Build(c, clirun.Compat)
 
 	tests := []struct {
 		name   string

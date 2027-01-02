@@ -267,7 +267,7 @@ ptah schema export \
   --from go \
   --to hcl \
   --root-dir ./models \
-  --out schema.hcl
+  --output schema.hcl
 ```
 
 Ptah parses the generated HCL and verifies that its canonical re-render is
@@ -295,7 +295,7 @@ ptah schema export \
   --from go \
   --to hcl \
   --root-dir ./models \
-  --out schema.hcl \
+  --output schema.hcl \
   --cleanup-go-annotations \
   --cleanup-diff
 ```

@@ -91,13 +91,13 @@ func answeredBy(
 	return missing
 }
 
-// TestRouting_TheDelegatingRenderersAreTheOnesThatDelegate pins which renderers
-// answer by forwarding.
+// TestRouting_NoRendererDelegates pins that every dialect renderer answers in
+// its own switch.
 //
 // Forwarding widens what the gate above accepts: a renderer that names nothing
-// and delegates passes on its target's cases. Without this row, a renderer
+// and delegates passes on its target's cases. Without this check, a renderer
 // could drop its own cases into a forward and the gate would still be green.
-func TestRouting_TheDelegatingRenderersAreTheOnesThatDelegate(t *testing.T) {
+func TestRouting_NoRendererDelegates(t *testing.T) {
 	c := qt.New(t)
 
 	root, err := astrouteguard.ModuleRoot()
@@ -105,12 +105,7 @@ func TestRouting_TheDelegatingRenderersAreTheOnesThatDelegate(t *testing.T) {
 	renderers, err := astrouteguard.Renderers(root)
 	c.Assert(err, qt.IsNil)
 
-	delegating := delegationEdges(renderers)
-
-	c.Assert(delegating, qt.DeepEquals, []string{
-		"mariadb -> mysqllike",
-		"mysql -> mysqllike",
-	})
+	c.Assert(delegationEdges(renderers), qt.HasLen, 0)
 }
 
 // TestRouting_SelfTest is the gate's control: a renderer that names a kind is

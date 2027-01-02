@@ -2,12 +2,23 @@ package clickhouse
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/renderer"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chrender"
 )
+
+// Registry is the handlers of the ClickHouse owners: the storage, policy and
+// workload operations of package chrender, and the operations of the server
+// objects.
+var Registry = sync.OnceValues(func() (renderer.Extensions, error) {
+	return renderer.NewExtensions(slices.Concat(chrender.Handlers(), chprofile.Handlers(), chcollection.Handlers())...)
+})
 
 func (r *Renderer) renderExtensionNode(node ast.Node) error {
 	var role ast.ExtensionRole
@@ -24,7 +35,7 @@ func (r *Renderer) renderExtensionNode(node ast.Node) error {
 }
 
 func (r *Renderer) renderOwnedExtension(parent *ast.AlterTableNode, role ast.ExtensionRole, payload ast.ExtensionPayload) error {
-	registry, err := chrender.Registry()
+	registry, err := Registry()
 	if err != nil {
 		return err
 	}

@@ -54,11 +54,11 @@ func prepareReports(cmd *cobra.Command, opts options, configs []projectconfig.Co
 		if err != nil {
 			return nil, err
 		}
-		dir := effective.migrationsDir
+		dir := effective.MigrationsDir
 		if cfg.Migration.Dir != "" && !cmd.Flags().Changed(migrationsFlag) {
 			dir = cfg.Migration.Dir
 		}
-		formats = append(formats, targetFormat{render: render, url: dburldisplay.Format(effective.dbURL), dir: dburldisplay.RedactRecordedText(cmd.Context(), dir)})
+		formats = append(formats, targetFormat{render: render, url: dburldisplay.Format(effective.DatabaseURL), dir: dburldisplay.RedactRecordedText(cmd.Context(), dir)})
 	}
 	if len(formats) != 0 && len(formats) != len(configs) {
 		return nil, fmt.Errorf("set a drift report format for every target")

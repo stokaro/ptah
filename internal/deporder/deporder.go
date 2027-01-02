@@ -17,9 +17,10 @@ import (
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/normalize"
-	"ptah.run/internal/sequenceorder"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/toposort"
 )
 
 // ViewLike is a view-like object that can reference other view-like objects in
@@ -200,6 +201,13 @@ func NormalizeTypeReference(reference string) string {
 // StableTopologicalSort returns nodes ordered so dependencies come first while
 // preserving caller order for otherwise independent nodes. The members of a
 // cycle keep caller order and precede the nodes that depend on the cycle.
+//
+// Every node free of a cycle comes before the cycles, whatever the caller's
+// order. The dependencies here are read out of bodies, and a target can leave
+// one out: SQL Server checks a schema-bound function against the views it
+// reads, and [RoutineOrderingBody] gives no body to read them from. An object
+// such an edge would name is then still created first. Tables are ordered by
+// [ptah.run/internal/toposort] instead, as a render orders them.
 func StableTopologicalSort(nodes []string, dependencies map[string][]string) []string {
 	index := indexNodes(nodes)
 	inDegree, dependents := topologicalEdges(index, dependencies)
@@ -379,7 +387,9 @@ func StableReverseDependencySort(nodes []string, dependencies map[string][]strin
 }
 
 // TablesForCreate returns target tables in dependency order for CREATE TABLE
-// operations. It accepts either qualified or unqualified table names.
+// operations. It accepts either qualified or unqualified table names. The order
+// does not rest on how a target reads a reference; see
+// [schemamodel.TableGraph.Dependencies].
 func TablesForCreate(schema *schemamodel.Database, tableNames []string) []schemamodel.Table {
 	if schema == nil || len(tableNames) == 0 {
 		return nil
@@ -387,7 +397,7 @@ func TablesForCreate(schema *schemamodel.Database, tableNames []string) []schema
 
 	tablesByKey := mapTablesByQualifiedName(schema.Tables)
 	keys := tableKeysInInputOrder(schema.Tables, tableNames)
-	orderedKeys := StableTopologicalSort(keys, GeneratedTableDependencies(schema))
+	orderedKeys := toposort.Stable(keys, TableGraph(schema, tablelookup.Scope{}).Dependencies)
 
 	tables := make([]schemamodel.Table, 0, len(orderedKeys))
 	for _, key := range orderedKeys {
@@ -404,7 +414,7 @@ func TableDropOrder(tableNames []string, schema *schemamodel.Database) []string 
 	if schema == nil {
 		return append([]string(nil), tableNames...)
 	}
-	return TableDropOrderWithDependencies(tableNames, schema.Tables, GeneratedTableDependencies(schema))
+	return TableDropOrderWithDependencies(tableNames, schema.Tables, TableGraph(schema, tablelookup.Scope{}).Dependencies)
 }
 
 // TableDropOrderWithDependencies is [TableDropOrder] for a caller holding the
@@ -467,162 +477,6 @@ func TableDropOrderWithObservedDependencies(
 		}
 	}
 	return TableDropOrderWithDependencies(tableNames, tables, merged)
-}
-
-// GeneratedTableDependencies returns table dependency edges derived from
-// finalized metadata plus inline field and table-level FK definitions, facet
-// parents, and the sequences column defaults draw from
-// ([sequenceorder.Dependencies]). A read state is never
-// finalized, so the derivation cannot rely on the metadata alone.
-func GeneratedTableDependencies(schema *schemamodel.Database) map[string][]string {
-	dependencies := make(map[string][]string, len(schema.Tables))
-	for _, table := range schema.Tables {
-		dependencies[table.QualifiedName()] = append([]string(nil), schema.Dependencies[table.QualifiedName()]...)
-	}
-
-	lookup := indexGeneratedTables(schema.Tables)
-	forEachGeneratedForeignKeyField(schema, lookup, func(table schemamodel.Table, field schemamodel.Field) {
-		addGeneratedTableDependency(dependencies, lookup, table, foreignReferenceTable(field.Foreign))
-	})
-
-	for _, constraint := range schema.Constraints {
-		if constraint.ForeignTable == "" || !strings.EqualFold(constraint.Type, "FOREIGN KEY") {
-			continue
-		}
-		table := lookup.reference(constraint.StructName, constraint.Table)
-		if table == nil {
-			continue
-		}
-		addGeneratedTableDependency(dependencies, lookup, *table, constraint.ForeignTable)
-	}
-
-	for _, table := range schema.Tables {
-		if parent, found := schemamodel.FacetParentTable(schema.Tables, table); found {
-			addGeneratedTableDependency(dependencies, lookup, table, parent)
-		}
-	}
-
-	// The edges name tables as tables spell them already, so they join the
-	// graph without the resolution a written reference needs.
-	for tableName, creators := range sequenceorder.Dependencies(sequenceOrderColumns(schema, lookup)) {
-		for _, creator := range creators {
-			if !slices.Contains(dependencies[tableName], creator) {
-				dependencies[tableName] = append(dependencies[tableName], creator)
-			}
-		}
-	}
-
-	return dependencies
-}
-
-// GeneratedSelfReferencingForeignKeys derives the self-references a declaration
-// expresses, unioned with the ones it already carries.
-//
-// The sibling of [GeneratedTableDependencies] and for the same reason. A table
-// that references itself produces no dependency edge -- it cannot be created
-// after itself -- so the constraint travels separately, and reading it out of
-// `Database.SelfReferencingForeignKeys` alone made it depend on
-// [schemamodel.Finalize] having run. A declaration assembled in memory has an
-// empty map, and an empty map is indistinguishable from a table that has no
-// self-reference: the table was created, the plan reported success, and the
-// constraint was not there (stokaro/ptah#2471).
-//
-// It reads foreign keys carried by columns and keeps only those whose
-// reference resolves to the table itself.
-func GeneratedSelfReferencingForeignKeys(
-	schema *schemamodel.Database,
-) map[string][]schemamodel.SelfReferencingFK {
-	selfReferences := make(map[string][]schemamodel.SelfReferencingFK, len(schema.Tables))
-	for _, table := range schema.Tables {
-		name := table.QualifiedName()
-		selfReferences[name] = append(
-			[]schemamodel.SelfReferencingFK(nil), schema.SelfReferencingForeignKeys[name]...)
-	}
-
-	lookup := indexGeneratedTables(schema.Tables)
-	forEachGeneratedForeignKeyField(schema, lookup, func(table schemamodel.Table, field schemamodel.Field) {
-		addGeneratedSelfReference(selfReferences, lookup, table,
-			foreignReferenceTable(field.Foreign), schemamodel.SelfReferencingFK{
-				FieldName: field.Name, Foreign: field.Foreign,
-				ForeignKeyName: field.ForeignKeyName,
-				OnDelete:       field.OnDelete, OnUpdate: field.OnUpdate,
-				Deferrable: field.Deferrable, Initially: field.Initially,
-				Match: field.ForeignKeyMatch, NotEnforced: field.ForeignKeyNotEnforced,
-			})
-	})
-
-	// A table-level FOREIGN KEY constraint is deliberately absent from this
-	// derivation, and [schemamodel.BuildDependencyGraph] says why at its own
-	// constraint branch: such a constraint keeps its structured local and
-	// referenced column lists, and [schemamodel.SelfReferencingFK] is
-	// intentionally single-column and lossy, so there is nothing to project it
-	// into. It is also already emitted -- the constraint pool renders it, as an
-	// ALTER on the targets that have one and inline on SQLite, which is why
-	// deriving it here produced the object twice.
-	//
-	// Measured before it was removed: a single-column self-reference declared
-	// this way emitted two identical ALTERs under one constraint name, and a
-	// composite one emitted a second statement naming the column
-	// `"owner_a, owner_b"`, which no table has (stokaro/ptah#2583).
-
-	return selfReferences
-}
-
-// forEachGeneratedForeignKeyField visits declared foreign keys once, whether
-// their embedded columns have already been materialized or only exist as raw
-// declarations.
-func forEachGeneratedForeignKeyField(schema *schemamodel.Database, lookup generatedTables, visit func(schemamodel.Table, schemamodel.Field)) {
-	embeddingTables := make(map[string]bool)
-	for _, embedded := range schema.EmbeddedFields {
-		embeddingTables[embedded.StructName] = true
-	}
-	type fieldKey struct{ structName, name string }
-	materialized := make(map[fieldKey]bool)
-	for _, field := range schema.Fields {
-		if embeddingTables[field.StructName] {
-			materialized[fieldKey{field.StructName, field.Name}] = true
-		}
-		if field.Foreign != "" {
-			if table := lookup.byStruct[field.StructName]; table != nil {
-				visit(*table, field)
-			}
-		}
-	}
-	for _, table := range schema.Tables {
-		if !embeddingTables[table.StructName] {
-			continue
-		}
-		for _, field := range schemamodel.StructFields(schema.EmbeddedFields, schema.Fields, table.StructName) {
-			if field.Foreign != "" && !materialized[fieldKey{field.StructName, field.Name}] {
-				visit(table, field)
-			}
-		}
-	}
-}
-
-// addGeneratedSelfReference records one, when the reference is to the table
-// itself and the declaration does not already carry it.
-func addGeneratedSelfReference(
-	selfReferences map[string][]schemamodel.SelfReferencingFK,
-	lookup generatedTables,
-	table schemamodel.Table,
-	refTable string,
-	candidate schemamodel.SelfReferencingFK,
-) {
-	tableName := table.QualifiedName()
-	if tableName != resolveGeneratedReferenceTableName(lookup, table, refTable) {
-		return
-	}
-	for _, held := range selfReferences[tableName] {
-		// By the field and the constraint name, which is what identifies one:
-		// two self-references on one column with different names are two
-		// constraints, and the same one derived twice is one.
-		if held.FieldName == candidate.FieldName &&
-			held.ForeignKeyName == candidate.ForeignKeyName {
-			return
-		}
-	}
-	selfReferences[tableName] = append(selfReferences[tableName], candidate)
 }
 
 // FunctionsForCreate orders the routines a change adds by their dependencies.
@@ -1078,120 +932,6 @@ func generatedTableByName(tables []schemamodel.Table, tableName string) *schemam
 		match = &tables[i]
 	}
 	return match
-}
-
-// sequenceOrderColumns describes the columns of schema whose table schema
-// declares, as [sequenceorder.Dependencies] reads them.
-func sequenceOrderColumns(schema *schemamodel.Database, lookup generatedTables) []sequenceorder.Column {
-	columns := make([]sequenceorder.Column, 0, len(schema.Fields))
-	for _, field := range schema.Fields {
-		table := lookup.byStruct[field.StructName]
-		if table == nil {
-			continue
-		}
-		columns = append(columns, sequenceorder.Column{
-			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
-			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration,
-			IdentityOptions: field.IdentityOptions, Default: field.DefaultExpr,
-		})
-	}
-	return columns
-}
-
-type tableOwner struct{ structName, name string }
-
-// The first declaration wins for an exact match. A bare name without a
-// matching owner can only resolve when it identifies a single declaration.
-type generatedTables struct {
-	byStruct, exact, unique map[string]*schemamodel.Table
-	owned                   map[tableOwner]*schemamodel.Table
-}
-
-func indexGeneratedTables(tables []schemamodel.Table) generatedTables {
-	lookup := generatedTables{
-		byStruct: make(map[string]*schemamodel.Table, len(tables)),
-		exact:    make(map[string]*schemamodel.Table, len(tables)),
-		unique:   make(map[string]*schemamodel.Table, len(tables)),
-		owned:    make(map[tableOwner]*schemamodel.Table, len(tables)),
-	}
-	for i := range tables {
-		table := &tables[i]
-		if lookup.byStruct[table.StructName] == nil {
-			lookup.byStruct[table.StructName] = table
-		}
-		if name := table.QualifiedName(); lookup.exact[name] == nil {
-			lookup.exact[name] = table
-		}
-		if owner := (tableOwner{table.StructName, table.Name}); lookup.owned[owner] == nil {
-			lookup.owned[owner] = table
-		}
-		if _, exists := lookup.unique[table.Name]; exists {
-			lookup.unique[table.Name] = nil
-		} else {
-			lookup.unique[table.Name] = table
-		}
-	}
-	return lookup
-}
-
-func (idx generatedTables) reference(structName, tableName string) *schemamodel.Table {
-	tableName = strings.TrimSpace(tableName)
-	if tableName == "" {
-		return idx.byStruct[structName]
-	}
-	if exact := idx.exact[tableName]; exact != nil {
-		return exact
-	}
-	ref, ok := tableref.Parse(tableName)
-	if !ok || ref.Qualified {
-		return nil
-	}
-	if owned := idx.owned[tableOwner{structName, ref.Name}]; owned != nil {
-		return owned
-	}
-	return idx.unique[ref.Name]
-}
-
-func addGeneratedTableDependency(
-	dependencies map[string][]string,
-	lookup generatedTables,
-	table schemamodel.Table,
-	refTable string,
-) {
-	tableName := table.QualifiedName()
-	refTable = resolveGeneratedReferenceTableName(lookup, table, refTable)
-	if tableName == refTable || slices.Contains(dependencies[tableName], refTable) {
-		return
-	}
-	dependencies[tableName] = append(dependencies[tableName], refTable)
-}
-
-func resolveGeneratedReferenceTableName(lookup generatedTables, table schemamodel.Table, refTable string) string {
-	refTable = strings.TrimSpace(refTable)
-	ref, ok := tableref.Parse(refTable)
-	if !ok {
-		return refTable
-	}
-	if ref.Qualified {
-		return schemamodel.QualifyTableName(ref.Schema, ref.Name)
-	}
-
-	if table.Schema != "" {
-		schemaQualified := schemamodel.QualifyTableName(table.Schema, ref.Name)
-		if ref := lookup.exact[schemaQualified]; ref != nil {
-			return ref.QualifiedName()
-		}
-	}
-
-	if candidate := lookup.unique[ref.Name]; candidate != nil {
-		return candidate.QualifiedName()
-	}
-	return refTable
-}
-
-func foreignReferenceTable(reference string) string {
-	table, _, _ := strings.Cut(strings.TrimSpace(reference), "(")
-	return strings.TrimSpace(table)
 }
 
 func viewLikeID(object ViewLike, index int) string {

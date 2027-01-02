@@ -143,7 +143,7 @@ func TestProviderPlanningAlterUsesCapturedParent(t *testing.T) {
 	c.Assert(slices.ContainsFunc(observed.Tables, func(table catalog.Table) bool { return table.Name == "planned" }), qt.IsFalse)
 	request.Tables = nil
 	refused, err := runtime.PlanFeatures(c.Context(), request)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider plan features failed \(Internal\)`)
 	c.Assert(refused, qt.DeepEquals, featureplan.Result{})
 }
 
@@ -159,7 +159,7 @@ func TestProviderPlanningConflictingCommonEffectsDiscardGraph(t *testing.T) {
 	features, err := featurehost.Plan(c.Context(), runtime, request, nil)
 	c.Assert(err, qt.IsNil)
 	nodes, err := graph.Schedule(c.Context(), features)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `.*conflicting plan effects: table main.planned has writers "ptah.run/common" and "example.org/fixture"`)
 	c.Assert(nodes, qt.IsNil)
 }
 
@@ -216,7 +216,7 @@ func TestProviderCommonPlannerCapturesUnchangedParents(t *testing.T) {
 	c.Assert(must.Must(rendered.SQLFragments()), qt.DeepEquals, []string{`ALTER TABLE "planned" RENAME TO "renamed";`})
 	diff.TablePreparation = nil
 	nodes, err = planner.GenerateSchemaDiffASTWithOptions(c.Context(), runtime, diff, "fixture", planext.Options{Capabilities: request.Capabilities})
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider plan features failed \(Internal\)`)
 	c.Assert(nodes, qt.IsNil)
 }
 

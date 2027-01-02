@@ -37,7 +37,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		c.Assert(json.Valid([]byte(planned)), qt.IsTrue)
 		c.Assert(planned, qt.Contains, `"outcome": "changes"`)
 		c.Assert(planned, qt.Contains, `"provider"`)
-		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		c.Assert(json.Valid([]byte(applied)), qt.IsTrue)
 		c.Assert(applied, qt.Contains, `"outcome": "applied"`)
 		after := f.success(c, "inspect", "--format", "json")
@@ -50,7 +50,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
 		f.plan(c)
-		_, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--auto-approve", "--json")
+		_, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--auto-approve", "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(diagnostics, qt.Contains, "transactions")
 		c.Assert(f.success(c, "inspect", "--format", "json"), qt.Not(qt.Contains), "items")
@@ -59,7 +59,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
 		c.Assert(os.WriteFile(f.schemaPath, []byte("tables:\n  items:\n    schema: main\n    columns:\n      id:\n        type: INTEGER\n"), 0o600), qt.IsNil)
-		_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+		_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(diagnostics, qt.Contains, "provider render failed")
 		c.Assert(f.success(c, "inspect", "--format", "json"), qt.Not(qt.Contains), "items")
@@ -68,7 +68,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
 		f.address += "?fault=incomplete"
-		out, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+		out, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(out, qt.Contains, `"outcome": "failed"`)
 		c.Assert(diagnostics, qt.Contains, "provider inspect failed")
@@ -89,7 +89,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		changed, err := json.Marshal(plan)
 		c.Assert(err, qt.IsNil)
 		c.Assert(os.WriteFile(f.planPath, changed, 0o600), qt.IsNil)
-		_, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		_, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(diagnostics, qt.Contains, `version "9.9.9", but the selected provider is version "0.0.1"`)
 		c.Assert(f.success(c, "inspect", "--format", "json"), qt.Not(qt.Contains), "items")
@@ -99,7 +99,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		f := newProviderCLI(c, spec)
 		f.plan(c)
 		f.address += "?fault=crash-after"
-		out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(out, qt.Contains, `"outcome": "unknown"`)
 		c.Assert(diagnostics, qt.Contains, "UNKNOWN")
@@ -107,7 +107,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		after := f.success(c, "inspect", "--format", "json")
 		c.Assert(after, qt.Contains, `"Name": "items"`)
 		c.Assert(after, qt.Not(qt.Contains), `"Name": "second"`)
-		_, _, code = f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		_, _, code = f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(f.success(c, "inspect", "--format", "json"), qt.Not(qt.Contains), `"Name": "second"`)
 	})
@@ -124,7 +124,7 @@ func TestNativeCLIWithIndependentlyBuiltProvider(t *testing.T) {
 		}
 		done := make(chan result, 1)
 		go func() {
-			out, diagnostics, code := executeProviderCLI(ctx, f.arguments("apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json"))
+			out, diagnostics, code := executeProviderCLI(ctx, f.arguments("apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json"))
 			done <- result{out, diagnostics, code}
 		}()
 		c.Assert(awaitProviderCLI(c.Context(), func() bool { _, err := os.Stat(f.databasePath + ".applied"); return err == nil }), qt.IsNil)
@@ -200,7 +200,7 @@ func (f providerCLI) success(c *qt.C, verb string, args ...string) string {
 }
 func (f providerCLI) plan(c *qt.C) string {
 	c.Helper()
-	return f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	return f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 }
 func (f providerCLI) assertStopped(c *qt.C) {
 	c.Helper()

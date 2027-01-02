@@ -68,8 +68,6 @@ type OpenAICompatibleOptions struct {
 	MaxBatch int
 	// Timeout bounds one request.
 	Timeout time.Duration
-	// HTTPClient is used when set, which is what a test substitutes.
-	HTTPClient *http.Client
 }
 
 // openAICompatible is an embedding endpoint speaking the OpenAI embeddings
@@ -97,10 +95,7 @@ func NewOpenAICompatible(options OpenAICompatibleOptions) (Provider, error) {
 		return nil, fmt.Errorf("embedding provider %q: base URL %q names no host", options.Name, options.BaseURL)
 	}
 
-	client := options.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: options.Timeout, CheckRedirect: httpguard.SameOrigin}
-	}
+	client := &http.Client{Timeout: options.Timeout, CheckRedirect: httpguard.SameOrigin}
 	return &openAICompatible{options: options, client: client, host: parsed.Host}, nil
 }
 
@@ -172,11 +167,11 @@ func (p *openAICompatible) Embed(ctx context.Context, inputs []string) (Result, 
 		return Result{}, fmt.Errorf("embedding provider %q: encode request: %w", p.options.Name, err)
 	}
 
-	response, err := p.post(ctx, token, body, p.answerLimit(len(inputs)))
+	response, err := p.post(ctx, token, inputs, body, p.answerLimit(len(inputs)))
 	if err != nil {
 		return Result{}, err
 	}
-	return p.decode(response, len(inputs), token)
+	return p.decode(response, inputs, token)
 }
 
 // answerLimit is the most bytes an answer to this many inputs is read up to.
@@ -200,8 +195,11 @@ func (p *openAICompatible) answerLimit(inputs int) int64 {
 }
 
 // post sends one request and returns its body, up to limit bytes, mapping the
-// transport and status answers onto the error classes a caller acts on.
-func (p *openAICompatible) post(ctx context.Context, token string, body []byte, limit int64) ([]byte, error) {
+// transport and status answers onto the error classes a caller acts on. The
+// token and the inputs are what the body holds and no error may quote.
+func (p *openAICompatible) post(
+	ctx context.Context, token string, inputs []string, body []byte, limit int64,
+) ([]byte, error) {
 	endpoint := strings.TrimSuffix(p.options.BaseURL, "/") + "/embeddings"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -239,10 +237,10 @@ func (p *openAICompatible) post(ctx context.Context, token string, body []byte, 
 		// was cut off -- and a bare "answered 401" sends an operator to check
 		// all five (stokaro/ptah#2641 finding 5).
 		return nil, fmt.Errorf("%w: %s answered %d: %s",
-			ErrUnauthorized, p.host, response.StatusCode, refusalText(response.Body, token))
+			ErrUnauthorized, p.host, response.StatusCode, refusalText(response.Body, token, inputs))
 	case response.StatusCode >= http.StatusBadRequest:
 		return nil, fmt.Errorf("%w: %s answered %d: %s",
-			ErrProvider, p.host, response.StatusCode, refusalText(response.Body, token))
+			ErrProvider, p.host, response.StatusCode, refusalText(response.Body, token, inputs))
 	}
 
 	payload, err := io.ReadAll(modelendpoint.LimitReader(response.Body, "the answer", limit))
@@ -263,9 +261,9 @@ func (p *openAICompatible) post(ctx context.Context, token string, body []byte, 
 // produces a corpus that retrieves the wrong documents and looks entirely
 // healthy.
 //
-// The token is the one the request carried, which an error in the body may
-// quote.
-func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Result, error) {
+// The token and the inputs are the ones the request carried, which an error in the
+// body may quote.
+func (p *openAICompatible) decode(payload []byte, inputs []string, token string) (Result, error) {
 	var decoded embeddingResponse
 	if err := json.Unmarshal(payload, &decoded); err != nil {
 		return Result{}, fmt.Errorf("%w: %s: decode response: %w", ErrInvalidResponse, p.host, err)
@@ -273,7 +271,7 @@ func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Res
 	// A provider error inside a nominal success is the case that looks like a
 	// working request until the vectors are read.
 	if decoded.Error != nil {
-		return Result{}, fmt.Errorf("%w: %s: %s", ErrProvider, p.host, oneLine(withoutToken(decoded.Error.Message, token)))
+		return Result{}, fmt.Errorf("%w: %s: %s", ErrProvider, p.host, oneLine(withoutInputs(modelendpoint.Cut(withoutToken(decoded.Error.Message, token), maxQuotedMessage), inputs)))
 	}
 
 	sorted := decoded.Data
@@ -309,7 +307,7 @@ func (p *openAICompatible) decode(payload []byte, inputs int, token string) (Res
 		return result, nil
 	}
 	want := VectorRequirements{Dimension: p.options.Dimension, Cosine: p.options.Cosine}
-	if err := ValidateResult(result, inputs, want); err != nil {
+	if err := ValidateResult(result, len(inputs), want); err != nil {
 		return Result{}, fmt.Errorf("%s: %w", p.host, err)
 	}
 	return result, nil
@@ -342,12 +340,18 @@ func withoutToken(body, token string) string {
 }
 
 // refusalText is what the body of a refused request says, for a diagnostic: the
-// provider's message out of a JSON document of any layout, or the body itself.
-func refusalText(body io.Reader, token string) string {
-	return oneLine(modelendpoint.ErrorText(body, []string{token}, func(text string) string {
+// provider's message out of a JSON document of any layout, or the body itself,
+// without the token and the inputs of the request.
+func refusalText(body io.Reader, token string, inputs []string) string {
+	return oneLine(withoutInputs(modelendpoint.ErrorText(body, []string{token}, func(text string) string {
 		return withoutToken(text, token)
-	}))
+	}), inputs))
 }
+
+// maxQuotedMessage bounds the message of an error object in an answer, which can
+// be as long as the answer, before the inputs are looked for in it. It is as much
+// as [modelendpoint.ErrorText] reads of a refusal.
+const maxQuotedMessage = 4 << 10
 
 // oneLine keeps a provider's message to one short line for a diagnostic.
 func oneLine(message string) string {

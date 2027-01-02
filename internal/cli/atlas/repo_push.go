@@ -23,8 +23,10 @@ import (
 	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/schemacapture"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/envbinding"
+	"ptah.run/internal/envbool"
 	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -121,6 +123,10 @@ func newAtlasMigratePushCommand() *cobra.Command {
 		Use:   "push [flags] directory[:tag]",
 		Short: "Publish a migration directory to its configured repository",
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
+			store, err := atlasStoreSchemas.Resolve()
+			if err != nil {
+				return cmdutil.Fail(cmd, err)
+			}
 			project, _, err := openAtlasProjectForCommand(cmd)
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
@@ -156,10 +162,9 @@ func newAtlasMigratePushCommand() *cobra.Command {
 			}
 			replay := options
 			replay.devURL = dbcli.EffectiveString(cmd, "dev-url", options.devURL, project.StringValue(projectconfig.StringDevURL))
-			if replay.devURL != "" {
-				if err := validateRepoPushMigrations(cmd, replay, local.Display, snapshot); err != nil {
-					return cmdutil.Fail(cmd, err)
-				}
+			schemas, err := replayRepoPushMigrations(cmd, replay, project.Config, local.Display, snapshot, store)
+			if err != nil {
+				return cmdutil.Fail(cmd, err)
 			}
 			client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: destination.plainHTTP, Backups: destination.reference.Backups})
 			if err != nil {
@@ -167,6 +172,7 @@ func newAtlasMigratePushCommand() *cobra.Command {
 			}
 			result, err := migrationartifact.Push(cmd.Context(), client, destination.reference.Location, snapshot, migrationartifact.PushOptions{
 				DirFormat: migrationfile.DirFormatAuto,
+				Schemas:   schemas,
 			})
 			if err != nil {
 				return cmdutil.Fail(cmd, err)
@@ -296,6 +302,35 @@ func pushAtlasSchema(
 	publish.Dialect = dialect
 	publish.CoverageVocabulary, publish.HCL = owners.CoverageVocabulary(), owners.HCL()
 	return schemaartifact.Push(ctx, reference, state.Schema, publish)
+}
+
+// atlasStoreSchemas asks `migrate push` to store the schema of each version in
+// the artifact, as `ptah migrations push --store-schemas` does. Atlas documents
+// that its registry keeps them for every push, with no flag to ask for it, and
+// this surface registers no flag of its own. The pinned community binary does
+// not support the push, so strict mode refuses the variable.
+var atlasStoreSchemas = envbool.New("PTAH_ATLAS_STORE_SCHEMAS", false, envbool.Gated)
+
+// replayRepoPushMigrations replays the directory on the dev database, where the
+// push has one, and returns the schemas to store, where store asks for them.
+func replayRepoPushMigrations(
+	cmd *cobra.Command, options repoPushOptions, project projectconfig.Config, display string, snapshot fs.FS, store bool,
+) ([]byte, error) {
+	switch {
+	case !store && options.devURL == "":
+		return nil, nil
+	case !store:
+		return nil, validateRepoPushMigrations(cmd, options, display, snapshot)
+	case options.devURL == "":
+		return nil, fmt.Errorf("%s needs a dev database: the directory is replayed on it; set --dev-url", atlasStoreSchemas.Name())
+	}
+	if err := dbcli.TrustReplaySQLDeclared(cmd); err != nil {
+		return nil, err
+	}
+	return schemacapture.Capture(cmd.Context(), snapshot, schemacapture.Options{
+		ShadowURL: options.devURL, Schemas: project.Schemas, DirFormat: migrationfile.DirFormatAuto,
+		AtlasEnv: project.StringValue(projectconfig.StringEnvName).Value, ConnectTimeout: dbcli.DefaultConnectTimeout,
+	})
 }
 
 func validateRepoPushMigrations(cmd *cobra.Command, options repoPushOptions, display string, snapshot fs.FS) error {

@@ -136,7 +136,7 @@ func TestRowTTL_WireSpellsEachParameterByItsName(t *testing.T) {
 	}})
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(string(encoded), qt.Equals, `{"ttl_expiration_expression":"expires_at","ttl_pause":true,"ttl_select_batch_size":500}`)
+	c.Assert(string(encoded), qt.Equals, `{"ttl_expiration_expression":"expires_at","ttl_select_batch_size":500,"ttl_pause":true}`)
 }
 
 // TestRowTTL_CodecsRefuseWhatHasNoCanonicalSpelling pins the decode refusals.

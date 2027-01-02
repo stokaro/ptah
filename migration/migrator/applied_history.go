@@ -3,6 +3,8 @@ package migrator
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 )
@@ -55,6 +57,72 @@ func (h AppliedHistory) Versions() []int64 {
 // migrations under, in the order of [AppliedHistory.Versions].
 func (h AppliedHistory) VersionKeys() []string {
 	return migrationVersionKeys(h.Migrations)
+}
+
+// Fingerprint identifies what a replay of the history runs: the versions in
+// order with the SQL, or the native body, of each, and the content of the
+// repeatable migrations after them. Two histories with one fingerprint run the
+// same statements, wherever their files and revision rows came from. A
+// migration built in code has no body to read and is an error.
+func (h AppliedHistory) Fingerprint() (string, error) {
+	sum := sha256.New()
+	write := func(parts ...string) {
+		for _, part := range parts {
+			fmt.Fprintf(sum, "%d:%s", len(part), part)
+		}
+	}
+	for _, migration := range h.Migrations {
+		if migration.UpSQL == "" && migration.nativeUp == "" {
+			return "", fmt.Errorf("migration %s has no SQL to identify it by", migration.RevisionVersion())
+		}
+		write("version", migration.RevisionVersion(), string(migration.UpTxMode), migration.UpSQL, migration.nativeFormat, migration.nativeUp)
+	}
+	for _, repeatable := range h.Repeatables {
+		write("repeatable", repeatable.Identity, repeatable.Checksum)
+	}
+	return "sha256:" + hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// DirectoryHistories returns the histories that running every migration of the
+// directory gives: the one of a database that ran each file, and, when the
+// directory holds checkpoints, the one of a database the newest checkpoint
+// bootstrapped. Each ends with the repeatable migrations. It reads no revision
+// table.
+//
+// An Atlas repeatable migration is an [*UnreplayableHistoryError], as it is in
+// [Migrator.AppliedHistory].
+func (m *Migrator) DirectoryHistories() ([]AppliedHistory, error) {
+	all := slices.Clone(m.migrationProvider.Migrations())
+	slices.SortFunc(all, func(a, b *Migration) int { return cmp.Compare(a.Version, b.Version) })
+	var repeatables []AppliedRepeatable
+	for _, repeatable := range m.providerRepeatables() {
+		repeatables = append(repeatables, AppliedRepeatable{
+			Identity: repeatable.identity, Path: repeatable.path, Checksum: repeatable.checksum, Migration: repeatable.migration,
+		})
+	}
+	every := AppliedHistory{Repeatables: repeatables}
+	for _, migration := range all {
+		if migration.isAtlasRepeatable() {
+			return nil, &UnreplayableHistoryError{
+				Reason: UnreplayableRepeatable, Version: migration.Version, VersionKey: migration.RevisionVersion(),
+				Detail: "it is a repeatable migration, and its row records only its last run",
+			}
+		}
+		if !migration.IsCheckpoint {
+			every.Migrations = append(every.Migrations, migration)
+		}
+	}
+	checkpoint := checkpointBootstrap(all, nil, 0)
+	if checkpoint == nil {
+		return []AppliedHistory{every}, nil
+	}
+	bootstrapped := AppliedHistory{Repeatables: repeatables}
+	for _, migration := range all {
+		if checkpointRunnable(migration, checkpoint, checkpoint.Version) {
+			bootstrapped.Migrations = append(bootstrapped.Migrations, migration)
+		}
+	}
+	return []AppliedHistory{every, bootstrapped}, nil
 }
 
 // Reasons an [UnreplayableHistoryError] gives.
@@ -281,12 +349,30 @@ const (
 	DriftUnable DriftOutcome = "unable"
 )
 
+// ExpectedSchema says where a drift check took the schema of the applied
+// history from.
+type ExpectedSchema string
+
+const (
+	// ExpectedReplayed is a schema the check got from a replay of the history
+	// on a shadow database.
+	ExpectedReplayed ExpectedSchema = "replayed"
+	// ExpectedStored is a schema that was stored with the migration directory
+	// when it was pushed, after a replay of the same migrations.
+	ExpectedStored ExpectedSchema = "stored"
+)
+
 // DriftCheck is the part of a run document that reports a drift check.
 type DriftCheck struct {
 	// Outcome is clean, drifted or unable.
 	Outcome DriftOutcome `json:"outcome"`
-	// Replayed and ReplayedKeys are the versions the check replayed on the
-	// shadow database, in order. They are absent when it replayed nothing.
+	// ExpectedSchema says whether the check replayed the applied history or read
+	// its stored schema. It is absent when the check stopped before it had a
+	// schema to compare with.
+	ExpectedSchema ExpectedSchema `json:"expected_schema,omitempty"`
+	// Replayed and ReplayedKeys are the versions whose replay gives the expected
+	// schema, in order: the check replayed them on the shadow database, or, for
+	// a stored schema, the push did. They are absent when no version is applied.
 	Replayed     []int64  `json:"replayed,omitempty"`
 	ReplayedKeys []string `json:"replayed_keys,omitempty"`
 	// ReplayedRepeatables are the identities of the repeatable migrations the
@@ -308,6 +394,10 @@ type DriftCheck struct {
 	// the order. Such an order is not drift, because no plan changes it. It is
 	// absent when there is none.
 	NotPlanned []string `json:"not_planned,omitempty"`
+	// NotCompared is a line for each part of an object the check had nothing to
+	// compare by, such as the value of a ClickHouse named collection, which no
+	// read asks a server for. It is absent when there is none.
+	NotCompared []string `json:"not_compared,omitempty"`
 	// UnmatchedExclude are the exclude selectors that matched no object in the
 	// database or in the replayed history, as written, in the order the run's
 	// warning about them names them. Such a selector left nothing out of the

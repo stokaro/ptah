@@ -23,7 +23,7 @@ func TestNewMigrationsPullCommand_Help(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(output.String(), qt.Contains, "pull <oci-reference | object-storage-reference | git-reference | https-url>")
 	c.Assert(output.String(), qt.Contains, "--backup")
-	c.Assert(output.String(), qt.Contains, "--out")
+	c.Assert(output.String(), qt.Contains, "--output")
 	c.Assert(output.String(), qt.Contains, "--plain-http")
 }
 
@@ -69,7 +69,7 @@ func TestNewMigrationsPullCommand_RefusesAnOCIFlagOnAGitOrHTTPSReference(t *test
 			cmd := migrationspull.NewMigrationsPullCommand()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs([]string{test.reference, "--path", "db/migrations", "--out", filepath.Join(c.TempDir(), "out"), test.flag})
+			cmd.SetArgs([]string{test.reference, "--path", "db/migrations", "--output", filepath.Join(c.TempDir(), "out"), test.flag})
 
 			err := cmd.Execute()
 

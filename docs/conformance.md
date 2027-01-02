@@ -203,10 +203,10 @@ derived rather than restated here.
 ## Verbs Beyond the CE Pin
 
 `atlas migrate ls`, `atlas migrate show`, `atlas schema stats`,
-`atlas schema validate`, `atlas script` and `atlas cloud` appear in current
-Atlas documentation but are not registered in the pinned conformance Atlas CE
-binary. `script` and `cloud` answer `unknown command` at exit 1; the four
-subcommands print the help of their command group at exit 0, as that binary
+`atlas schema validate`, `atlas script`, `atlas tool docker` and `atlas cloud`
+appear in current Atlas documentation but are not registered in the pinned
+conformance Atlas CE binary. `script`, `tool` and `cloud` answer `unknown command`
+at exit 1; the four subcommands print the help of their command group at exit 0, as that binary
 does for any subcommand it does not register. None is a community-version abort
 stub, so they are outside the CLI-surface parity target today.
 
@@ -224,8 +224,85 @@ them:
 | `schema stats` | Inspect database schema statistics in OpenMetrics format. | `ptah-compat schema stats inspect` resolves `--env`, `--url`, `--schema`, `--include` and `--exclude`. It counts objects as `ptah schema stats` does. Only OpenMetrics is supported. It refuses `--format`. |
 | `schema lint` | Check conventions on the desired schema. | Outside strict mode, `ptah-compat schema lint` uses the native schema lint runner with project inputs, naming and declared rules. Atlas `.rule.hcl` imports remain unsupported. |
 | `schema validate` | Check a schema definition for structural problems. | `ptah-compat schema validate` accepts `--env` or `--url` with `--dev-url` and native source and dialect flags. It uses the dev dialect without opening a database and exits 1 on structural errors. |
-| `script loop\|query\|exec\|test` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Outside strict mode, one regex match runs with project inputs, assertions, bound queries, masks and scheduled batches. Tests run on a dev database. [Script support](site/src/content/docs/reference/atlas-commands.md) lists the limits. |
+| `script loop\|query\|exec\|test\|push` | Declare data operations as code: transactional mutations, masked queries, batched loops. | Outside strict mode, one regex match runs with project inputs, assertions, bound queries, masks and scheduled batches. Tests run on a dev database, and `script push` publishes the files to an OCI registry or a bucket. [Script support](site/src/content/docs/reference/atlas-commands.md) lists the limits. |
+| `tool docker` | Start a named database container from a `docker://` URL and print its URL, with the baseline of a `docker` block. `kill` removes it. | Outside strict mode, `ptah-compat tool docker` and `tool docker kill` run `ptah db start` and `ptah db stop`. The Atlas documentation says that the command cleans a database that is not empty. Ptah refuses it, so that no data is lost to a wrong name. |
 | `cloud` | Manage registry repositories, databases and deployment history from the terminal. | A pointer, not a command group: `ptah-compat cloud` answers `unknown command` at exit 1 and names what Ptah has locally ([`stokaro/ptah#1018`](https://github.com/stokaro/ptah/issues/1018)). |
+
+### Names in the Atlas documentation
+
+The table has every command, data source and directive that the Atlas
+documentation names and the community binary lacks. It comes from
+`scripts/data/atlas-documented-names.json`. Change the list and run
+`node scripts/check-atlas-documented-names.mjs --table --write`.
+
+A weekly workflow reads the names from the Markdown in the Atlas repository. A
+name without an entry in the list fails the run and opens an issue. A test
+compares the status of each command with the commands that `ptah-compat` has.
+
+<!-- BEGIN atlas-documented-names -->
+
+| Name | Kind | Status in `ptah-compat` | Note |
+| --- | --- | --- | --- |
+| `cloud database describe` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `cloud database list` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `cloud migration describe` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `cloud migration list` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `cloud repo create` | Command | Not planned | A registry repository comes into being with the first push. |
+| `cloud repo describe` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `cloud repo lingraph` | Command | Not planned | `ptah schema lineage` writes the graph of a schema, also as OpenLineage. |
+| `cloud repo list` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `cloud repo secgraph` | Command | Not planned | No hosted service. `ptah-compat cloud` names the local commands that answer the same questions. |
+| `config validate` | Command | Not planned | Every command that reads `atlas.hcl` refuses a construct it cannot evaluate, and names it. |
+| `copilot` | Command | Not planned | Ptah works with the agent a team already has: `ptah mcp`, `ptah assist` and the skills of `ptah skill install`. |
+| `login` | Command | Not planned | No account and no license check. |
+| `logout` | Command | Not planned | No account and no license check. |
+| `migrate checkpoint` | Command | Supported | Also `ptah migrations checkpoint`. |
+| `migrate down` | Command | Supported | Also `ptah migrations down`. |
+| `migrate drift` | Command | Supported | Set `PTAH_ATLAS_MIGRATE_DRIFT=1`. Native: `ptah migrations drift`. |
+| `migrate edit` | Command | Supported | Also `ptah migrations edit`. |
+| `migrate ls` | Command | Supported | Also `ptah migrations ls`, without a database. |
+| `migrate push` | Command | Supported | Pushes to an OCI registry or a bucket. |
+| `migrate rebase` | Command | Supported | Also `ptah migrations rebase`. |
+| `migrate rm` | Command | Supported | Also `ptah migrations rm`. |
+| `migrate show` | Command | Supported | Also `ptah migrations show`, without a database. |
+| `migrate test` | Command | Supported | Also `ptah migrations test`. |
+| `schema lint` | Command | Supported in part | Naming and declared rules run. Atlas `.rule.hcl` imports do not. |
+| `schema plan` | Command | Supported | Saves and applies plan files. Also `ptah schema plan`. |
+| `schema plan approve` | Command | Not planned | Plans live in files. Review `ptah schema plan --output` in a pull request instead. |
+| `schema plan lint` | Command | Supported | Lints a plan file. |
+| `schema plan list` | Command | Not planned | Plans live in files. Review `ptah schema plan --output` in a pull request instead. |
+| `schema plan new` | Command | Supported | Writes a plan file with SQL of your own. |
+| `schema plan pull` | Command | Not planned | Plans live in files. Review `ptah schema plan --output` in a pull request instead. |
+| `schema plan push` | Command | Not planned | Plans live in files. Review `ptah schema plan --output` in a pull request instead. |
+| `schema plan rm` | Command | Not planned | Plans live in files. Review `ptah schema plan --output` in a pull request instead. |
+| `schema plan test` | Command | Supported | Runs the tests of a plan file. |
+| `schema plan validate` | Command | Supported | Checks a plan file against its two states. |
+| `schema push` | Command | Supported | Pushes to an OCI registry or a bucket. |
+| `schema stats inspect` | Command | Supported in part | Writes OpenMetrics only. Also `ptah schema stats`. |
+| `schema test` | Command | Supported | Also `ptah schema test`. |
+| `schema validate` | Command | Supported | Also `ptah schema validate`. |
+| `script` | Command | Supported | Lists the four commands below. |
+| `script exec` | Command | Supported | Declared in HCL, as in Atlas. |
+| `script loop` | Command | Supported | Declared in HCL, as in Atlas. |
+| `script push` | Command | Supported | Writes an OCI registry or a bucket. The `repo` block of `script` names it. |
+| `script query` | Command | Supported | Declared in HCL, as in Atlas. |
+| `script test` | Command | Supported | Runs on a dev database. |
+| `security scan` | Command | Supported | Set `PTAH_ATLAS_SECURITY_SCAN=1`. Native: `ptah db vulnerabilities`. |
+| `tool docker` | Command | Supported | With `kill`. Refuses a database that is not empty. Native: `ptah db start` and `ptah db stop`. |
+| `whoami` | Command | Not planned | No account and no license check. |
+| `azure_db_token` | Data source | Supported | Uses the default Azure credential. |
+| `blob_dir` | Data source | Supported | Reads the plain files below an S3, Google Cloud Storage or Azure prefix. |
+| `cloud_databases` | Data source | Not planned | Reads Atlas Cloud. Query the tenants with `data.sql`. |
+| `composite_schema` | Data source | Supported | Joins several schema sources. |
+| `databricks_lakebase_token` | Data source | Supported | Uses the Databricks credentials of the environment. |
+| `atlas:assert` | Directive | Supported in part | `oneof` in a check file. An assertion on a lint code is not read. |
+| `atlas:executor` | Directive | Not planned | A migration that names one is refused before the first statement. Ptah starts online tools with `+ptah online_ddl_tool`. |
+| `atlas:import` | Directive | Supported | In SQL schema files. |
+| `atlas:renamed_from` | Directive | Supported | In SQL schema files. HCL has `renamed_from`. |
+| `atlas:sensitive` | Directive | Supported | Hides the values of the statement in every report. |
+| `atlas:txtar` | Directive | Supported | Check, migration and down files of one archive. |
+
+<!-- END atlas-documented-names -->
 
 ### `script` and `cloud` are absent from the pinned binary, and that is not a verdict
 

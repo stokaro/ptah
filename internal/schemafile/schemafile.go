@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zclconf/go-cty/cty"
@@ -1319,6 +1320,30 @@ func storedNameReporter(ctx context.Context, out io.Writer, source string) func(
 	}
 	return func(name sqlschema.StoredName) {
 		_ = rundiag.Warn(ctx, out, rundiag.TruncatedNames, sqlschema.StoredNameRecord(source, name))
+	}
+}
+
+// ReportFunctionCycles warns about each group of routines of schema that call
+// one another ([schemamodel.Database.FunctionCycles]), on out as [warningsTo]
+// reads it. A loader of a desired schema calls it with the schema its caller
+// gets, and the run counts a group once however many loads name it.
+func ReportFunctionCycles(ctx context.Context, out io.Writer, schema *schemamodel.Database) {
+	out = warningsTo(ctx, out)
+	if out == nil {
+		return
+	}
+	for _, names := range schema.FunctionCycles() {
+		quoted := make([]string, 0, len(names))
+		for _, name := range names {
+			quoted = append(quoted, strconv.Quote(name))
+		}
+		listed := strings.Join(quoted[:len(quoted)-1], ", ") + " and " + quoted[len(quoted)-1]
+		_ = rundiag.Warn(ctx, out, rundiag.FunctionCycles, rundiag.Record{
+			Key: listed,
+			Line: fmt.Sprintf("the functions %s call one another, so one of them is created before a function it calls; "+
+				"a server that checks a function body when it creates the function refuses that one", listed),
+			Attrs: []slog.Attr{slog.Any("functions", names)},
+		})
 	}
 }
 

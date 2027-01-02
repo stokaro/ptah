@@ -4,7 +4,6 @@ package atlashcl
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -26,6 +25,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintkind"
+	"ptah.run/internal/docrefusal"
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/pgindexstorage"
 	"ptah.run/internal/pgtypename"
@@ -166,14 +166,21 @@ func ParseFileWithOptions(ctx context.Context, path string, opts Options) (*sche
 	return ParseWithOptions(ctx, data, path, opts)
 }
 
-// ParseWithOptions parses HCL schema text under the given options.
+// ParseWithOptions parses HCL schema text under the given options. errors.As
+// finds a [ptaherr.ParseError] in the refusal of a document, which holds the
+// position the refusal names and counts it as [ptaherr.ParseError] says. An
+// unselected owner set, a canceled context and an override the document has no
+// use for are errors of the caller and hold none.
 func ParseWithOptions(ctx context.Context, data []byte, filename string, opts Options) (*schemamodel.Database, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	database, err := parseSchemaDocument(ctx, data, filename, opts)
+	if !opts.HCL.Selected() {
+		return nil, hclext.ErrUnselected
+	}
+	database, err := parseSchemaDocument(ctx, data, cmp.Or(filename, unnamedDocument), opts)
 	if err != nil {
-		return nil, err
+		return nil, refusedDocument(data, filename, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -182,12 +189,6 @@ func ParseWithOptions(ctx context.Context, data []byte, filename string, opts Op
 }
 
 func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts Options) (*schemamodel.Database, error) {
-	if !opts.HCL.Selected() {
-		return nil, hclext.ErrUnselected
-	}
-	if filename == "" {
-		filename = "schema.hcl"
-	}
 	body, err := parseDocumentBody(data, filename)
 	if err != nil {
 		return nil, err
@@ -250,7 +251,7 @@ func parseSchemaDocument(ctx context.Context, data []byte, filename string, opts
 	// Read once, for the two readers of a repeat: this package's ledger and
 	// the owners' objects the walk adds.
 	if p.redeclarations, err = resolveRedeclarationPolicy(); err != nil {
-		return nil, err
+		return nil, &docrefusal.CallerError{Err: err}
 	}
 	// The walk is the one pass whose evaluations are the document's own. The two
 	// guards above evaluate every expression as well, to refuse a malformed
@@ -386,10 +387,10 @@ func classifyProjectFile(body *hclsyntax.Body, filename string) error {
 // schema-file loader resolves paths before parsing, so in practice this prints an
 // absolute path where the community binary prints the path as typed.
 func projectFileError(filename string, block *hclsyntax.Block) error {
-	return fmt.Errorf(
-		"cannot parse project file %q as a schema file: top-level %q block at %s is a project-file construct",
-		filename, block.Type, block.TypeRange.String(),
-	)
+	return refusalReading(block.TypeRange,
+		fmt.Errorf("cannot parse a project file as a schema file: the top-level %q block is a project-file construct", block.Type),
+		fmt.Sprintf("cannot parse project file %q as a schema file: top-level %q block at %s is a project-file construct",
+			filename, block.Type, block.TypeRange))
 }
 
 type parser struct {
@@ -649,8 +650,13 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	engine := ""
+	if p.readsMergeTree() {
+		engine = p.optionalString(block.Body.Attributes["engine"])
+	}
 	p.db.Schemas = append(p.db.Schemas, schemamodel.Schema{
 		Name:    name,
+		Engine:  engine,
 		Comment: p.optionalString(block.Body.Attributes["comment"]),
 		Charset: p.optionalString(block.Body.Attributes["charset"]),
 		Collate: firstNonEmpty(p.optionalString(block.Body.Attributes["collate"]), p.optionalString(block.Body.Attributes["collation"])),
@@ -791,6 +797,8 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 			"charset":        p.optionalString(block.Body.Attributes["charset"]),
 			"strict":         strict,
 			"without_rowid":  withoutRowID,
+			// Atlas writes the engine as a bare word, secondary_engine = RAPID.
+			secondaryEngineAttribute: rawIdentifierOrString(p.optionalRawExpr(block.Body.Attributes[secondaryEngineAttribute])),
 		}),
 		DependsOn: dependsOn,
 	}
@@ -1089,14 +1097,25 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 	if err := p.applyColumnDefault(&field, block); err != nil {
 		return schemamodel.Field{}, err
 	}
-	// A column's charset and on_update are the MySQL family's: Atlas reads
-	// them from its MySQL driver only. They become the platform properties of
-	// the targets that read them, where their owner does.
-	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
-		"charset":   p.optionalString(block.Body.Attributes["charset"]),
-		"on_update": p.optionalSQLExpression(block.Body.Attributes["on_update"]),
+	err = p.applyMySQLProperties(&field, block)
+	return field, err
+}
+
+// applyMySQLProperties reads a column's charset and on_update, which are the
+// MySQL family's, and its secondary, which is MySQL's: Atlas reads them from its
+// MySQL driver only. They become the platform properties of the targets that
+// read them, where their owner does.
+func (p *parser) applyMySQLProperties(field *schemamodel.Field, block *hclsyntax.Block) error {
+	secondary, err := p.boolProperty(block, secondaryAttribute, "column")
+	if err != nil {
+		return err
+	}
+	field.Overrides = atlasProperties(field.Overrides, columnProperties, map[string]string{
+		"charset":          p.optionalString(block.Body.Attributes["charset"]),
+		"on_update":        p.optionalSQLExpression(block.Body.Attributes["on_update"]),
+		secondaryAttribute: secondary,
 	})
-	return field, nil
+	return nil
 }
 
 type generatedColumnSpec struct {
@@ -2157,6 +2176,9 @@ func (p *parser) parseCheck(
 	if expr == "" {
 		return schemamodel.Constraint{}, p.blockError(block, "check requires expr")
 	}
+	if assumed, err := p.assumedCheck(block); err != nil || assumed {
+		return schemamodel.Constraint{StructName: structName, Name: blockLabel(block), Type: schemaext.AssumptionConstraint, Table: tableName, CheckExpression: expr}, err
+	}
 	disabled, err := p.optionalBool(block, "disabled", "check", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
@@ -2324,6 +2346,7 @@ func (p *parser) rejectUnsupportedSchemaBody(block *hclsyntax.Block) error {
 		"charset":   true,
 		"collate":   true,
 		"collation": true,
+		"engine":    p.readsMergeTree(),
 	}, "schema")
 }
 
@@ -2367,10 +2390,14 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 			allowed[attribute.Name] = true
 		}
 	}
+	if p.readsProperty(tableProperties, secondaryEngineAttribute) {
+		allowed[secondaryEngineAttribute] = true
+	}
 	if p.mergeTreeStorage() {
 		allowed["ttl"] = true
 		allowed["settings"] = true
 		allowed["projections"] = true
+		allowed[assumptionsAttribute] = true
 	}
 	if p.transactSQL() {
 		allowed["graph"] = true
@@ -2415,6 +2442,9 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 	}
 	if p.mergeTreeStorage() {
 		supported["default_kind"] = true
+	}
+	if p.readsProperty(columnProperties, secondaryAttribute) {
+		supported[secondaryAttribute] = true
 	}
 	return p.rejectUnsupportedAttrs(block, supported, "column")
 }
@@ -2578,13 +2608,17 @@ func (p *parser) rejectUnsupportedForeignKeyAttrs(block *hclsyntax.Block) error 
 }
 
 func (p *parser) rejectUnsupportedCheckAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	supported := map[string]bool{
 		"expr": true,
 		// A CHECK SQL Server keeps and does not check; see the same
 		// attribute on foreign_key.
 		"disabled": true,
 		"enforced": true,
-	}, "check")
+	}
+	if p.readsMergeTree() {
+		supported[assumeAttribute] = true
+	}
+	return p.rejectUnsupportedAttrs(block, supported, "check")
 }
 
 // rejectUnsupportedAttrs is the single gate every attribute allow-list in this
@@ -2849,6 +2883,16 @@ func (p *parser) optionalBoolPtr(block *hclsyntax.Block, name, label string) (*b
 	return &written, nil
 }
 
+// boolProperty reads a boolean attribute as the platform property value its
+// owner decodes, "true" or "false", and empty where the block leaves it out.
+func (p *parser) boolProperty(block *hclsyntax.Block, name, label string) (string, error) {
+	written, err := p.optionalBoolPtr(block, name, label)
+	if err != nil || written == nil {
+		return "", err
+	}
+	return strconv.FormatBool(*written), nil
+}
+
 // tableOptionProperty reads a boolean table attribute as the platform property
 // value its owner decodes: "true" when the attribute is true, and empty when it
 // is false or absent, so a table that leaves the option off states nothing.
@@ -2918,7 +2962,7 @@ func (p *parser) exprString(attr *hclsyntax.Attribute) string {
 	if compoundValue(attr.Expr) {
 		err := p.expressionError(attr.Expr, "attribute %q must evaluate to a string, number, or bool", attr.Name)
 		if diags.HasErrors() {
-			err = &sourceError{start: attr.Expr.Range().Start, err: p.evaluationFailed(diags)}
+			err = p.evaluationFailed(diags)
 		}
 		p.textValueErr = earliestError(p.textValueErr, err)
 		return ""
@@ -3150,66 +3194,16 @@ func (p *parser) rawExprNode(expr hclsyntax.Expression) string {
 // expressionError is a refusal positioned at an expression, such as one
 // element of a list.
 func (p *parser) expressionError(expr hclsyntax.Expression, format string, args ...any) error {
-	return &sourceError{start: expr.Range().Start,
-		err: fmt.Errorf("parse HCL schema at %s: %w", expr.Range().String(), fmt.Errorf(format, args...))}
+	return refusalAt(expr.Range(), format, args...)
 }
 
 // attributeError is a refusal positioned at an attribute's name.
 func (p *parser) attributeError(attr *hclsyntax.Attribute, format string, args ...any) error {
-	return &sourceError{start: attr.NameRange.Start,
-		err: fmt.Errorf("parse HCL schema at %s: %w", attr.NameRange.String(), fmt.Errorf(format, args...))}
+	return refusalAt(attr.NameRange, format, args...)
 }
 
 func (p *parser) blockError(block *hclsyntax.Block, format string, args ...any) error {
-	return &sourceError{start: block.TypeRange.Start,
-		err: fmt.Errorf("parse HCL schema at %s: %w", block.TypeRange.String(), fmt.Errorf(format, args...))}
-}
-
-// sourceError is a refusal that knows where in the document it points, so a
-// refusal of the walk and one of an owner can be ordered by the document
-// rather than by when each was found; see [earliestError]. Its text is the
-// refusal's.
-type sourceError struct {
-	start hcl.Pos
-	err   error
-}
-
-func (e *sourceError) Error() string { return e.err.Error() }
-
-func (e *sourceError) Unwrap() error { return e.err }
-
-// errorStart returns where in the document err points, and false for a
-// refusal that names no position.
-func errorStart(err error) (hcl.Pos, bool) {
-	positioned, ok := errors.AsType[*sourceError](err)
-	if !ok {
-		return hcl.Pos{}, false
-	}
-	return positioned.start, true
-}
-
-// earliestError returns the refusal that points earlier in the document, of
-// one the walk raised and one an owner raised for a block the walk claimed
-// before it stopped. The document is refused where it is first wrong, whichever
-// of the two read that place, so the order does not depend on when the owners
-// run. A refusal that names no position yields to one that does: an owner's
-// claimed block came earlier in the walk than the walk's own refusal, and a
-// failing owner service says nothing about the document.
-func earliestError(walkErr, ownerErr error) error {
-	switch {
-	case walkErr == nil:
-		return ownerErr
-	case ownerErr == nil:
-		return walkErr
-	}
-	ownerAt, ownerKnown := errorStart(ownerErr)
-	if !ownerKnown {
-		return walkErr
-	}
-	if walkAt, walkKnown := errorStart(walkErr); walkKnown && walkAt.Byte < ownerAt.Byte {
-		return walkErr
-	}
-	return ownerErr
+	return refusalAt(block.TypeRange, format, args...)
 }
 
 // schemaRefName reads the value of a `schema` attribute: a reference to a

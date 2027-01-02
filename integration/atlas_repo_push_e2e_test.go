@@ -19,7 +19,7 @@ func TestCompatRepoPushMirrorsArtifacts_HappyPath(t *testing.T) {
 	gcsHost := requiredTestService(t, gcsEmulatorEnv)
 	azureConnection := requiredTestService(t, azureConnectionEnv)
 	registry := requiredOCIRegistry(t)
-	binaries := buildObjectStorageBinaries(c, c.Context(), e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	c.Setenv("PTAH_ATLAS_REGISTRY", "")
 	c.Setenv("PTAH_ATLAS_REGISTRY_PLAIN_HTTP", "1")
 	c.Setenv("PTAH_ATLAS_STRICT_COMPAT", "0")
@@ -78,7 +78,7 @@ env "release" {
 				migrationDir := filepath.Join(c.TempDir(), "migrations")
 				out, err := runInDir(ctx, work, binaries.ptah, nil, "migrations", "pull",
 					repoPushTestSelector(root, "app:prod"),
-					"--out", migrationDir, "--plain-http", "--json")
+					"--output", migrationDir, "--plain-http", "--format=json")
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 				c.Assert(out, qt.Contains, migrationDigest)
 				sql, err := os.ReadFile(filepath.Join(migrationDir, "20260101000000_init.sql"))
@@ -88,7 +88,7 @@ env "release" {
 				snapshot := filepath.Join(c.TempDir(), "schema.hcl")
 				out, err = runInDir(ctx, work, binaries.ptah, nil, "schema", "pull",
 					repoPushTestSelector(root, "app-schema:20261216070000"),
-					"--out", snapshot, "--plain-http", "--json")
+					"--output", snapshot, "--plain-http", "--format=json")
 				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 				c.Assert(out, qt.Contains, schemaDigest)
 				hcl, err := os.ReadFile(snapshot)

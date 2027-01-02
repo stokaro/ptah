@@ -43,7 +43,7 @@ func TestMigrateUpServerDetails_HappyPath(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(t.TempDir(), "app.db"),
-		"--migrations-dir", writeFailingUpMigrations(t), "--json", "--server-details")
+		"--migrations-dir", writeFailingUpMigrations(t), "--format=json", "--server-details")
 
 	c.Assert(err, qt.IsNotNil)
 	document := decodeOnly[serverDetailsDocument](c, stdout)
@@ -60,7 +60,7 @@ func TestMigrateUpServerDetailsOfASuccessfulRun(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(t.TempDir(), "app.db"),
-		"--migrations-dir", writeUpMigrations(t), "--json", "--server-details")
+		"--migrations-dir", writeUpMigrations(t), "--format=json", "--server-details")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	c.Assert(decodeOnly[migrator.RunResult](c, stdout).Outcome, qt.Equals, migrator.RunOutcomeApplied)
@@ -73,7 +73,7 @@ func TestMigrateUpWithoutServerDetails(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(t.TempDir(), "app.db"),
-		"--migrations-dir", writeFailingUpMigrations(t), "--json")
+		"--migrations-dir", writeFailingUpMigrations(t), "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	document := decodeOnly[migrator.RunResult](c, stdout)

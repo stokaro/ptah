@@ -126,8 +126,8 @@ func assertSeedCreatesItsTracker(c *qt.C, dbURL, dropTableIfExists string) {
 	c.Assert(rows, qt.Equals, 1)
 
 	var env string
-	recorded := sqlutil.Rebind(conn.Info().Dialect,
-		"SELECT env FROM "+revisiontable.SQLName(conn.Info().Dialect, "", revisiontable.Seeds)+" WHERE seed_path = ?")
+	recorded := sqlutil.Rebind("SELECT env FROM "+revisiontable.SQLName(conn.Info().Dialect, "", revisiontable.Seeds)+" WHERE seed_path = ?",
+		conn.Info().Dialect)
 	c.Assert(conn.QueryRowContext(ctx, recorded, "010_widgets.test.sql").Scan(&env), qt.IsNil)
 	c.Assert(env, qt.Equals, "test")
 }

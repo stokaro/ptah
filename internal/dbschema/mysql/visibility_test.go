@@ -390,7 +390,7 @@ func TestReader_RefusesWhatTheAccountCannotSee_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, test.grants, test.catalog.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(got, qt.IsNil)
@@ -447,7 +447,7 @@ func TestReader_ReportsWhatTheAccountLacks_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, test.grants, test.catalog.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			refusal, isRefusal := errors.AsType[*errorkind.ReadRefusal](err)
 			c.Assert(isRefusal, qt.IsTrue, qt.Commentf("%v", err))
@@ -493,7 +493,7 @@ func TestReader_NamesTheRoutinePrivilegeTheServerHas_FailurePath(t *testing.T) {
 				return asked[query == "SHOW PRIVILEGES"]()
 			})
 
-			_, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			_, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, `(?s).*`+regexp.QuoteMeta(test.wantLine)+`.*`)
 		})
@@ -660,7 +660,7 @@ func TestReader_AnswersWhenTheAccountSeesWhatTheRunNeeds_HappyPath(t *testing.T)
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, test.grants, test.catalog.answer))
 			ctx := readscope.Without(t.Context(), test.without...)
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(ctx)
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(ctx)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.IsNotNil)
@@ -702,7 +702,7 @@ func TestReader_LeavingAKindOutLeavesTheOthers_FailurePath(t *testing.T) {
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, []string{"GRANT SELECT ON `fx`.* TO `app`@`%`"}, catalog.answer))
 			ctx := readscope.Without(context.Background(), test.without...)
 
-			_, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(ctx)
+			_, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(ctx)
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
@@ -718,7 +718,7 @@ func TestReader_WholeServerAnswersForEachDatabaseItSees_FailurePath(t *testing.T
 	grants := []string{"GRANT ALL PRIVILEGES ON `r1`.* TO `app`@`%`", "GRANT SELECT ON `r2`.`one` TO `app`@`%`"}
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, grants, catalog.answer))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, `(?s)database r2: the account app@% cannot see everything in database "r2": .*`)
 	c.Assert(got, qt.IsNil)
@@ -756,7 +756,7 @@ func TestReader_WholeServerAnswersForEachDatabaseItSees_HappyPath(t *testing.T) 
 			c := qt.New(t)
 			catalog := visibleCatalog{selected: nil, databases: test.listed}
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, test.grants, catalog.answer))
-			reader := mysql.NewMySQLReader(db.SQL, "")
+			reader := mysql.NewMySQLReader(db.SQL)
 			reader.SetSchemas(test.named)
 
 			got, err := reader.ReadSchemaContext(t.Context())
@@ -791,7 +791,7 @@ func TestReader_FailsWithoutTheAccountsGrants_FailurePath(t *testing.T) {
 				return result, refused
 			})
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(got, qt.IsNil)
@@ -812,7 +812,7 @@ func TestReader_RefusesBeforeTheFirstCatalogQuery_FailurePath(t *testing.T) {
 	}
 	db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, []string{"GRANT SELECT (`id`) ON `fx`.`child` TO `app`@`%`"}, catalog))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.ErrorMatches, refusal(lineTables, lineViews, lineTriggers, lineRoutinesMy))
 	c.Assert(got, qt.IsNil)
@@ -839,7 +839,7 @@ func TestReader_AnswersForWhatTheRunCreated_HappyPath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(test.version, []string{"GRANT SELECT ON *.* TO `app`@`%`"}, fullCatalog().answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Authored(t.Context()))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Authored(t.Context()))
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got.Triggers, qt.HasLen, 1)
@@ -894,7 +894,7 @@ func TestReader_AnswersForWhatTheRunCreated_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			db := dbtest.Open(t, dbtest.MySQLSession(dbtest.MySQLVersion, test.grants, test.catalog.answer))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(readscope.Authored(t.Context()))
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(readscope.Authored(t.Context()))
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(got, qt.IsNil)
@@ -928,7 +928,7 @@ func TestReader_ReadsGrantsByTheServersSettings_HappyPath(t *testing.T) {
 	session := dbtest.MySQLSession(dbtest.MySQLVersion, grants, fullCatalog().answer)
 	db := dbtest.Open(t, serverSettings(map[string]string{"lower_case_table_names": "1"}, session))
 
-	got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Tables, qt.HasLen, 2)
@@ -963,7 +963,7 @@ func TestReader_ReadsGrantsByTheServersSettings_FailurePath(t *testing.T) {
 			session := dbtest.MySQLSession(dbtest.MySQLVersion, test.grants, visibleCatalog{selected: "fx"}.answer)
 			db := dbtest.Open(t, serverSettings(test.settings, session))
 
-			got, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(t.Context())
+			got, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(t.Context())
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(got, qt.IsNil)

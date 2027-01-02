@@ -72,7 +72,7 @@ func RunBaseline(ctx context.Context, rawURL, dialect, baseline string) (err err
 		return err
 	}
 	defer func() { err = errors.Join(err, conn.Close()) }()
-	for i, statement := range sqlutil.SplitStatementsForDialect(dialect, baseline) {
+	for i, statement := range sqlutil.SplitStatementsWithoutCommentsForDialect(baseline, dialect) {
 		if _, err := conn.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("baseline statement %d: %w", i+1, err)
 		}

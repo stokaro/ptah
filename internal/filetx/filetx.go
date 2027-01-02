@@ -208,8 +208,8 @@ func Begin(statement string) (modes string, ok bool) {
 	}
 	at := 1
 	switch {
-	case wordsAt(tokens, 0, "BEGIN"):
-	case wordsAt(tokens, 0, "START", "TRANSACTION"):
+	case lexer.KeywordsAt(tokens, 0, "BEGIN"):
+	case lexer.KeywordsAt(tokens, 0, "START", "TRANSACTION"):
 		at = 2
 	default:
 		return "", false
@@ -217,7 +217,7 @@ func Begin(statement string) (modes string, ok bool) {
 	if kind, reason := classifyTransactionControl(tokens); kind != transactionBegin || reason != "" {
 		return "", false
 	}
-	if wordsAt(tokens, at, "WORK") || wordsAt(tokens, at, "TRANSACTION") {
+	if lexer.KeywordsAt(tokens, at, "WORK") || lexer.KeywordsAt(tokens, at, "TRANSACTION") {
 		at++
 	}
 	words := make([]string, 0, len(tokens)-at)
@@ -376,14 +376,14 @@ func ReadUnwrapped(statements []string) (Blocks, error) {
 // [WORK | TRANSACTION] TO [SAVEPOINT].
 func savepointStatement(tokens []lexer.Token) bool {
 	switch {
-	case wordsAt(tokens, 0, "SAVEPOINT"), wordsAt(tokens, 0, "RELEASE"):
+	case lexer.KeywordsAt(tokens, 0, "SAVEPOINT"), lexer.KeywordsAt(tokens, 0, "RELEASE"):
 		return true
-	case wordsAt(tokens, 0, "ROLLBACK"):
+	case lexer.KeywordsAt(tokens, 0, "ROLLBACK"):
 		at := 1
-		if wordsAt(tokens, at, "WORK") || wordsAt(tokens, at, "TRANSACTION") {
+		if lexer.KeywordsAt(tokens, at, "WORK") || lexer.KeywordsAt(tokens, at, "TRANSACTION") {
 			at++
 		}
-		return wordsAt(tokens, at, "TO")
+		return lexer.KeywordsAt(tokens, at, "TO")
 	}
 	return false
 }
@@ -399,33 +399,7 @@ const (
 // significantTokens are the tokens of statement a reader of its first words
 // looks at: everything but whitespace, comments and the terminator.
 func significantTokens(statement string) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(statement, lexer.Options{StandardStrings: true})
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenSemicolon:
-			continue
-		case lexer.TokenEOF:
-			return tokens
-		default:
-			tokens = append(tokens, token)
-		}
-	}
-}
-
-// wordsAt reports whether the tokens from index on are the unquoted words of
-// values, compared without regard to case.
-func wordsAt(tokens []lexer.Token, index int, values ...string) bool {
-	if index < 0 || index+len(values) > len(tokens) {
-		return false
-	}
-	for offset, value := range values {
-		if !tokens[index+offset].MatchIdentifierValue(value) {
-			return false
-		}
-	}
-	return true
+	return lexer.WithoutSemicolons(lexer.Significant(statement, lexer.Options{StandardStrings: true}))
 }
 
 // classifyTransactionControl reads the first words of a statement. It returns
@@ -440,12 +414,12 @@ func classifyTransactionControl(tokens []lexer.Token) (transactionControl, strin
 	case "BEGIN":
 		return classifyBegin(tokens, 1)
 	case "START":
-		if !wordsAt(tokens, 1, "TRANSACTION") {
+		if !lexer.KeywordsAt(tokens, 1, "TRANSACTION") {
 			return transactionNone, ""
 		}
 		return classifyBegin(tokens, 2)
 	case "COMMIT", "END":
-		if wordsAt(tokens, 1, "PREPARED") {
+		if lexer.KeywordsAt(tokens, 1, "PREPARED") {
 			return transactionNone, "COMMIT PREPARED leaves a prepared transaction on the server"
 		}
 		return classifyEnd(tokens, first)
@@ -454,7 +428,7 @@ func classifyTransactionControl(tokens []lexer.Token) (transactionControl, strin
 	case "SAVEPOINT", "RELEASE":
 		return transactionNone, first + " is partial transaction state, which Ptah does not model"
 	case "PREPARE":
-		if wordsAt(tokens, 1, "TRANSACTION") {
+		if lexer.KeywordsAt(tokens, 1, "TRANSACTION") {
 			return transactionNone, "PREPARE TRANSACTION leaves a prepared transaction on the server"
 		}
 	}
@@ -464,23 +438,23 @@ func classifyTransactionControl(tokens []lexer.Token) (transactionControl, strin
 // classifyBegin reads the words after BEGIN or START TRANSACTION: an optional
 // WORK or TRANSACTION, then transaction modes.
 func classifyBegin(tokens []lexer.Token, at int) (transactionControl, string) {
-	if wordsAt(tokens, at, "WORK") || wordsAt(tokens, at, "TRANSACTION") {
+	if lexer.KeywordsAt(tokens, at, "WORK") || lexer.KeywordsAt(tokens, at, "TRANSACTION") {
 		at++
 	}
 	for at < len(tokens) {
 		switch {
 		case tokens[at].MatchOperatorValue(","):
 			at++
-		case wordsAt(tokens, at, "ISOLATION", "LEVEL", "SERIALIZABLE"):
+		case lexer.KeywordsAt(tokens, at, "ISOLATION", "LEVEL", "SERIALIZABLE"):
 			at += 3
-		case wordsAt(tokens, at, "ISOLATION", "LEVEL", "REPEATABLE", "READ"),
-			wordsAt(tokens, at, "ISOLATION", "LEVEL", "READ", "COMMITTED"),
-			wordsAt(tokens, at, "ISOLATION", "LEVEL", "READ", "UNCOMMITTED"):
+		case lexer.KeywordsAt(tokens, at, "ISOLATION", "LEVEL", "REPEATABLE", "READ"),
+			lexer.KeywordsAt(tokens, at, "ISOLATION", "LEVEL", "READ", "COMMITTED"),
+			lexer.KeywordsAt(tokens, at, "ISOLATION", "LEVEL", "READ", "UNCOMMITTED"):
 			at += 4
-		case wordsAt(tokens, at, "READ", "WRITE"), wordsAt(tokens, at, "READ", "ONLY"),
-			wordsAt(tokens, at, "NOT", "DEFERRABLE"):
+		case lexer.KeywordsAt(tokens, at, "READ", "WRITE"), lexer.KeywordsAt(tokens, at, "READ", "ONLY"),
+			lexer.KeywordsAt(tokens, at, "NOT", "DEFERRABLE"):
 			at += 2
-		case wordsAt(tokens, at, "DEFERRABLE"):
+		case lexer.KeywordsAt(tokens, at, "DEFERRABLE"):
 			at++
 		default:
 			return transactionNone, "BEGIN carries " + strings.TrimSpace(tokens[at].Value) +
@@ -495,14 +469,14 @@ func classifyBegin(tokens []lexer.Token, at int) (transactionControl, string) {
 // AND CHAIN would start a transaction the file does not name.
 func classifyEnd(tokens []lexer.Token, word string) (transactionControl, string) {
 	at := 1
-	if wordsAt(tokens, at, "WORK") || wordsAt(tokens, at, "TRANSACTION") {
+	if lexer.KeywordsAt(tokens, at, "WORK") || lexer.KeywordsAt(tokens, at, "TRANSACTION") {
 		at++
 	}
-	if wordsAt(tokens, at, "AND", "NO", "CHAIN") {
+	if lexer.KeywordsAt(tokens, at, "AND", "NO", "CHAIN") {
 		at += 3
 	}
 	if at < len(tokens) {
-		if wordsAt(tokens, at, "AND", "CHAIN") {
+		if lexer.KeywordsAt(tokens, at, "AND", "CHAIN") {
 			return transactionNone, word + " AND CHAIN starts a transaction the file does not name"
 		}
 		return transactionNone, word + " carries " + strings.TrimSpace(tokens[at].Value) + ", which Ptah does not read"

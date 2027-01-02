@@ -3,6 +3,7 @@ package rundiag
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 )
 
@@ -147,11 +148,24 @@ var (
 	}
 
 	// IgnoredProjectSettings is an atlas.hcl name the community binary
-	// accepts without acting on.
+	// accepts without acting on. A record of a name that turns on a kind of
+	// object Ptah does not manage carries the name as the "unmanaged"
+	// attribute too, and the summary lists those: a count alone would read as
+	// if the objects were managed.
 	IgnoredProjectSettings = &Category{
 		Name: "ignored-atlas-hcl",
 		Summary: func(records []Record) string {
-			return fmt.Sprintf("%d atlas.hcl settings are ignored for Atlas compatibility and have no effect", len(records))
+			summary := fmt.Sprintf("%d atlas.hcl settings are ignored for Atlas compatibility and have no effect", len(records))
+			var unmanaged []string
+			for _, record := range records {
+				if name, ok := attr(record, "unmanaged"); ok && !slices.Contains(unmanaged, name.String()) {
+					unmanaged = append(unmanaged, name.String())
+				}
+			}
+			if len(unmanaged) > 0 {
+				summary += "; Ptah does not manage the objects that " + strings.Join(unmanaged, ", ") + " would turn on"
+			}
+			return summary
 		},
 	}
 
@@ -223,6 +237,16 @@ var (
 		},
 	}
 
+	// UncomparedParts is the parts of the objects both sides of a comparison hold
+	// that it had no values to compare for, such as the values of a ClickHouse named
+	// collection that the schema names environment variables for. Nothing shows
+	// whether the two agree on them, and the plan holds no change for them, so the
+	// warning is written before the plan it concerns; see [Settle]. A run can
+	// compare more than one pair of schemas, and each warning names its pair. Its
+	// records carry the parts as the "object" attribute and why nothing compares
+	// them as the "cause" attribute.
+	UncomparedParts = &Category{Name: "uncompared-part", Each: true}
+
 	// LeftOutIdentityStarts is a START WITH a column declares that a plan
 	// changing the generation of the column's identity leaves out, since on a
 	// column that holds rows it restarts the counter and the next insert can
@@ -247,6 +271,27 @@ var (
 		},
 	}
 
+	// KeptKeyParts is a primary key the database holds with a sort direction or
+	// a prefix length on a column, where the desired schema states none, so the
+	// comparison keeps the key. Its records carry the table as the "table"
+	// attribute and the key the database holds as the "key" attribute. Like
+	// [UndecidedObjects], the summary names every table, since each is one whose
+	// key the run did not compare in full.
+	KeptKeyParts = &Category{
+		Name: "kept-key-parts",
+		Summary: func(records []Record) string {
+			keys := make([]string, 0, len(records))
+			for _, record := range records {
+				table, _ := attr(record, "table")
+				key, _ := attr(record, "key")
+				keys = append(keys, table.String()+" ("+key.String()+")")
+			}
+			return fmt.Sprintf("%d primary keys are kept with a sort direction or a prefix length the schema does not state: %s. "+
+				"A Go annotation, a YAML file and a key written on its column cannot state one; a table key in an SQL or HCL file can",
+				len(records), strings.Join(keys, ", "))
+		},
+	}
+
 	// RenderOmissions is a declaration the render of a planned statement, or of
 	// a schema, goes on without: a property the target keeps only in part, or
 	// an object it has no statement for. Each is a warning of its own, since
@@ -264,6 +309,12 @@ var (
 	// schema does to it. Its records carry the policy as the "object"
 	// attribute.
 	LeftOutRowPolicies = &Category{Name: "left-out-row-policy", Each: true}
+
+	// FunctionCycles is a group of routines that call one another, so that no
+	// order creates each after the ones it calls. Each is a warning of its own,
+	// since each names its own routines. Its records carry them as the
+	// "functions" attribute.
+	FunctionCycles = &Category{Name: "function-cycle", Each: true}
 
 	// UndecidedObjects is an object a comparison could not decide, so it plans
 	// no change for it: a declared object of a kind the current side does not

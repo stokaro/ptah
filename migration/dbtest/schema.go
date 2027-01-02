@@ -25,6 +25,9 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/rolepassword"
+	"ptah.run/internal/undecidednote"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -132,7 +135,12 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 			return nil, err
 		}
 	}
+	isolation := isolationOf(opts.Profile != nil, opts.IsolateEachCase, opts.Cases)
+	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
+		return nil, err
+	}
+	if err := refuseUnservedWorkload(ctx, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
 	datasets, datasetEngine, err := openDatasets(ctx, opts.DBURL, opts.Cases)
@@ -177,6 +185,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		r := &runner{shape: opts.Shape,
 			runtime:       opts.Runtime,
 			conn:          target.conn,
+			url:           target.url,
 			desiredSchema: schema,
 			seedDir:       opts.SeedDir,
 			resolveSchema: opts.ResolveSchema,
@@ -196,7 +205,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 	}
 	return runCases(ctx, runPlan{
 		dbURL: opts.DBURL, kind: kind, cases: opts.Cases, parallelism: opts.Parallelism,
-		isolateEachCase: opts.Profile != nil || opts.IsolateEachCase && !anyParallel(opts.Cases),
+		isolation: isolation,
 	}, provision, run)
 }
 
@@ -223,7 +232,8 @@ func desiredSchemaForMigrationCases(annotations annotation.Set, rootDir string, 
 // any DDL was required, and names each enum it leaves in another order, as
 // `schema apply` does under the same variable. Connection-aware splitting is
 // necessary because some drivers execute only the first statement in a
-// multi-statement string.
+// multi-statement string. The writer sends each one, as schema apply does, and
+// writes in the value of a secret the statement names by a variable.
 func applyDesiredSchema(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -243,14 +253,30 @@ func applyDesiredSchema(
 		return false, nil, fmt.Errorf("inspect test database before applying desired schema: %w", err)
 	}
 	info := conn.Info()
-	diff, err := schemadiff.CompareWithDatabase(ctx, conn, schema, current, compareOpts, runtime)
+	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(ctx, conn, schema, current, compareOpts, runtime)
+	if err == nil {
+		err = undecided.Unknown().Err()
+	}
 	if err != nil {
 		return false, nil, fmt.Errorf("compare desired schema with test database: %w", err)
 	}
+	// The statements name each declared secret by its variable, and the writer
+	// sends it.
+	secrets, err := rolepassword.Declared(schema)
+	if err != nil {
+		return false, nil, err
+	}
+	ctx = rolepassword.With(ctx, secrets)
 	if err := preserveUnmanagedObjects(ctx, diff, info.Dialect, runtime.Selections()); err != nil {
 		return false, nil, err
 	}
 	diff, notPlanned = enumrebuild.KeepOrder(diff)
+	for _, entry := range undecidednote.Entries(undecided.Partial(), "the test database") {
+		notPlanned = append(notPlanned, entry.Kind+" "+entry.Name+": "+entry.Reason)
+	}
+	for _, entry := range unmodelednote.Entries(unmodelednote.Parts(undecided.Unstated)) {
+		notPlanned = append(notPlanned, entry.Subject+": "+entry.Reason)
+	}
 	if !diff.HasChanges() {
 		return false, notPlanned, nil
 	}
@@ -273,7 +299,7 @@ func applyDesiredSchema(
 	// column, as `schema apply` does; see
 	// [dbschema.DatabaseConnection.WithStoredValuesKept].
 	err = conn.WithStoredValuesKept(ctx, func(session *dbschema.DatabaseConnection) error {
-		statements := sqlutil.SplitStatementsForDialect(session.Info().Dialect, sql)
+		statements := sqlutil.SplitStatementsWithoutCommentsForDialect(sql, session.Info().Dialect)
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return fmt.Errorf("apply desired schema: %w", err)
 		}
@@ -281,7 +307,7 @@ func applyDesiredSchema(
 			if strings.TrimSpace(stmt) == "" {
 				continue
 			}
-			if _, err := session.ExecContext(ctx, stmt); err != nil {
+			if err := session.Writer().ExecuteSQL(ctx, stmt); err != nil {
 				return fmt.Errorf("apply desired schema: %w", err)
 			}
 		}

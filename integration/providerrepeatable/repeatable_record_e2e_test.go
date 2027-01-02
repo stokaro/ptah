@@ -98,19 +98,19 @@ func (r *recordTarget) ptah(c *qt.C, verb string, args ...string) clirun.Result 
 		append([]string{"migrations", verb, "--provider-config", r.manifest, "--db-url", r.address}, args...)...)
 }
 
-// up runs `migrations up --json` and reads the run document.
+// up runs `migrations up --format json` and reads the run document.
 func (r *recordTarget) up(c *qt.C, extra ...string) (clirun.Result, migrator.RunResult) {
 	c.Helper()
-	result := r.ptah(c, "up", append([]string{"--migrations-dir", r.dir, "--json"}, extra...)...)
+	result := r.ptah(c, "up", append([]string{"--migrations-dir", r.dir, "--format=json"}, extra...)...)
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	return result, document
 }
 
-// status runs `migrations status --json` and reads the document.
+// status runs `migrations status --format json` and reads the document.
 func (r *recordTarget) status(c *qt.C) migrator.MigrationStatus {
 	c.Helper()
-	result := r.ptah(c, "status", "--migrations-dir", r.dir, "--json")
+	result := r.ptah(c, "status", "--migrations-dir", r.dir, "--format=json")
 	var status migrator.MigrationStatus
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &status), qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	return status
@@ -160,7 +160,7 @@ func (r *recordTarget) tables(c *qt.C) []string {
 	return r.query(c, `SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'users' OR name LIKE 'run\_%' ESCAPE '\') ORDER BY name`)
 }
 
-// attempts reads the attempts `migrations log --json` printed, newest first,
+// attempts reads the attempts `migrations log --format json` printed, newest first,
 // as the version, the repeatable identity and the outcome of each.
 func attempts(c *qt.C, stdout string) []string {
 	c.Helper()
@@ -215,7 +215,7 @@ func TestProviderRepeatableRecordE2E_HappyPath(t *testing.T) {
 		r.write(c, "R__user_names.sql", recordBody("v2"))
 
 		result, document := r.up(c)
-		log := r.ptah(c, "log", "--json")
+		log := r.ptah(c, "log", "--format=json")
 
 		c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("%s", first.Stderr))
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
@@ -304,6 +304,17 @@ func TestProviderRepeatableRecordE2E_FailurePath(t *testing.T) {
 			c.Assert(r.query(c, `SELECT name FROM sqlite_master WHERE type = 'table'`), qt.HasLen, 0)
 		})
 	}
+
+	t.Run("a record the provider refuses to prepare names its reason", func(t *testing.T) {
+		c := qt.New(t)
+		r := newRecordTarget(c, "repeatable-record", "FIXTURE_REPEATABLE_REFUSED=on")
+
+		result, document := r.up(c)
+
+		c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+		c.Assert(document.Error.Message, qt.Contains, "provider repeatable migration record outcome is REFUSED: another owner holds the record")
+		c.Assert(r.tables(c), qt.Not(qt.Contains), "run_v1")
+	})
 
 	t.Run("a body that fails in its transaction leaves no trace and blocks the next run", func(t *testing.T) {
 		c := qt.New(t)

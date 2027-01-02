@@ -17,6 +17,10 @@ import (
 	"ptah.run/internal/readscope"
 )
 
+// defaultDatabaseEngine is the engine CREATE DATABASE gives a database whose
+// statement names none, on every line Ptah supports.
+const defaultDatabaseEngine = "Atomic"
+
 const userDatabases = "name NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA', '_temporary_and_external_tables')"
 
 // ScopeCatalog supplies the schema selection and clean checks with the
@@ -70,17 +74,20 @@ func (r *Reader) readServer(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readLambdas(ctx, server); err != nil {
 		return nil, err
 	}
+	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
+		if err := r.readWorkloadEntityState(ctx, server); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.readServerWideObjects(ctx, server); err != nil {
+		return nil, err
+	}
 	if r.caps.Has(capability.RoleManagement) {
 		if err := r.readDatabasePrivileges(ctx, selected, server); err != nil {
 			if !isAccessDenied(err) {
 				return nil, err
 			}
 			server.NotDescribed = server.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
-		}
-	}
-	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
-		if err := r.readWorkloadEntityState(ctx, server); err != nil {
-			return nil, err
 		}
 	}
 	if readscope.IsSnapshot(ctx) {
@@ -92,7 +99,16 @@ func (r *Reader) readServer(ctx context.Context) (*catalog.Database, error) {
 }
 
 func addDatabase(server *catalog.Database, name string, part *catalog.Database) error {
-	server.Schemas = append(server.Schemas, catalog.Schema{Name: name})
+	database := catalog.Schema{Name: name}
+	if part.ConnectedSchema != nil {
+		database = *part.ConnectedSchema
+	}
+	// A description leaves out the engine every database has unless it is
+	// created with another.
+	if database.Engine == defaultDatabaseEngine {
+		database.Engine = ""
+	}
+	server.Schemas = append(server.Schemas, database)
 	for i := range part.Tables {
 		part.Tables[i].Schema = name
 	}
@@ -141,14 +157,25 @@ func addDatabase(server *catalog.Database, name string, part *catalog.Database) 
 			subjects[i].Subject.Schema = owner
 		}
 	}
-	qualified, err := schemaext.NewCoverage(claims.Representation(), claims.KindRecords(), subjects)
+	kinds, err := schemaext.NewCoverage(claims.Representation(), claims.KindRecords(), nil)
 	if err != nil {
 		return err
 	}
-	if server.FeatureCoverage.IsZero() {
-		server.FeatureCoverage = qualified
-		return nil
+	if !server.FeatureCoverage.IsZero() {
+		// The two parts read different databases, so what one knows of its own
+		// tables holds whatever the other read: only what they say of a whole
+		// kind is intersected. Intersected with the tables, every table of the
+		// server reads as not inspected, because neither part inspected the
+		// tables of the other.
+		held, err := schemaext.NewCoverage(claims.Representation(), server.FeatureCoverage.KindRecords(), nil)
+		if err != nil {
+			return err
+		}
+		if kinds, err = held.Merge(kinds); err != nil {
+			return err
+		}
+		subjects = slices.Concat(server.FeatureCoverage.SubjectRecords(), subjects)
 	}
-	server.FeatureCoverage, err = server.FeatureCoverage.Merge(qualified)
+	server.FeatureCoverage, err = schemaext.NewCoverage(claims.Representation(), kinds.KindRecords(), subjects)
 	return err
 }

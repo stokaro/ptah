@@ -73,6 +73,17 @@ func (s *exclusionState) noteColumnDependents(dependents []catalog.ColumnDepende
 	}
 }
 
+// The caller of a function may be a routine the read does not describe, such as
+// an aggregate of another schema, and is kept the same way: the server refuses
+// to drop the function whatever a selection leaves out. Its selector type is
+// the first word of its label.
+func (s *exclusionState) noteRoutineUses(uses []catalog.RoutineUse) {
+	for _, use := range uses {
+		kind, _, _ := strings.Cut(use.Label, " ")
+		s.matches(kind, s.nameCandidates(use.By.Schema.Authored(), use.By.Name.Source)...)
+	}
+}
+
 // An object of a kind Ptah does not model is outside the description, and a
 // report names it so that nobody reads the report as covering it. A selection
 // that leaves the object out says the run is not about it, so the report does

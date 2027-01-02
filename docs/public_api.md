@@ -90,6 +90,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dbschema`
 - `ptah.run/dbschema/azuresql`
 - `ptah.run/dialect/clickhouse/chast`
+- `ptah.run/dialect/clickhouse/chcollection`
 - `ptah.run/dialect/clickhouse/chcompare`
 - `ptah.run/dialect/clickhouse/chconvert`
 - `ptah.run/dialect/clickhouse/chdiff`
@@ -97,6 +98,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/clickhouse/chplan`
 - `ptah.run/dialect/clickhouse/chprepare`
 - `ptah.run/dialect/clickhouse/chprobe`
+- `ptah.run/dialect/clickhouse/chprofile`
 - `ptah.run/dialect/clickhouse/chresolve`
 - `ptah.run/dialect/clickhouse/chschema`
 - `ptah.run/dialect/clickhouse/chsource`
@@ -139,6 +141,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/mysql/mysqlreport`
 - `ptah.run/dialect/mysql/mysqlroutine`
 - `ptah.run/dialect/mysql/mysqlschema`
+- `ptah.run/dialect/mysql/mysqlsecondary`
 - `ptah.run/dialect/mysql/mysqlsource`
 - `ptah.run/dialect/postgres/pglint`
 - `ptah.run/dialect/postgres/pgproject`
@@ -164,6 +167,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/catalog`
 - `ptah.run/docs`
 - `ptah.run/feature/oratype`
+- `ptah.run/feature/pgaggregate`
 - `ptah.run/feature/pgdefaultprivilege`
 - `ptah.run/feature/pgdefaultprivilege/privilegecompare`
 - `ptah.run/feature/pgdefaultprivilege/privilegeconvert`
@@ -270,6 +274,10 @@ block with the community binary's own message; its zero value evaluates the
 block. `Config.CompositeSchema` returns the parts behind a
 `CompositeSchemaMarkerScheme` value in `Config.SchemaSources`, as a copy, and
 `Config.HasCompositeSchemaSource` reports whether a source is one.
+`AtlasLoadOptions.RejectBlobDir` does the same for a `data "blob_dir"` block; its
+zero value registers the bucket prefix as a read-only migration directory, which
+`Config.MigrationDirectorySource` returns and which reads the bucket when it is
+opened. `Config.SecurityScan` holds the merged `security` blocks.
 `AtlasLoadOptions.Context` and `LoadOptions.Context` govern project data-source
 database calls, runtime-variable reads, and subprocesses; nil uses a background
 context.
@@ -423,7 +431,8 @@ it imports no concrete feature model.
 Every goschema entry point takes the set first. The zero set is refused with
 `ErrUnselected`, and `None` reads the frontend's own directives only. A parse
 that does not select an owner ignores the owner's directives, as it ignores a
-directive it does not know. It refuses the owner's attributes and
+directive it does not know. An exhaustive set, which a runtime uses, refuses both.
+The parse refuses the owner's attributes and
 not-described kinds as unknown, and it does not enroll the owner's models in
 coverage, so they stay unknown rather than absent.
 
@@ -537,6 +546,20 @@ table the old one's grants.
 of removed tables hold between them, so a planner drops a referenced table after
 the tables that reference it, which a declaration that no longer names them
 cannot order.
+
+`schemamodel.TableGraphOf` derives from the declarations which tables each table
+is created after and which foreign keys reference their own table. It changes
+nothing and needs no `Finalize`. `BuildDependencyGraph` stores its result, and
+`SelfReferencingFK.SameConstraint` says when two such keys are one.
+It knows no target, so it reads a reference without a schema as a table of the
+same schema first. `schemamodel.SelfReferencesOf` lists the keys a table has on
+itself by the reading its caller passes, such as the one of a search path.
+
+The `Changes` maps of a `difftypes` modification hold each change as one text,
+`old -> new`. `difftypes.ChangeText` writes it and `difftypes.CutChange` reads
+the two values back. A value can contain an arrow of its own, such as a default
+that reads a JSON field. Where that makes the text ambiguous, the separator is
+an arrow with more dashes than any other in the text.
 
 `schemacapture.PrimaryKeyFacets` and `DatabasePrimaryKeyFacets` address the
 settings of a table's primary key: those of the first PRIMARY KEY constraint
@@ -932,6 +955,19 @@ refuses such a change, each with `ErrInvalidValue`. A migration plan and a whole
 render create a routine whose signature names such a type after the type, as
 they do for an enum.
 
+`schemaext.RoutineDefiner` is a value whose object defines a routine a query
+calls by name, such as a PostgreSQL aggregate. `schemaext.RoutineCreator` is a
+change that creates one, and `schemaext.RoutineRemover` a change that drops one.
+Each answers with a `schemaext.DefinedRoutine`: the routine's identity under
+`objectidentity.KindFunction`, a label, and the routines and the types its
+definition names. `schemaext.DefinedRoutines`, `schemaext.CreatedRoutines` and
+`schemaext.RemovedRoutines` collect the answers. A plan and a whole-schema render
+create the routine after those it calls and before the functions and views that
+call it. A plan drops it in the opposite order.
+`catalog.Database.RoutineUses` holds the calls a read found, one
+`catalog.RoutineUse` for each. A comparison keeps a function that such a routine
+calls, and `difftypes.FunctionDiff.CalledBy` names the caller of a changed one.
+
 `schemaext.TypeObserver` supplies the current definition
 for drop ordering. `schemaext.TypeRebuilder` identifies a surviving change
 without an in-place form. Changed dependents share that replacement requirement
@@ -1122,6 +1158,18 @@ refuses them. Use
 `renderer.Render` to invoke a selected service and reject incomplete replies;
 `Runtime.Render` applies the same check. Providers may work in process without
 serialization. `engine/builtin.New` selects the bundled implementations.
+
+`engine/builtin.Select` selects them one owner at a time, by the `Owner` constant
+of the owner's package, such as `pgextension.Owner`. A selected owner comes whole:
+its source readers, its codecs and its services on every target it serves. Most
+readers live in internal packages, so a provider put together by hand from the
+exported parts of a bundled owner can lack one; its Go directives are then
+refused as unknown, as those of an owner that is not selected are. Only a directive
+the frontend knows by name itself, such as `extension`, is passed over. Every
+built-in target is registered, with the services of its own engine. An unknown
+identity is refused with `engine.ErrInvalidRegistration`, and the error lists the
+bundled ones. In a `feature/` package, `Codecs` returns every codec the owner
+registers: those of its models, its changes and its operations.
 
 `Request.Form` says which units the caller can use:
 
@@ -2217,6 +2265,24 @@ owners, also when there is nothing to decode or export, and leave other schema
 data shared and read-only. Errors and cancellation return no schema. They
 establish no inspection coverage and do not resolve omitted settings.
 
+`dialect/mysql/mysqlsecondary` owns a MySQL table's secondary engine,
+`SECONDARY_ENGINE = RAPID` on MySQL HeatWave, as the table facet `EngineKind`,
+and a column kept out of it, `NOT SECONDARY`, as the column facet `ColumnKind`.
+Both are bound to the mysql target. `Engine` and `Column` read either
+representation of a facet collection, and `WithDesiredEngine`,
+`WithObservedEngine`, `WithDesiredColumn` and `WithObservedExclusion` build one.
+An empty desired engine and a column that is not excluded state an absence; a
+table or a column that states nothing holds no facet, and the comparison keeps
+what the server holds for it.
+
+The package holds the SQL, HCL, YAML, Go
+annotation and platform property sources, the comparison, conversion, planning,
+reversal and reporting services, the change `EngineChange` and the operation
+`SetEngine`. `mysqlrender.SecondaryEngineOption` and
+`mysqlrender.NotSecondaryClause` write the clauses, and refuse them with
+`ptaherr.ErrUnsupportedFeature` on a target without
+`capability.SecondaryEngine`.
+
 `dialect/mysql/mysqlschema` owns the options a MySQL or MariaDB table is
 created with as a table facet under `TableKind`. `DesiredTable` holds the
 engine, the first auto-increment value and the default character set a
@@ -2525,6 +2591,36 @@ compare by value, strings by content, and a number differs from a string.
 `chplan.WorkloadEntityService` creates parents and resources before the
 workloads that reference them. `chreverse.WorkloadEntityService` reverses
 the changes and `chreport.WorkloadEntityService` describes them.
+
+`dialect/clickhouse/chprofile` owns the settings profiles of a ClickHouse server. A
+profile is one feature object of `Kind`, identified by its name alone, which `Ref`
+builds. `Desired` and `Observed` share a `Definition`: the inherited profiles in
+order, the settings with their constraints, and a `chschema.RoleSelection`. The
+comparison manages the profiles a declaration names and reports every other as
+unmanaged. `FormatSettings`, `FormatTargets` and `FormatNames` write the lists of
+the statements.
+
+`dialect/clickhouse/chcollection` owns the named collections of a ClickHouse server
+in the same way. No model, change, operation or statement holds a value. `Item`
+names the environment variable its value is read from, and `VariableOf` answers the
+derived one. `NewItem` reads a value the way a schema source does, and a value the
+declaration states itself stays in a `Secret`, which only `Reveal` returns. `Held` is
+a key a read found, with a `Matcher` that compares a declared value with the one the
+server holds and says when the server hides it.
+
+`schemaext.SecretDeclarer` is a declared value that states secrets. Its
+`DeclaredSecrets` answers them by the environment variables the statements name, for
+the run that executes a plan of the same schema. `schemaext.ServerObject` is a
+declared value of an object that belongs to the whole server, which a dev database
+cannot hold a copy of. `Registry.ServerObjectKinds` lists those kinds, each with the
+words its statements use, which tell whether a saved plan writes the kind.
+`schemaext.RoleNamer` is a value that names roles, such as a settings profile or a row
+policy, and a read describes a role that such a value names.
+
+`chcollection.Command`, `chprofile.Command` and `pgaggregate.Command` are the
+`ALTER`, `DROP` and `COMMENT ON AGGREGATE` statements of a migration file. Lint reads the
+change each makes. They hold no state of the object and no value, a schema file refuses
+them, and no target renders them.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and
@@ -3630,6 +3726,21 @@ drops, and the safety report names the statement by it. A retarget uses
 `CREATE OR REPLACE SYNONYM` on Oracle. SQL Server drops the synonym and
 creates it again.
 
+`feature/pgaggregate` owns the user-defined aggregates of PostgreSQL and
+YugabyteDB, its `Targets`. An aggregate is one feature object of `Kind`,
+identified by its schema, name and argument types, which `Ref` builds under
+PostgreSQL's identifier rules and `RefWith` under a connection's. `Desired` and
+`Observed` share a `Definition`, whose fields are the options of `CREATE
+AGGREGATE`. `Arguments` is the argument list as SQL writes it, and
+`ParseArguments` reads it as an `ArgumentList`.
+
+Both values implement `schemaext.RoutineDefiner`, and `Change` implements
+`schemaext.RoutineCreator`, so a host orders the aggregate after the functions it
+calls and before its callers. `Change.Recreate` marks a change that `CREATE OR
+REPLACE AGGREGATE` cannot make. The package holds every stage's service and the
+render handlers. `Operation` is the one payload, and its `Action` says whether it
+creates, replaces, recreates, comments on or drops the aggregate.
+
 `feature/oratype` owns Oracle's user-defined types: domains (`DomainKind`),
 which Oracle 23 creates with CREATE DOMAIN, and object types
 (`ObjectTypeKind`), created with CREATE TYPE ... AS OBJECT. An object type is
@@ -4299,7 +4410,8 @@ kind and records no limit claims there are none.
   that lists one is refused.
 - A `TopLevel` or `InTable` shape may list `Children`, nested one level deep.
   Each child takes one name label unless `Child.Unlabeled` is true. Unlabeled
-  children take no labels and may repeat. The owner receives `Claim.Children`
+  children take no labels and may repeat. `Child.OptionalLabel` lets each block
+  of the type take a label or none, as an aggregate's arguments do. The owner receives `Claim.Children`
   in document order. Named children of one type have distinct names. Unknown
   attributes and blocks are refused at their source positions. Children may
   declare references to local columns; other reference kinds are refused.
@@ -4640,6 +4752,21 @@ Callers presenting partial results must also report those limits. Non-reporting
 entry points refuse an incomplete comparison with `ErrIncompleteComparison`
 and return no diff; `errors.As` exposes the diagnostics through
 `IncompleteComparisonError`.
+
+`schemaext.UndecidedChange.Partial` marks a limit on a part of an object whose other
+parts match, such as the values of a named collection the server does not show.
+`Diagnostics.Partial` returns those limits and `Diagnostics.Unknown` the others. A
+caller that checks whether two states agree can report the first and stop on the
+second. `shadow.MigrationVerifyOptions.Diagnostics` receives them from a shadow
+verification, which without it fails on them too.
+
+`schemaext.PartlyStated` is a declared value that may leave out a part of its object, such
+as a value a statement names an environment variable for. `schemaext.UnstatedParts` returns
+those parts for the objects two states both hold, and `Diagnostics.Unstated` has the ones of a
+comparison. They are no limits: `Diagnostics.Err` passes over them. A caller reports them
+beside the changes, which hold none for them. `GenerateMigrationOptions.OnUndecided`
+receives them too. `shadow.AppliedResult.NotCompared` and `migrator.DriftCheck.NotCompared`
+carry a line for each, and the check passes.
 
 `schemadiff.RefusalError` identifies a completed common declaration check and
 preserves its original error. Selected validation diagnostics use
@@ -5508,7 +5635,7 @@ the provider resolves the two addresses to different contexts.
 
 `migration/safety.RenderJSON` writes a `safety.Report` containing the highest
 risk, destructive verdict, and rendered statement assessments. The native
-`ptah migrations plan --report json` command writes that document to standard
+`ptah migrations plan --format json` command writes that document to standard
 output. `GenerateMigrationOptions.ReportFormat: "json"` instead publishes one
 `.safety.json` file beside each generated migration pair.
 
@@ -5632,6 +5759,24 @@ isolated database URL when a step uses `self.dev_url`. Treat it as opaque.
 `dbtest.Options.IsolateEachCase` and `dbtest.SchemaOptions.IsolateEachCase`
 give each serial case a separate database on the specified server. With
 the zero value, serial cases share the explicit URL.
+
+`dbtest.Step.ProfileLimits` holds a step to the limits of a profile on every run,
+also on one without `Options.Profile`. A non-nil empty value sets no limit and
+still has the step measured. Such a run is profiled, so the conditions of
+`ProfileOptions` apply to it and `ErrProfileRefused` is its refusal. A case with
+such a step gets a database of its own, and the other cases share the explicit URL
+as they do without it.
+
+`dbtest.ObservedLock.Workload` marks a lock that a session of the step's workload
+held. `ProfileLimits.MaxBlocking` does not count it.
+
+`dbtest.DatasetStep.Definition` is a dataset that a `.test.hcl` file declares.
+`dbtest.ParseAtlasTestCases` sets it, and an embedder has no way to build one; name
+a manifest in `DatasetStep.Manifest` instead.
+
+`dbtest.Step.Workload` runs statements beside a `migrate_to` or `exec` step, and
+`dbtest.StepResult.Workload` holds what they met. A run that carries one on an
+engine other than PostgreSQL and MySQL is refused with `ErrWorkloadRefused`.
 
 `dbtest.Options.MigrationsFS` supplies one immutable history to every
 `migrate_to` step; nil retains the pathname-based fallback for embedders that
@@ -5765,6 +5910,8 @@ so resolving `parents` to `app.parents` needs the declared list rather than
 anything a per-entry operand could carry. A `TableCreation` carries the columns
 whose references become constraints and the self-references the declaration
 recorded for it; this is the other half.
+The PostgreSQL and MySQL planners refuse a diff that adds a column to a table
+this list does not hold with `ptaherr.ErrInvalidSchemaDiff`.
 
 `TableCreationsFor` computes dependencies once per batch. For an existing
 snapshot, `TableCreationFrom` takes ownership of the supplied table declaration

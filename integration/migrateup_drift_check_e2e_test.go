@@ -15,6 +15,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/migration/migrator"
 )
 
@@ -31,20 +32,17 @@ type driftCheckRun struct {
 	binary, migrationsDir, targetURL, shadowURL string
 }
 
-// newDriftCheckRun builds ptah once per test and gives it a target at
+// newDriftCheckRun gives ptah a target at
 // version, holding one row, with each statement in outOfBand run on it
 // afterwards, and an empty shadow database of its own.
 func newDriftCheckRun(c *qt.C, t *testing.T, version string, outOfBand ...string) driftCheckRun {
 	c.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
 	run := driftCheckRun{
-		binary:        filepath.Join(t.TempDir(), "ptah"),
+		binary:        clirun.Build(c, clirun.Ptah),
 		migrationsDir: t.TempDir(),
 		targetURL:     postgresScratchDevURL(c, "ptah_drift_target"),
 		shadowURL:     postgresScratchDevURL(c, "ptah_drift_shadow"),
 	}
-	buildPtah(c, ctx, e2eRepoRoot(t), run.binary)
 	for name, content := range driftCheckMigrations {
 		c.Assert(os.WriteFile(filepath.Join(run.migrationsDir, name), []byte(content), 0o600), qt.IsNil)
 	}
@@ -72,10 +70,10 @@ func (r driftCheckRun) up(c *qt.C, args ...string) (stdout, stderr string, code 
 	return stdout, stderr, 0
 }
 
-// check runs with --check-drift and --json and decodes the run document.
+// check runs with --check-drift and --format json and decodes the run document.
 func (r driftCheckRun) check(c *qt.C, args ...string) (migrator.RunResult, string, int) {
 	c.Helper()
-	stdout, stderr, code := r.up(c, append([]string{"--check-drift", "--shadow-db", r.shadowURL, "--json"}, args...)...)
+	stdout, stderr, code := r.up(c, append([]string{"--check-drift", "--shadow-db", r.shadowURL, "--format=json"}, args...)...)
 	var result migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(stdout), &result), qt.IsNil, qt.Commentf("stdout: %s\nstderr: %s", stdout, stderr))
 	return result, stderr, code

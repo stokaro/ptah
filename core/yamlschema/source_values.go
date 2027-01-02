@@ -1,7 +1,6 @@
 package yamlschema
 
 import (
-	"fmt"
 	"slices"
 
 	"go.yaml.in/yaml/v3"
@@ -35,7 +34,7 @@ func checkSourceValues(data []byte, platforms sourcePlatforms) error {
 		Enums     map[string]yaml.Node `yaml:"enums"`
 	}
 	if err := yaml.Unmarshal(data, &source); err != nil {
-		return fmt.Errorf("parse YAML schema: %w", err)
+		return undecodable("parse YAML schema", err)
 	}
 
 	indexKeys := [][2]string{{"fields", "columns"}, {"where", "condition"}}
@@ -86,8 +85,7 @@ func (rows sourceEntries) checkColumns(platforms sourcePlatforms, table string) 
 	for _, column := range sortedKeys(rows) {
 		entry := rows[column]
 		if index, written := entry["index"]; written {
-			return fmt.Errorf("parse YAML schema: line %d: column %q of table %q does not accept index. Use the table's indexes section",
-				index.Line, column, table)
+			return refuseAt(&index, "column %q of table %q does not accept index. Use the table's indexes section", column, table)
 		}
 		if err := checkEnumItems(entry["enum"]); err != nil {
 			return err
@@ -110,7 +108,7 @@ func (rows sourceEntries) checkAlternatives(platforms sourcePlatforms, kind stri
 			_, first := entry[pair[0]]
 			second, present := entry[pair[1]]
 			if first && present {
-				return fmt.Errorf("parse YAML schema: line %d: %s %q sets both %s and %s. Write one", second.Line, kind, name, pair[0], pair[1])
+				return refuseAt(&second, "%s %q sets both %s and %s. Write one", kind, name, pair[0], pair[1])
 			}
 		}
 	}
@@ -123,7 +121,7 @@ func checkEnumItems(values yaml.Node) error {
 			Values yaml.Node `yaml:"values"`
 		}
 		if err := values.Decode(&spec); err != nil {
-			return fmt.Errorf("parse YAML schema: %w", err)
+			return undecodable("parse YAML schema", err)
 		}
 		values = spec.Values
 	}
@@ -139,7 +137,7 @@ func checkEnumItems(values yaml.Node) error {
 			value = item.Alias
 		}
 		if value.ShortTag() == "!!null" {
-			return fmt.Errorf("parse YAML schema: line %d: an enum value cannot be null. Quote it to declare a string", item.Line)
+			return refuseAt(item, "an enum value cannot be null. Quote it to declare a string")
 		}
 	}
 	return nil
@@ -151,7 +149,7 @@ func (p sourcePlatforms) check(node yaml.Node, kind string) error {
 	}
 	var groups map[string]yaml.Node
 	if err := node.Decode(&groups); err != nil {
-		return fmt.Errorf("parse YAML platform overrides: %w", err)
+		return undecodable("parse YAML platform overrides", err)
 	}
 	for _, name := range sortedKeys(groups) {
 		group := groups[name]
@@ -159,16 +157,16 @@ func (p sourcePlatforms) check(node yaml.Node, kind string) error {
 			continue
 		}
 		if !dialectscope.KnownPlatform(name, p.targets) {
-			return fmt.Errorf("parse YAML schema: line %d: unknown platform %q", group.Line, name)
+			return refuseAt(&group, "unknown platform %q", name)
 		}
 		if kind == "column" {
 			var properties map[string]yaml.Node
 			if err := group.Decode(&properties); err != nil {
-				return fmt.Errorf("parse YAML column overrides: %w", err)
+				return undecodable("parse YAML column overrides", err)
 			}
 			if _, literal := properties["default"]; literal {
 				if expr, set := properties["default_expr"]; set {
-					return fmt.Errorf("parse YAML schema: line %d: platform %q sets both default and default_expr", expr.Line, name)
+					return refuseAt(&expr, "platform %q sets both default and default_expr", name)
 				}
 			}
 		}

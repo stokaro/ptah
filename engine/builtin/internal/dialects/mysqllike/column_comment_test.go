@@ -6,8 +6,6 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ast"
-	"ptah.run/core/platform/capability"
-	"ptah.run/engine/builtin/internal/dialects/internal/bufwriter"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 )
 
@@ -64,8 +62,7 @@ func TestVisitNode_CreateTableAColumnWithoutACommentGainsNoClause(t *testing.T) 
 
 func renderColumnComment(c *qt.C, comment string) string {
 	c.Helper()
-	writer := &bufwriter.Writer{}
-	renderer := mysqllike.NewWithCapabilities("mysql", writer, capability.ForDialect("mysql"))
+	renderer := mysqllike.New("mysql")
 	column := ast.NewColumn("email", "VARCHAR(255)")
 	column.Comment = comment
 	table := &ast.CreateTableNode{
@@ -75,7 +72,7 @@ func renderColumnComment(c *qt.C, comment string) string {
 
 	c.Assert(renderer.VisitNode(table), qt.IsNil)
 
-	return renderer.GetOutput()
+	return renderer.Output()
 }
 
 // The ALTER path kept the comment before the CREATE path learned to, and
@@ -111,8 +108,7 @@ func TestVisitNode_AlterTableAddColumnCarriesTheComment(t *testing.T) {
 
 func renderAddColumn(c *qt.C, comment string) string {
 	c.Helper()
-	writer := &bufwriter.Writer{}
-	renderer := mysqllike.NewWithCapabilities("mysql", writer, capability.ForDialect("mysql"))
+	renderer := mysqllike.New("mysql")
 	column := ast.NewColumn("email", "VARCHAR(255)")
 	column.Comment = comment
 	alter := &ast.AlterTableNode{
@@ -122,5 +118,5 @@ func renderAddColumn(c *qt.C, comment string) string {
 
 	c.Assert(renderer.VisitNode(alter), qt.IsNil)
 
-	return renderer.GetOutput()
+	return renderer.Output()
 }

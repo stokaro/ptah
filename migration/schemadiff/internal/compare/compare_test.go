@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 func TestTableColumns_UnhappyPath(t *testing.T) {
@@ -60,7 +60,7 @@ func TestTableColumns_UnhappyPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.TableColumns(tt.genTable, tt.dbTable, tt.desired)
+			result := on(c, platform.Postgres).table(c, tt.genTable, tt.dbTable, tt.desired)
 
 			c.Assert(result.TableName, qt.Equals, tt.expected.TableName)
 			// Compared by name: these rows are about WHICH columns the
@@ -266,6 +266,8 @@ func TestColumns_HappyPath(t *testing.T) {
 				Name:         "id",
 				DataType:     "integer",
 				IsPrimaryKey: false,
+				// What a SERIAL declaration leaves in the catalog.
+				IsAutoIncrement: true, ColumnDefault: new("nextval('t_id_seq'::regclass)"),
 			},
 			expected: difftypes.ColumnDiff{
 				ColumnName: "id",
@@ -366,7 +368,7 @@ func TestColumns_HappyPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.Columns(tt.genCol, tt.dbCol)
+			result := on(c, platform.Postgres).column(c, tt.genCol, tt.dbCol)
 
 			c.Assert(result.ColumnName, qt.Equals, tt.expected.ColumnName)
 			c.Assert(result.Changes, qt.HasLen, len(tt.expected.Changes))
@@ -397,6 +399,8 @@ func TestColumns_UnhappyPath(t *testing.T) {
 				DataType:     "integer",
 				IsPrimaryKey: true,
 				IsNullable:   "NO",
+				// What a SERIAL declaration leaves in the catalog.
+				IsAutoIncrement: true, ColumnDefault: new("nextval('t_id_seq'::regclass)"),
 			},
 			expected: difftypes.ColumnDiff{
 				ColumnName: "id",
@@ -436,6 +440,8 @@ func TestColumns_UnhappyPath(t *testing.T) {
 				DataType:     "integer",
 				IsPrimaryKey: true,
 				IsNullable:   "NO",
+				// What a SERIAL declaration leaves in the catalog.
+				IsAutoIncrement: true, ColumnDefault: new("nextval('t_id_seq'::regclass)"),
 			},
 			expected: difftypes.ColumnDiff{
 				ColumnName: "id",
@@ -448,7 +454,7 @@ func TestColumns_UnhappyPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.Columns(tt.genCol, tt.dbCol)
+			result := on(c, platform.Postgres).column(c, tt.genCol, tt.dbCol)
 
 			c.Assert(result.ColumnName, qt.Equals, tt.expected.ColumnName)
 			c.Assert(result.Changes, qt.HasLen, len(tt.expected.Changes))
@@ -549,7 +555,7 @@ func TestEnums_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Enums(tt.desired, tt.database, diff)
+			on(c, platform.Postgres).enums(tt.desired, tt.database, diff)
 
 			c.Assert(diff.EnumsAdded.Names(), qt.DeepEquals, tt.expected.EnumsAdded.Names())
 			c.Assert(diff.EnumsRemoved.Names(), qt.DeepEquals, tt.expected.EnumsRemoved.Names())
@@ -598,7 +604,7 @@ func TestEnums_UnhappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Enums(tt.desired, tt.database, diff)
+			on(c, platform.Postgres).enums(tt.desired, tt.database, diff)
 
 			c.Assert(diff.EnumsAdded.Names(), qt.DeepEquals, tt.expected.EnumsAdded.Names())
 			c.Assert(diff.EnumsRemoved.Names(), qt.DeepEquals, tt.expected.EnumsRemoved.Names())
@@ -692,7 +698,7 @@ func TestEnumValues_HappyPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.EnumValues(tt.genEnum, tt.dbEnum)
+			result := on(c, platform.Postgres).enum(c, tt.genEnum, tt.dbEnum)
 
 			c.Assert(result.EnumName, qt.Equals, tt.expected.EnumName)
 			c.Assert(result.ValuesAdded, qt.DeepEquals, tt.expected.ValuesAdded)
@@ -747,7 +753,7 @@ func TestEnumValues_UnhappyPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.EnumValues(tt.genEnum, tt.dbEnum)
+			result := on(c, platform.Postgres).enum(c, tt.genEnum, tt.dbEnum)
 
 			c.Assert(result.EnumName, qt.Equals, tt.expected.EnumName)
 			c.Assert(result.ValuesAdded, qt.DeepEquals, tt.expected.ValuesAdded)
@@ -976,7 +982,7 @@ func TestIndexes_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Indexes(tt.desired, tt.database, diff)
+			on(c, platform.Postgres).indexes(tt.desired, tt.database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, tt.expected.IndexAdditions())
 			c.Assert(diff.IndexesRemoved, qt.DeepEquals, tt.expected.IndexesRemoved)
@@ -1034,8 +1040,8 @@ func TestIndexes_UnhappyPath(t *testing.T) {
 			name: "explicitly defined unique indexes should be compared",
 			desired: &schemamodel.Database{
 				Indexes: []schemamodel.Index{
-					{Name: "tenants_slug_idx", TableName: "tenants"},
-					{Name: "users_tenant_email_idx", TableName: "users"},
+					{Name: "tenants_slug_idx", TableName: "tenants", Fields: []string{"slug"}, Unique: true},
+					{Name: "users_tenant_email_idx", TableName: "users", Fields: []string{"tenant_id", "email"}, Unique: true},
 				},
 			},
 			database: &catalog.Database{
@@ -1114,7 +1120,7 @@ func TestIndexes_UnhappyPath(t *testing.T) {
 			name: "mixed constraint-based and explicitly defined unique indexes",
 			desired: &schemamodel.Database{
 				Indexes: []schemamodel.Index{
-					{Name: "idx_users_custom_unique", TableName: "users"},
+					{Name: "idx_users_custom_unique", TableName: "users", Fields: []string{"custom_field"}, Unique: true},
 					{Name: "tenants_slug_idx", TableName: "tenants"},
 				},
 			},
@@ -1143,7 +1149,7 @@ func TestIndexes_UnhappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.Indexes(tt.desired, tt.database, diff)
+			on(c, platform.Postgres).indexes(tt.desired, tt.database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, tt.expected.IndexAdditions())
 			c.Assert(diff.IndexesRemoved, qt.DeepEquals, tt.expected.IndexesRemoved)
@@ -1175,26 +1181,6 @@ func TestColumns_EdgeCases(t *testing.T) {
 			},
 		},
 		{
-			name: "SERIAL type detection for auto increment",
-			genCol: schemamodel.Field{
-				Name:    "id",
-				Type:    "SERIAL",
-				Primary: true,
-				Default: "",
-			},
-			dbCol: catalog.Column{
-				Name:            "id",
-				DataType:        "integer",
-				IsPrimaryKey:    true,
-				IsAutoIncrement: false, // Not detected as auto increment
-				ColumnDefault:   new("nextval('seq'::regclass)"),
-			},
-			expected: difftypes.ColumnDiff{
-				ColumnName: "id",
-				Changes:    make(map[string]string), // Should ignore default due to SERIAL type
-			},
-		},
-		{
 			name: "null column default vs empty string",
 			genCol: schemamodel.Field{
 				Name:    "description",
@@ -1217,7 +1203,7 @@ func TestColumns_EdgeCases(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.Columns(tt.genCol, tt.dbCol)
+			result := on(c, platform.Postgres).column(c, tt.genCol, tt.dbCol)
 
 			c.Assert(result.ColumnName, qt.Equals, tt.expected.ColumnName)
 			c.Assert(result.Changes, qt.HasLen, len(tt.expected.Changes))
@@ -1228,6 +1214,18 @@ func TestColumns_EdgeCases(t *testing.T) {
 	}
 }
 
+// A comparison that names no target has no rule for what SERIAL makes of a
+// column, so the default the database holds says nothing about the declaration.
+func TestColumns_SerialIgnoresADefaultWithoutATarget(t *testing.T) {
+	c := qt.New(t)
+
+	result := on(c, "").column(c, schemamodel.Field{Name: "id", Type: "SERIAL", Primary: true}, catalog.Column{
+		Name: "id", DataType: "integer", IsPrimaryKey: true, ColumnDefault: new("nextval('seq'::regclass)"),
+	})
+
+	c.Assert(result.Changes, qt.HasLen, 0)
+}
+
 func TestTableColumns_EdgeCases(t *testing.T) {
 	c := qt.New(t)
 
@@ -1236,7 +1234,7 @@ func TestTableColumns_EdgeCases(t *testing.T) {
 	dbTable := catalog.Table{
 		Name: "users",
 		Columns: []catalog.Column{
-			{Name: "id", DataType: "integer", IsPrimaryKey: true},
+			{Name: "id", DataType: "integer", IsPrimaryKey: true, IsAutoIncrement: true, ColumnDefault: new("nextval('users_id_seq'::regclass)")},
 			{Name: "name", DataType: "VARCHAR(100)", IsNullable: "YES"},
 		},
 	}
@@ -1249,7 +1247,7 @@ func TestTableColumns_EdgeCases(t *testing.T) {
 		EmbeddedFields: make([]schemamodel.EmbeddedField, 0),
 	}
 
-	result := compare.TableColumns(genTable, dbTable, desired)
+	result := on(c, platform.Postgres).table(c, genTable, dbTable, desired)
 
 	c.Assert(result.TableName, qt.Equals, "users")
 	c.Assert(result.ColumnsModified, qt.HasLen, 1)
@@ -1279,7 +1277,7 @@ func TestTablesAndColumns_SortingConsistency(t *testing.T) {
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.TablesAndColumns(desired, database, diff)
+	on(c, platform.Postgres).tables(c, desired, database, diff)
 
 	// Check that results are sorted alphabetically
 	c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, []string{"alpha_table", "zebra_table"})
@@ -1313,387 +1311,11 @@ func TestTablesAndColumns_UsesSchemaQualifiedTableIdentity(t *testing.T) {
 	}
 
 	diff := &difftypes.SchemaDiff{}
-	compare.TablesAndColumns(desired, database, diff)
+	on(c, platform.Postgres).tables(c, desired, database, diff)
 
 	c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, []string{"billing.users"})
 	c.Assert(diff.TablesRemoved.Names(), qt.HasLen, 0)
 	c.Assert(diff.TablesModified, qt.HasLen, 0)
-}
-
-func TestColumnByName_HappyPath(t *testing.T) {
-	tests := []struct {
-		name         string
-		diffs        []difftypes.ColumnDiff
-		columnName   string
-		expectedDiff *difftypes.ColumnDiff
-	}{
-		{
-			name: "find existing column",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "id",
-					Changes: map[string]string{
-						"type": "integer -> bigint",
-					},
-				},
-				{
-					ColumnName: "email",
-					Changes: map[string]string{
-						"type":     "varchar -> text",
-						"nullable": "true -> false",
-					},
-				},
-				{
-					ColumnName: "name",
-					Changes: map[string]string{
-						"unique": "false -> true",
-					},
-				},
-			},
-			columnName: "email",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "email",
-				Changes: map[string]string{
-					"type":     "varchar -> text",
-					"nullable": "true -> false",
-				},
-			},
-		},
-		{
-			name: "find first column in slice",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "first_column",
-					Changes: map[string]string{
-						"type": "varchar -> text",
-					},
-				},
-				{
-					ColumnName: "second_column",
-					Changes: map[string]string{
-						"nullable": "true -> false",
-					},
-				},
-			},
-			columnName: "first_column",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "first_column",
-				Changes: map[string]string{
-					"type": "varchar -> text",
-				},
-			},
-		},
-		{
-			name: "find last column in slice",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "first_column",
-					Changes: map[string]string{
-						"type": "varchar -> text",
-					},
-				},
-				{
-					ColumnName: "last_column",
-					Changes: map[string]string{
-						"nullable": "true -> false",
-					},
-				},
-			},
-			columnName: "last_column",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "last_column",
-				Changes: map[string]string{
-					"nullable": "true -> false",
-				},
-			},
-		},
-		{
-			name: "find column with empty changes",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "unchanged_column",
-					Changes:    make(map[string]string),
-				},
-			},
-			columnName: "unchanged_column",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "unchanged_column",
-				Changes:    make(map[string]string),
-			},
-		},
-		{
-			name: "find column with single change",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "status",
-					Changes: map[string]string{
-						"default": "'inactive' -> 'active'",
-					},
-				},
-			},
-			columnName: "status",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "status",
-				Changes: map[string]string{
-					"default": "'inactive' -> 'active'",
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			result := compare.SearchColumnByName(tt.diffs, tt.columnName)
-
-			c.Assert(result, qt.IsNotNil)
-			c.Assert(result.ColumnName, qt.Equals, tt.expectedDiff.ColumnName)
-			c.Assert(result.Changes, qt.HasLen, len(tt.expectedDiff.Changes))
-			for key, expectedValue := range tt.expectedDiff.Changes {
-				c.Assert(result.Changes[key], qt.Equals, expectedValue)
-			}
-		})
-	}
-}
-
-func TestColumnByName_UnhappyPath(t *testing.T) {
-	tests := []struct {
-		name       string
-		diffs      []difftypes.ColumnDiff
-		columnName string
-	}{
-		{
-			name: "column not found",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "id",
-					Changes: map[string]string{
-						"type": "integer -> bigint",
-					},
-				},
-				{
-					ColumnName: "email",
-					Changes: map[string]string{
-						"nullable": "true -> false",
-					},
-				},
-			},
-			columnName: "nonexistent_column",
-		},
-		{
-			name:       "empty slice",
-			diffs:      make([]difftypes.ColumnDiff, 0),
-			columnName: "any_column",
-		},
-		{
-			name:       "nil slice",
-			diffs:      nil,
-			columnName: "any_column",
-		},
-		{
-			name: "empty column name search",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "id",
-					Changes: map[string]string{
-						"type": "integer -> bigint",
-					},
-				},
-			},
-			columnName: "",
-		},
-		{
-			name: "case sensitive search - wrong case",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "Email",
-					Changes: map[string]string{
-						"type": "varchar -> text",
-					},
-				},
-			},
-			columnName: "email", // lowercase, should not match "Email"
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			result := compare.SearchColumnByName(tt.diffs, tt.columnName)
-
-			c.Assert(result, qt.IsNil)
-		})
-	}
-}
-
-func TestColumnByName_EdgeCases(t *testing.T) {
-	tests := []struct {
-		name         string
-		diffs        []difftypes.ColumnDiff
-		columnName   string
-		expectedDiff *difftypes.ColumnDiff
-	}{
-		{
-			name: "duplicate column names - returns first match",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "duplicate_name",
-					Changes: map[string]string{
-						"type": "varchar -> text",
-					},
-				},
-				{
-					ColumnName: "duplicate_name",
-					Changes: map[string]string{
-						"nullable": "true -> false",
-					},
-				},
-			},
-			columnName: "duplicate_name",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "duplicate_name",
-				Changes: map[string]string{
-					"type": "varchar -> text",
-				},
-			},
-		},
-		{
-			name: "column name with special characters",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "column_with_underscore",
-					Changes: map[string]string{
-						"type": "varchar -> text",
-					},
-				},
-				{
-					ColumnName: "column-with-dash",
-					Changes: map[string]string{
-						"nullable": "true -> false",
-					},
-				},
-				{
-					ColumnName: "column.with.dots",
-					Changes: map[string]string{
-						"unique": "false -> true",
-					},
-				},
-			},
-			columnName: "column-with-dash",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "column-with-dash",
-				Changes: map[string]string{
-					"nullable": "true -> false",
-				},
-			},
-		},
-		{
-			name: "column name with numbers",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "column123",
-					Changes: map[string]string{
-						"type": "integer -> bigint",
-					},
-				},
-				{
-					ColumnName: "123column",
-					Changes: map[string]string{
-						"nullable": "true -> false",
-					},
-				},
-			},
-			columnName: "123column",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "123column",
-				Changes: map[string]string{
-					"nullable": "true -> false",
-				},
-			},
-		},
-		{
-			name: "single character column name",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "a",
-					Changes: map[string]string{
-						"type": "char -> varchar",
-					},
-				},
-			},
-			columnName: "a",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "a",
-				Changes: map[string]string{
-					"type": "char -> varchar",
-				},
-			},
-		},
-		{
-			name: "very long column name",
-			diffs: []difftypes.ColumnDiff{
-				{
-					ColumnName: "this_is_a_very_long_column_name_that_might_be_used_in_some_databases_with_descriptive_naming_conventions",
-					Changes: map[string]string{
-						"type": "text -> longtext",
-					},
-				},
-			},
-			columnName: "this_is_a_very_long_column_name_that_might_be_used_in_some_databases_with_descriptive_naming_conventions",
-			expectedDiff: &difftypes.ColumnDiff{
-				ColumnName: "this_is_a_very_long_column_name_that_might_be_used_in_some_databases_with_descriptive_naming_conventions",
-				Changes: map[string]string{
-					"type": "text -> longtext",
-				},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := qt.New(t)
-
-			result := compare.SearchColumnByName(tt.diffs, tt.columnName)
-
-			if tt.expectedDiff == nil {
-				c.Assert(result, qt.IsNil)
-			} else {
-				c.Assert(result, qt.IsNotNil)
-				c.Assert(result.ColumnName, qt.Equals, tt.expectedDiff.ColumnName)
-				c.Assert(result.Changes, qt.HasLen, len(tt.expectedDiff.Changes))
-				for key, expectedValue := range tt.expectedDiff.Changes {
-					c.Assert(result.Changes[key], qt.Equals, expectedValue)
-				}
-			}
-		})
-	}
-}
-
-func TestColumnByName_PointerBehavior(t *testing.T) {
-	c := qt.New(t)
-
-	// Test that the returned pointer references the original data
-	originalDiffs := []difftypes.ColumnDiff{
-		{
-			ColumnName: "test_column",
-			Changes: map[string]string{
-				"type": "varchar -> text",
-			},
-		},
-	}
-
-	result := compare.SearchColumnByName(originalDiffs, "test_column")
-
-	c.Assert(result, qt.IsNotNil)
-	c.Assert(result.ColumnName, qt.Equals, "test_column")
-
-	// Modify the returned pointer and verify it affects the original slice
-	result.Changes["new_change"] = "old -> new"
-
-	c.Assert(originalDiffs[0].Changes["new_change"], qt.Equals, "old -> new")
-	c.Assert(originalDiffs[0].Changes, qt.HasLen, 2)
 }
 
 func TestTablesAndColumns_HappyPath(t *testing.T) {
@@ -1811,7 +1433,7 @@ func TestTablesAndColumns_HappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.TablesAndColumns(tt.desired, tt.database, diff)
+			on(c, platform.Postgres).tables(c, tt.desired, tt.database, diff)
 
 			// The names rather than the whole creations: these rows are about
 			// WHICH tables the comparison reports, and the bundle each one
@@ -1873,7 +1495,7 @@ func TestTablesAndColumns_UnhappyPath(t *testing.T) {
 			c := qt.New(t)
 
 			diff := &difftypes.SchemaDiff{}
-			compare.TablesAndColumns(tt.desired, tt.database, diff)
+			on(c, platform.Postgres).tables(c, tt.desired, tt.database, diff)
 
 			// The names rather than the whole creations: these rows are about
 			// WHICH tables the comparison reports, and the bundle each one
@@ -1941,7 +1563,7 @@ func TestTableColumns_HappyPath(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := compare.TableColumns(tt.genTable, tt.dbTable, tt.desired)
+			result := on(c, platform.Postgres).table(c, tt.genTable, tt.dbTable, tt.desired)
 
 			c.Assert(result.TableName, qt.Equals, tt.expected.TableName)
 			// Compared by name: these rows are about WHICH columns the
@@ -1979,7 +1601,7 @@ func TestTableColumns_WithEmbeddedFields(t *testing.T) {
 		},
 	}
 
-	result := compare.TableColumns(genTable, dbTable, desired)
+	result := on(c, platform.Postgres).table(c, genTable, dbTable, desired)
 
 	c.Assert(result.TableName, qt.Equals, "users")
 	c.Assert(result.ColumnsAdded.Names(), qt.DeepEquals, []string{"created_at", "updated_at"})

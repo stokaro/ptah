@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/flagvalue"
 )
 
@@ -138,7 +139,7 @@ than converted.`,
 	flags.StringVar(&opts.atlasPath, "atlas-config", "", "Path to atlas.hcl (default: ./atlas.hcl when present)")
 	flags.StringVar(&opts.ptahPath, "config", "", "Path to ptah.yaml (default: ./ptah.yaml when present)")
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	flags.StringVar(&opts.format, "format", inspectFormatText, "Output format: text or json")
+	outputformat.Register(flags, &opts.format, inspectFormatText, "Output format: text or json")
 	flags.BoolVar(&opts.check, "check", false,
 		"Report the analysis without changing anything")
 	flags.BoolVar(&opts.preflight, "preflight", false,
@@ -325,6 +326,8 @@ var atlasOnlyProjectSettings = map[string]string{
 	"migration.exclude":  "use the native command's object selection when generating migrations",
 	"migration.repo":     "use the native storage URL for the migration directory",
 	"schema.repo":        "use the native storage URL for the desired schema",
+	"script.repo":        "data scripts run through ptah-compat script",
+	"security":           "pass the severity flags of ptah db vulnerabilities, --fail-severity and --min-severity",
 }
 
 func carriedConstructs(config projectconfig.Config) []Construct {

@@ -22,14 +22,17 @@ func (p *parser) mergeTreeStorage() bool {
 	return ok && d.Atlas.HCL.MergeTreeStorage
 }
 
+// readsMergeTree reports whether the document may hold the attributes of a
+// ClickHouse table and database that the model holds for every target: one read
+// for ClickHouse, and one read for no target, as an export from Go annotations
+// writes it. The target such a document is rendered for refuses what it has no
+// place for.
+func (p *parser) readsMergeTree() bool { return p.dialect == "" || p.mergeTreeStorage() }
+
 // The community binary has no driver for this target. Ignoring these names
 // would silently change an Atlas declaration on a driver that supports them.
 func mergeTreeRefuses(block, name string) bool {
 	switch block {
-	case "check":
-		return name == "assume"
-	case "schema":
-		return name == "engine"
 	case "view", "materialized":
 		return name == "definer" || name == "to"
 	default:
@@ -38,12 +41,22 @@ func mergeTreeRefuses(block, name string) bool {
 }
 
 func (p *parser) mergeTreeTable(table *schemamodel.Table, block *hclsyntax.Block) error {
-	if attr := block.Body.Attributes["projections"]; attr != nil {
+	for _, empty := range []struct {
+		name, blocks string
+		stated       *bool
+	}{
+		{"projections", "projection blocks", &table.ProjectionsStated},
+		{assumptionsAttribute, "check blocks with assume = true", &table.AssumptionsStated},
+	} {
+		attr := block.Body.Attributes[empty.name]
+		if attr == nil {
+			continue
+		}
 		value, diags := attr.Expr.Value(p.ctx)
 		if diags.HasErrors() || !value.IsKnown() || value.IsNull() || (!value.Type().IsTupleType() && !value.Type().IsListType()) || value.LengthInt() != 0 {
-			return p.attributeError(attr, "use projection blocks or projections = []")
+			return p.attributeError(attr, "use %s or %s = []", empty.blocks, empty.name)
 		}
-		table.ProjectionsStated = true
+		*empty.stated = true
 	}
 	if attr := block.Body.Attributes["ttl"]; attr != nil {
 		if err := p.mergeTreeProperty(block, &table.Overrides, "ttl", p.optionalSQLExpression(attr)); err != nil {
@@ -65,6 +78,43 @@ func (p *parser) mergeTreeTable(table *schemamodel.Table, block *hclsyntax.Block
 		return p.mergeTreeProperty(block, &table.Overrides, "settings", settings)
 	}
 	return nil
+}
+
+// The attributes of a table that declares ClickHouse ASSUME constraints: a
+// check block becomes one with assume = true, and assumptions = [] states that
+// the table has none.
+const (
+	assumeAttribute      = "assume"
+	assumptionsAttribute = "assumptions"
+)
+
+// assumedCheck reports whether a check block declares an ASSUME constraint.
+// One needs a name, and takes no state of a CHECK the server enforces or not.
+func (p *parser) assumedCheck(block *hclsyntax.Block) (bool, error) {
+	if !p.readsMergeTree() {
+		return false, nil
+	}
+	assumed, err := p.optionalBool(block, assumeAttribute, "check", false)
+	if err != nil || !assumed {
+		return false, err
+	}
+	if blockLabel(block) == "" {
+		return false, p.blockError(block, "a check with assume = true needs a name")
+	}
+	for _, name := range []string{"disabled", "enforced"} {
+		if attr := block.Body.Attributes[name]; attr != nil {
+			return false, p.attributeError(attr, "cannot combine assume and %s: no row is checked against an ASSUME constraint", name)
+		}
+	}
+	return true, nil
+}
+
+// blockLabel is the first label of block, empty for none.
+func blockLabel(block *hclsyntax.Block) string {
+	if len(block.Labels) == 0 {
+		return ""
+	}
+	return block.Labels[0]
 }
 
 var settingName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*$`)

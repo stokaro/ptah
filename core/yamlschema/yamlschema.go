@@ -64,8 +64,9 @@
 // stream is refused rather than ignored, so a schema split across a `---`
 // separator cannot half-apply.
 //
-// Errors are returned, never printed, and a decoding failure carries the parse
-// position the YAML decoder reported.
+// Errors are returned, never printed. A refused document is a
+// [ptaherr.ParseError], which holds the file, line and column where the
+// reader knows them.
 package yamlschema
 
 import (
@@ -84,9 +85,11 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlext"
 	"ptah.run/internal/dialectscope"
+	"ptah.run/internal/docrefusal"
 	"ptah.run/internal/grantsource"
 	"ptah.run/internal/matviewrefresh"
 	"ptah.run/internal/mysqlviewsecurity"
@@ -130,9 +133,12 @@ func ParseFile(ctx context.Context, owners yamlext.Set, path string) (*schemamod
 // than a silent drop, and a second document after a `---` separator is
 // refused. A document that decodes but declares an incomplete object — an
 // index without fields, a top-level constraint without a table, a duplicate
-// column — is refused as well. Every refusal is returned as an error naming
-// the document position or the object key it concerns, so the author can find
-// it; none of the message text is contract.
+// column — is refused as well. Every refusal names the document position or
+// the object key it concerns, so the author can find it; none of the message
+// text is contract. errors.As finds a [ptaherr.ParseError] in it, whose Line,
+// Column and Offset are set where the position is known and zero where only the
+// object key is. An unselected owner set and a canceled context are errors of
+// the caller and hold none.
 //
 // The model does not depend on YAML map order: the same bytes always produce
 // the same model, whatever order the decoder walked the maps in. Within a
@@ -157,17 +163,25 @@ func parseDocument(ctx context.Context, owners yamlext.Set, data []byte, filenam
 	if !owners.Selected() {
 		return nil, fmt.Errorf("parse YAML schema: %w", yamlext.ErrUnselected)
 	}
+	db, err := readDocument(ctx, owners, data, filename)
+	if err != nil {
+		return nil, refusedDocument(data, filename, err)
+	}
+	return db, nil
+}
+
+func readDocument(ctx context.Context, owners yamlext.Set, data []byte, filename string) (*schemamodel.Database, error) {
 	var doc document
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("parse YAML schema: %w", err)
+		return nil, undecodable("parse YAML schema", err)
 	}
 	var extraDoc document
 	if err := decoder.Decode(&extraDoc); err == nil {
 		return nil, fmt.Errorf("parse YAML schema: multiple YAML documents are not supported")
 	} else if err != io.EOF {
-		return nil, fmt.Errorf("parse YAML schema: %w", err)
+		return nil, undecodable("parse YAML schema", err)
 	}
 	if err := checkOwnedKeys(owners, data, doc.Owned); err != nil {
 		return nil, err
@@ -442,10 +456,10 @@ func objectOwner(what string, node yaml.Node) (string, error) {
 		return "", nil
 	}
 	if node.Kind != yaml.ScalarNode || node.Tag == "!!null" {
-		return "", fmt.Errorf("%s: owner: %w: write the role's name as a string", what, objectowner.ErrInvalidOwner)
+		return "", yamlvalue.Refuse(&node, "%s: owner: %w: write the role's name as a string", what, objectowner.ErrInvalidOwner)
 	}
 	if err := objectowner.ValidateRole(node.Value); err != nil {
-		return "", fmt.Errorf("%s: owner: %w", what, err)
+		return "", yamlvalue.Refuse(&node, "%s: owner: %w", what, err)
 	}
 	return node.Value, nil
 }
@@ -677,7 +691,7 @@ func (d document) addTables(db *schemamodel.Database, owners yamlext.Set, data [
 	// platform group, so a table without one requests none.
 	claims, err := owners.Coverage()
 	if err != nil {
-		return err
+		return &docrefusal.CallerError{Err: err}
 	}
 	db.FeatureCoverage = claims
 
@@ -795,16 +809,14 @@ func addFields(db *schemamodel.Database, owners yamlext.Set, structName, tableKe
 }
 
 // checkColumnKeys refuses a key of a column entry that neither the frontend
-// nor a selected owner reads, naming the line the author wrote it on. The
-// entry's Owned nodes come from a re-encoded copy, whose lines are not the
-// document's.
+// nor a selected owner reads, naming the line of its value.
 func checkColumnKeys(owners yamlext.Set, tableKey string, column yamlvalue.Entry[fieldSpec]) error {
 	for _, key := range sortedKeys(column.Value.Owned) {
 		if found, _ := owners.EntryKey(yamlext.EntryColumn, key); found {
 			continue
 		}
-		line := column.Value.Owned[key].Line
-		return fmt.Errorf("parse YAML schema: line %d: unknown key %q of column %q of table %q", line, key, column.Name, tableKey)
+		node := column.Value.Owned[key]
+		return refuseAt(&node, "unknown key %q of column %q of table %q", key, column.Name, tableKey)
 	}
 	return nil
 }
@@ -1152,11 +1164,11 @@ func temporalFlag(node yaml.Node, owner, name string) (bool, error) {
 		node = *node.Alias
 	}
 	if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null" {
-		return false, fmt.Errorf("%s has %s with no value; write true or false", owner, name)
+		return false, yamlvalue.Refuse(&node, "%s has %s with no value; write true or false", owner, name)
 	}
 	var value bool
 	if err := node.Decode(&value); err != nil {
-		return false, fmt.Errorf("%s: %s: %w", owner, name, err)
+		return false, undecodable(owner+": "+name, err)
 	}
 	return value, nil
 }
@@ -1180,10 +1192,25 @@ func validateConstraint(key, structName, tableName, constraintType string, colum
 		if spec.CheckExpression == "" {
 			return fmt.Errorf("constraint %q requires check", key)
 		}
+	case schemaext.AssumptionConstraint:
+		return validateAssumption(key, columns, spec)
 	case "":
 		return fmt.Errorf("constraint %q requires type", key)
 	default:
 		return fmt.Errorf("constraint %q has unsupported type %q", key, constraintType)
+	}
+	return nil
+}
+
+// validateAssumption refuses a ClickHouse ASSUME constraint without a check,
+// and one that states a key the constraint does not have.
+func validateAssumption(key string, columns []string, spec constraintSpec) error {
+	assumption := schemaext.TableAssumption{Name: valueOrDefault(spec.Name, key), Expression: string(spec.CheckExpression)}
+	if err := assumption.Validate(); err != nil {
+		return fmt.Errorf("constraint %q: %w", key, err)
+	}
+	if len(columns) > 0 || spec.Comment != "" || spec.UsingMethod != "" || spec.ForeignTable != "" {
+		return fmt.Errorf("constraint %q of type ASSUME takes a name, a table and a check alone", key)
 	}
 	return nil
 }
@@ -1547,11 +1574,11 @@ func rowSecurityScope(origin string, node yaml.Node) ([]string, error) {
 	}
 	var written stringList
 	if err := node.Decode(&written); err != nil {
-		return nil, fmt.Errorf("%s has an invalid dialects value: %w", origin, err)
+		return nil, undecodable(origin+" has an invalid dialects value", err)
 	}
 	scope, err := dialectscope.Parse(strings.Join(cleanStrings(written), ","))
 	if err != nil {
-		return nil, fmt.Errorf("%s dialects: %w", origin, err)
+		return nil, yamlvalue.Refuse(&node, "%s dialects: %w", origin, err)
 	}
 	return scope, nil
 }

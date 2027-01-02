@@ -60,6 +60,9 @@ func openS3(ctx context.Context, ref Reference) (Bucket, error) {
 			options.BaseEndpoint = aws.String(endpoint)
 		}
 		options.UsePathStyle = pathStyle
+		// An object without a checksum is ordinary: Ptah did not write the files
+		// of a directory. The client logs a line for each one.
+		options.DisableLogOutputChecksumValidationSkipped = true
 	})
 	return &s3Bucket{client: client, bucket: ref.Bucket()}, nil
 }
@@ -102,6 +105,22 @@ func (b *s3Bucket) PutIfAbsent(ctx context.Context, key string, data []byte) err
 		IfNoneMatch: aws.String("*"),
 	})
 	return classifyS3(err)
+}
+
+func (b *s3Bucket) List(ctx context.Context, prefix string, visit func(Object) error) error {
+	pages := s3.NewListObjectsV2Paginator(b.client, &s3.ListObjectsV2Input{Bucket: aws.String(b.bucket), Prefix: aws.String(prefix)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return classifyS3(err)
+		}
+		for _, object := range page.Contents {
+			if err := visit(Object{Key: aws.ToString(object.Key), Size: aws.ToInt64(object.Size)}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // s3Credentials marks a failure of the credential chain as [errCredentials].

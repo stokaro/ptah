@@ -10,6 +10,7 @@
 package migrationsdrift
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,9 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/reporttext"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/driftgate"
 	"ptah.run/internal/errorkind"
@@ -51,7 +54,7 @@ import (
 
 const (
 	// ContractVersion is the version of the document `migrations drift
-	// --json` prints. It rises when a field changes meaning or leaves; a new
+	// --format json` prints. It rises when a field changes meaning or leaves; a new
 	// field a reader may ignore is not a new version.
 	ContractVersion = 1
 	// Command is the command the document names.
@@ -65,7 +68,6 @@ const (
 	atlasEnvFlag             = "atlas-env"
 	shadowDBFlag             = "shadow-db"
 	excludeFlag              = "exclude"
-	jsonFlag                 = "json"
 	plainHTTPFlag            = "plain-http"
 	migrationLockTimeoutFlag = migratelock.TimeoutFlag
 	// envPrefix is the prefix of the variables the root binds to the flags.
@@ -91,24 +93,15 @@ func (e driftedTargetsError) Error() string {
 func (e driftedTargetsError) Is(target error) bool { return target == ErrDrifted }
 
 type options struct {
+	revisiontarget.Options
+
 	runner               string
 	advice               HistoryAdvice
-	dbURL                string
-	migrationsDir        string
-	dirFormat            string
-	atlasEnv             string
 	shadowDB             string
 	replay               dbcli.ReplayFlags
 	exclude              []string
 	jsonOutput           bool
 	plainHTTP            bool
-	connectTimeout       string
-	configPath           string
-	envName              string
-	migrationsSchema     string
-	migrationsTable      string
-	migrationsEngine     string
-	revisionTableFormat  string
 	migrationLockTimeout string
 	migrationLockName    string
 }
@@ -127,6 +120,7 @@ type HistoryAdvice struct {
 	// DevFlag names the disposable database on the calling surface.
 	DevFlag string
 	// Prepare validates a caller's output format before any database is opened.
+	// A caller that sets it registers the --format flag of its surface.
 	Prepare func(*cobra.Command, projectconfig.Config) (RenderTarget, error)
 	// OtherFormat precedes the name of the detected revision format.
 	OtherFormat string
@@ -163,7 +157,7 @@ It is the comparison 'ptah migrations up --check-drift' makes before it applies.
 An atlas.hcl env with for_each names several targets. The report runs over
 each in the order the env expands, names each before its report, goes on past
 a target that drifted or failed, and exits with the most serious status of any
-target; --json prints one document that lists them. Each target is the
+target; --format json prints one document that lists them. Each target is the
 database its instance's url names, so --db-url, which would replace every one
 of them, is refused over such an env.
 
@@ -188,10 +182,8 @@ when the comparison could not be made or decided.`,
 
 func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files (required)")
-	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
+	opts.RegisterFlags(flags)
+	opts.RegisterDirectoryFlags(flags, revisiontarget.PublishedDirUsage)
 	flags.StringVar(&opts.shadowDB, shadowDBFlag, "",
 		"Disposable database the applied history is replayed on (required, or the project's dev_url); "+
 			"it must be empty and distinct from the target, and it is emptied again afterwards. "+
@@ -200,20 +192,16 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringArrayVar(&opts.exclude, excludeFlag, nil,
 		"Schema objects the comparison leaves out, written as schema diff --exclude takes them (repeatable)")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false,
-		"Print the report as one JSON document, or the failure when no report could be made")
+	if opts.advice.Prepare == nil {
+		outputformat.RegisterDocument(flags, &opts.jsonOutput,
+			"the report, or the failure when no report could be made")
+	}
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.StringVar(&opts.migrationLockTimeout, migrationLockTimeoutFlag, "",
 		"Timeout for acquiring the session-level migration advisory lock, such as 10s or 2m; "+
 			"refused against a dialect that takes no such lock")
 	migratelock.RegisterNameFlag(flags, &opts.migrationLockName)
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 }
 
 // resolveProjectOptions merges the project config under the flags.
@@ -221,19 +209,10 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	effective := func(flagName, flagValue string, field projectconfig.StringField) string {
 		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
 	}
-	opts.dbURL = effective(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
-	if err != nil {
+	if err := opts.ApplyProject(cmd, projectCfg); err != nil {
 		return opts, err
 	}
-	opts.migrationsDir = migrationsDir
 	opts.shadowDB = effective(shadowDBFlag, opts.shadowDB, projectconfig.StringDevURL)
-	opts.dirFormat = effective(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
-	opts.atlasEnv = effective(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
-	opts.migrationsSchema = effective(dbcli.MigrationsSchemaFlagName, opts.migrationsSchema, projectconfig.StringMigrationRevisionsSchema)
-	opts.migrationsTable = effective(dbcli.MigrationsTableFlagName, opts.migrationsTable, projectconfig.StringMigrationRevisionsTable)
-	opts.revisionTableFormat = effective(dbcli.RevisionTableFormatFlagName, opts.revisionTableFormat, projectconfig.StringMigrationRevisionFormat)
-	opts.connectTimeout = effective(dbcli.ConnectTimeoutFlagName, opts.connectTimeout, projectconfig.StringMigrationConnectTimeout)
 	opts.migrationLockTimeout = effective(migrationLockTimeoutFlag, opts.migrationLockTimeout, projectconfig.StringMigrationMigrationLockTimeout)
 	opts.migrationLockName = effective(migratelock.NameFlag, opts.migrationLockName, projectconfig.StringMigrationMigrationLockName)
 	return opts, nil
@@ -242,39 +221,21 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 // settings are the resolved values the run is made with, parsed before the
 // command opens anything.
 type settings struct {
-	runner               migrateflags.Runner
-	dirFormat            migrationfile.DirFormat
-	revisionFormat       migrator.RevisionTableFormat
-	connectTimeout       time.Duration
+	runner migrateflags.Runner
+	revisiontarget.Settings
 	migrationLockTimeout time.Duration
 	lockName             migratelock.Name
 	lockRequests         migratelock.Requests
 }
 
 func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) (settings, error) {
-	if opts.dbURL == "" {
-		return settings{}, dbcli.MissingProjectValue(projectCfg, errors.New("database URL is required"))
-	}
-	if opts.migrationsDir == "" {
-		return settings{}, dbcli.MissingProjectValue(projectCfg, errors.New("migrations directory is required"))
-	}
-	if strings.TrimSpace(opts.shadowDB) == "" {
-		name := opts.advice.DevFlag
-		if name == "" {
-			name = shadowDBFlag
-		}
-		return settings{}, dbcli.MissingProjectValue(projectCfg, fmt.Errorf(
-			"--%s is required: the applied history is replayed on a disposable shadow database", name))
-	}
-	dirFormat, err := migrationfile.ParseDirFormat(opts.dirFormat)
-	if err != nil {
+	if err := opts.RequireSource(projectCfg); err != nil {
 		return settings{}, err
 	}
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
-	if err != nil {
-		return settings{}, err
+	if strings.TrimSpace(opts.shadowDB) == "" && !migrationsource.MayStoreSchemas(cmd.Context(), opts.MigrationsDir) {
+		return settings{}, dbcli.MissingProjectValue(projectCfg, opts.missingShadow(""))
 	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	target, err := opts.Parse()
 	if err != nil {
 		return settings{}, err
 	}
@@ -284,7 +245,7 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 	}
 	requests := migratelock.NewRequests(
 		cmd,
-		opts.dbURL,
+		opts.DatabaseURL,
 		projectCfg.StringValue(projectconfig.StringMigrationMigrationLockTimeout).Present,
 		projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName).Present,
 	)
@@ -309,13 +270,21 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 	}
 	return settings{
 		runner:               runner,
-		dirFormat:            dirFormat,
-		revisionFormat:       revisionFormat,
-		connectTimeout:       connectTimeout,
+		Settings:             target,
 		migrationLockTimeout: lockTimeout,
 		lockName:             lockName,
 		lockRequests:         requests,
 	}, nil
+}
+
+// missingShadow refuses a run without a shadow database. reason, where it is not
+// empty, says why no stored schema stands in for it.
+func (o options) missingShadow(reason string) error {
+	if reason != "" {
+		reason = "; " + reason
+	}
+	return fmt.Errorf("--%s is required: the applied history is replayed on a disposable shadow database%s",
+		cmp.Or(o.advice.DevFlag, shadowDBFlag), reason)
 }
 
 // noteUnacquiredLockName says on w that the lock name the run was given is
@@ -345,7 +314,7 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	if err != nil {
 		return err
 	}
-	configs, err := dbcli.LoadProjectConfigs(cmd, raw.configPath)
+	configs, err := dbcli.LoadProjectConfigs(cmd, raw.ConfigPath)
 	if err != nil {
 		return err
 	}
@@ -377,10 +346,10 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	if err != nil {
 		return err
 	}
-	defer shutdownObservability(observability)
+	defer observability.Stop()
 	observability.ShareWithRun(cmd.Context())
 
-	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability}
+	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability, formatted: formats != nil}
 	if diagnostics != nil {
 		run.unmatched = &unmatchedExcludes{}
 		return run.targets(configs, out, diagnostics, formats)
@@ -459,6 +428,17 @@ type driftRun struct {
 	// of, over an env's targets. Nil in a run over one target, which warns
 	// for them as soon as its comparison applies them.
 	unmatched *unmatchedExcludes
+	// formatted says that the caller renders the report; see [RenderTarget].
+	formatted bool
+}
+
+// noteNotCompared names on the run's diagnostics what check did not compare, where
+// the caller renders the report: its fields have no place for that. The report this
+// package writes lists it.
+func (r driftRun) noteNotCompared(check migrator.DriftCheck) {
+	if r.formatted {
+		driftgate.WriteNotCompared(r.cmd.ErrOrStderr(), check)
+	}
 }
 
 // targetResult is the report a run over one target made.
@@ -484,24 +464,24 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		return result, err
 	}
 
-	source, err := migrationsource.Resolve(ctx, opts.migrationsDir, migrationsource.Options{
-		DirFormat: set.dirFormat,
+	source, err := migrationsource.Resolve(ctx, opts.MigrationsDir, migrationsource.Options{
+		DirFormat: set.DirFormat,
 		PlainHTTP: opts.plainHTTP,
 	})
 	if err != nil {
 		return result, err
 	}
-	set.dirFormat = source.DirFormat
+	set.DirFormat = source.DirFormat
 	// The replay executes the directory's SQL on the shadow database, so the
 	// directory passes the integrity gate every verb that executes it passes.
 	// Its notices go to standard error, where they cannot corrupt the report.
 	notices := cliobs.NewEmitter(cmd.ErrOrStderr(), r.observability)
-	if err := migrationsource.Verify(ctx, cmd.ErrOrStderr(), notices, r.observability, source, set.dirFormat, r.integrityPolicy,
+	if err := migrationsource.Verify(ctx, cmd.ErrOrStderr(), notices, r.observability, source, set.DirFormat, r.integrityPolicy,
 		migrationsource.VerifyOptions{}); err != nil {
 		return result, err
 	}
 
-	runtime, err := engineruntime.Resolve(ctx, engineruntime.DatabaseURL(opts.dbURL))
+	runtime, err := engineruntime.Resolve(ctx, engineruntime.DatabaseURL(opts.DatabaseURL))
 	if err != nil {
 		return result, err
 	}
@@ -516,19 +496,9 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	if err != nil {
 		return result, err
 	}
-	// Before the migration lock, so the lock is not held while a container
-	// starts.
-	shadowURL, releaseShadow, err := dbcli.ResolveShadowDB(ctx, opts.shadowDB)
+	conn, err := revisiontarget.Connect(ctx, opts.DatabaseURL, set.ConnectTimeout)
 	if err != nil {
 		return result, err
-	}
-	defer releaseShadow()
-
-	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, set.connectTimeout)
-	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
-	cancelConnect()
-	if err != nil {
-		return result, fmt.Errorf("error connecting to database: %w", errorkind.TargetConnection(err))
 	}
 	defer dbschema.CloseAndWarn(conn)
 	if err := set.lockRequests.DecideSession(conn); err != nil {
@@ -539,22 +509,22 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	mig, err := migrator.NewFSMigrator(
 		conn,
 		source.FileSystem,
-		dbcli.ReplayOptions(set.runner, migrator.WithMigrationDirFormat(set.dirFormat),
-			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
+		dbcli.ReplayOptions(set.runner, migrator.WithMigrationDirFormat(set.DirFormat),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.AtlasEnv}),
 			migrator.WithRepeatableMigrations())...,
 	)
 	if err != nil {
 		return result, fmt.Errorf("error registering migrations: %w", err)
 	}
-	mig = mig.WithMigrationsTable(opts.migrationsSchema, opts.migrationsTable).
-		WithMigrationsEngine(opts.migrationsEngine).
-		WithRevisionTableFormat(set.revisionFormat).
+	mig = mig.WithMigrationsTable(opts.MigrationsSchema, opts.MigrationsTable).
+		WithMigrationsEngine(opts.MigrationsEngine).
+		WithRevisionTableFormat(set.RevisionFormat).
 		WithMigrationLockTimeout(set.migrationLockTimeout).
 		WithMigrationLockName(set.lockName.Value).
 		WithLogger(r.observability.Logger()).
 		WithObserver(r.observability.Observer())
 
-	metadataTables := revisiontable.ConfiguredIn(string(set.revisionFormat), opts.migrationsSchema, opts.migrationsTable)
+	metadataTables := revisiontable.ConfiguredIn(string(set.RevisionFormat), opts.MigrationsSchema, opts.MigrationsTable)
 	include, includeSource, err := dbcli.EffectiveInclude(cmd, "", nil, projectCfg, runtime.Selections())
 	if err != nil {
 		return result, err
@@ -570,10 +540,20 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		selection.Diagnostics = nil
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
+	baseline, releaseShadow, err := dbcli.ResolveDriftBaseline(ctx, dbcli.DriftBaselineRequest{
+		StoredSchemas: source.Schemas, ShadowURL: opts.shadowDB, ShadowGiven: cmd.Flags().Changed(shadowDBFlag),
+		Missing: func(reason string) error { return dbcli.MissingProjectValue(projectCfg, opts.missingShadow(reason)) },
+		Runtime: runtime, History: mig, Conn: conn, Schemas: selection.Schemas, Diagnostics: cmd.ErrOrStderr(),
+	})
+	if err != nil {
+		return result, err
+	}
+	defer releaseShadow()
 	check, err := driftgate.New(driftgate.Options{
-		ShadowURL:         shadowURL,
+		Stored:            baseline.Stored,
+		ShadowURL:         baseline.ShadowURL,
 		Selection:         selection,
-		ConnectTimeout:    set.connectTimeout,
+		ConnectTimeout:    set.ConnectTimeout,
 		Runtime:           runtime,
 		Conn:              conn,
 		History:           mig,
@@ -581,7 +561,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		IgnoredExtensions: ignored,
 		OnDrift:           driftgate.Continue,
 		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
-		MigrationsEngine:  opts.migrationsEngine,
+		MigrationsEngine:  opts.MigrationsEngine,
 
 		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
 	})
@@ -611,7 +591,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		}
 		found, checkErr = check.Run(ctx)
 		if len(status.AppliedMigrations) == 0 && found.Check.Outcome == migrator.DriftDrifted {
-			other = readOtherFormat(ctx, mig, set.revisionFormat)
+			other = readOtherFormat(ctx, mig, set.RevisionFormat)
 		}
 		return nil
 	})
@@ -621,6 +601,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 
 	found.Check = *reporttext.DriftCheck(ctx, &found.Check)
 	result.document = newDocument(mig, conn, status, found, other, r.raw.advice)
+	r.noteNotCompared(found.Check)
 	if found.Check.Outcome == migrator.DriftDrifted {
 		result.document.reconcile(ctx, cmd.ErrOrStderr(), runtime, conn.Info(), found.Diff)
 	}
@@ -644,7 +625,7 @@ func exitStatus(check migrator.DriftCheck, checkErr error) error {
 	return exitcode.New(2, &UndecidedError{Check: check, Err: checkErr})
 }
 
-// TargetsDocument is what `migrations drift --json` prints for an env that
+// TargetsDocument is what `migrations drift --format json` prints for an env that
 // expands to targets, such as an atlas.hcl env with for_each: one entry per
 // target, in the order the env expands. A for_each env that selected one
 // target prints this shape too.
@@ -695,7 +676,7 @@ func (r driftRun) targets(configs []projectconfig.Config, out *report, diagnosti
 	for i, projectCfg := range configs {
 		ctx := dbcli.WithProjectMigrationDirectory(r.cmd.Context(), projectCfg)
 		databaseURL := dbcli.EffectiveString(
-			r.cmd, dbURLFlag, r.raw.dbURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
+			r.cmd, dbURLFlag, r.raw.DatabaseURL, projectCfg.StringValue(projectconfig.StringDatabaseURL))
 		entry := Target{
 			Instance: projectCfg.EnvInstance,
 			URL:      dburldisplay.Format(databaseURL),
@@ -822,7 +803,7 @@ func (e *UndecidedError) Error() string {
 
 func (e *UndecidedError) Unwrap() error { return e.Err }
 
-// Document is what `migrations drift --json` prints when it made a
+// Document is what `migrations drift --format json` prints when it made a
 // comparison, whatever the comparison found.
 type Document struct {
 	ContractVersion int    `json:"contract_version"`
@@ -939,7 +920,7 @@ func emptyHistoryWarning(revisionTable string, other *otherHistory, advice Histo
 		"holds objects: %s; %s", revisionTable, advice.Missing, dropsEverything)
 }
 
-// NewFailureDocument is what `migrations drift --json` prints when it fails
+// NewFailureDocument is what `migrations drift --format json` prints when it fails
 // with err before it made a comparison: the contract version, the command and
 // the error. A document carrying error is never a report.
 func NewFailureDocument(err error) errorkind.Failure {
@@ -1059,6 +1040,7 @@ func writeText(w io.Writer, document Document) error {
 	}
 	fmt.Fprintf(&b, "Revision table: %s\n", document.RevisionTable)
 	fmt.Fprintf(&b, "Current version: %s\n", current)
+	b.WriteString(driftgate.ExpectedSchemaLine(document.Check))
 	fmt.Fprintf(&b, "Pending migrations: %d\n", len(document.Pending))
 	for _, version := range document.Pending {
 		fmt.Fprintf(&b, "  - %s\n", version)
@@ -1091,6 +1073,10 @@ func writeText(w io.Writer, document Document) error {
 	for _, reason := range check.NotPlanned {
 		fmt.Fprintf(&b, "\nNot planned: %s.\n", reason)
 	}
+	if len(check.NotCompared) > 0 {
+		b.WriteString("\n")
+		driftgate.WriteNotCompared(&b, check)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }
@@ -1117,13 +1103,5 @@ func writeStatements(b *strings.Builder, document Document) {
 		if !strings.HasSuffix(document.script, "\n") {
 			b.WriteString("\n")
 		}
-	}
-}
-
-func shutdownObservability(runtime *cliobs.Runtime) {
-	ctx, cancel := context.WithTimeout(context.Background(), cliobs.ShutdownTimeout)
-	defer cancel()
-	if err := runtime.Shutdown(ctx); err != nil {
-		runtime.Logger().Warn("failed to shut down observability", "error", err)
 	}
 }

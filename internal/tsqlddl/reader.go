@@ -21,12 +21,7 @@ type Reader struct {
 // New returns a reader for one statement or clause.
 func New(text string) *Reader {
 	r := &Reader{text: text}
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			r.tokens = append(r.tokens, token)
-		}
-	}
+	r.tokens = lexer.Significant(text, dialectlexer.Options(platform.SQLServer))
 	if n := len(r.tokens); n > 0 && r.tokens[n-1].Type == lexer.TokenSemicolon {
 		r.tokens = r.tokens[:n-1]
 	}

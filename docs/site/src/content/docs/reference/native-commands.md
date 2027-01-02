@@ -35,7 +35,7 @@ which keeps a namespace's verbs together; which verb to reach for first is
 [Choose a workflow](../../start/choose-a-workflow/). Use `ptah <command> --help`
 for the exact flag set in an installed binary.
 
-A flag that takes one of a fixed set of words, such as `--format` or `--report`,
+A flag that takes one of a fixed set of words, such as `--format` or `--fail-on`,
 ignores letter case and the space around the value. A word outside the set is
 refused with exit code `2`, and the message names the flag, the value and the
 accepted words.
@@ -80,6 +80,8 @@ rather than a person.
 | `ptah db capabilities` | Reads the server's version and catalogs to report the capability profile Ptah resolves | — |
 | `ptah db drop-all` | Drops every schema object in the database it is given | — |
 | `ptah db read` | Introspects the database and prints what it found | — |
+| `ptah db start` | Creates a database in a new container that keeps running and runs the baseline of a docker block there; it refuses a container name that is taken, so no existing database is changed | — |
+| `ptah db stop` | Removes a container that db start started, with the database in it and its data | — |
 | `ptah db verify` | Evaluates release assertions against the database it is given; every assertion is proved to be a read-only SELECT before it is sent, and the session is opened read-only wherever the engine has such a mode | — |
 | `ptah db vulnerabilities` | Reads the database product, server version and installed extensions, then matches them against a reviewed advisory snapshot it carries built in or fetches over HTTPS, naming only each scanned engine's snapshot file | — |
 | `ptah help` | Prints the help text of the verb it names, or of the root when it names none; the verb itself is not run and nothing is opened | — |
@@ -119,7 +121,7 @@ rather than a person.
 | `ptah migrations ls` | Lists the migration files in a directory, reading nothing but the directory | — |
 | `ptah migrations plan` | Reads the target or replays migrations on a disposable dev database and resets it after planning | — |
 | `ptah migrations pull` | Downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk | — |
-| `ptah migrations push` | Uploads a migration directory from disk to an OCI registry | — |
+| `ptah migrations push` | Uploads a migration directory from disk to a registry or a bucket; with `--store-schemas` it first replays the directory into `--shadow-db`, which is emptied before and after | — |
 | `ptah migrations rebase` | Re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied | — |
 | `ptah migrations repair` | Rewrites revision metadata in the target's tracking table | — |
 | `ptah migrations rm` | Deletes a migration's file pair and re-hashes the directory; the target is read to check whether the migration has been applied | — |
@@ -202,7 +204,7 @@ flags that select within it, `ptah <command> --help` is authoritative and
 | Verb | Reads | Writes |
 | --- | --- | --- |
 | `ptah schema render` | Go annotations, YAML, HCL, SQL, or an external command | SQL on stdout; progress and dependency diagnostics on stderr, and a `warning:` line for each declaration the target left out |
-| `ptah schema inspect` | a live database, a local schema file, an `oci://` schema artifact, or an Atlas-format migration directory | HCL, SQL, or JSON; `--out-dir` and `--split` write files instead of stdout |
+| `ptah schema inspect` | a live database, a local schema file, an `oci://` schema artifact, or an Atlas-format migration directory | HCL, SQL, or JSON; `--output` and `--split` write files instead of stdout |
 | `ptah schema diff` | two schema states, each a file, a database URL, or a migration directory | migration SQL or JSON |
 | `ptah schema export` | any desired-schema source | HCL, an OpenAPI 3.0 component schema, a GraphQL SDL, a Protobuf Edition 2023 definition, or reference documentation as Markdown or a self-contained HTML page |
 | `ptah schema test` | a desired schema from Go annotations, a SQL or HCL file, or a live database | a throwaway database the declarative seed, SQL and assert cases run against |
@@ -457,9 +459,9 @@ column holds the table's rows.
 A program that reads JSON output finds the exclude selectors that matched
 nothing in the document rather than on standard error. `unmatched_exclude`
 lists them as written, in the order the warning names them, in the documents of
-`schema drift --format json` and `schema plan --json`. The run document of
-`migrations up --check-drift --json` lists them in
-`drift_check.unmatched_exclude`, and `migrations drift --json` in
+`schema drift --format json` and `schema plan --format json`. The run document of
+`migrations up --check-drift --format json` lists them in
+`drift_check.unmatched_exclude`, and `migrations drift --format json` in
 `check.unmatched_exclude`. The field is absent when every selector matched.
 `schema compare` prints no JSON document.
 
@@ -642,7 +644,7 @@ these commands:
 
 Exit 1 keeps the result. `ptah schema drift --format json`
 writes its report to stdout and exits 1 when there is drift,
-`ptah migrations status --json --exit-code` writes its report to stdout and
+`ptah migrations status --format json --exit-code` writes its report to stdout and
 exits 1 when migrations are pending, and `ptah migrations lint` and
 `ptah sql lint` write their reports to stdout and exit 1 when a finding reaches
 the failure threshold.
@@ -785,7 +787,7 @@ source and connect to no database.
 
 | Target | Output | Diagram |
 | --- | --- | --- |
-| `markdown` | One Markdown document written to stdout, or to `--out`. | none |
+| `markdown` | One Markdown document written to stdout, or to `--output`. | none |
 | `html` | One self-contained HTML file: the styling and the diagram sit inside it, and opening it fetches nothing. The one address it carries is the Ptah link in its footer. | inline SVG, laid out by Ptah |
 
 `--title`, `--include-tables` and `--exclude-tables` apply to both.
@@ -826,7 +828,7 @@ databases a rollout definition lists, in stages:
 | Verb | What it does |
 | --- | --- |
 | `plan` | Validates the definition and prints its stages, contacting nothing. |
-| `run` | Binds the release, writes a new state file, and runs `ptah migrations up --json` for each target in a process of its own. |
+| `run` | Binds the release, writes a new state file, and runs `ptah migrations up --format json` for each target in a process of its own. |
 | `resume` | Reads every started target back from its revision table and continues the recorded run. |
 
 `run` and `resume` exit `0` when every stage succeeded and `1` when a stage

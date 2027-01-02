@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/convert/goschematodb"
 )
 
@@ -36,6 +37,7 @@ func projectIndexes(ctx context.Context, diff *difftypes.SchemaDiff, table schem
 	if err := p.rename(diff.IndexesRenamed); err != nil {
 		return nil, err
 	}
+	p.renameWithKeys(diff.ConstraintsAdded)
 	if err := p.add(ctx, diff.IndexesAdded, dialect, runtime); err != nil {
 		return nil, err
 	}
@@ -110,6 +112,26 @@ func (p *indexProjection) rename(changes []difftypes.IndexRename) error {
 		p.indexes[position].Definition = ""
 	}
 	return nil
+}
+
+// renameWithKeys gives the index behind each primary key the diff renames in place
+// the key's new name, as the server does, so an added index can take the old one.
+// An index that still has the new name was behind a constraint the diff drops, which
+// took it along: the rename needs the name free.
+func (p *indexProjection) renameWithKeys(additions difftypes.ConstraintAdditions) {
+	for _, add := range additions {
+		if !constraintscope.PrimaryKeyRename(add) || !p.owns(add.TableName) {
+			continue
+		}
+		if position := p.position(add.RenamedFrom); position < 0 || !p.indexes[position].IsPrimary {
+			continue
+		}
+		if dropped := p.position(add.Name); dropped >= 0 {
+			p.indexes = slices.Delete(p.indexes, dropped, dropped+1)
+		}
+		renamed := p.position(add.RenamedFrom)
+		p.indexes[renamed].Name, p.indexes[renamed].Definition = add.Name, ""
+	}
 }
 
 func (p *indexProjection) add(ctx context.Context, changes difftypes.IndexChanges, dialect string, runtime Runtime) error {

@@ -7,10 +7,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
-// TestColumnsWithDialect_ComparesAPostgreSQLColumnCollation pins when a
+// TestColumns_ComparesAPostgreSQLColumnCollation pins when a
 // declared collation is the one the catalog reports.
 //
 // A read fills Collate only for a collation the column declares, and
@@ -18,7 +17,7 @@ import (
 // default. So a declaration restating what the column takes from its type
 // holds: "C" on a column of type name, "default" on text. A collation of
 // pg_catalog is read without its schema, and one of another schema with it.
-func TestColumnsWithDialect_ComparesAPostgreSQLColumnCollation(t *testing.T) {
+func TestColumns_ComparesAPostgreSQLColumnCollation(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -57,28 +56,24 @@ func TestColumnsWithDialect_ComparesAPostgreSQLColumnCollation(t *testing.T) {
 			read := test.read
 			read.Name, read.DataType, read.IsNullable = "c", "text", "YES"
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "c", Type: "text", Nullable: true, Collate: test.declared}, read, "postgres")
+			diff := on(c, "postgres").column(c, schemamodel.Field{Name: "c", Type: "text", Nullable: true, Collate: test.declared}, read)
 
 			c.Assert(diff.Changes["collation"], qt.Equals, test.want)
 		})
 	}
 }
 
-// TestColumnsWithDialect_LeavesAColumnCollationAloneElsewhere is the control:
+// TestColumns_LeavesAColumnCollationAloneElsewhere is the control:
 // an engine whose descriptor does not state Columns.Collations is not
 // compared, since its renderer writes no COLLATE or its reader has not been
 // measured.
-func TestColumnsWithDialect_LeavesAColumnCollationAloneElsewhere(t *testing.T) {
+func TestColumns_LeavesAColumnCollationAloneElsewhere(t *testing.T) {
 	for _, dialect := range []string{"cockroachdb", "yugabytedb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "c", Type: "text", Nullable: true, Collate: "C"},
-				catalog.Column{Name: "c", DataType: "text", IsNullable: "YES"},
-				dialect,
-			)
+			diff := on(c, dialect).column(c, schemamodel.Field{Name: "c", Type: "text", Nullable: true, Collate: "C"},
+				catalog.Column{Name: "c", DataType: "text", IsNullable: "YES"})
 
 			_, changed := diff.Changes["collation"]
 			c.Assert(changed, qt.IsFalse)
@@ -86,11 +81,11 @@ func TestColumnsWithDialect_LeavesAColumnCollationAloneElsewhere(t *testing.T) {
 	}
 }
 
-// TestColumnsWithDialect_ComparesASQLiteColumnCollation pins SQLite's names:
+// TestColumns_ComparesASQLiteColumnCollation pins SQLite's names:
 // one identifier, found in any case, and BINARY for a column that declares
 // none. A read reports no collation for a column that declares BINARY, so a
 // declaration of BINARY holds against it.
-func TestColumnsWithDialect_ComparesASQLiteColumnCollation(t *testing.T) {
+func TestColumns_ComparesASQLiteColumnCollation(t *testing.T) {
 	tests := []struct {
 		name     string
 		declared string
@@ -110,23 +105,20 @@ func TestColumnsWithDialect_ComparesASQLiteColumnCollation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "c", Type: "TEXT", Nullable: true, Collate: test.declared},
-				catalog.Column{Name: "c", DataType: "TEXT", IsNullable: "YES", Collate: test.read, EffectiveCollate: test.read},
-				"sqlite",
-			)
+			diff := on(c, "sqlite").column(c, schemamodel.Field{Name: "c", Type: "TEXT", Nullable: true, Collate: test.declared},
+				catalog.Column{Name: "c", DataType: "TEXT", IsNullable: "YES", Collate: test.read, EffectiveCollate: test.read})
 
 			c.Assert(diff.Changes["collation"], qt.Equals, test.want)
 		})
 	}
 }
 
-// TestColumnsWithDialect_ComparesAMySQLColumnCollationWhereDeclared pins the
+// TestColumns_ComparesAMySQLColumnCollationWhereDeclared pins the
 // MySQL family: a collation the column declares is compared with the one the
 // column holds, which a read reports as EffectiveCollate whether the column
 // declared it or took it from its table, and a column that declares none is
 // not compared.
-func TestColumnsWithDialect_ComparesAMySQLColumnCollationWhereDeclared(t *testing.T) {
+func TestColumns_ComparesAMySQLColumnCollationWhereDeclared(t *testing.T) {
 	tests := []struct {
 		name      string
 		declared  string
@@ -159,14 +151,11 @@ func TestColumnsWithDialect_ComparesAMySQLColumnCollationWhereDeclared(t *testin
 			t.Run(dialect+"/"+test.name, func(t *testing.T) {
 				c := qt.New(t)
 
-				diff := compare.ColumnsWithDialect(
-					schemamodel.Field{Name: "c", Type: "varchar(20)", Nullable: true, Collate: test.declared},
+				diff := on(c, dialect).column(c, schemamodel.Field{Name: "c", Type: "varchar(20)", Nullable: true, Collate: test.declared},
 					catalog.Column{
 						Name: "c", DataType: "varchar", ColumnType: "varchar(20)", IsNullable: "YES",
 						Collate: test.read, EffectiveCollate: test.effective,
-					},
-					dialect,
-				)
+					})
 
 				c.Assert(diff.Changes["collation"], qt.Equals, test.want)
 			})
@@ -174,11 +163,11 @@ func TestColumnsWithDialect_ComparesAMySQLColumnCollationWhereDeclared(t *testin
 	}
 }
 
-// TestColumnsWithDialect_LeavesAMySQLCollationTheServerDropsAlone pins a
+// TestColumns_LeavesAMySQLCollationTheServerDropsAlone pins a
 // collation declared on a type that holds none: MySQL 8.4 and MariaDB 11.8
 // accept `int COLLATE utf8mb4_bin` and read the column back with no collation,
 // so a change planned for it would restate the column on every run.
-func TestColumnsWithDialect_LeavesAMySQLCollationTheServerDropsAlone(t *testing.T) {
+func TestColumns_LeavesAMySQLCollationTheServerDropsAlone(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -193,11 +182,8 @@ func TestColumnsWithDialect_LeavesAMySQLCollationTheServerDropsAlone(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "c", Type: test.declared, Nullable: true, Collate: "utf8mb4_bin"},
-				catalog.Column{Name: "c", DataType: test.declared, ColumnType: test.declared, IsNullable: "YES"},
-				test.dialect,
-			)
+			diff := on(c, test.dialect).column(c, schemamodel.Field{Name: "c", Type: test.declared, Nullable: true, Collate: "utf8mb4_bin"},
+				catalog.Column{Name: "c", DataType: test.declared, ColumnType: test.declared, IsNullable: "YES"})
 
 			_, changed := diff.Changes["collation"]
 			c.Assert(changed, qt.IsFalse)
@@ -205,12 +191,12 @@ func TestColumnsWithDialect_LeavesAMySQLCollationTheServerDropsAlone(t *testing.
 	}
 }
 
-// TestColumnsWithDialect_ResolvesAMariaDBCollationName pins the names MariaDB
+// TestColumns_ResolvesAMariaDBCollationName pins the names MariaDB
 // 11.8 stores under another name: a collation named without its character set
 // takes the column's, and DEFAULT selects the character set's default, so a
 // column that declares it is compared as one that declares none. MySQL 8.4
 // refuses both spellings, and its descriptor leaves them unresolved.
-func TestColumnsWithDialect_ResolvesAMariaDBCollationName(t *testing.T) {
+func TestColumns_ResolvesAMariaDBCollationName(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -232,27 +218,24 @@ func TestColumnsWithDialect_ResolvesAMariaDBCollationName(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "c", Type: "varchar(20)", Nullable: true, Collate: test.declared},
+			diff := on(c, test.dialect).column(c, schemamodel.Field{Name: "c", Type: "varchar(20)", Nullable: true, Collate: test.declared},
 				catalog.Column{
 					Name: "c", DataType: "varchar", ColumnType: "varchar(20)", IsNullable: "YES",
 					Collate: test.held, EffectiveCollate: test.held,
-				},
-				test.dialect,
-			)
+				})
 
 			c.Assert(diff.Changes["collation"], qt.Equals, test.want)
 		})
 	}
 }
 
-// TestColumnsWithDialect_ComparesAnOracleColumnCollation pins Oracle's names: a
+// TestColumns_ComparesAnOracleColumnCollation pins Oracle's names: a
 // collation a column declares is compared, ignoring case, with the one it
 // holds, and a character column that names none reads no collation, which is
 // USING_NLS_COMP. A column that declares none is not compared, since it holds
 // its table's DEFAULT COLLATION or USING_NLS_COMP and a MODIFY to either
 // would restate the column on every run.
-func TestColumnsWithDialect_ComparesAnOracleColumnCollation(t *testing.T) {
+func TestColumns_ComparesAnOracleColumnCollation(t *testing.T) {
 	tests := []struct {
 		name      string
 		declared  string
@@ -277,14 +260,11 @@ func TestColumnsWithDialect_ComparesAnOracleColumnCollation(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ColumnsWithDialect(
-				schemamodel.Field{Name: "c", Type: "VARCHAR2(20)", Nullable: true, Collate: test.declared},
+			diff := on(c, "oracle").column(c, schemamodel.Field{Name: "c", Type: "VARCHAR2(20)", Nullable: true, Collate: test.declared},
 				catalog.Column{
 					Name: "c", DataType: "VARCHAR2(20)", IsNullable: "YES",
 					Collate: test.read, EffectiveCollate: test.effective,
-				},
-				"oracle",
-			)
+				})
 
 			c.Assert(diff.Changes["collation"], qt.Equals, test.want)
 		})

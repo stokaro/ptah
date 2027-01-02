@@ -390,7 +390,7 @@ type sourceStatement struct {
 }
 
 func splitSourceStatements(source Source, dialect string) []sourceStatement {
-	statements := sqlutil.SplitSQLStatementsForDialect(source.SQL, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(source.SQL, dialect)
 	out := make([]sourceStatement, 0, len(statements))
 	cursor := 0
 	for _, statement := range statements {

@@ -516,6 +516,11 @@ function, view or trigger.
   Use the Go annotation `//ptah:schema:rls:policy` for SQL Server.
 - `row_policies` declares ClickHouse row policies. A ClickHouse entry under
   `rls_policies` is refused. See [ClickHouse row policies](site/src/content/docs/databases/clickhouse.mdx#row-policies).
+- `settings_profiles` declares ClickHouse settings profiles: `settings`, `inherit` and `to`.
+  `named_collections` declares ClickHouse named collections by their `items`; a value is a
+  secret, and `$PTAH_SECRET_NAME` reads it from the environment. See
+  [settings profiles](site/src/content/docs/databases/clickhouse.mdx#settings-profiles) and
+  [named collections](site/src/content/docs/databases/clickhouse.mdx#named-collections).
 - `roles`: `name`, `login`, `password`, `superuser`, `create_db`,
   `create_role`, `inherit`, `replication`, `comment`, on PostgreSQL `settings`
   and `reset_settings`, `member_of` and on YDB `group`. `member_of` lists the

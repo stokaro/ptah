@@ -25,7 +25,7 @@ func TestRebind_AgreesWithEachDescriptor(t *testing.T) {
 		t.Run(described.Name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.Rebind(described.Name, "SELECT a FROM t WHERE b = ? AND c = ?")
+			got := sqlutil.Rebind("SELECT a FROM t WHERE b = ? AND c = ?", described.Name)
 
 			c.Assert(got, qt.Equals, rebound[described.Placeholder], qt.Commentf("placeholder %q", described.Placeholder))
 		})

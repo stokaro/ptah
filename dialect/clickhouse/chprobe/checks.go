@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemacomparison"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/rundiag"
 )
 
@@ -26,6 +26,8 @@ const checkQuery = `SELECT formatQuerySingleLineOrNull(concat('SELECT (', ?, ')'
 // A release without it answers checkQuery with an unknown function, which
 // would fail the comparison rather than leave it to the text.
 const formatterQuery = `SELECT count() FROM system.functions WHERE name = 'formatQuerySingleLineOrNull'`
+
+var checkOwner = ownerservice.On("ClickHouse CHECK", platform.ClickHouse)
 
 // CheckService decides whether a declared CHECK and the CHECK a table holds
 // are one constraint, by asking the server to format both conditions and
@@ -55,14 +57,8 @@ type CheckService struct{}
 // statement with its own reason. Any other failure of a query fails the
 // comparison.
 func (CheckService) EquivalentChecks(ctx context.Context, request schemacomparison.ChecksRequest) ([]bool, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: CHECK comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := checkOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return nil, err
-	}
-	if request.Target != platform.ClickHouse {
-		return nil, fmt.Errorf("%w: ClickHouse CHECK comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if request.Session == nil || len(request.Pairs) == 0 {
 		return nil, nil

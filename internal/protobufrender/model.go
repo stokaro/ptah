@@ -115,7 +115,7 @@ type enum struct {
 type file struct {
 	// Name is the file's base name inside the package directory.
 	Name string
-	// Anchor marks the file --out names. It holds every generated enum and, in a
+	// Anchor marks the file --output names. It holds every generated enum and, in a
 	// multi-file set, the manifest of the other files.
 	Anchor bool
 	// Siblings is the sorted inventory written into the anchor's header. It is

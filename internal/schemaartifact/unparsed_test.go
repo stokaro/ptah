@@ -114,7 +114,7 @@ func TestPullUnparsedFrom_FailurePath(t *testing.T) {
 			artifactType: ociartifact.MigrationArtifactType,
 			annotations:  schemaFormat,
 			layers:       []layer{schemaLayer(plainSchema)},
-			wantErr:      `unexpected OCI artifact type: "application/vnd\.stokaro\.ptah\.migrations\.v1"`,
+			wantErr:      `unexpected OCI artifact type: "application/vnd\.stokaro\.ptah\.migrations\.v1" holds a migration directory, not a desired schema`,
 		},
 		{
 			name:         "a layer media type from a newer Ptah",

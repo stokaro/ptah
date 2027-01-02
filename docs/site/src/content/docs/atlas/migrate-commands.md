@@ -652,6 +652,17 @@ whole server qualifies every name with its database, and a file that creates a
 database runs with `-- atlas:txmode none`, because a `file` body refuses
 `CREATE DATABASE`, as the list above says.
 
+On MySQL and MariaDB the two binaries create the table with different column
+types, and the community binary's `migrate apply` changes a table `ptah-compat`
+created, even with no file to run: `description` becomes `varchar(255)` and
+`type` becomes `bigint unsigned`. Each binary continues the history either way,
+and resumes a file the other left partly applied under `--tx-mode none`. On
+MariaDB the community binary finds the table only in the collation `utf8mb4_bin`,
+in which both binaries create it, and stops with Error 1050 where the table has
+another one.
+`ptah-compat` needs `--allow-dirty` for that; see
+[A dirty revision left by a non-transactional body](../retained-divergences/#a-dirty-revision-left-by-a-non-transactional-body).
+
 ```bash
 ptah-compat migrate apply 2 \
   --url "$DATABASE_URL" \

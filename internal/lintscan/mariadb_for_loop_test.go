@@ -22,12 +22,12 @@ var forLoopStatements = []string{
 // forLoopScript is forLoopStatements as a script.
 var forLoopScript = strings.Join(forLoopStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_MariaDBForLoop keeps each statement whole:
+// TestSplitStatementsWithCommentsForDialect_MariaDBForLoop keeps each statement whole:
 // END FOR names the loop it closes and ends no BEGIN block.
-func TestSplitSQLStatementsForDialect_MariaDBForLoop(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_MariaDBForLoop(t *testing.T) {
 	c := qt.New(t)
 
-	statements := sqlutil.SplitSQLStatementsForDialect(forLoopScript, "mariadb")
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(forLoopScript, "mariadb")
 
 	c.Assert(statements, qt.DeepEquals, forLoopStatements)
 }

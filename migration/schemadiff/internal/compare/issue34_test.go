@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestIssue34_ExplicitlyDefinedUniqueIndexes tests the specific scenario from GitHub issue #34.
@@ -23,8 +23,8 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		// Generated schema has the explicitly defined unique indexes
 		desired := &schemamodel.Database{
 			Indexes: []schemamodel.Index{
-				{Name: "tenants_slug_idx", TableName: "tenants"},
-				{Name: "users_tenant_email_idx", TableName: "users"},
+				{Name: "tenants_slug_idx", TableName: "tenants", Fields: []string{"slug"}, Unique: true},
+				{Name: "users_tenant_email_idx", TableName: "users", Fields: []string{"tenant_id", "email"}, Unique: true},
 			},
 		}
 
@@ -34,7 +34,7 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Indexes(desired, database, diff)
+		on(c, platform.Postgres).indexes(desired, database, diff)
 
 		// Both indexes should be added
 		c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
@@ -51,8 +51,8 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		// Generated schema still has the same explicitly defined unique indexes
 		desired := &schemamodel.Database{
 			Indexes: []schemamodel.Index{
-				{Name: "tenants_slug_idx", TableName: "tenants"},
-				{Name: "users_tenant_email_idx", TableName: "users"},
+				{Name: "tenants_slug_idx", TableName: "tenants", Fields: []string{"slug"}, Unique: true},
+				{Name: "users_tenant_email_idx", TableName: "users", Fields: []string{"tenant_id", "email"}, Unique: true},
 			},
 		}
 
@@ -65,7 +65,7 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Indexes(desired, database, diff)
+		on(c, platform.Postgres).indexes(desired, database, diff)
 
 		// No indexes should be added or removed - they already exist and are detected
 		c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef(nil))
@@ -79,8 +79,8 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		// Generated schema has explicitly defined unique indexes
 		desired := &schemamodel.Database{
 			Indexes: []schemamodel.Index{
-				{Name: "tenants_slug_idx", TableName: "tenants"},
-				{Name: "users_tenant_email_idx", TableName: "users"},
+				{Name: "tenants_slug_idx", TableName: "tenants", Fields: []string{"slug"}, Unique: true},
+				{Name: "users_tenant_email_idx", TableName: "users", Fields: []string{"tenant_id", "email"}, Unique: true},
 			},
 		}
 
@@ -105,7 +105,7 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Indexes(desired, database, diff)
+		on(c, platform.Postgres).indexes(desired, database, diff)
 
 		// No indexes should be added or removed - explicitly defined ones exist, constraint-based ones are ignored
 		c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef(nil))
@@ -119,8 +119,8 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		// Generated schema has both explicitly defined unique indexes
 		desired := &schemamodel.Database{
 			Indexes: []schemamodel.Index{
-				{Name: "tenants_slug_idx", TableName: "tenants"},
-				{Name: "users_tenant_email_idx", TableName: "users"},
+				{Name: "tenants_slug_idx", TableName: "tenants", Fields: []string{"slug"}, Unique: true},
+				{Name: "users_tenant_email_idx", TableName: "users", Fields: []string{"tenant_id", "email"}, Unique: true},
 			},
 		}
 
@@ -139,7 +139,7 @@ func TestIssue34_ExplicitlyDefinedUniqueIndexes(t *testing.T) {
 		}
 
 		diff := &difftypes.SchemaDiff{}
-		compare.Indexes(desired, database, diff)
+		on(c, platform.Postgres).indexes(desired, database, diff)
 
 		// Only the missing explicitly defined index should be added
 		c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{

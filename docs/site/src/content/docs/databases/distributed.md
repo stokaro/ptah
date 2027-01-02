@@ -181,7 +181,7 @@ in what happens to the rest:
 
 `CREATE`, `ALTER`, `DROP`, `TRUNCATE`, `COMMENT` and `GRANT` all behave this way,
 measured on CockroachDB v26.3.5 and YugabyteDB 2025.2.5 and 2026.1.2.
-`migrations up --json` reports what stays. Each cell is the outcome, the
+`migrations up --format json` reports what stays. Each cell is the outcome, the
 statements the row records as applied, and what the database holds afterward:
 
 | Body | PostgreSQL | CockroachDB | YugabyteDB | MySQL, MariaDB |

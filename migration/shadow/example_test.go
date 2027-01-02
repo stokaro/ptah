@@ -166,7 +166,7 @@ func ExampleVerifyBaseline() {
 
 	err := shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(dir, "shadow.db"),
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsFS:      history,
 		Version:           1,
 		Dialect:           "sqlite",
@@ -208,9 +208,9 @@ func ExamplePlanDynamicRollback() {
 		TargetConnection: live,
 		// A separate file: a dev URL that resolves to the live database is
 		// refused, because the dev database is dropped clean.
-		DevDatabaseURL: "sqlite://" + filepath.Join(dir, "dev.db"),
-		FS:             history,
-		TargetVersion:  1,
+		ShadowDatabaseURL: "sqlite://" + filepath.Join(dir, "dev.db"),
+		MigrationsFS:      history,
+		TargetVersion:     1,
 		ProviderOptions: []migrator.FSProviderOption{
 			migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
 		},
@@ -251,10 +251,10 @@ func ExamplePlanDynamicRollback_unmatchedExclude() {
 	}
 
 	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
-		TargetConnection: live,
-		DevDatabaseURL:   "sqlite://" + filepath.Join(dir, "dev.db"),
-		FS:               history,
-		TargetVersion:    1,
+		TargetConnection:  live,
+		ShadowDatabaseURL: "sqlite://" + filepath.Join(dir, "dev.db"),
+		MigrationsFS:      history,
+		TargetVersion:     1,
 		ProviderOptions: []migrator.FSProviderOption{
 			migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas),
 		},
@@ -305,7 +305,7 @@ func ExampleReplayTrust() {
 	verify := func(trust shadow.ReplayTrust) error {
 		return shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 			ShadowDatabaseURL: "sqlite://" + filepath.Join(dir, "shadow.db"),
-			TargetConn:        target,
+			TargetConnection:  target,
 			MigrationsFS:      history,
 			Version:           1,
 			Dialect:           "sqlite",

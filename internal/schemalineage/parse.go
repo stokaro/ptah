@@ -67,7 +67,10 @@ func deriveView(name, body string, materialized bool, columns columnIndex, readi
 		}
 		edges = append(edges, itemEdges...)
 	}
-	result := Result{Edges: edges}
+	_, declared := columns.fields[source.columnsKey]
+	result := Result{Edges: edges, Sources: []ViewSource{{
+		Relation: source.table, ByView: name, Function: source.call && !declared,
+	}}}
 	if len(source.clauses) == 0 {
 		return result
 	}
@@ -145,18 +148,7 @@ func readingFor(dialect string) bodyReading {
 // tokenize drops whitespace and comments, which carry no lineage and would
 // otherwise have to be skipped at every step below.
 func tokenize(body string, reading bodyReading) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(body, reading.options)
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenSemicolon:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.WithoutSemicolons(lexer.Significant(body, reading.options))
 }
 
 // selectAndFrom locates the select list's bounds: the token after SELECT, and
@@ -212,6 +204,7 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 	if rest[0].MatchOperatorValue("(") {
 		return sourceRef{}, fmt.Errorf("the FROM clause is a subquery, which this analysis does not resolve")
 	}
+	rest = afterOnly(rest, reading)
 	_, consumed, err := qualifiedName(rest)
 	if err != nil {
 		return sourceRef{}, err
@@ -236,6 +229,7 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		consumed = 1
 	}
 	rest = rest[consumed:]
+	source.call = len(rest) > 0 && rest[0].MatchOperatorValue("(")
 	if len(rest) > 0 && rest[0].MatchIdentifierValue("as") {
 		rest = rest[1:]
 		if len(rest) == 0 {
@@ -247,6 +241,28 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		rest = rest[1:]
 	}
 	return sourceWithClauses(source, rest)
+}
+
+// afterOnly drops an ONLY in front of the source. ONLY leaves out the tables that
+// inherit from the one it names, which may stand in parentheses. In Transact-SQL a
+// parenthesis after a table holds its hints, so a table named only is read there.
+func afterOnly(rest []lexer.Token, reading bodyReading) []lexer.Token {
+	if len(rest) < 2 || !rest[0].MatchIdentifierValue("only") {
+		return rest
+	}
+	named := rest[1:]
+	if named[0].Type == lexer.TokenIdentifier && !named[0].MatchIdentifierValue("as") && !isClauseKeyword(named[0]) {
+		return named
+	}
+	if !named[0].MatchOperatorValue("(") || reading.transactSQL {
+		return rest
+	}
+	named = named[1:]
+	_, consumed, err := qualifiedName(named)
+	if err != nil || consumed == len(named) || !named[consumed].MatchOperatorValue(")") {
+		return rest
+	}
+	return slices.Concat(named[:consumed], named[consumed+1:])
 }
 
 // sourceWithClauses keeps clauses following the table and refuses a
@@ -284,6 +300,9 @@ type sourceRef struct {
 	// qualified for a read across schemas.
 	columnsKey string
 	clauses    []lexer.Token
+	// call reports that a parenthesis follows the name. It is the call of a
+	// function, or a table hint of SQL Server.
+	call bool
 }
 
 // pathSource reads a FROM source of a dialect that names a table by one path:

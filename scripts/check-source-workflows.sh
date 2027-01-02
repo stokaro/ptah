@@ -46,13 +46,13 @@ verify_generated_source() {
 		"$ptah_bin" migrations plan \
 			"$@" \
 			--db-url "sqlite://$target" \
-			--report json >"$plan"
+			--format json >"$plan"
 		"$ptah_bin" migrations generate \
 			"$@" \
 			--db-url "sqlite://$target" \
 			--migrations-dir "$migrations" \
 			--name init \
-			--report json >/dev/null
+			--format json >/dev/null
 	)
 
 	if ! grep -Fq '"destructive": false' "$plan" || ! grep -Fq '"assessments": [' "$plan"; then
@@ -177,7 +177,7 @@ adopt_source dbml "$dbml_source" --schema-file "$fixture/next/schema.dbml" --sch
 go_source="$work_dir/models"
 go_database="$work_dir/read-go.db"
 "$ptah_bin" schema apply --schema-file "$fixture/schema.sql" --db-url "sqlite://$go_database" --auto-approve >/dev/null
-"$ptah_bin" introspect --db-url "sqlite://$go_database" --out "$go_source" --package models >/dev/null
+"$ptah_bin" introspect --db-url "sqlite://$go_database" --output "$go_source" --package models >/dev/null
 adopt_source go "$go_source" --root-dir "$fixture/next/models" --root-dir "$go_source"
 
 proto_dir="$work_dir/proto/acme/inventory/v1"
@@ -186,7 +186,7 @@ proto_file="$proto_dir/schema.proto"
 "$ptah_bin" schema export \
 	--to protobuf \
 	--schema-file "$repo_root/docs/site/fixtures/protobuf-export/schema.yaml" \
-	--out "$proto_file" \
+	--output "$proto_file" \
 	--proto-package acme.inventory.v1 \
 	--go-package github.com/acme/inventory/gen/inventory/v1 >/dev/null
 if ! grep -Fq 'enum ProductsStatus {' "$proto_file" ||
@@ -198,7 +198,7 @@ cp "$proto_file" "$work_dir/first.proto"
 "$ptah_bin" schema export \
 	--to protobuf \
 	--schema-file "$repo_root/docs/site/fixtures/protobuf-export/schema.yaml" \
-	--out "$proto_file" \
+	--output "$proto_file" \
 	--proto-package acme.inventory.v1 \
 	--go-package github.com/acme/inventory/gen/inventory/v1 >/dev/null
 if ! cmp -s "$work_dir/first.proto" "$proto_file"; then

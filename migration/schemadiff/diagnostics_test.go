@@ -51,3 +51,35 @@ func TestDiagnosticJSONPreservesQualifiedAndLiteralIdentities(t *testing.T) {
 	c.Assert(restored.Empty(), qt.IsFalse)
 	c.Assert(restored.Count(), qt.Equals, 2)
 }
+
+// A part neither side states is no limit: the comparison is complete with it, and
+// every copy a surface reports from carries it. An encoded report does not.
+func TestDiagnosticsKeepAnUnstatedPartBesideTheLimits(t *testing.T) {
+	c := qt.New(t)
+	part := schemaext.UnstatedPart{Label: "value", Name: "password", Reason: "nobody states it"}
+	diagnostics := schemadiff.Diagnostics{Unstated: []schemaext.UnstatedPart{part}}
+
+	c.Assert(diagnostics.Empty(), qt.IsTrue)
+	c.Assert(diagnostics.Count(), qt.Equals, 0)
+	c.Assert(diagnostics.Err(), qt.IsNil)
+	c.Assert(diagnostics.Clone(), qt.DeepEquals, diagnostics)
+	c.Assert(diagnostics.Partial(), qt.DeepEquals, diagnostics)
+	c.Assert(diagnostics.Unknown().Unstated, qt.HasLen, 0)
+	document, err := json.Marshal(diagnostics)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(document), qt.Equals, "{}")
+}
+
+// A limit on a part of an object is no unknown object: the two are told apart,
+// and an error names both.
+func TestDiagnosticsTellAPartFromAnUnknownObject(t *testing.T) {
+	c := qt.New(t)
+	hidden := schemaext.UndecidedChange{Kind: "test/collection", Reason: "its values are hidden", Partial: true}
+	unread := schemaext.UndecidedChange{Kind: "test/collection", Reason: "it was not read"}
+	limits := schemadiff.Diagnostics{Common: []coverage.Object{{Kind: coverage.Extension, Name: "citext"}}, Features: []schemaext.UndecidedChange{hidden, unread}}
+
+	c.Assert(limits.Partial(), qt.DeepEquals, schemadiff.Diagnostics{Features: []schemaext.UndecidedChange{hidden}})
+	c.Assert(limits.Unknown(), qt.DeepEquals, schemadiff.Diagnostics{Common: limits.Common, Features: []schemaext.UndecidedChange{unread}})
+	c.Assert(limits.Partial().Unknown().Empty(), qt.IsTrue)
+	c.Assert(limits.Err(), qt.ErrorMatches, `.*its values are hidden.*it was not read.*`)
+}

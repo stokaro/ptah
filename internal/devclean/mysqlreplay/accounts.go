@@ -30,14 +30,14 @@ const sessionQuery = "SELECT @@character_set_client, CURRENT_USER(), " +
 // cannot answer [sessionQuery]; see [cannotListRoles].
 const charsetQuery = "SELECT @@character_set_client"
 
-// cannotListRoles reports the answer of a server that is too old for
-// [sessionQuery]. MySQL has information_schema.APPLICABLE_ROLES from 8.0.19 on
+// cannotListRoles reports the answer of a server without what
+// [sessionQuery] reads. MySQL has information_schema.APPLICABLE_ROLES from 8.0.19 on
 // and answers ERROR 1109 before it, measured on 5.7.44 and 8.0.15. MariaDB has
 // JSON_ARRAYAGG from 10.5 on and answers ERROR 1305 before it, measured on
-// 10.1.48.
+// 10.1.48. TiDB has no such view and answers ERROR 1146, measured on 8.5.8.
 func cannotListRoles(err error) bool {
 	_, number := servercode.Read(err)
-	return number == 1109 || number == 1305
+	return number == 1109 || number == 1146 || number == 1305
 }
 
 // sessionAccount is the account the replay session runs as and the roles it
@@ -216,23 +216,23 @@ func (s sessionAccount) operation(stmt string, tokens []lexer.Token, reading mys
 // any other statement.
 func (s sessionAccount) accountStatementOperation(stmt string, tokens []lexer.Token, reading mysqlstored.Server) (string, bool) {
 	switch {
-	case replay.TokenSequenceAt(tokens, 0, "ALTER", "USER"):
+	case lexer.KeywordsAt(tokens, 0, "ALTER", "USER"):
 		return "ALTER USER", true
-	case replay.TokenSequenceAt(tokens, 0, "RENAME", "USER"):
+	case lexer.KeywordsAt(tokens, 0, "RENAME", "USER"):
 		return "RENAME USER", true
-	case replay.TokenSequenceAt(tokens, 0, "SET"):
+	case lexer.KeywordsAt(tokens, 0, "SET"):
 		return credentialsSetItem(tokens), true
-	case replay.TokenSequenceAt(tokens, 0, "DROP", "USER"), replay.TokenSequenceAt(tokens, 0, "DROP", "ROLE"):
+	case lexer.KeywordsAt(tokens, 0, "DROP", "USER"), lexer.KeywordsAt(tokens, 0, "DROP", "ROLE"):
 		at := 2
-		if replay.TokenSequenceAt(tokens, at, "IF", "EXISTS") {
+		if lexer.KeywordsAt(tokens, at, "IF", "EXISTS") {
 			at += 2
 		}
 		return s.listOperation(stmt, tokens, at, reading, "DROP "+replay.NormalizedIdentifier(tokens[1]), nil, s.names), true
-	case replay.TokenSequenceAt(tokens, 0, "CREATE"):
+	case lexer.KeywordsAt(tokens, 0, "CREATE"):
 		return s.createOperation(stmt, tokens, reading)
-	case replay.TokenSequenceAt(tokens, 0, "REVOKE"):
+	case lexer.KeywordsAt(tokens, 0, "REVOKE"):
 		return s.revokeOperation(stmt, tokens, reading), true
-	case replay.TokenSequenceAt(tokens, 0, "GRANT"):
+	case lexer.KeywordsAt(tokens, 0, "GRANT"):
 		return s.grantOperation(stmt, tokens, reading), true
 	default:
 		return "", false
@@ -244,9 +244,9 @@ func (s sessionAccount) accountStatementOperation(stmt string, tokens []lexer.To
 func credentialsSetItem(tokens []lexer.Token) string {
 	for _, item := range setItems(tokens) {
 		switch {
-		case replay.TokenSequenceAt(tokens, item, "PASSWORD"):
+		case lexer.KeywordsAt(tokens, item, "PASSWORD"):
 			return "SET PASSWORD"
-		case replay.TokenSequenceAt(tokens, item, "DEFAULT", "ROLE"):
+		case lexer.KeywordsAt(tokens, item, "DEFAULT", "ROLE"):
 			return "SET DEFAULT ROLE"
 		}
 	}
@@ -259,7 +259,7 @@ func credentialsSetItem(tokens []lexer.Token) string {
 // creates.
 func (s sessionAccount) createOperation(stmt string, tokens []lexer.Token, reading mysqlstored.Server) (string, bool) {
 	at := 1
-	replaces := replay.TokenSequenceAt(tokens, at, "OR", "REPLACE")
+	replaces := lexer.KeywordsAt(tokens, at, "OR", "REPLACE")
 	if replaces {
 		at += 2
 	}
@@ -268,7 +268,7 @@ func (s sessionAccount) createOperation(stmt string, tokens []lexer.Token, readi
 		return "", false
 	}
 	at++
-	if replay.TokenSequenceAt(tokens, at, "IF", "NOT", "EXISTS") {
+	if lexer.KeywordsAt(tokens, at, "IF", "NOT", "EXISTS") {
 		at += 3
 	}
 	match := s.shadows
@@ -281,7 +281,7 @@ func (s sessionAccount) createOperation(stmt string, tokens []lexer.Token, readi
 // revokeOperation reads the account a REVOKE PROXY is on and the grantees
 // after FROM.
 func (s sessionAccount) revokeOperation(stmt string, tokens []lexer.Token, reading mysqlstored.Server) string {
-	if replay.TokenSequenceAt(tokens, 1, "PROXY", "ON") {
+	if lexer.KeywordsAt(tokens, 1, "PROXY", "ON") {
 		named, _, ok := readNamedAccount(stmt, tokens, 3, reading)
 		switch {
 		case !ok || s.cannotTell(named):

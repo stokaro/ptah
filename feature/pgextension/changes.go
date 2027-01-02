@@ -120,7 +120,7 @@ var changeShape = schemaext.ObjectShape{Name: "extension change",
 // the comparison established. Every refusal is a
 // [schemaext.InvalidModelError].
 func ChangeCodec() schemaext.Codec {
-	models := Codecs()
+	models := modelCodecs()
 	desired, observed := models[0], models[1]
 	return schemaext.ModelCodec[*Change]{
 		Prototype: &Change{}, Representation: schemaext.Change, Version: 1,

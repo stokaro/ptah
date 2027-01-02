@@ -23,11 +23,11 @@ import (
 // fills a Map column and `FORMAT JSONEachRow {"id": 2}` a row, and in both the
 // brace opens data, not a query parameter.
 func insertHeaderEnd(tokens []lexer.Token) (int, bool) {
-	if !clickHouseKeywordSequenceAt(tokens, 0, "INSERT", "INTO") {
+	if !lexer.KeywordsAt(tokens, 0, "INSERT", "INTO") {
 		return 0, false
 	}
 	index := 2
-	if clickHouseKeywordSequenceAt(tokens, index, "TABLE") {
+	if lexer.KeywordsAt(tokens, index, "TABLE") {
 		index++
 	}
 	_, after := replay.QualifiedIdentifierAt(tokens, index)
@@ -36,15 +36,15 @@ func insertHeaderEnd(tokens []lexer.Token) (int, bool) {
 	}
 	index = after
 	if index < len(tokens) && tokens[index].MatchOperatorValue("(") {
-		index = closingGroup(tokens, index) + 1
+		index = afterGroup(tokens, index)
 	}
-	if clickHouseKeywordSequenceAt(tokens, index, "SETTINGS") {
+	if lexer.KeywordsAt(tokens, index, "SETTINGS") {
 		_, index = settingAssignments(tokens, index+1)
 	}
 	switch {
-	case clickHouseKeywordSequenceAt(tokens, index, "VALUES"):
+	case lexer.KeywordsAt(tokens, index, "VALUES"):
 		return index, true
-	case clickHouseKeywordSequenceAt(tokens, index, "FORMAT") && index+1 < len(tokens):
+	case lexer.KeywordsAt(tokens, index, "FORMAT") && index+1 < len(tokens):
 		return index + 1, true
 	}
 	return 0, false
@@ -77,7 +77,7 @@ func sqlTokens(tokens []lexer.Token) []lexer.Token {
 // case. The caller calls it on a run that does not trust its SQL only.
 func refuseSettingsAfterRowsStart(tokens []lexer.Token) error {
 	end, ok := insertHeaderEnd(tokens)
-	if !ok || !keywordAt(tokens, end+1, "SETTINGS") {
+	if !ok || !lexer.KeywordsAt(tokens, end+1, "SETTINGS") {
 		return nil
 	}
 	return &replay.Refusal{
@@ -173,6 +173,16 @@ func endsSettingsList(tokens []lexer.Token, index int) bool {
 	}
 }
 
+// afterGroup is the index after the parentheses or brackets that open at open. A
+// group that nothing closes takes the rest of the statement.
+func afterGroup(tokens []lexer.Token, open int) int {
+	closing, closed := lexer.Closing(tokens, open)
+	if !closed {
+		return len(tokens)
+	}
+	return closing + 1
+}
+
 // afterSettingValue is the index after the setting value that begins at index.
 func afterSettingValue(tokens []lexer.Token, index int) int {
 	if index < len(tokens) && (tokens[index].MatchOperatorValue("-") || tokens[index].MatchOperatorValue("+")) {
@@ -185,7 +195,7 @@ func afterSettingValue(tokens []lexer.Token, index int) int {
 		index = afterNumber(tokens, index)
 	}
 	if index < len(tokens) && isOpeningGroup(tokens[index]) {
-		index = closingGroup(tokens, index) + 1
+		index = afterGroup(tokens, index)
 	}
 	return index
 }
@@ -215,27 +225,4 @@ func afterNumber(tokens []lexer.Token, index int) int {
 // isOpeningGroup reports a parenthesis or a bracket that opens a group.
 func isOpeningGroup(token lexer.Token) bool {
 	return token.MatchOperatorValue("(") || token.MatchOperatorValue("[")
-}
-
-// closingGroup returns the index of the parenthesis or bracket that closes the
-// one at open, or the last index when none does. Only the kind at open is
-// counted, which is what a balanced statement needs.
-func closingGroup(tokens []lexer.Token, open int) int {
-	opening, closing := "(", ")"
-	if tokens[open].MatchOperatorValue("[") {
-		opening, closing = "[", "]"
-	}
-	depth := 0
-	for index := open; index < len(tokens); index++ {
-		switch {
-		case tokens[index].MatchOperatorValue(opening):
-			depth++
-		case tokens[index].MatchOperatorValue(closing):
-			depth--
-			if depth == 0 {
-				return index
-			}
-		}
-	}
-	return len(tokens) - 1
 }

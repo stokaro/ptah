@@ -15,11 +15,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/migrateops"
 	"ptah.run/internal/rundiag"
 	"ptah.run/migration/migrationfile"
@@ -28,21 +28,10 @@ import (
 
 // Options are the flags common to every maintenance command.
 type Options struct {
-	DBURL         string
-	MigrationsDir string
+	revisiontarget.Options
 	// Versions are the migrations the command operates on, in the order given.
-	Versions   []string
-	DirFormat  string
-	Force      bool
-	AtlasEnv   string
-	ConfigPath string
-	EnvName    string
-
-	ConnectTimeout      string
-	MigrationsSchema    string
-	MigrationsTable     string
-	MigrationsEngine    string
-	RevisionTableFormat string
+	Versions []string
+	Force    bool
 }
 
 // RegisterFlags installs the shared maintenance flags on a command that operates
@@ -64,7 +53,7 @@ func RegisterRepeatableFlags(flags *pflag.FlagSet, opts *Options) {
 func registerSharedFlags(flags *pflag.FlagSet, opts *Options) {
 	flags.StringVar(&opts.MigrationsDir, "migrations-dir", "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.DirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.DBURL, "db-url", "", "Database URL used to verify applied state (default: project database URL)")
+	flags.StringVar(&opts.DatabaseURL, "db-url", "", "Database URL used to verify applied state (default: project database URL)")
 	flags.BoolVar(&opts.Force, "force", false, "Proceed even when the migration is already applied")
 	flags.StringVar(&opts.AtlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.ConnectTimeout)
@@ -92,7 +81,7 @@ func (o *Options) Resolve(cmd *cobra.Command) (Resolved, error) {
 	if err != nil {
 		return Resolved{}, err
 	}
-	if err := o.applyProjectConfig(cmd, cfg); err != nil {
+	if err := o.ApplyProject(cmd, cfg); err != nil {
 		return Resolved{}, err
 	}
 	if o.MigrationsDir == "" {
@@ -111,25 +100,6 @@ func (o *Options) Resolve(cmd *cobra.Command) (Resolved, error) {
 	return Resolved{Dir: o.MigrationsDir, Versions: o.Versions, Format: format}, nil
 }
 
-func (o *Options) applyProjectConfig(cmd *cobra.Command, cfg projectconfig.Config) error {
-	dir, err := dbcli.EffectiveMigrationDir(cmd, "migrations-dir", o.MigrationsDir, cfg)
-	if err != nil {
-		return err
-	}
-	o.MigrationsDir = dir
-	effective := func(flag, value string, field projectconfig.StringField) string {
-		return dbcli.EffectiveString(cmd, flag, value, cfg.StringValue(field))
-	}
-	o.DBURL = effective("db-url", o.DBURL, projectconfig.StringDatabaseURL)
-	o.DirFormat = effective("dir-format", o.DirFormat, projectconfig.StringMigrationFormat)
-	o.AtlasEnv = effective("atlas-env", o.AtlasEnv, projectconfig.StringEnvName)
-	o.ConnectTimeout = effective(dbcli.ConnectTimeoutFlagName, o.ConnectTimeout, projectconfig.StringMigrationConnectTimeout)
-	o.MigrationsSchema = effective(dbcli.MigrationsSchemaFlagName, o.MigrationsSchema, projectconfig.StringMigrationRevisionsSchema)
-	o.MigrationsTable = effective(dbcli.MigrationsTableFlagName, o.MigrationsTable, projectconfig.StringMigrationRevisionsTable)
-	o.RevisionTableFormat = effective(dbcli.RevisionTableFormatFlagName, o.RevisionTableFormat, projectconfig.StringMigrationRevisionFormat)
-	return nil
-}
-
 // Change specifies whether a failed migration will keep its version.
 type Change uint8
 
@@ -143,7 +113,7 @@ const (
 // Guard preserves applied history of each of versions. A dirty migration still
 // needs its files for repair, but editing the SQL can be part of that repair.
 func (o *Options) Guard(ctx context.Context, w io.Writer, versions []string, format migrationfile.DirFormat, change Change) error {
-	if o.DBURL == "" {
+	if o.DatabaseURL == "" {
 		fmt.Fprintln(w, "warning: --db-url not provided; applied migration state was not verified")
 		return nil
 	}
@@ -160,11 +130,9 @@ func (o *Options) Guard(ctx context.Context, w io.Writer, versions []string, for
 		return err
 	}
 
-	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
-	conn, err := dbschema.ConnectToDatabase(connectCtx, o.DBURL)
-	cancelConnect()
+	conn, err := revisiontarget.Connect(ctx, o.DatabaseURL, connectTimeout)
 	if err != nil {
-		return fmt.Errorf("error connecting to database: %w", err)
+		return err
 	}
 	defer dbschema.CloseAndWarn(conn)
 	// The guard reads the applied history and writes nothing. With the writer

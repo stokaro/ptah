@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // TestMigrationFileKeepsDeclaredTextInsideItsComments generates a migration
@@ -34,8 +35,7 @@ func TestMigrationFileKeepsDeclaredTextInsideItsComments(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(qt.New(t), ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range tests {
 		t.Run(test.engine, func(t *testing.T) {
 			c := qt.New(t)
@@ -82,8 +82,7 @@ func TestMigrationFileKeepsALiveObjectNameInsideItsComment(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(qt.New(t), ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range tests {
 		t.Run(test.engine, func(t *testing.T) {
 			c := qt.New(t)

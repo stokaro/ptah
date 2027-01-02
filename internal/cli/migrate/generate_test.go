@@ -236,7 +236,7 @@ func TestMigrateGenerateJSONReportWritesSiblingSafetyArtifact(t *testing.T) {
 		"--db-url", "sqlite:///" + filepath.Join(dir, "ptah.db"),
 		"--migrations-dir", migrationsDir,
 		"--name", "init",
-		"--report", "json",
+		"--format", "json",
 	})
 
 	err := cmd.Execute()

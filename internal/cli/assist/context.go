@@ -10,6 +10,7 @@ import (
 	"ptah.run/internal/assistsession"
 	"ptah.run/internal/cli/internal/agentflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/outputformat"
 )
 
 // contextOptions is what "assist context" takes.
@@ -58,7 +59,7 @@ printed here too.`,
 		"Provider profile to report for; the default profile when omitted")
 	flags.StringVar(&opts.model, modelFlag, "",
 		"Model identifier, overriding the profile's")
-	flags.StringVar(&opts.format, formatFlag, formatText, "Output format: text or json")
+	outputformat.Register(flags, &opts.format, formatText, "Output format: text or json")
 	flags.StringVar(&opts.resume, resumeFlag, "",
 		"Include the history of a saved session, by id or a unique prefix of one")
 	cmdutil.ConfigureCommandArgs(cmd, cobra.ExactArgs(1))

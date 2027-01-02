@@ -51,12 +51,12 @@ func TestPlanDynamicRollbackInMemory_HappyPath(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 
 			plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
-				Runtime:          builtintest.Runtime(),
-				TargetConnection: target,
-				DevDatabaseURL:   test.devURL,
-				FS:               memoryRollbackHistory,
-				TargetVersion:    2,
-				ProviderOptions:  []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
+				Runtime:           builtintest.Runtime(),
+				TargetConnection:  target,
+				ShadowDatabaseURL: test.devURL,
+				MigrationsFS:      memoryRollbackHistory,
+				TargetVersion:     2,
+				ProviderOptions:   []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
 			})
 
 			c.Assert(err, qt.IsNil)
@@ -106,12 +106,12 @@ func TestPlanDynamicRollbackInMemoryTarget_HappyPath(t *testing.T) {
 			target := memoryRollbackTarget(c, test.targetURL)
 
 			plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
-				Runtime:          builtintest.Runtime(),
-				TargetConnection: target,
-				DevDatabaseURL:   test.devURL(c.TempDir()),
-				FS:               memoryRollbackHistory,
-				TargetVersion:    2,
-				ProviderOptions:  []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
+				Runtime:           builtintest.Runtime(),
+				TargetConnection:  target,
+				ShadowDatabaseURL: test.devURL(c.TempDir()),
+				MigrationsFS:      memoryRollbackHistory,
+				TargetVersion:     2,
+				ProviderOptions:   []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
 			})
 
 			c.Assert(err, qt.IsNil)
@@ -142,12 +142,12 @@ func TestPlanDynamicRollbackInMemoryTarget_FailurePath(t *testing.T) {
 			target := memoryRollbackTarget(c, test.targetURL)
 
 			plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
-				Runtime:          builtintest.Runtime(),
-				TargetConnection: target,
-				DevDatabaseURL:   test.targetURL,
-				FS:               memoryRollbackHistory,
-				TargetVersion:    2,
-				ProviderOptions:  []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
+				Runtime:           builtintest.Runtime(),
+				TargetConnection:  target,
+				ShadowDatabaseURL: test.targetURL,
+				MigrationsFS:      memoryRollbackHistory,
+				TargetVersion:     2,
+				ProviderOptions:   []migrator.FSProviderOption{migrator.WithMigrationDirFormat(migrationfile.DirFormatAtlas)},
 			})
 
 			c.Assert(err, qt.ErrorMatches, `dynamic rollback planning failed: dev database must be distinct from target database`)

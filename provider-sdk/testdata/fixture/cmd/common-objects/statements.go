@@ -31,6 +31,8 @@ type statement struct {
 	Privileges []string `json:"privileges,omitempty"`
 	Columns    []string `json:"columns,omitempty"`
 	WithOption bool     `json:"with_option,omitempty"`
+	// Check is the level of a view's check option.
+	Check string `json:"check,omitempty"`
 }
 
 // destructive are the statements that take state away, which the analyzer
@@ -75,7 +77,10 @@ func writeStatement(change *protocol.CommonObjectChange) (string, error) {
 	switch operation := change.GetOperation().(type) {
 	case *protocol.CommonObjectChange_CreateView:
 		view := operation.CreateView.GetView()
-		written = statement{Op: "create_view", Name: view.GetName(), Body: view.GetBody(), Text: view.GetComment()}
+		if view.GetWithCheck() && !viewCheckOptions() {
+			return "", fmt.Errorf("view %s: a fixture view has no check option", view.GetName())
+		}
+		written = statement{Op: "create_view", Name: view.GetName(), Body: view.GetBody(), Text: view.GetComment(), Check: checkOptions[view.GetCheckOption()]}
 		switch {
 		case view.GetMaterialized():
 			written.Op = "create_materialized_view"
@@ -129,6 +134,10 @@ func writeStatement(change *protocol.CommonObjectChange) (string, error) {
 	}
 	return statementPrefix + string(encoded) + ";", nil
 }
+
+// checkOptions are the levels of a view's check option as the program writes
+// and reads them.
+var checkOptions = map[protocol.SQLView_CheckOption]string{protocol.SQLView_CASCADED: "CASCADED", protocol.SQLView_LOCAL: "LOCAL"}
 
 // principalKinds names a principal by whether it is a group.
 var principalKinds = map[bool]string{false: "role", true: "group"}
@@ -277,11 +286,13 @@ func apply(ctx context.Context, access backend.Access, read statement) error {
 			return err
 		}
 		held.setComment(stateComment{Kind: "view", Name: read.Name, Text: read.Text})
+		held.setCheckOption(read.Name, read.Check)
 	case "drop_view":
 		if _, err := access.Querier.ExecContext(ctx, "DROP VIEW "+quote(read.Name)); err != nil {
 			return err
 		}
 		held.setComment(stateComment{Kind: "view", Name: read.Name})
+		held.setCheckOption(read.Name, "")
 		// A view's grants go with it, as an engine that keeps them in the
 		// view's own access list drops them; a replacement in place keeps
 		// them.

@@ -70,13 +70,15 @@ func (r layoutRepository) Referrers(
 		if artifactType != "" && described.artifactType != artifactType {
 			continue
 		}
-		// The descriptor a reopened store hands back carries no artifactType,
-		// so the one the manifest declares is put back on the copy that
-		// leaves here. A caller filtering the result again -- and
-		// listReferrersFrom does -- would otherwise drop what this just
-		// matched.
+		// The descriptor a reopened store hands back carries neither an
+		// artifactType nor the manifest's annotations, so the ones the
+		// manifest declares are put back on the copy that leaves here. A
+		// caller that filters by type would otherwise drop what this just
+		// matched, and a listing would lose what a registry's index says
+		// about the same attachment.
 		resolved := candidate
 		resolved.ArtifactType = described.artifactType
+		resolved.Annotations = described.annotations
 		referrers = append(referrers, resolved)
 	}
 	if len(referrers) == 0 {
@@ -89,12 +91,13 @@ func (r layoutRepository) Referrers(
 type layoutCandidate struct {
 	subject      *ocispec.Descriptor
 	artifactType string
+	annotations  map[string]string
 }
 
-// describe reads a candidate's subject and artifact type out of the manifest
-// rather than off the descriptor.
+// describe reads a candidate's subject, artifact type and annotations out of
+// the manifest rather than off the descriptor.
 //
-// The descriptor cannot be trusted for either. Measured on oras-go v2.6.2: the
+// The descriptor cannot be trusted for any of them. Measured on oras-go v2.6.2: the
 // store that wrote an attachment hands back a predecessor descriptor carrying
 // artifactType, and a store freshly opened over the same directory hands back
 // the same predecessor with that field empty. Filtering on the descriptor
@@ -124,12 +127,15 @@ func (r layoutRepository) describe(
 	var carrier struct {
 		Subject      *ocispec.Descriptor `json:"subject,omitempty"`
 		ArtifactType string              `json:"artifactType,omitempty"`
+		Annotations  map[string]string   `json:"annotations,omitempty"`
 		Config       ocispec.Descriptor  `json:"config"`
 	}
 	if err := json.Unmarshal(body, &carrier); err != nil {
 		return layoutCandidate{}, fmt.Errorf("decode layout manifest %s: %w", candidate.Digest, err)
 	}
-	described := layoutCandidate{subject: carrier.Subject, artifactType: carrier.ArtifactType}
+	described := layoutCandidate{
+		subject: carrier.Subject, artifactType: carrier.ArtifactType, annotations: carrier.Annotations,
+	}
 	// The image-spec says an absent artifactType falls back to the config
 	// media type, which is how a manifest written before artifactType existed
 	// still names what it is.

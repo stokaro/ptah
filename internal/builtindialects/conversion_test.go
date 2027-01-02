@@ -73,6 +73,7 @@ func TestDescriptors_ConversionAgreesWithTheRetiredSwitches(t *testing.T) {
 		platform.SQLite:      {CurrentTimeWords: []string{"CURRENT_TIMESTAMP"}},
 		platform.SQLServer:   {PrimaryKeyNames: true, TinyIntUnsigned: true},
 		platform.Oracle: {
+			PrimaryKeyNames:      true,
 			SequenceGrantsByName: true,
 			CurrentTimeWords:     []string{"CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP"},
 		},

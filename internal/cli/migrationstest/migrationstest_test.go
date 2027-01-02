@@ -109,7 +109,7 @@ func TestMigrationsTestCommand_DefaultSeedDirectory(t *testing.T) {
 			"          query: SELECT name FROM users\n"+
 			"          scalar: ada\n"), 0o600), qt.IsNil)
 
-	out, err := runTestCommand("--dir", testsDir, "--seed-dir", seedsDir)
+	out, err := runTestCommand("--dir", testsDir, "--seeds-dir", seedsDir)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `PASS  case "default seed directory works"`)
 }
@@ -227,7 +227,7 @@ func TestMigrationsTestCommand_ASkippedCaseNeedsNoMigrationsDirectory(t *testing
 	c.Assert(out, qt.Contains, "2 cases, 1 passed, 0 failed, 1 skipped")
 }
 
-// apply_schema and seed in the cleanup use --root-dir and --seed-dir although
+// apply_schema and seed in the cleanup use --root-dir and --seeds-dir although
 // no step of the body does.
 func TestMigrationsTestCommand_CleanupUsesTheRootAndSeedDirectories(t *testing.T) {
 	c := qt.New(t)
@@ -247,7 +247,7 @@ func TestMigrationsTestCommand_CleanupUsesTheRootAndSeedDirectories(t *testing.T
 			"      - seed: {env: dev}\n"+
 			"      - apply_schema: true\n"), 0o600), qt.IsNil)
 
-	out, err := runTestCommand("--dir", testsDir, "--root-dir", modelsDir, "--seed-dir", seedsDir)
+	out, err := runTestCommand("--dir", testsDir, "--root-dir", modelsDir, "--seeds-dir", seedsDir)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "1 cases, 1 passed")
@@ -255,9 +255,9 @@ func TestMigrationsTestCommand_CleanupUsesTheRootAndSeedDirectories(t *testing.T
 
 func TestMigrationsTestCommand_RejectsUnsupportedReport(t *testing.T) {
 	c := qt.New(t)
-	_, err := runTestCommand("--dir", t.TempDir(), "--report", "xml")
+	_, err := runTestCommand("--dir", t.TempDir(), "--format", "xml")
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, `invalid --report value`)
+	c.Assert(err.Error(), qt.Contains, `invalid --format value`)
 }
 
 func TestMigrationsTestCommand_RunPattern(t *testing.T) {

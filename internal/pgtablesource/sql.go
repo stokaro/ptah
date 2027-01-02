@@ -63,16 +63,8 @@ func (persistenceSQL) ParseSQL(ctx context.Context, request sqlext.Request) (sql
 }
 
 func readUnlogged(claim sqlext.Claim, target string) error {
-	options := dialectlexer.Options(target)
-	scan := lexer.NewLexerWithOptions(claim.Text, options)
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment {
-			continue
-		}
-		tokens = append(tokens, token)
-	}
-	if claim.Pattern != "unlogged" || claim.Site != sqlext.TablePrefix || len(tokens) != 1 || !tokens[0].MatchIdentifierValue("UNLOGGED") {
+	tokens := lexer.Significant(claim.Text, dialectlexer.Options(target))
+	if claim.Pattern != "unlogged" || claim.Site != sqlext.TablePrefix || len(tokens) != 1 || !lexer.KeywordsAt(tokens, 0, "UNLOGGED") {
 		return ptaherr.At(claim.Offset, fmt.Errorf("%w: expected UNLOGGED table prefix", schemaext.ErrInvalidValue))
 	}
 	return nil

@@ -230,11 +230,17 @@ type Tables struct {
 // it is empty. The Atlas format puts them in [AtlasSchema] instead on a URL
 // that names neither, as [Schema] decides, so both count there.
 func ConfiguredIn(format, schema, table string) Tables {
+	return NamedIn(format, schema, Configured(format, table))
+}
+
+// NamedIn returns the tables called names where [ConfiguredIn] puts the ones a
+// format and a table name give.
+func NamedIn(format, schema string, names []string) Tables {
 	schemas := []string{strings.TrimSpace(schema)}
 	if schemas[0] == "" && strings.EqualFold(strings.TrimSpace(format), "atlas") {
 		schemas = append(schemas, AtlasSchema)
 	}
-	return Tables{Names: Configured(format, table), Schemas: schemas}
+	return Tables{Names: names, Schemas: schemas}
 }
 
 // Without returns a copy of schema with the tables named in names removed,

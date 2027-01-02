@@ -38,8 +38,8 @@ func ReadDefinition(definition, dialect string) Definition {
 		case nullsClause(tokens[position:], "NOT", "DISTINCT"):
 			read.NullsDistinct = new(false)
 		case token.MatchOperatorValue("("):
-			closing := closingParen(tokens, position)
-			if closing < 0 {
+			closing, closed := lexer.Closing(tokens, position)
+			if !closed {
 				return read
 			}
 			switch {
@@ -57,32 +57,7 @@ func ReadDefinition(definition, dialect string) Definition {
 
 // nullsClause reports whether tokens open with NULLS and then words.
 func nullsClause(tokens []lexer.Token, words ...string) bool {
-	if len(tokens) <= len(words) || !tokens[0].MatchIdentifierValue("NULLS") {
-		return false
-	}
-	for position, word := range words {
-		if !tokens[position+1].MatchIdentifierValue(word) {
-			return false
-		}
-	}
-	return true
-}
-
-// closingParen is the position of the ")" that closes the "(" at open, or -1.
-func closingParen(tokens []lexer.Token, open int) int {
-	depth := 0
-	for position := open; position < len(tokens); position++ {
-		switch {
-		case tokens[position].MatchOperatorValue("("):
-			depth++
-		case tokens[position].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return position
-			}
-		}
-	}
-	return -1
+	return lexer.KeywordsAt(tokens, 0, "NULLS") && lexer.KeywordsAt(tokens, 1, words...)
 }
 
 // elements returns the text of each element of group, a list in parentheses.

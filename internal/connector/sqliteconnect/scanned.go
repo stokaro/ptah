@@ -27,7 +27,7 @@ func (Service) RereadScanned(query string, page connector.ScannedPage) *connecto
 	if !slices.ContainsFunc(page.Rows, holdsTime) {
 		return nil
 	}
-	statements := sqlutil.SplitStatementsForDialect(platform.SQLite, query)
+	statements := sqlutil.SplitStatementsWithoutCommentsForDialect(query, platform.SQLite)
 	if len(statements) != 1 {
 		return nil
 	}

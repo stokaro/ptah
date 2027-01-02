@@ -163,14 +163,7 @@ func readOption(claim sqlext.Claim, options mssqlschema.RoutineOptions) (mssqlsc
 // optionWords returns the tokens of an option's text, without whitespace and
 // comments.
 func optionWords(text string) []lexer.Token {
-	var words []lexer.Token
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			words = append(words, token)
-		}
-	}
-	return words
+	return lexer.Significant(text, dialectlexer.Options(platform.SQLServer))
 }
 
 // sameWords reports whether tokens are exactly the words given, in any letter

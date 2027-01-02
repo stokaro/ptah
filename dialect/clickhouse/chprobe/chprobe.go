@@ -13,9 +13,9 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // filterQuery formats a filter as the server formats the one it stores. The
@@ -45,19 +45,15 @@ type probe struct {
 	value  *chschema.DesiredRowPolicy
 }
 
+var rowPolicyOwner = ownerservice.On("ClickHouse row policy", platform.ClickHouse)
+
 // NormalizeObjects returns every declared policy, with NormalizedFilter
 // attached to those the server spelled. A session that could not run the
 // probe, and a filter the server could not parse, leave the declaration
 // without it, which a comparison treats as unanswered and compares by tokens.
 func (Service) NormalizeObjects(ctx context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := rowPolicyOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.NormalizationResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: ClickHouse row policy normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if request.Session == nil {
 		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a probe session", schemaext.ErrInvalidValue)

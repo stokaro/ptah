@@ -36,6 +36,11 @@ type URLs struct {
 	// with no "//" names a path. A scheme belongs to one dialect of a
 	// registry, and uses the alphabet of Name.
 	FileSchemes []string `json:"file_schemes,omitempty"`
+	// OpenLineageScheme is the scheme that the naming rules of OpenLineage give
+	// the namespace of a server of the engine, where it is not the name of the
+	// dialect: "mssql" for SQL Server. Other producers write it, so a dataset
+	// under another scheme is another dataset to a catalog.
+	OpenLineageScheme string `json:"open_lineage_scheme,omitempty"`
 }
 
 // URLGrammar is a grammar a database URL may be written in beyond the one
@@ -65,6 +70,9 @@ func (d Dialect) validateURLs() error {
 	}
 	if d.URLs.ComparedAs != "" && !validSpelling(d.URLs.ComparedAs) {
 		return fmt.Errorf("%w: dialect %q: compared as %q, which is not spelled as a dialect name", ErrInvalidDescriptor, d.Name, d.URLs.ComparedAs)
+	}
+	if scheme := d.URLs.OpenLineageScheme; scheme != "" && !validSpelling(scheme) {
+		return fmt.Errorf("%w: dialect %q: OpenLineage scheme %q is not spelled as a scheme", ErrInvalidDescriptor, d.Name, scheme)
 	}
 	return validNames(d.Name, "file scheme", d.URLs.FileSchemes)
 }

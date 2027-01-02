@@ -405,7 +405,7 @@ func validateGateConfig(gate *GateConfig, known lintnames.Set) error {
 // category after them when the policy requires the online mode, and nothing
 // twice.
 func (c *Config) GateRules() []string {
-	rules := slices.Clone(DefaultGateRules)
+	rules := DefaultGateRules()
 	if c.RequiresOnline() {
 		// The mode is a promise about what the apply does, so its findings
 		// refuse the apply. A policy selecting it and then having to name the
@@ -424,14 +424,20 @@ func (c *Config) GateRules() []string {
 	return rules
 }
 
-// DefaultGateRules lists the data-safety rules the apply gate checks.
-// Only error findings block an apply. A type change warns by default.
+// DefaultGateRules returns the data-safety rules the apply gate checks.
+// Only error findings block an apply. A type change warns by default. Each
+// call returns a new slice, so a change of it reaches no gate.
 //
 // They are listed by name because no category holds exactly these. The
 // destructive category also holds rules the gate leaves to a lint pass, such
 // as a dropped YDB resource pool, and a category that also held the
 // advisory rules would widen the stop.
-var DefaultGateRules = []string{
+func DefaultGateRules() []string {
+	return slices.Clone(defaultGateRules)
+}
+
+// defaultGateRules holds the rules [DefaultGateRules] returns a copy of.
+var defaultGateRules = []string{
 	"destructive/drop-table",
 	"destructive/drop-column",
 	"dependency/drop-column-in-use",

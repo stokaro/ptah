@@ -105,6 +105,7 @@ func TestInferenceAShorterCompositeKeyedRowLosesOnlyItsOwnChunksE2E(t *testing.T
 	_, err := db.ExecContext(ctx,
 		`UPDATE documents SET body = 'short', updated_at = '8' WHERE tenant = 'a' AND id = 1`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", "composite-shrink")
 
 	after := chunksPerCompositeKey(c, ctx, db)

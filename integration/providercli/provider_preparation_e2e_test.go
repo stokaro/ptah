@@ -58,7 +58,7 @@ func TestProviderPreparesCapturedTablesIndependently(t *testing.T) {
 	invalid.Desired.Table.Facets = schemaext.Facets{}
 	request.Tables = append(request.Tables, invalid)
 	result, err = runtime.PrepareTables(c.Context(), request)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider prepare tables failed \(Internal\)`)
 	c.Assert(result.Complete, qt.IsFalse)
 	c.Assert(result.Tables, qt.HasLen, 0)
 }

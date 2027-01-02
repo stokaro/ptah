@@ -114,6 +114,52 @@ func (b *gcsBucket) PutIfAbsent(ctx context.Context, key string, data []byte) er
 	return b.upload(ctx, key, data, url.Values{"ifGenerationMatch": {"0"}})
 }
 
+func (b *gcsBucket) List(ctx context.Context, prefix string, visit func(Object) error) error {
+	query := url.Values{"prefix": {prefix}, "fields": {"items(name,size),nextPageToken"}}
+	for {
+		page, err := b.listPage(ctx, query)
+		if err != nil {
+			return err
+		}
+		for _, item := range page.Items {
+			// The API writes a 64-bit integer as a string.
+			size, err := strconv.ParseInt(item.Size, 10, 64)
+			if err != nil {
+				return fmt.Errorf("read the listing of %s: %s has the size %q", b.bucket, item.Name, item.Size)
+			}
+			if err := visit(Object{Key: item.Name, Size: size}); err != nil {
+				return err
+			}
+		}
+		if page.NextPageToken == "" {
+			return nil
+		}
+		query.Set("pageToken", page.NextPageToken)
+	}
+}
+
+// gcsListing is one page of objects.list.
+type gcsListing struct {
+	Items []struct {
+		Name string `json:"name"`
+		Size string `json:"size"`
+	} `json:"items"`
+	NextPageToken string `json:"nextPageToken"`
+}
+
+func (b *gcsBucket) listPage(ctx context.Context, query url.Values) (gcsListing, error) {
+	response, err := b.do(ctx, http.MethodGet, b.endpoint+"/storage/v1/b/"+url.PathEscape(b.bucket)+"/o?"+query.Encode(), nil)
+	if err != nil {
+		return gcsListing{}, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	var page gcsListing
+	if err := json.NewDecoder(io.LimitReader(response.Body, maxListingPageBytes)).Decode(&page); err != nil {
+		return gcsListing{}, fmt.Errorf("read the listing of %s: %w", b.bucket, err)
+	}
+	return page, nil
+}
+
 func (b *gcsBucket) upload(ctx context.Context, key string, data []byte, query url.Values) error {
 	if len(data) > gcsMaxUploadBytes {
 		return fmt.Errorf("write %s: %d bytes is more than the %d a single Google Cloud Storage upload takes here",

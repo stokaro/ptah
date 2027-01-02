@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 type facetSubject struct {
@@ -37,18 +38,19 @@ func (r *Runtime) validateFacetReply(ctx context.Context, service int, request s
 	if err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
-	if err := facetDesired(request, result.Desired); err != nil {
+	indexed := facetindex.New(request)
+	if err := facetDesired(indexed, result.Desired); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	result.Changes = slices.Clone(result.Changes)
 	seen, payloads := make(map[facetSubject]bool), make(map[facetSubject]bool)
 	for i, change := range result.Changes {
-		owner, found := facetOwner(request.Owners, change.Change.Subject)
+		owner, found := indexed.Owner(change.Change.Subject)
 		key := facetSubject{change.Kind, change.Change.Subject.Key()}
 		if !slices.Contains(request.Kinds, change.Kind) || !found || !owner.Desired || !owner.Current || seen[key] {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unrelated, duplicate, or parent-owned facet change for %s", schemaext.ErrInvalidValue, change.Change.Subject)
 		}
-		if !facetCanChange(request, change.Kind, change.Change.Subject) {
+		if !facetCanChange(indexed, change.Kind, change.Change.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: facet change lacks declared intent or observed state for %s/%q", schemaext.ErrInvalidValue, change.Change.Subject, change.Kind)
 		}
 		captured, err := r.codecs.SnapshotChanges(ctx, []schemaext.ChangeRecord{change.Change})
@@ -63,7 +65,7 @@ func (r *Runtime) validateFacetReply(ctx context.Context, service int, request s
 		seen[key], payloads[payloadKey] = true, true
 	}
 	result.Undecided = slices.Clone(result.Undecided)
-	if err := validateFacetDiagnostics(request, result.Undecided, seen); err != nil {
+	if err := validateFacetDiagnostics(indexed, result.Undecided, seen); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	changes := make([]schemaext.ChangeRecord, len(result.Changes))
@@ -77,11 +79,11 @@ func (r *Runtime) validateFacetReply(ctx context.Context, service int, request s
 	return result, nil
 }
 
-func validateFacetDiagnostics(request schemaext.FacetComparisonRequest, undecided []schemaext.UndecidedChange, changes map[facetSubject]bool) error {
+func validateFacetDiagnostics(request facetindex.Comparison, undecided []schemaext.UndecidedChange, changes map[facetSubject]bool) error {
 	diagnostics := make(map[facetSubject]bool)
 	for _, diagnostic := range undecided {
 		key := facetSubject{diagnostic.Kind, diagnostic.Subject.Key()}
-		_, found := facetOwner(request.Owners, diagnostic.Subject)
+		_, found := request.Owner(diagnostic.Subject)
 		if !request.Includes(diagnostic.Kind, diagnostic.Subject) || !slices.Contains(request.Kinds, diagnostic.Kind) || !found || strings.TrimSpace(diagnostic.Reason) == "" || diagnostics[key] || changes[key] {
 			return fmt.Errorf("%w: invalid facet diagnostic for %s", schemaext.ErrInvalidValue, diagnostic.Subject)
 		}
@@ -90,9 +92,10 @@ func validateFacetDiagnostics(request schemaext.FacetComparisonRequest, undecide
 	return nil
 }
 
-func retainFacetDeclarations(request schemaext.FacetComparisonRequest, result schemaext.FacetState) error {
+func retainFacetDeclarations(request facetindex.Comparison, result schemaext.FacetState) error {
+	replied := facetindex.New(schemaext.FacetComparisonRequest{Desired: result})
 	for _, original := range request.Desired.Records {
-		returned := facetValues(result, original.Subject)
+		returned := replied.DesiredValues(original.Subject)
 		for _, kind := range original.Values.DeclaredKinds() {
 			if !sameFacetScope(original.Values, returned, kind) {
 				return fmt.Errorf("%w: facet comparison changed source target scope for %s/%q", schemaext.ErrInvalidValue, original.Subject, kind)
@@ -123,17 +126,17 @@ func completesDeclaration(value, declared schemaext.Value) bool {
 	return ok && completed.CompletesDeclaration(declared)
 }
 
-func facetDesired(request schemaext.FacetComparisonRequest, result schemaext.FacetState) error {
+func facetDesired(request facetindex.Comparison, result schemaext.FacetState) error {
 	if err := retainFacetDeclarations(request, result); err != nil {
 		return err
 	}
 	for _, record := range result.Records {
-		owner, found := facetOwner(request.Owners, record.Subject)
+		owner, found := request.Owner(record.Subject)
 		if !found || !owner.Desired {
 			return fmt.Errorf("%w: facet comparison returned a missing or removed owner %s", schemaext.ErrInvalidValue, record.Subject)
 		}
 		for _, kind := range record.Values.DeclaredKinds() {
-			original := facetValues(request.Desired, record.Subject)
+			original := request.DesiredValues(record.Subject)
 			if len(record.Values.TargetScope(kind)) != 0 && !sameFacetScope(original, record.Values, kind) {
 				return fmt.Errorf("%w: facet comparison invented target scope for %s/%q", schemaext.ErrInvalidValue, record.Subject, kind)
 			}
@@ -148,35 +151,26 @@ func facetDesired(request schemaext.FacetComparisonRequest, result schemaext.Fac
 	return validateComparisonCoverage(comparisonCoverageInput{
 		kinds: request.Kinds, desired: request.Desired.Coverage, current: request.Current.Coverage,
 		related: func(record schemaext.SubjectCoverage) bool {
-			_, found := facetOwner(request.Owners, record.Subject)
+			_, found := request.Owner(record.Subject)
 			return found && slices.Contains(request.Kinds, record.Kind) && request.Includes(record.Kind, record.Subject)
 		},
 		observedValue: func(kind schemaext.Kind, subject objectidentity.ID) bool {
-			return slices.Contains(facetValues(request.Current, subject).Kinds(), kind)
+			return slices.Contains(request.CurrentValues(subject).Kinds(), kind)
 		},
 	}, result.Coverage)
-}
-
-func facetValues(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }
 
 // facetHasSource reports whether a comparison may return a value of kind for
 // subject: where either side has one, where the source defaults it, and where
 // the desired view takes the name of a held view of the other kind that has
 // one, because a plan drops that view to create it.
-func facetHasSource(request schemaext.FacetComparisonRequest, kind schemaext.Kind, subject objectidentity.ID) bool {
+func facetHasSource(request facetindex.Comparison, kind schemaext.Kind, subject objectidentity.ID) bool {
 	if !request.Includes(kind, subject) {
 		return false
 	}
-	return slices.Contains(facetValues(request.Desired, subject).Kinds(), kind) ||
-		slices.Contains(facetValues(request.Current, subject).Kinds(), kind) ||
-		slices.Contains(facetValues(request.Current, otherViewKind(subject)).Kinds(), kind) ||
+	return slices.Contains(request.DesiredValues(subject).Kinds(), kind) ||
+		slices.Contains(request.CurrentValues(subject).Kinds(), kind) ||
+		slices.Contains(request.CurrentValues(otherViewKind(subject)).Kinds(), kind) ||
 		request.Desired.Coverage.Lookup(kind, subject).State == schemaext.Defaulted
 }
 
@@ -192,7 +186,7 @@ func otherViewKind(subject objectidentity.ID) objectidentity.ID {
 	return subject
 }
 
-func facetCanChange(request schemaext.FacetComparisonRequest, kind schemaext.Kind, subject objectidentity.ID) bool {
+func facetCanChange(request facetindex.Comparison, kind schemaext.Kind, subject objectidentity.ID) bool {
 	if !request.Includes(kind, subject) {
 		return false
 	}
@@ -202,7 +196,7 @@ func facetCanChange(request schemaext.FacetComparisonRequest, kind schemaext.Kin
 	}
 	// An explicit declaration supplies intent even when the source cannot
 	// establish that the absence of other values is also intentional.
-	intent := slices.Contains(facetValues(request.Desired, subject).Kinds(), kind) ||
+	intent := slices.Contains(request.DesiredValues(subject).Kinds(), kind) ||
 		desired == schemaext.Complete || desired == schemaext.Absent || desired == schemaext.Defaulted
 	if !intent {
 		return false
@@ -214,7 +208,7 @@ func facetCanChange(request schemaext.FacetComparisonRequest, kind schemaext.Kin
 	// A concrete value is positive evidence even when sibling subjects were
 	// not enumerated, but an explicit limitation on this value takes priority.
 	knowledge, limited := request.Current.Coverage.SubjectKnowledge(kind, subject)
-	return slices.Contains(facetValues(request.Current, subject).Kinds(), kind) &&
+	return slices.Contains(request.CurrentValues(subject).Kinds(), kind) &&
 		(!limited || knowledge.State == schemaext.Complete)
 }
 

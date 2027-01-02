@@ -43,6 +43,36 @@ func TestParseSource_ExclusionComment(t *testing.T) {
 	}
 }
 
+// An exclusion may stand in a comment of the file, where it names its table.
+func TestParseSource_ExclusionInTheFile(t *testing.T) {
+	const source = "package test\n\n//ptah:schema:table name=\"bookings\"\ntype Booking struct{}\n\n"
+	t.Run("with a table", func(t *testing.T) {
+		c := qt.New(t)
+		owners, err := annotation.NewSet(pgtablesource.ExclusionAnnotations())
+		c.Assert(err, qt.IsNil)
+
+		db, err := goschema.ParseSource(owners, "constraints.go",
+			source+`//ptah:schema:exclude name="no_overlap" table="bookings" using="gist" elements="room WITH ="`+"\n")
+
+		c.Assert(err, qt.IsNil)
+		_, found, err := db.FeatureObjects.Get(pgtable.ExclusionRef("bookings", "no_overlap", identifier.ForDialect("postgres")))
+		c.Assert(err, qt.IsNil)
+		c.Assert(found, qt.IsTrue)
+	})
+	t.Run("without a table", func(t *testing.T) {
+		c := qt.New(t)
+		owners, err := annotation.NewSet(pgtablesource.ExclusionAnnotations())
+		c.Assert(err, qt.IsNil)
+
+		_, err = goschema.ParseSource(owners, "constraints.go",
+			source+`//ptah:schema:exclude name="no_overlap" using="gist" elements="room WITH ="`+"\n")
+
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidAttributeValue)
+		c.Assert(err, qt.ErrorMatches,
+			`no struct holds the declaration; name its table with the table attribute on //ptah:schema:exclude at constraints\.go:6`)
+	})
+}
+
 func TestParseSource_RejectsUnknownCommonConstraintKinds(t *testing.T) {
 	for _, kind := range []string{"EXCLUDE", "UNQIUE", ""} {
 		t.Run(kind, func(t *testing.T) {

@@ -40,7 +40,7 @@ func exportArchive(c *qt.C, database, mode string) string {
 		export := clirun.Run(c, clirun.Compat, clirun.Options{Dir: dir}, "schema", "inspect", "--url", database, "--format", `{{ sql . | split | write "out" }}`)
 		c.Assert(export.ExitCode, qt.Equals, 0, qt.Commentf("%s", export.Stderr))
 	} else {
-		args := []string{"schema", "inspect", "--db-url", database, "--format", "sql", "--out-dir", root}
+		args := []string{"schema", "inspect", "--db-url", database, "--format", "sql", "--output", root}
 		if mode == "type" {
 			args = append(args, "--split", "type")
 			source = root

@@ -6,7 +6,6 @@ package generator
 import (
 	"cmp"
 	"slices"
-	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -24,20 +23,9 @@ func reverseSequenceDiffs(
 ) []difftypes.SequenceDiff {
 	reversed := make([]difftypes.SequenceDiff, len(sequenceDiffs))
 	for i, sequenceDiff := range sequenceDiffs {
-		reversedChanges := make(map[string]string)
-		for key, change := range sequenceDiff.Changes {
-			// Split "old -> new" and reverse to "new -> old"
-			parts := strings.Split(change, " -> ")
-			if len(parts) == 2 {
-				reversedChanges[key] = parts[1] + " -> " + parts[0]
-			} else {
-				reversedChanges[key] = change
-			}
-		}
-
 		reversed[i] = difftypes.SequenceDiff{
 			SequenceName: sequenceDiff.SequenceName,
-			Changes:      reversedChanges,
+			Changes:      reverseChangeMap(sequenceDiff.Changes),
 			Desired:      priorSequence(prior, sequenceDiff.SequenceName, semantics),
 		}
 	}
@@ -69,24 +57,11 @@ func reverseRLSPolicyDiffs(
 ) []difftypes.RLSPolicyDiff {
 	reversed := make([]difftypes.RLSPolicyDiff, len(policyDiffs))
 	for i, policyDiff := range policyDiffs {
-		// For policy changes, we need to reverse the direction of changes
-		reversedChanges := make(map[string]string)
-		for key, change := range policyDiff.Changes {
-			// Split "old -> new" and reverse to "new -> old"
-			parts := strings.Split(change, " -> ")
-			if len(parts) == 2 {
-				reversedChanges[key] = parts[1] + " -> " + parts[0]
-			} else {
-				// If format is unexpected, keep as is
-				reversedChanges[key] = change
-			}
-		}
-
 		policy := priorRLSPolicy(prior, policyDiff.PolicyName, policyDiff.TableName, semantics)
 		reversed[i] = difftypes.RLSPolicyDiff{
 			PolicyName: policyDiff.PolicyName,
 			TableName:  policyDiff.TableName,
-			Changes:    reversedChanges,
+			Changes:    reverseChangeMap(policyDiff.Changes),
 			// CREATE POLICY renders from the operand, so reversing the change
 			// map without reversing the operand would have the down direction
 			// re-apply the predicate it is undoing.
@@ -175,22 +150,9 @@ func priorRLSPolicy(
 func reverseRoleDiffs(roleDiffs []difftypes.RoleDiff, current *catalog.Database, semantics identifier.Semantics) []difftypes.RoleDiff {
 	reversed := make([]difftypes.RoleDiff, len(roleDiffs))
 	for i, roleDiff := range roleDiffs {
-		// For role changes, we need to reverse the direction of changes
-		reversedChanges := make(map[string]string)
-		for key, change := range roleDiff.Changes {
-			// Split "old -> new" and reverse to "new -> old"
-			parts := strings.Split(change, " -> ")
-			if len(parts) == 2 {
-				reversedChanges[key] = parts[1] + " -> " + parts[0]
-			} else {
-				// If format is unexpected, keep as is
-				reversedChanges[key] = change
-			}
-		}
-
 		reversed[i] = difftypes.RoleDiff{
 			RoleName: roleDiff.RoleName,
-			Changes:  reversedChanges,
+			Changes:  reverseChangeMap(roleDiff.Changes),
 			// A password entry does not reverse: what it changed from is
 			// unreadable, so the reversed change still says one is required.
 			// The operand is what decides whether anything is written, and the

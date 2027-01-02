@@ -49,7 +49,7 @@ in the HTML output itself, so Graphviz is not involved.
   fullSizeHref={schemaDocumentFull.src}
   downloadHref={schemaDocumentSample}
   sourceHref={schemaDocumentSample}
-  reproduce="ptah schema export --to html --schema-file docs/site/fixtures/source-equivalence/schema.sql --out schema-document.html"
+  reproduce="ptah schema export --to html --schema-file docs/site/fixtures/source-equivalence/schema.sql --output schema-document.html"
   variants={[
     {
       id: 'table-detail',
@@ -128,7 +128,7 @@ its parent table, also when the filter leaves the parent out.
 
 ## Write a Markdown reference
 
-Leave `--out` off and the document goes to stdout, which is where you want it
+Leave `--output` off and the document goes to stdout, which is where you want it
 when the next step is a pipe or a redirect:
 
 ```bash
@@ -178,11 +178,11 @@ Both documents show table constraints and generated expressions below
 the columns. A partial index includes its `WHERE` condition. Table-level
 foreign keys contribute to the HTML diagram and reference count.
 
-Name a file with `--out` to write the document instead of printing it. Stdout
+Name a file with `--output` to write the document instead of printing it. Stdout
 then carries a receipt rather than the document:
 
 ```bash
-ptah schema export --to markdown --schema-file schema.yaml --out SCHEMA.md
+ptah schema export --to markdown --schema-file schema.yaml --output SCHEMA.md
 ```
 
 Expected output includes:
@@ -192,12 +192,12 @@ Exported schema documentation to .../SCHEMA.md
 Exported 2 table(s), 6 field(s), 1 enum(s)
 ```
 
-The receipt names an absolute path even when `--out` is relative.
+The receipt names an absolute path even when `--output` is relative.
 
 ## Write a self-contained HTML page
 
 ```bash
-ptah schema export --to html --schema-file schema.yaml --out schema.html
+ptah schema export --to html --schema-file schema.yaml --output schema.html
 ```
 
 Expected output includes:
@@ -287,11 +287,11 @@ target has no footer.
 opens HTML with:
 
 ```bash
-ptah schema export --to html --schema-file schema.yaml --out schema.html --open
+ptah schema export --to html --schema-file schema.yaml --output schema.html --open
 ```
 
-With `--out` the file you named is the one that opens, and the export has
-already printed where it is. Without `--out` the document goes to standard
+With `--output` the file you named is the one that opens, and the export has
+already printed where it is. Without `--output` the document goes to standard
 output, which is nothing a browser can be pointed at, so `ptah` writes a copy
 to a temporary file and names it on standard error:
 
@@ -321,7 +321,7 @@ otherwise. `--title` sets the `<h1>` of the Markdown document, and the
 
 ```bash
 ptah schema export --to html --schema-file schema.yaml \
-  --title "Shop schema" --out schema.html
+  --title "Shop schema" --output schema.html
 ```
 
 ## Select which tables appear
@@ -351,7 +351,7 @@ and is repeatable:
 
 ```bash
 ptah schema export --to markdown --root-dir ./models
-ptah schema export --to html --schema-file schema.hcl --out schema.html
+ptah schema export --to html --schema-file schema.hcl --output schema.html
 ```
 
 Naming both `--root-dir` and `--schema-file` merges them into one
@@ -383,7 +383,7 @@ See [Exit codes](../../reference/exit-codes/) for the codes
   do not.
 - A foreign key that points to a table outside the selection stays visible
   as text. The HTML diagram includes only selected tables.
-- `--out` writes the file with mode `0600` under any umask. A build step that
+- `--output` writes the file with mode `0600` under any umask. A build step that
   serves or publishes the document has to widen the mode itself.
 
 :::caution[Field-level exposure controls do not reach these targets]

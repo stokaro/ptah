@@ -82,20 +82,11 @@ func TestPlanner_GenerateMigrationAST_TableQualifiedCheckAndUniqueAdditions(t *t
 	}
 }
 
-// TestPlanner_GenerateMigrationAST_HostlessReAdd_DropsExactlyOnce guards the
-// hostless-re-add ownership rule (issue #229). When a name is re-added with NO
-// recorded addition hosts (ConstraintsAdded carries it but
-// ConstraintsAdded has no entry — the shape of every reverse/down
-// diff whose old constraint body could not be reconstructed), the add side
-// drops every recorded removal host BEFORE the re-add, and removeConstraints
-// must skip the name entirely.
-//
-// Before the fix removeConstraints emitted a second guarded drop AFTER the
-// re-add — and IF EXISTS is no protection against dropping a constraint that
-// exists again: the down migration silently deleted the constraint it had
-// just restored (DROP → ADD → DROP). The exactly-once counts below fail
-// against that behavior.
-func TestPlanner_GenerateMigrationAST_HostlessReAdd_DropsExactlyOnce(t *testing.T) {
+// A constraint on both sides of the diff is dropped once per table, by the
+// addition step, and removeConstraints leaves it alone. IF EXISTS does not
+// protect a second drop after the re-add: the constraint exists again, so the
+// drop would remove what the plan has just restored (issue #229).
+func TestPlanner_GenerateMigrationAST_ReAdd_DropsExactlyOnce(t *testing.T) {
 	t.Run("single removal host", func(t *testing.T) {
 		c := qt.New(t)
 
@@ -192,23 +183,14 @@ func TestPlanner_GenerateMigrationAST_HostlessReAdd_DropsExactlyOnce(t *testing.
 	})
 }
 
-// TestPlanner_GenerateMigrationAST_EmptyTableNameAdditionTreatedAsHostless is
-// the postgres port of the MySQL guard from PR #228 (the literal issue #229
-// trigger). A ConstraintsAdded entry with an empty TableName must
-// not count as a recorded addition host: if it did, addedHostsByName would
-// contain only "" (matching no real removal host), the required pre-drop
-// would be skipped, and the re-ADD would collide with the still-present
-// constraint (42710) — IF EXISTS cannot help with a drop that is never
-// emitted. With the guard the name degrades to hostless-re-add semantics: one
-// pre-drop per recorded removal host, then the re-add, nothing after it.
-func TestPlanner_GenerateMigrationAST_EmptyTableNameAdditionTreatedAsHostless(t *testing.T) {
+// A modified CHECK is dropped once, by the addition step and before its re-add.
+// The plan's removals leave that (table, name) alone, because a drop after the
+// re-add would remove the constraint the plan has just added.
+func TestPlanner_GenerateMigrationAST_ModifiedCheckIsDroppedOnceBeforeItsReAdd(t *testing.T) {
 	c := qt.New(t)
 
 	diff := &difftypes.SchemaDiff{
 		ConstraintsAdded: []difftypes.ConstraintAdditionInfo{
-			// The host and the body a comparison resolves. A record carrying
-			// neither leaves the planner recovering both from the declaration;
-			// that route is withdrawn (stokaro/ptah#2315).
 			{Name: "chk_ghost", TableName: "things", Type: "CHECK", CheckExpression: "qty >= 0"},
 		},
 		ConstraintsRemoved: []difftypes.ConstraintRemovalInfo{

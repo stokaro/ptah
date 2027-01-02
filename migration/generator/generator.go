@@ -225,9 +225,11 @@ type GenerateMigrationOptions struct {
 	// with schema-qualified object names are supported.
 	SchemaQualifier string
 	// OnUndecided receives an independent snapshot of common-object and feature
-	// knowledge limits, at most once per planning run. The caller must report
-	// those limits alongside any generated result. Without a callback, incomplete
-	// evidence refuses generation with schemadiff.ErrIncompleteComparison.
+	// knowledge limits, at most once per planning run, and the parts of an object
+	// that neither side states ([schemadiff.Diagnostics.Unstated]), with or without
+	// a limit. The caller must report them alongside any generated result. Without
+	// a callback, incomplete evidence refuses generation with
+	// schemadiff.ErrIncompleteComparison.
 	// No generated files after a callback does not establish schema agreement.
 	OnUndecided func(schemadiff.Diagnostics)
 	// OnNotPlanned receives the differences the migration leaves as they are, one
@@ -252,11 +254,11 @@ type GenerateMigrationOptions struct {
 // reportUndecided hands undecided to [GenerateMigrationOptions.OnUndecided],
 // when there is something to hand and somewhere to hand it.
 func (opts GenerateMigrationOptions) reportUndecided(undecided schemadiff.Diagnostics) error {
-	if undecided.Empty() {
-		return nil
-	}
 	if opts.OnUndecided == nil {
 		return undecided.Err()
+	}
+	if undecided.Empty() && len(undecided.Unstated) == 0 {
+		return nil
 	}
 	opts.OnUndecided(undecided.Clone())
 	return nil
@@ -487,6 +489,7 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
 		Targets:              opts.Runtime,
+		ServerObjects:        opts.Runtime.Codecs().ServerObjectKinds(),
 		Selections:           selectionsOf(opts.Runtime),
 		Schemas:              opts.Schemas,
 		RevisionTables:       opts.RevisionTables,

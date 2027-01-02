@@ -153,7 +153,8 @@ func (p compatDriftProject) header(c *qt.C, url string) string {
 	defer dbschema.CloseAndWarn(conn)
 	var version string
 	c.Assert(conn.QueryRowContext(c.Context(), "SELECT MAX(version) FROM "+p.engine.atlasTable).Scan(&version), qt.IsNil)
-	return "Revision table: " + p.engine.atlasTable + "\nCurrent version: " + version + "\nPending migrations: 0\n"
+	return "Revision table: " + p.engine.atlasTable + "\nCurrent version: " + version +
+		"\nExpected schema: replayed on the shadow database\nPending migrations: 0\n"
 }
 
 func TestCompatMigrateDriftE2E_HappyPathReportsEveryTargetOfAForEachEnv(t *testing.T) {

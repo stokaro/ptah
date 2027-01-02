@@ -162,7 +162,7 @@ func TestSQLiteRebuildRatingE2E(t *testing.T) {
 			target := newSQLiteCarryFixture(c, "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT);", "")
 			schema := filepath.Join(t.TempDir(), "schema.sql")
 			c.Assert(os.WriteFile(schema, []byte("CREATE TABLE items(id INTEGER PRIMARY KEY"+tc.extra+", CONSTRAINT k CHECK (id>0));"), 0o600), qt.IsNil)
-			plan := runPtahIn(c, "migrations", "plan", "--db-url", target.url, "--schema-file", schema, "--report", "json")
+			plan := runPtahIn(c, "migrations", "plan", "--db-url", target.url, "--schema-file", schema, "--format", "json")
 			c.Assert(plan.ExitCode, qt.Equals, 0, qt.Commentf("%s", plan.Stderr))
 			c.Assert(plan.Stdout, qt.Contains, tc.want)
 			generated := runPtahIn(c, "migrations", "generate", "--db-url", target.url, "--schema-file", schema, "--name", "check", "--migrations-dir", t.TempDir(), "--check-destructive")

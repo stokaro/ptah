@@ -30,7 +30,7 @@ func exportDocument(c *qt.C, target string) string {
 	out := filepath.Join(dir, "schema."+target)
 	c.Assert(os.WriteFile(source, []byte(primaryKeySchema), 0o600), qt.IsNil)
 
-	_, stderr, err := runSchemaExport("--from", "sql", "--to", target, "--schema-file", source, "--out", out)
+	_, stderr, err := runSchemaExport("--from", "sql", "--to", target, "--schema-file", source, "--output", out)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	data, err := os.ReadFile(out)
 	c.Assert(err, qt.IsNil)

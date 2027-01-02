@@ -338,7 +338,7 @@ func detectMySQLWireDialect(version string) string {
 // that column is a MariaDB extension -- so without this every MySQL schema
 // read spent a round trip being told error 1054 (stokaro/ptah#916).
 func (Service) NewReader(_ *connector.Pool, info catalog.ServerInfo, runner sqlrunner.Runner) catalog.SchemaReader {
-	reader := mysql.NewMySQLReaderWithCapabilities(runner, info.Schema, info.Capabilities)
+	reader := mysql.NewMySQLReaderWithCapabilities(runner, info.Capabilities)
 	reader.SetNameFolding(info.NameFolding)
 	return reader
 }
@@ -365,7 +365,7 @@ func (Service) Refine(
 	ctx context.Context,
 	opened *connector.Pool,
 	_ connector.Request,
-	_ catalog.ServerInfo,
+	info catalog.ServerInfo,
 	caps capability.Capabilities,
 ) (capability.Capabilities, error) {
 	refined, err := refineSQLModeCapabilities(caps, func(destination ...any) error {
@@ -374,9 +374,38 @@ func (Service) Refine(
 	if err != nil {
 		return capability.Capabilities{}, err
 	}
+	if capability.CompatibleServer(platform.MySQL, info.Version) == "TiDB" {
+		refined, err = refineTiDBChecks(refined, func(destination ...any) error {
+			return opened.DB.QueryRowContext(ctx, "SELECT @@GLOBAL.tidb_enable_check_constraint").Scan(destination...)
+		})
+		if err != nil {
+			return capability.Capabilities{}, err
+		}
+	}
 	return refineFunctionDataAccess(refined, func(destination ...any) error {
 		return opened.DB.QueryRowContext(ctx, functionDataAccessQuery).Scan(destination...)
 	}), nil
+}
+
+// ServesReadOnlyTransactions reports whether the server takes START TRANSACTION
+// READ ONLY. TiDB 7.5.8 and 8.5.8 answer Error 1235, so a query that asked for
+// one runs in an ordinary transaction there, which is rolled back.
+func (Service) ServesReadOnlyTransactions(info catalog.ServerInfo) bool {
+	return capability.CompatibleServer(platform.MySQL, info.Version) != "TiDB"
+}
+
+// refineTiDBChecks gives a TiDB server the CHECK capabilities where
+// tidb_enable_check_constraint, the global variable scan reads, is on. TiDB then
+// stores and enforces a CHECK, and while the variable is off, its default, it
+// drops the clause with a warning.
+func refineTiDBChecks(caps capability.Capabilities, scan func(...any) error) (capability.Capabilities, error) {
+	var enabled int64
+	if err := scan(&enabled); err != nil {
+		return capability.Capabilities{}, fmt.Errorf("query tidb_enable_check_constraint: %w", err)
+	}
+	return caps.With(capability.CheckConstraintsEnforced, enabled != 0).
+		With(capability.DropCheckClause, enabled != 0).
+		With(capability.NotEnforcedChecks, enabled != 0), nil
 }
 
 // RefineSession reads the foreign-key reference policy and the sql_mode of

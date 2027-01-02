@@ -35,11 +35,11 @@ func TestMigrations_HideASensitiveStatement(t *testing.T) {
 		want []string
 	}{
 		{name: "a dry run", args: fresh.args("up", "--dry-run"), code: 0, want: []string{shown}},
-		{name: "a run", args: project.args("up", "--json"), code: 2, want: []string{shown, reason}},
+		{name: "a run", args: project.args("up", "--format=json"), code: 2, want: []string{shown, reason}},
 		{name: "a run with the server's details", args: fresh.args("up", "--server-details"), code: 2, want: []string{shown, reason}},
 		{name: "a second run", args: project.args("up"), code: 2, want: []string{shown, reason}},
-		{name: "the status", args: project.args("status", "--json"), code: 0, want: []string{shown, reason}},
-		{name: "the log", args: []string{"migrations", "log", "--db-url", project.address, "--json"}, code: 0, want: []string{shown, reason}},
+		{name: "the status", args: project.args("status", "--format=json"), code: 0, want: []string{shown, reason}},
+		{name: "the log", args: []string{"migrations", "log", "--db-url", project.address, "--format=json"}, code: 0, want: []string{shown, reason}},
 		{name: "a resumed run", args: project.args("repair", "--version", "1", "--resume-from", "2"), code: 2, want: []string{shown, reason}},
 	}
 	for _, test := range tests {
@@ -68,8 +68,8 @@ func TestMigrationsDown_HidesASensitiveStatement(t *testing.T) {
 	})
 	c.Assert(runReport(c, project.args("up")...).code, qt.Equals, 0)
 
-	down := runReport(c, project.args("down", "--target", "0", "--confirm", "--json")...)
-	status := runReport(c, project.args("status", "--json")...)
+	down := runReport(c, project.args("down", "--target", "0", "--confirm", "--format=json")...)
+	status := runReport(c, project.args("status", "--format=json")...)
 
 	c.Assert(down.code, qt.Equals, 2)
 	for _, run := range []reportRun{down, status} {

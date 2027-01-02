@@ -46,7 +46,7 @@ STARTED               VERSION  OPERATION  OUTCOME       ACTOR         SOURCE
 2026-09-21T05:57:40Z  43       up         failed        release-bot   provided
 ```
 
-`--json` prints one document. `attempts` holds the same attempts, newest first,
+`--format json` prints one document. `attempts` holds the same attempts, newest first,
 and is an empty list when the log has none:
 
 ```json title="stdout"
@@ -82,7 +82,7 @@ success from a missing failure would be a claim nobody can support.
 
 A write to the log can fail on its own, so an attempt can keep its outcome and
 lose its start. The reader keeps that attempt, because the outcome is the only
-record it has. The `STARTED` column prints `-`, and `--json` sets `start_lost` and
+record it has. The `STARTED` column prints `-`, and `--format json` sets `start_lost` and
 leaves out `started_at`. The other fields come from the outcome, which names the
 same run, version, actor and checksum.
 
@@ -91,7 +91,7 @@ migration's transaction, which is the point: a migration that failed and rolled
 back still leaves the record that it was attempted. A log written inside the
 transaction would describe only the runs that succeeded.
 
-`--json` prints the same attempts with the start and finish timestamps, the run
+`--format json` prints the same attempts with the start and finish timestamps, the run
 identifier, the checksum of the migration that ran, and the error. An attempt
 of a repeatable migration also carries `repeatable`, its identity. Start and
 finish timestamps are recorded in UTC, including when the applying process
@@ -154,7 +154,7 @@ connects: a reference the column shortened, or a charset replaced, would name
 another run.
 
 The run document reports the reference the written entries carry as
-`migration_log.run_reference`, and `ptah migrations log --json` reports
+`migration_log.run_reference`, and `ptah migrations log --format json` reports
 `run_reference` and `actor_origin` on each attempt. A run given no reference
 stores none, and neither document names one.
 
@@ -196,12 +196,12 @@ stopping a migration over its note would turn an investigation aid into an
 outage. Nothing in the table can record that it was not written to, so the run
 reports it:
 
-- `ptah migrations up --json` and `ptah migrations down --json` name each lost
+- `ptah migrations up --format json` and `ptah migrations down --format json` name each lost
   entry under `migration_log` in
   [the run document](../apply/#the-evidence-a-run-leaves), against the migration
   it belongs to. A table with no rows then has two different readings, and the
   document says which one applies.
-- Without `--json`, both commands close with a notice that names the
+- Without `--format json`, both commands close with a notice that names the
   migrations, after the line that says the run succeeded.
 - A program using the library asks `Migrator.MigrationLogReport`.
 

@@ -489,7 +489,7 @@ func TestMigrateDownRequiresAStop_FailurePath(t *testing.T) {
 	}{
 		{name: "no stop", wantErr: noStopRefusal},
 		{name: "a preview", args: []string{"--dry-run"}, wantErr: noStopRefusal},
-		{name: "a JSON document", args: []string{"--json"}, wantErr: noStopRefusal},
+		{name: "a JSON document", args: []string{"--format=json"}, wantErr: noStopRefusal},
 		{name: "a derived plan", args: []string{"--plan"}, wantErr: noStopRefusal},
 		{name: "an empty --to-tag", args: []string{"--to-tag", ""}, wantErr: noStopRefusal},
 		{name: "a --limit of 0, which sets no limit", args: []string{"--limit", "0"}, wantErr: "--limit 0 names no stop: " + noStopRefusal},

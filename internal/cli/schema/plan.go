@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -44,7 +45,6 @@ const (
 	planOutputFlag     = "output"
 	planSaveFlag       = "save"
 	planDryRunFlag     = "dry-run"
-	planJSONFlag       = "json"
 )
 
 type schemaPlanOptions struct {
@@ -103,7 +103,7 @@ adds to and never replaces, and the plan file records both. An extension
 --ignore-extension or ignore_extensions in ptah.yaml names is neither created
 nor dropped.
 
---json prints one versioned JSON document on standard output once the run
+--format json prints one versioned JSON document on standard output once the run
 starts, on success and on failure: whether the plan holds changes, the plan
 document with each statement's severity, the plan digest, and a typed refusal
 code when planning refused. With --dry-run the document carries the plan in
@@ -111,7 +111,7 @@ place of printing it. The digest covers the plan file's bytes, which the
 document does not carry: pass --output to have them. Everything written for a
 person goes to standard error. A command line refused before the run starts --
 an unknown flag, a flag value that does not parse, flags that cannot be
-combined, a positional argument -- prints no document. --json reads no
+combined, a positional argument -- prints no document. --format json reads no
 environment variable.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -145,15 +145,14 @@ environment variable.`,
 	flags.StringVar(&opts.output, planOutputFlag, "", "Plan file output path (default <name>"+atlasschema.PlanFileSuffix+")")
 	flags.BoolVar(&opts.save, planSaveFlag, false, "Save the plan to a local plan file")
 	flags.BoolVar(&opts.dryRun, planDryRunFlag, false, "Print the plan file document without saving it")
-	flags.BoolVar(&opts.jsonOutput, planJSONFlag, false,
-		"Print the run's result as one versioned JSON document, on success and on failure")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput,
+		"the run's result, on success and on failure")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
 	dbcli.RegisterExternalSchemaOptInFlag(flags)
 	dbcli.RegisterSchemaCommandTimeout(flags)
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	disableJSONEnvBinding(flags, planJSONFlag)
 	cmd.MarkFlagsMutuallyExclusive(planSaveFlag, planDryRunFlag)
 	cmd.MarkFlagsMutuallyExclusive(planOutputFlag, planDryRunFlag)
 	tablerebuild.Register(cmd)
@@ -193,9 +192,9 @@ func runSchemaPlan(cmd *cobra.Command, opts schemaPlanOptions) error {
 
 // planSchema computes the plan and saves or prints it as opts ask. What a
 // person reads goes to human; the plan document itself goes to standard output
-// only under --dry-run without --json, where it is the command's output.
+// only under --dry-run without --format json, where it is the command's output.
 //
-// It returns the evidence a --json run reports, and the error the command
+// It returns the evidence a --format json run reports, and the error the command
 // fails with. The evidence carries no plan when the error is not nil, and
 // carries the exclude selectors that matched nothing once the selection was
 // applied, whatever the error.
@@ -408,7 +407,7 @@ func planSchema(cmd *cobra.Command, opts schemaPlanOptions, human io.Writer) (re
 	}
 	evidence := atlasschema.PlanEvidence{Plan: &plan, Document: document, Undecided: undecided, UnmatchedExclude: unmatched, UnmatchedProtectedTables: unmatchedTables}
 	if opts.dryRun {
-		// Under --json the report carries the document, and printing it a
+		// Under --format json the report carries the document, and printing it a
 		// second time would put two JSON values on one stream.
 		if opts.jsonOutput {
 			return evidence, nil

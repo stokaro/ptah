@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemaprojection"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/mysqlcollation"
+	"ptah.run/internal/mysqlengine"
 	"ptah.run/internal/mysqlindex"
 )
 
@@ -34,6 +35,10 @@ const RowFormatProperty = "row_format"
 // same length, and an ENUM or SET type under the catalog's spelling of its
 // list; the read reports that type, so the projection holds it.
 //
+// The table is stored by the engine it declares, by any of its names, or by the
+// server's default one. A read reports that engine, so a table projected from a
+// declaration that names none still compares equal to one that names InnoDB.
+//
 // Whether each index and the primary key keep a KEY_BLOCK_SIZE hint depends
 // on the table's row format, which a conversion of one index's value cannot
 // see.
@@ -46,8 +51,8 @@ const RowFormatProperty = "row_format"
 // zero value is ready for concurrent use.
 type CreationService struct{}
 
-// ProjectTableCreations returns, for each table in order, its predicted
-// collations, the types its columns are stored as where a read reports
+// ProjectTableCreations returns, for each table in order, its storage engine,
+// its predicted collations, the types its columns are stored as where a read reports
 // another type, and the block-size observation of each of its indexes and of
 // its primary key. Another target wraps ptaherr.ErrUnsupportedDialect; an invalid
 // declared hint or owner setting wraps schemaext.ErrInvalidValue. Errors and
@@ -76,6 +81,11 @@ func (CreationService) ProjectTableCreations(ctx context.Context, request schema
 		}
 		result.Tables[i].Collation, result.Tables[i].ColumnCollations = collations.Default, collations.Inherited
 		result.Tables[i].ColumnTypes = collations.Stored
+		storage, err := storageOf(table.Declaration.Table)
+		if err != nil {
+			return schemaprojection.TableCreationResult{}, fmt.Errorf("table %q: %w", table.Declaration.Table.Name, err)
+		}
+		result.Tables[i].Observed = append(result.Tables[i].Observed, schemaext.FacetRecord{Subject: table.Subject, Values: storage})
 		retained := mysqlindex.KeepsBlockSize(request.Target, table.Declaration.Table.Overrides[request.Target][RowFormatProperty])
 		holders := make([]holder, 0, len(table.Declaration.Indexes)+1)
 		for _, index := range table.Declaration.Indexes {
@@ -97,6 +107,24 @@ func (CreationService) ProjectTableCreations(ctx context.Context, request schema
 		}
 	}
 	return result, ctx.Err()
+}
+
+// storageOf is the table options a read reports for a table created from the
+// declaration. A server default is marked as one, so a copy of the table need
+// not state it.
+func storageOf(table schemamodel.Table) (schemaext.Facets, error) {
+	options, err := mysqlengine.Declared(table)
+	if err != nil {
+		return schemaext.Facets{}, err
+	}
+	observed := &mysqlschema.ObservedTable{Engine: mysqlengine.Default, DefaultEngine: true}
+	if options != nil {
+		observed.Charset = options.Charset
+		if options.Engine != "" {
+			observed.Engine, observed.DefaultEngine = mysqlengine.Stored(options.Engine), false
+		}
+	}
+	return schemaext.NewFacets(observed)
 }
 
 // holder is an index or a primary key whose hint is predicted.

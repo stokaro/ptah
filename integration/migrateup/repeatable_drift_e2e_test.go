@@ -98,6 +98,7 @@ func TestRepeatableMigrationsDriftE2E_HappyPath(t *testing.T) {
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s", result.Stderr))
 		c.Assert(document.DriftCheck, qt.DeepEquals, &migrator.DriftCheck{
 			Outcome:             migrator.DriftClean,
+			ExpectedSchema:      migrator.ExpectedReplayed,
 			Replayed:            []int64{1},
 			ReplayedKeys:        []string{"1"},
 			ReplayedRepeatables: []string{"account_names"},

@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // IndexService reports captured index options. Its zero value is usable and
@@ -24,26 +25,20 @@ func IndexDefinitions() []schemaext.ReportDefinition {
 // index value, counting the options it states, as
 // [TableService.ReportValues] does.
 func (IndexService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportIndex)
+}
+
+func reportIndex(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	parser, err := reportedParser(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	count := 0
+	if parser != "" {
+		count = 1
 	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		parser, err := reportedParser(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		count := 0
-		if parser != "" {
-			count = 1
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: mysqlschema.IndexKind,
-			Counts: []schemaext.MetricCount{{Name: "mysql_index_options", Value: count}}})
-	}
-	return reports, ctx.Err()
+	return schemaext.ValueReport{Kind: mysqlschema.IndexKind,
+		Counts: []schemaext.MetricCount{{Name: "mysql_index_options", Value: count}}}, nil
 }
 
 func reportedParser(value schemaext.Value, representation schemaext.Representation) (string, error) {

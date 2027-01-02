@@ -83,7 +83,7 @@ func TestProviderNativeCommands_RefuseAProviderThatCannotPlanTheStatementStyle(t
 func TestProviderNativeSchemaApplyCommand(t *testing.T) {
 	c := qt.New(t)
 	f := nativeCommandFixture(c)
-	applied := f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve", "--json")
+	applied := f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 	var report atlasschema.ApplyReport
 	c.Assert(json.Unmarshal([]byte(applied), &report), qt.IsNil)
 	c.Assert(report.ContractVersion, qt.Equals, atlasschema.ApplyReportContractVersion)
@@ -95,13 +95,13 @@ func TestProviderNativeSchemaApplyCommand(t *testing.T) {
 	c.Assert(report.Units[0].Native.Subject, qt.Equals, "items")
 	c.Assert(report.Units[0].Native.Severity, qt.Equals, safety.Safe)
 	c.Assert(f.success(c, "inspect", "--format", "json"), qt.Contains, `"Name": "added"`)
-	c.Assert(f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve", "--json"), qt.Contains, `"outcome": "no-changes"`)
+	c.Assert(f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--auto-approve", "--format=json"), qt.Contains, `"outcome": "no-changes"`)
 }
 
 func TestProviderNativeSchemaApplyRefusesTransactionBeforeWrite(t *testing.T) {
 	c := qt.New(t)
 	f := nativeCommandFixture(c)
-	_, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--tx-mode", "file", "--auto-approve", "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--tx-mode", "file", "--auto-approve", "--format=json")
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(diagnostics, qt.Contains, "requires execution outside a transaction")
 	c.Assert(f.success(c, "inspect", "--format", "json"), qt.Not(qt.Contains), `"Name": "added"`)
@@ -132,7 +132,7 @@ func TestProviderNativePreparedPlanPreservesOperations(t *testing.T) {
 func TestProviderNativeSchemaApplyPreviewWritesNothing(t *testing.T) {
 	c := qt.New(t)
 	f := nativeCommandFixture(c)
-	previewed := f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--dry-run", "--json")
+	previewed := f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--dry-run", "--format=json")
 	var report atlasschema.ApplyReport
 	c.Assert(json.Unmarshal([]byte(previewed), &report), qt.IsNil)
 	c.Assert(report.Outcome, qt.Equals, atlasschema.ApplyOutcomeDryRun)
@@ -150,7 +150,7 @@ func TestProviderNativeSchemaApplyCancellation(t *testing.T) {
 	command.SetOut(&out)
 	command.SetErr(&diagnostics)
 	command.SetIn(strings.NewReader("NO\n"))
-	code := root.RunContext(c.Context(), command, f.arguments("apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--json")...)
+	code := root.RunContext(c.Context(), command, f.arguments("apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--format=json")...)
 	f.assertStopped(c)
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics.String()))
 	var report atlasschema.ApplyReport

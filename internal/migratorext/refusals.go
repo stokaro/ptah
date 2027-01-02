@@ -130,17 +130,9 @@ func unquotedName(name string) string {
 // afterParentheses returns the index after the parenthesis that closes the one
 // at index open, or -1 where none does.
 func afterParentheses(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-		}
-		if depth == 0 {
-			return i + 1
-		}
+	closing, closed := lexer.Closing(tokens, open)
+	if !closed {
+		return -1
 	}
-	return -1
+	return closing + 1
 }

@@ -10,8 +10,8 @@ import (
 )
 
 // retirable is a generation that may be destroyed: nothing reads it, nothing
-// depends on it, the plan actually destroys something, the caller holds the
-// permission and the approval is bound to this exact plan.
+// depends on it, the plan actually destroys something and the approval is bound
+// to this exact plan.
 func retirable() (
 	embedcutover.RetirementPlan,
 	embedcutover.RetirementState,
@@ -29,10 +29,7 @@ func retirable() (
 		RowCount:    120_000,
 	}
 	state := embedcutover.RetirementState{}
-	observed := embedcutover.Observed{
-		ActivePointer: "gen-new",
-		Permissions:   []embedcutover.Permission{embedcutover.PermissionRetire},
-	}
+	observed := embedcutover.Observed{ActivePointer: "gen-new"}
 	approval := &embedcutover.Approval{PlanDigest: plan.Digest(), Approver: "an operator"}
 	policy := embedcutover.Policy{RequireExactApproval: true}
 	return plan, state, observed, approval, policy
@@ -58,12 +55,7 @@ func TestDecideRetirement_RefusesWhatIsStillNeeded(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "queries read it",
-			change: func(s *embedcutover.RetirementState, _ *embedcutover.Observed) { s.IsActive = true },
-			want:   "queries read this generation, so retiring it would leave them nothing to read",
-		},
-		{
-			name: "the pointer says so even when the state does not",
+			name: "queries read it",
 			change: func(_ *embedcutover.RetirementState, o *embedcutover.Observed) {
 				o.ActivePointer = "gen-old"
 			},
@@ -181,21 +173,6 @@ func TestDecideRetirement_TheApprovalBindsToWhatIsDestroyed(t *testing.T) {
 			c.Assert(blockersJoined(decision), qt.Contains, "the approval is bound to plan ")
 		})
 	}
-}
-
-// TestDecideRetirement_NeedsItsOwnPermission keeps a cutover permission from
-// authorizing a destruction.
-func TestDecideRetirement_NeedsItsOwnPermission(t *testing.T) {
-	c := qt.New(t)
-	plan, state, observed, approval, policy := retirable()
-	observed.Permissions = []embedcutover.Permission{
-		embedcutover.PermissionCutover, embedcutover.PermissionRollback,
-	}
-
-	decision := embedcutover.DecideRetirement(plan, state, observed, approval, policy)
-
-	c.Assert(decision.Allowed, qt.IsFalse)
-	c.Assert(decision.Blockers, qt.Contains, "the caller does not hold inference:retire")
 }
 
 // TestDecideRetirement_RequiresAnApprovalWhereThePolicyDoesAndNotWhereItDoesNot

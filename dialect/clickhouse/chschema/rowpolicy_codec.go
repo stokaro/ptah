@@ -80,30 +80,22 @@ func observedRowPolicyShape(data json.RawMessage) error {
 // selection's keys, nil when the policy has no roles property, so a caller can
 // tell an empty selection from an absent one.
 func rowPolicyShape(data json.RawMessage, allowed, required []string) (map[string]json.RawMessage, error) {
-	fields, err := wireObject(data, "row policy", allowed, required)
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "ClickHouse row policy", Allowed: allowed, Required: required,
+		NonEmpty: []string{"filter", "composition", "struct_name", "normalized_filter"}})
 	if err != nil {
 		return nil, err
-	}
-	for _, key := range []string{"filter", "composition", "struct_name", "normalized_filter"} {
-		if string(fields[key]) == `""` {
-			return nil, fmt.Errorf("%w: ClickHouse row policy property %q cannot be empty; omit it instead", schemaext.ErrInvalidValue, key)
-		}
 	}
 	roles, found := fields["roles"]
 	if !found {
 		return nil, nil
 	}
-	selection, err := wireObject(roles, "row policy roles", []string{"all", "names", "except"}, nil)
+	selection, err := schemaext.DecodeObject(roles, schemaext.ObjectShape{Name: "ClickHouse row policy roles",
+		Allowed: []string{"all", "names", "except"}, NonEmpty: []string{"names", "except"}})
 	if err != nil {
 		return nil, err
 	}
 	if string(selection["all"]) == "false" {
 		return nil, fmt.Errorf("%w: ClickHouse row policy roles property %q is true or omitted", schemaext.ErrInvalidValue, "all")
-	}
-	for _, key := range []string{"names", "except"} {
-		if string(selection[key]) == "[]" {
-			return nil, fmt.Errorf("%w: ClickHouse row policy roles property %q cannot be empty; omit it instead", schemaext.ErrInvalidValue, key)
-		}
 	}
 	return selection, nil
 }

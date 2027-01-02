@@ -841,7 +841,7 @@ func TestChanges_ListsEveryRoundingOnAnUnregisteredDialect(t *testing.T) {
 
 // TestUnread_RefusesEveryChangeOnAnUnregisteredDialect refuses, without a connection,
 // each change on an engine whose values Ptah cannot read, names the column with both
-// types and the way to ask for the change, and marks each column unread under --json.
+// types and the way to ask for the change, and marks each column unread under --format json.
 func TestUnread_RefusesEveryChangeOnAnUnregisteredDialect(t *testing.T) {
 	c := qt.New(t)
 	changes := []roundingscan.Change{

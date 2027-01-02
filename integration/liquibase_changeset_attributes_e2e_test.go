@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // liquibaseVacuumChangelog creates a table and then runs VACUUM, which SQLite
@@ -30,8 +32,7 @@ func TestLiquibaseChangesetAttributesE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	t.Run("runInTransaction false applies outside a transaction", func(t *testing.T) {
 		c := qt.New(t)
@@ -80,8 +81,7 @@ func TestLiquibaseChangesetAttributesE2E_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	work := c.TempDir()
 	writeLiquibaseSource(c, work, "changelog.xml",
 		`<databaseChangeLog><changeSet id="1" author="s" failOnError="false"><sql>DROP TABLE absent;</sql></changeSet></databaseChangeLog>`)
@@ -108,8 +108,7 @@ func TestLiquibaseChangesetAttributesCompatE2E_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	t.Cleanup(cancel)
-	binary := filepath.Join(c.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Compat)
 
 	t.Run("numbered no-transaction file applies", func(t *testing.T) {
 		c := qt.New(t)

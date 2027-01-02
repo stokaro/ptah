@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/internal/rundiag"
@@ -36,19 +37,42 @@ import (
 // manages publications only from the first one the desired schema declares
 // ([pgpublication.Managed]), so until then the comparison leaves every one
 // alone, and a report that said nothing of them would read as one that
-// covered them. A nil current has none, and a nil desired adds no
-// publication.
+// covered them. It adds the parts of the objects both sides have that desired does
+// not state; see [Unstated]. A nil current has none, and a nil desired adds no
+// publication and no part.
 func NotCompared(desired *schemamodel.Database, current *catalog.Database) []catalog.UnmodeledObject {
 	if current == nil {
 		return nil
 	}
-	objects := current.UnmodeledObjects
+	objects := append(slices.Clip(current.UnmodeledObjects), Unstated(desired, current)...)
 	if desired == nil || pgpublication.Managed(desired.FeatureObjects) {
 		return objects
 	}
 	for _, name := range pgpublication.Names(current.FeatureObjects) {
 		objects = append(slices.Clip(objects), catalog.UnmodeledObject{Kind: "publication", Name: name,
 			Reason: "the desired schema declares no publication, and Ptah compares publications only once it declares one"})
+	}
+	return objects
+}
+
+// Unstated returns the parts of the objects both sides have that desired does not
+// state, such as a value of a ClickHouse named collection a statement names a
+// variable for. The comparison of the two pairs the objects and says nothing of
+// such a part, which reads as if the two agreed on it. See
+// [schemaext.UnstatedParts].
+func Unstated(desired *schemamodel.Database, current *catalog.Database) []catalog.UnmodeledObject {
+	if desired == nil || current == nil {
+		return nil
+	}
+	return Parts(schemaext.UnstatedParts(desired.FeatureObjects, current.FeatureObjects))
+}
+
+// Parts are parts in the form a report lists an object nothing compares in, each
+// named by its object and its own name.
+func Parts(parts []schemaext.UnstatedPart) []catalog.UnmodeledObject {
+	var objects []catalog.UnmodeledObject
+	for _, part := range parts {
+		objects = append(objects, catalog.UnmodeledObject{Kind: part.Label, Name: part.Subject.Name.Source + "." + part.Name, Reason: part.Reason})
 	}
 	return objects
 }

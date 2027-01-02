@@ -77,7 +77,7 @@ func replayAppliedOptions(target *dbschema.DatabaseConnection, shadowURL, header
 	return shadow.AppliedVerifyOptions{
 		Runtime:           builtintest.Runtime(),
 		ShadowDatabaseURL: shadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		Migrations:        must.Must(migrator.NewFSMigrationProvider(replayHistory(header))).Migrations(),
 		Dialect:           target.Info().Dialect,
 	}
@@ -87,7 +87,7 @@ func replayRollbackOptions(target *dbschema.DatabaseConnection, shadowURL, heade
 	return shadow.RollbackVerifyOptions{
 		TargetConnection:  target,
 		ShadowDatabaseURL: shadowURL,
-		FS:                replayHistory(header),
+		MigrationsFS:      replayHistory(header),
 		CurrentVersion:    2,
 		TargetVersion:     1,
 	}
@@ -95,11 +95,11 @@ func replayRollbackOptions(target *dbschema.DatabaseConnection, shadowURL, heade
 
 func replayDynamicRollbackOptions(target *dbschema.DatabaseConnection, devURL, header string) shadow.DynamicRollbackOptions {
 	return shadow.DynamicRollbackOptions{
-		Runtime:          builtintest.Runtime(),
-		TargetConnection: target,
-		DevDatabaseURL:   devURL,
-		FS:               replayHistory(header),
-		TargetVersion:    1,
+		Runtime:           builtintest.Runtime(),
+		TargetConnection:  target,
+		ShadowDatabaseURL: devURL,
+		MigrationsFS:      replayHistory(header),
+		TargetVersion:     1,
 	}
 }
 
@@ -107,7 +107,7 @@ func replayBaselineOptions(target *dbschema.DatabaseConnection, shadowURL, heade
 	return shadow.BaselineVerifyOptions{
 		Runtime:           builtintest.Runtime(),
 		ShadowDatabaseURL: shadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsFS:      replayHistory(header),
 		Version:           2,
 		Dialect:           target.Info().Dialect,

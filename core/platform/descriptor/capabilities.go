@@ -34,6 +34,24 @@ type Capabilities struct {
 	// Versions is the ladder a server version climbs. The zero value is no
 	// ladder: every version receives DefaultPreset.
 	Versions Versions `json:"versions,omitzero"`
+	// Compatible are servers of other products that speak the dialect and
+	// have no dialect of their own here. Their version strings open with the
+	// version of this dialect they imitate, so without an entry such a server
+	// climbs Versions as if it were this product.
+	Compatible []CompatibleServer `json:"compatible,omitempty"`
+}
+
+// CompatibleServer is a server of another product that speaks a dialect, such
+// as TiDB, which answers the MySQL protocol as "8.0.11-TiDB-v8.5.8".
+type CompatibleServer struct {
+	// Name is the product as a message names it, such as "TiDB".
+	Name string `json:"name"`
+	// BannerToken is the lowercase text that names the product in its version
+	// string, such as "-tidb-". The product's own version follows it.
+	BannerToken string `json:"banner_token"`
+	// Versions is the ladder the product's own version climbs. It is stated as
+	// a dialect's is, and a product without one is refused.
+	Versions Versions `json:"versions"`
 }
 
 // Preset is a capability set a descriptor declares by name.

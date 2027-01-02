@@ -214,7 +214,7 @@ func TestSchemaApplyJSONKeepsTheRatingOffTheDocument(t *testing.T) {
 	c := qt.New(t)
 	f := newPromptFixture(c)
 
-	stdout, stderr, err := runSchemaStreamsWithInput("no\n", "apply", "--db-url", f.dbURL, "--schema-file", f.dropping, "--json")
+	stdout, stderr, err := runSchemaStreamsWithInput("no\n", "apply", "--db-url", f.dbURL, "--schema-file", f.dropping, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)

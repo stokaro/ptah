@@ -28,12 +28,16 @@ while IFS= read -r escape; do
 	fail "$escape refers outside $action_dir, which does not exist once published"
 done < <(git grep -nE '\.\./|\$GITHUB_WORKSPACE' -- "$action_dir" || true)
 
-# Every script the action names must exist, so a rename cannot leave the
-# published copy calling a file nobody ships.
-while IFS= read -r referenced; do
-	[[ -f "$action_dir/$referenced" ]] || fail "$action_dir/action.yml runs $referenced, which is not in the directory"
-done < <(grep -oE '\$(GITHUB_ACTION_PATH|\{ *github\.action_path *\})/[A-Za-z0-9_.-]+' "$action_dir/action.yml" |
-	sed -E 's|.*/||' | sort -u)
+# Every script an action names must exist, so a rename cannot leave the
+# published copy calling a file nobody ships. A directory can hold another
+# action, whose scripts are beside it or beside the action of the root.
+while IFS= read -r manifest; do
+	while IFS= read -r referenced; do
+		[[ -f "$(dirname "$manifest")/$referenced" || -f "$action_dir/$referenced" ]] ||
+			fail "$manifest runs $referenced, which is not in the directory"
+	done < <(grep -oE '\$(GITHUB_ACTION_PATH|\{ *github\.action_path *\})/[A-Za-z0-9_.-]+' "$manifest" |
+		sed -E 's|.*/||' | sort -u)
+done < <(git ls-files -- "$action_dir/action.yml" "$action_dir/*/action.yml")
 
 # The published README says where it is edited. Without that line the copy
 # invites edits that the next publish discards.

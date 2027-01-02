@@ -32,12 +32,19 @@ const dialectDeclaration = "core/platform"
 
 // dialectNameRoots start the shared set of stokaro/ptah#4204: code that a new
 // database engine should not have to edit. They are the neutral layer and the
-// shared SQL reader the owner rules already hold, and the library tree a
-// caller imports: core, migration, dbschema and catalog. sharedPackageSet adds
-// what they link and says what it leaves out.
+// shared SQL reader the owner rules already hold, the library tree a caller
+// imports (core, migration, dbschema and catalog), and the commands.
+// sharedPackageSet adds what they link and says what it leaves out.
 var dialectNameRoots = slices.Concat(neutralRoots, sqlReaderRoots, []string{
-	"core", "migration", "dbschema", "catalog",
+	"core", "migration", "dbschema", "catalog", "internal/cli",
 })
+
+// dialectNameExempt are packages whose subject is a list of engines, so that an
+// edit for a new engine is their purpose. internal/capabilityprobe declares the
+// release lines and holds what was measured on each of them, and
+// internal/atlascompatpolicy says what the Atlas community binary does on each
+// engine it has.
+var dialectNameExempt = []string{"internal/capabilityprobe", "internal/atlascompatpolicy"}
 
 // requiredDialectNamePackages must be in the shared set for the rule to mean
 // anything. A rename that took one out of the set would otherwise lower the
@@ -46,6 +53,7 @@ var requiredDialectNamePackages = []string{
 	"core/platform/capability", "core/platform/identifier", "core/query", "core/sqlutil",
 	"dbschema", "migration/migrator", "migration/planner", "migration/schemadiff/internal/compare",
 	"internal/parser", "internal/sqlschema", "internal/schemaprep",
+	"internal/cli/migrateup", "internal/cli/schema", "internal/preflight",
 }
 
 // dialectNameFloor is the fewest shared packages the rule may measure. The set
@@ -224,7 +232,7 @@ var engineAbbreviations = []string{"pg", "ora"}
 //     "builtin", as engine/builtin, which composes the bundled owners, and
 //     internal/builtinlowering, which sets their lowering hooks, do. The
 //     bundle is the composition root #4204 allows to name every engine;
-//   - it is the declaring package itself;
+//   - it is the declaring package itself, or a package of dialectNameExempt;
 //   - a segment of its path names an engine: the segment is, or begins with,
 //     a spelling NormalizeDialect accepts, the name of a dialect owner, or an
 //     abbreviation above. A name ending in "db" counts without it as well, as
@@ -256,7 +264,7 @@ func sharedPackageSet(loaded []*packages.Package, tracked, spellings map[string]
 	}
 
 	eligible := func(rel string) bool {
-		if rel == "" || !tracked[rel] || rel == dialectDeclaration {
+		if rel == "" || !tracked[rel] || rel == dialectDeclaration || slices.Contains(dialectNameExempt, rel) {
 			return false
 		}
 		if _, owned := ownerFamily(rel); owned {

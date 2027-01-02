@@ -187,7 +187,7 @@ dialect that cannot lock is not measured here.
 
 `--dry-run` prints the planned SQL and stops where the prompt would be. A plan a
 real run refuses ahead of the prompt fails here too, at the same exit code and
-`--json` outcome:
+`--format json` outcome:
 
 ```console
 ptah schema apply --db-url "sqlite://app.db" --schema-file schema.sql --dry-run
@@ -450,7 +450,7 @@ fail when the schema did not converge runs `ptah schema compare --exit-code` or
 
 ## Read the result in a script
 
-`--json` on `ptah schema plan` and `ptah schema apply` prints one JSON document
+`--format json` on `ptah schema plan` and `ptah schema apply` prints one JSON document
 on standard output for every run that starts, on success and on failure. The
 text a person reads goes to standard error instead: the planned operations, the
 confirmation prompt, and the `error:` line. The exit codes stay the same. A
@@ -461,15 +461,14 @@ internal error: ...`.
 
 A command line refused before the run starts prints no document, because no
 run exists to report. An unknown flag, a flag value that does not parse
-(`--json=maybe`, or a `PTAH_*` variable such as `PTAH_DRY_RUN=maybe`), flags
+(`--format=maybe`, or a `PTAH_*` variable such as `PTAH_DRY_RUN=maybe`), flags
 that cannot be combined (`--save` with `--dry-run`, `--to` with `--root-dir`)
 and a positional argument each leave standard output empty, print the
 `error:` line on standard error, and exit `2`. Nothing ran.
 
-`--json` has to be typed on the command line: it reads no environment variable.
-`PTAH_JSON` is what the versioned commands read, and a value exported for them
-must not change what standard output means for a schema verb that never asked
-for a document. `--edit` is refused under `--json` and reported as `failed`,
+`--format json` has to be on the command line:
+[no variable chooses an output format](../../reference/configuration/#output-formats).
+`--edit` is refused under `--format json` and reported as `failed`,
 because the editor waits for a person and writes to the stream the document is
 on.
 
@@ -477,7 +476,7 @@ Against the database this page has converged, a plan reports that nothing is
 left to change:
 
 ```console
-ptah schema plan --db-url "sqlite://app.db" --schema-file schema.sql --dry-run --json
+ptah schema plan --db-url "sqlite://app.db" --schema-file schema.sql --dry-run --format json
 ```
 
 Expected output on standard output:
@@ -494,7 +493,7 @@ The plan file saved earlier was computed against the database before it
 changed, so applying it again is refused, and the document names the reason:
 
 ```console exits=2
-ptah schema apply --db-url "sqlite://app.db" --plan add-created-at.plan.json --auto-approve --json
+ptah schema apply --db-url "sqlite://app.db" --plan add-created-at.plan.json --auto-approve --format json
 ```
 
 Expected output includes, on standard output:
@@ -544,7 +543,7 @@ Against a database whose password the URL gets wrong, the plan reports:
 | Field | Meaning |
 | --- | --- |
 | `outcome` | `changes`, `no-changes`, `refused` or `failed` |
-| `plan_digest` | SHA-256 of the plan file, as `sha256:<hex>`: the bytes `--save` and `--output` write and `--dry-run` prints without `--json` |
+| `plan_digest` | SHA-256 of the plan file, as `sha256:<hex>`: the bytes `--save` and `--output` write and `--dry-run` prints without `--format json` |
 | `plan_path` | Where `--save` or `--output` wrote the file |
 | `plan` | The plan file itself, with each statement's `sql`, `severity`, `reason` and [`effects`](../../reference/statement-effects/), the plan-level `destructive` flag, and the `name` and fingerprints that identify it |
 | `undecided` | The declared objects the comparison could not check; see [Undecided objects](#undecided-objects) |
@@ -568,7 +567,7 @@ the plan file, and those are not in the document: encoding `plan` again does not
 reproduce them. A caller that needs the bytes, to
 compare them with `plan_digest`, to sign them with `ptah schema approve` or to
 pass them to `ptah schema apply --plan`, runs `ptah schema plan --output <path>
---json` and reads the file.
+--format json` and reads the file.
 
 ### The apply document
 
@@ -694,7 +693,7 @@ names no plan, because the gate runs before the file is decoded.
   re-run `schema plan` against the current database and review the fresh plan
   ```
 
-  Under `--json` it is the refusal code [`stale-plan`](#refusal-codes).
+  Under `--format json` it is the refusal code [`stale-plan`](#refusal-codes).
 
 ## A table declared in another schema
 

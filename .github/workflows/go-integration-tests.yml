@@ -752,6 +752,23 @@ jobs:
             --lower-case-table-names=1 --performance-schema=ON \
             --performance-schema-instrument=wait/lock/metadata/sql/mdl=ON
 
+      # TiDB speaks the MySQL protocol and is served on a best-effort basis: a
+      # few tests read, change and clean a database on it, and no cell of the
+      # capability matrix names it. Only the tests that ask for dbtarget.TiDB
+      # use it. The image has no client, so the runner's asks it.
+      - name: Start a TiDB server
+        run: |
+          # renovate: datasource=docker depName=pingcap/tidb
+          docker run --detach --name ptah-tidb \
+            --publish 4000:4000 \
+            pingcap/tidb:v8.5.8
+
+          deadline=$((SECONDS + 120))
+          until mysql -h 127.0.0.1 -P 4000 -u root -e 'SELECT 1' >/dev/null 2>&1; do
+            if (( SECONDS > deadline )); then docker logs ptah-tidb; exit 1; fi
+            sleep 2
+          done
+
       # A MySQL server started with --partial-revokes=ON, under which a
       # database grant reads "%" and "_" as the characters themselves. The
       # setting is global, so a test that turned it on in the shared server
@@ -1042,6 +1059,36 @@ jobs:
             fi
           done
 
+      # A ClickHouse account manages named collections only where the users
+      # configuration gives it named_collection_control; no GRANT does. The image
+      # creates ptah_user without it, so the file below adds it on both release
+      # lines and on the drop-limit 26.12 server, which a test takes as the server
+      # of a target beside the one of its dev database. The step creates and drops
+      # a collection, since a server that did not read the file would fail the
+      # tests an hour later.
+      - name: Let ptah_user manage ClickHouse named collections
+        run: |
+          config="$RUNNER_TEMP/clickhouse-named-collections.xml"
+          cat > "$config" <<'XML'
+          <clickhouse>
+            <users>
+              <ptah_user>
+                <named_collection_control>1</named_collection_control>
+                <show_named_collections>1</show_named_collections>
+                <show_named_collections_secrets>1</show_named_collections_secrets>
+              </ptah_user>
+            </users>
+          </clickhouse>
+          XML
+          # docker cp keeps the mode, and one of the images has no chmod.
+          chmod 0644 "$config"
+          for container in "${{ job.services.clickhouse.id }}" "${{ job.services['clickhouse-legacy'].id }}" "${{ job.services['clickhouse-drop-limit'].id }}"; do
+            docker cp "$config" "$container:/etc/clickhouse-server/users.d/named-collections.xml"
+            for query in "SYSTEM RELOAD CONFIG" "CREATE NAMED COLLECTION ptah_probe AS k = 'v'" "DROP NAMED COLLECTION ptah_probe"; do
+              docker exec "$container" clickhouse-client --user ptah_user --password ptah_password --query "$query"
+            done
+          done
+
       - name: Grant MySQL routine-creation privilege
         run: |
           mysql -h 127.0.0.1 -P 3306 -u root -proot_password \
@@ -1261,6 +1308,8 @@ jobs:
           MARIADB_DEV_SERVER_URL: "mariadb://root:root_password@127.0.0.1:3317/"
           # MariaDB 11.8, with an account that creates the test's databases.
           MARIADB_11_8_TEST_URL: "mariadb://root:root_password@tcp(127.0.0.1:3318)/mysql"
+          # TiDB, with an account that creates the test's databases.
+          TIDB_TEST_URL: "mysql://root@127.0.0.1:4000/test"
           # A server of each engine that folds names to lower case, as a
           # whole: the URL names no database.
           MYSQL_FOLDED_SERVER_URL: "mysql://root:root_password@127.0.0.1:3319/"
@@ -1407,7 +1456,7 @@ jobs:
         env:
           SQLSERVER_URL: "sqlserver://sa:P%40ssw0rd-ptah-2026@localhost:1433?database=master&encrypt=disable"
         run: |
-          ./integration-test --databases=sqlserver --scenarios=apply_incremental_migrations,rollback_migrations,upgrade_to_specific_version,check_current_version,read_actual_db_schema,dry_run_support,operation_planning,failure_diagnostics,idempotency_reapply,idempotency_up_to_date,parallel_migrate_smoke,cleanup_support,dynamic_circular_dependencies,dynamic_sqlserver_identity_schema_bracket_reserved_words --report=stdout,txt,json,html --verbose --output=./reports
+          ./integration-test --databases=sqlserver --report=stdout,txt,json,html --verbose --output=./reports
 
       - name: Upload integration test reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

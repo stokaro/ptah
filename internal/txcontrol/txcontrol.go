@@ -93,7 +93,7 @@ func Controls(statement, dialect string) bool {
 		return plsqlControls(statement, options, services)
 	}
 	if blocks.compound {
-		if tokens := significantTokens(statement, options); compoundStatement(tokens) {
+		if tokens := lexer.Significant(statement, options); compoundStatement(tokens) {
 			return compoundControls(tokens, services)
 		}
 	}
@@ -215,7 +215,7 @@ func autocommitTarget(tokens []lexer.Token) bool {
 // plsqlControls is [Controls] for a statement of a dialect whose bodies are
 // PL/SQL.
 func plsqlControls(statement string, options lexer.Options, services migratorext.Services) bool {
-	tokens := significantTokens(statement, options)
+	tokens := lexer.Significant(statement, options)
 	switch {
 	case anonymousBlock(tokens):
 		return blockControls(tokens, options, services)
@@ -306,7 +306,7 @@ const dynamicSQLPackage = "DBMS_SQL"
 
 // unreadDynamicSQL is [UnreadDynamicSQL] for a statement of a PL/SQL dialect.
 func unreadDynamicSQL(statement string, options lexer.Options) string {
-	tokens := significantTokens(statement, options)
+	tokens := lexer.Significant(statement, options)
 	if !anonymousBlock(tokens) && (len(tokens) == 0 || !tokens[0].MatchIdentifierValue("CALL")) {
 		return ""
 	}
@@ -386,7 +386,7 @@ var controlStarts = []string{
 // inside the literal, and that word cannot start a statement that controls
 // transaction state.
 func (e executed) leadingWordDecides(options lexer.Options) bool {
-	tokens := significantTokens(e.text, options)
+	tokens := lexer.Significant(e.text, options)
 	if len(tokens) == 0 || tokens[0].Type != lexer.TokenIdentifier || tokens[0].End >= len(e.text) {
 		return false
 	}
@@ -437,28 +437,11 @@ func startsBlockStatement(previous lexer.Token) bool {
 // controls reports whether statement, read by its own words, controls
 // transaction state.
 func controls(statement string, options lexer.Options, services migratorext.Services) bool {
-	tokens := significantTokens(statement, options)
+	tokens := lexer.Significant(statement, options)
 	if len(tokens) == 0 {
 		return false
 	}
 	return isPrimary(tokens, services) || setsTransaction(tokens, services)
-}
-
-// significantTokens tokenizes source and drops whitespace and comments.
-func significantTokens(source string, options lexer.Options) []lexer.Token {
-	lexr := lexer.NewLexerWithOptions(source, options)
-	var tokens []lexer.Token
-	for {
-		token := lexr.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
 }
 
 // isPrimary reports whether a statement opens, ends or marks a transaction.

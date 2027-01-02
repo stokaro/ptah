@@ -68,6 +68,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `dbschema/azuresql` | Register Microsoft Entra authentication for SQL Server with `Register()` before connecting. |
 | `dialect/mysql/mysqllint` | The MySQL owner's migration lint rules for MySQL and MariaDB, published as data and checked once per run. |
 | `dialect/mysql/mysqlroutine` | The MySQL owner's routine body reader for MySQL and MariaDB compound and `RETURN` bodies. |
+| `dialect/mysql/mysqlsecondary` | Model, codecs and every stage's service for the `SECONDARY_ENGINE` of a MySQL HeatWave table and its `NOT SECONDARY` columns. |
 | `dialect/postgres/pglint` | The PostgreSQL owner's migration lint rules, published as data and checked once per run. |
 | `dialect/postgres/pgroutine` | The PostgreSQL owner's routine body reader and typed function evaluation properties. |
 | `dialect/postgres/pgtable` | Typed PostgreSQL table persistence, comparison, planning, and reversal. |
@@ -76,6 +77,8 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `dialect/postgres/pgproject` | PostgreSQL constraint backing-index and column effects. |
 | `dialect/postgres/pgrole` | PostgreSQL role configuration settings: the declared and observed facets, their comparison and the `ALTER ROLE ... SET` and `RESET` operation. |
 | `dialect/postgres/pgrolerender` | The renderer of role settings, and the statements that give a new role its declared values. |
+| `dialect/clickhouse/chcollection` | Model, codecs and every stage's service for ClickHouse named collections, whose values no model or statement holds. |
+| `dialect/clickhouse/chprofile` | Model, codecs and every stage's service for ClickHouse settings profiles. |
 | `dialect/clickhouse/chlint` | ClickHouse migration lint rules for table swaps, column mutations and materialization over existing parts. |
 | `dialect/clickhouse/chprepare` | ClickHouse key membership, retained settings, and CREATE defaults. |
 | `dialect/clickhouse/chprobe` | Server-normalized row policy filters. |
@@ -149,6 +152,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `feature/pgextension/extensionrender` | Rendering of the PostgreSQL extension operations. |
 | `feature/pgextension/extensionreport` | Inventory counts of PostgreSQL extensions. |
 | `feature/pgextension/extensionreverse` | Reversal of PostgreSQL extension changes. |
+| `feature/pgaggregate` | Model, codecs and every stage's service for PostgreSQL user-defined aggregates. |
 | `feature/pgdefaultprivilege` | Desired and observed default ACLs, identities, changes, operations, and codecs. |
 | `feature/pgdefaultprivilege/privilegecompare` | Default ACL comparison with global built-in rights and knowledge limits. |
 | `feature/pgdefaultprivilege/privilegeconvert` | Default ACL conversion with coverage preservation. |
@@ -207,7 +211,9 @@ import "ptah.run/engine/builtin"
 
 `engine.New` registers caller-supplied providers; duplicate targets and aliases
 are refused. `builtin.New` selects the bundled providers and accepts explicit
-additional providers. Additional targets keep their own services; an omitted
+additional providers. `builtin.Select` takes the bundled owners a caller names,
+such as `pgextension.Owner`, each with its source readers, codecs and services.
+Additional targets keep their own services; an omitted
 service remains unavailable. Conflicting target names are refused. Runtime services
 propagate errors and cancellation without partial output. Rendering returns one
 `Fragments` entry per input node: empty for no output, or holding one or more
@@ -401,6 +407,12 @@ writes around every name. `ForeignKeyIndexes` finds the index a server builds
 for a foreign key, as MySQL and MariaDB do, so a plan never drops it.
 `GeneratedExpressions` gives a generated column's expression the spelling a
 declaration and the catalog share.
+
+A rule compares one pair and sees nothing else of the database. Where the answer
+depends on more, `Read` binds the rules to the read before the comparison starts:
+`RulesFor` gets the catalog and the registered rules, and returns them with the
+members that need the catalog replaced. MySQL uses it for the access method of an
+index, which the server keeps on a `MEMORY` table and on no other.
 
 `Target.Creations` selects `schemaprojection.TableCreationService` for source
 files used as current state. It predicts CREATE defaults and column keys.
@@ -1048,7 +1060,7 @@ pairs and published paths, in apply order.
 `migration/safety.RenderJSON` writes a `safety.Report` with the highest risk,
 the destructive verdict, and every rendered statement assessment. Use this
 API when an embedder needs the same machine-readable contract as
-`ptah migrations plan --report json`. Setting
+`ptah migrations plan --format json`. Setting
 `generator.GenerateMigrationOptions.ReportFormat` to `json` instead publishes
 one `.safety.json` artifact beside each generated migration pair.
 
@@ -1123,6 +1135,16 @@ the error:
   stopped carries `Line`, `Column` and `Offset`: lines and columns count from 1,
   columns count characters with a tab as one, and `Offset` is the byte offset in
   the text as written;
+- a refusal of a YAML document by `core/yamlschema` and of an HCL document by
+  `atlascompat` holds a `*ptaherr.ParseError` too, with `File` when the caller
+  named one and a position where the reader knows it. A YAML refusal that knows
+  only the key of an object leaves the position zero. An unselected owner set, a
+  canceled context and a variable without a usable value are errors of the
+  caller and hold none;
+- `core/goschema` and `core/schemamodel` return what they find and write nothing
+  to the process logger. Functions that call one another are no error:
+  `schemamodel.Database.FunctionCycles` names them, and the caller decides what
+  to report;
 - unsupported dialect failures should support `errors.Is` with
   `ptaherr.ErrUnsupportedDialect`;
 - native operations with an uncertain durable outcome support `errors.Is` with

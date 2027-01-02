@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
@@ -80,8 +81,12 @@ func (f Fixture) declares(path string) bool {
 func corpus() []Fixture {
 	return withFacetFixtures([]Fixture{
 		{Name: "table-clickhouse-settings", Schema: tableClickHouseSettingsFixture()},
+		{Name: "clickhouse-settings-profile", Schema: settingsProfileFixture()},
+		{Name: "clickhouse-named-collection", Schema: namedCollectionFixture()},
 		{Name: "clickhouse-dictionary", Schema: dictionaryFixture()},
 		{Name: "clickhouse-projection", Schema: projectionFixture()},
+		{Name: "clickhouse-assumption", Schema: assumptionFixture()},
+		{Name: "clickhouse-database", Schema: databaseEngineFixture()},
 		{Name: "schema", Schema: schemaFixture()},
 		{Name: "column-core", Schema: columnCoreFixture()},
 		{Name: "column-default", Schema: columnDefaultFixture()},
@@ -95,6 +100,7 @@ func corpus() []Fixture {
 		{Name: "column-enum", Schema: columnEnumFixture()},
 		{Name: "column-enum-foreign-key", Schema: columnEnumForeignKeyFixture()},
 		{Name: "column-mysql", Schema: columnMySQLFixture()},
+		{Name: "column-mysql-charset", Schema: columnMySQLCharsetFixture()},
 		{Name: "column-clickhouse-storage", Schema: columnClickHouseStorageFixture()},
 		{Name: "column-declared-text", Schema: columnDeclaredTextFixture()},
 		{Name: "column-raw-type", Schema: columnRawTypeFixture()},
@@ -114,8 +120,10 @@ func corpus() []Fixture {
 		{Name: "table-partition", Schema: tablePartitionFixture()},
 		{Name: "table-partition-member", Schema: tablePartitionMemberFixture()},
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
+		{Name: "table-mysql-charset", Schema: tableMySQLCharsetFixture()},
 		{Name: "table-mysql-partition-range", Schema: tableMySQLPartitionRangeFixture()},
 		{Name: "table-mysql-partition-key", Schema: tableMySQLPartitionKeyFixture()},
+		{Name: "table-mysql-secondary-engine", Schema: tableMySQLSecondaryEngineFixture()},
 		{Name: "table-engine", Schema: tableEngineFixture()},
 		{Name: "table-sqlite", Schema: tableSQLiteFixture()},
 		{Name: "table-unlogged", Schema: tableUnloggedFixture()},
@@ -185,6 +193,8 @@ func corpus() []Fixture {
 		{Name: "pgpolicy-policy-declared", Schema: tableDeclaredPolicyFixture()},
 		{Name: "pgpolicy-table-state", Schema: tableRowSecurityFixture()},
 		{Name: "pgextension-extension", Schema: ownedExtensionFixture()},
+		{Name: "pgaggregate-plain", Schema: ownedAggregateFixture()},
+		{Name: "pgaggregate-hypothetical-set", Schema: hypotheticalSetAggregateFixture()},
 		{Name: "pgpublication-publication", Schema: ownedPublicationFixture()},
 		{Name: "pgpublication-all-tables", Schema: allTablesPublicationFixture()},
 		{Name: "pgtype-types", Schema: ownedTypeFixture()},
@@ -825,6 +835,17 @@ func columnMySQLFixture() schemamodel.Database {
 	)
 }
 
+// columnMySQLCharsetFixture names a column's character set alone. Beside a
+// collation, which belongs to one character set, the name decides nothing.
+func columnMySQLCharsetFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{Name: "t"},
+		schemamodel.Field{
+			StructName: "T", FieldName: "S", Name: "s", Type: "VARCHAR(32)", Nullable: true,
+			Facets: must.Must(mysqlschema.WithColumnSettings(schemaext.Facets{}, mysqlschema.ColumnSettings{Charset: "latin1"})),
+		},
+	)
+}
+
 func columnDeclaredTextFixture() schemamodel.Database {
 	return oneTable("T", schemamodel.Table{Name: "t"},
 		schemamodel.Field{
@@ -917,11 +938,11 @@ func tablePrimaryKeyIncludeFixture() schemamodel.Database {
 }
 
 // tablePrimaryKeyMethodFixture is a primary key built USING HASH, which MariaDB
-// keeps (stokaro/ptah#3853).
+// keeps on every engine and MySQL on a MEMORY table.
 func tablePrimaryKeyMethodFixture() schemamodel.Database {
 	return schemamodel.Database{
 		Tables: []schemamodel.Table{{
-			StructName: "T", Name: "t", PrimaryKey: []string{"a"}, PrimaryKeyMethod: "HASH",
+			StructName: "T", Name: "t", PrimaryKey: []string{"a"}, PrimaryKeyMethod: "HASH", Engine: "MEMORY",
 		}},
 		Fields: []schemamodel.Field{
 			{StructName: "T", FieldName: "A", Name: "a", Type: "BIGINT"},
@@ -996,6 +1017,14 @@ func tableMySQLFixture() schemamodel.Database {
 	})
 }
 
+// tableMySQLCharsetFixture names a table's character set without a collation,
+// as [columnMySQLCharsetFixture] does a column's.
+func tableMySQLCharsetFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{
+		Name: "t", Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredTable{Charset: "latin1"})),
+	})
+}
+
 // tableMySQLPartitionRangeFixture partitions a MySQL table by a RANGE
 // expression with named, bounded partitions, which carries the expression and
 // the partition definitions.
@@ -1026,6 +1055,16 @@ func tableMySQLPartitionKeyFixture() schemamodel.Database {
 			Count:   4,
 		})),
 	})
+}
+
+// tableMySQLSecondaryEngineFixture names a MySQL table's secondary engine and
+// keeps a column out of it.
+func tableMySQLSecondaryEngineFixture() schemamodel.Database {
+	database := oneTable("T", schemamodel.Table{Name: "t",
+		Facets: must.Must(mysqlsecondary.WithDesiredEngine(schemaext.Facets{}, "RAPID"))})
+	database.Fields = append(database.Fields, schemamodel.Field{StructName: "T", Name: "note", Type: "TEXT", Nullable: true,
+		Facets: must.Must(mysqlsecondary.WithDesiredColumn(schemaext.Facets{}, true))})
+	return database
 }
 
 // tableEngineFixture declares a table's engine with the common attribute,
@@ -1142,8 +1181,9 @@ func selfReferencingForeignKeyFieldFixture() schemamodel.Database {
 // table-level spelling.
 //
 // Both spellings are in the corpus because they reach the renderer through
-// different paths: a field's Foreign is read by analyzeFieldForeignKeys, and a
-// Constraint whose Table equals its ForeignTable by the constraint path. A
+// different paths: a field's Foreign is a self-reference of the table graph
+// ([schemamodel.SelfReferencesOf]), and a Constraint whose Table equals its
+// ForeignTable is planned from the constraint. A
 // duplicate emission that only one of them produced would be invisible to a
 // corpus carrying the other.
 func selfReferencingForeignKeyConstraintFixture() schemamodel.Database {
@@ -1272,11 +1312,12 @@ func constraintExcludeFixture(initially string) schemamodel.Database {
 
 // constraintPrimaryKeyMethodFixture asks for HASH, which only the MySQL
 // family writes, so the key carries PRIMARY, the one name that family gives
-// a primary key.
+// a primary key. MySQL keeps the method on a MEMORY table alone.
 func constraintPrimaryKeyMethodFixture() schemamodel.Database {
 	db := constraintPrimaryKeyFixture()
 	db.Constraints[0].Name = "PRIMARY"
 	db.Constraints[0].UsingMethod = "HASH"
+	db.Tables[0].Engine = "MEMORY"
 	return db
 }
 

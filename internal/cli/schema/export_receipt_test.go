@@ -42,7 +42,7 @@ func TestSchemaExportReceiptCountsWhatTheFileHolds(t *testing.T) {
 			outPath := filepath.Join(filepath.Dir(path), "out.txt")
 
 			stdout, stderr, err := runSchemaExport(append([]string{
-				"--schema-file", path, "--dialect", "postgres", "--out", outPath,
+				"--schema-file", path, "--dialect", "postgres", "--output", outPath,
 			}, test.args...)...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))

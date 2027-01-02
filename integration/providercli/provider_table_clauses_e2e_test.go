@@ -3,6 +3,7 @@
 package providercli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -56,6 +57,40 @@ func TestProviderReadsATableClauseOfASQLDocument(t *testing.T) {
 	c.Assert(records[0].Knowledge.Unscoped().State, qt.Equals, schemaext.Complete)
 }
 
+// TestProviderReadsAStatementOfASQLDocument reads a SQL document that holds a
+// declaration the provider claims, CREATE RETENTION, beside a table of the
+// shared grammar. The provider decodes the statement into an object of its
+// own, which the document states for the engine. Without the claim the shared
+// grammar refuses the statement.
+func TestProviderReadsAStatementOfASQLDocument(t *testing.T) {
+	const text = "CREATE TABLE items (id INTEGER PRIMARY KEY);\nCREATE RETENTION daily 2 MINUTES;\n"
+	t.Run("a claimed statement", func(t *testing.T) {
+		c := qt.New(t)
+		_, runtime := yamlProviderEnvironment(c, "table-clauses", []string{"FIXTURE_STATEMENT_CLAIMS=true"})
+
+		database, _, err := sqlschema.ReadWith(c.Context(), []byte(text), "fixture", nil, sqlschema.Options{Owners: runtime.SQL()})
+
+		c.Assert(err, qt.IsNil)
+		c.Assert(database.Tables, qt.HasLen, 1)
+		c.Assert(database.FeatureObjects.Refs(), qt.HasLen, 1)
+		c.Assert(database.FeatureObjects.Refs()[0].Name.Source, qt.Equals, "daily")
+		encoded, err := runtime.Codecs().EncodeObjects(c.Context(), schemaext.Desired, database.FeatureObjects)
+		c.Assert(err, qt.IsNil)
+		var wire struct{ Payload []byte }
+		c.Assert(json.Unmarshal(encoded[0].Value.Payload, &wire), qt.IsNil)
+		c.Assert(string(wire.Payload), qt.Equals, `{"seconds":120}`)
+		c.Assert(database.FeatureCoverage.Lookup(retentionFacet, database.FeatureObjects.Refs()[0]).State, qt.Equals, schemaext.Complete)
+	})
+	t.Run("a statement no provider claims", func(t *testing.T) {
+		c := qt.New(t)
+		_, runtime := yamlProviderCommand(c, "table-clauses")
+
+		_, _, err := sqlschema.ReadWith(c.Context(), []byte(text), "fixture", nil, sqlschema.Options{Owners: runtime.SQL()})
+
+		c.Assert(err, qt.ErrorMatches, `(?s).*RETENTION.*`)
+	})
+}
+
 // TestTableClauseOfAnotherTargetReadsAsBefore reads the same TTL clause in a
 // document that names no engine, where no claim applies: the shared grammar
 // reads it as ClickHouse's table option, and the table holds no facet of the
@@ -95,7 +130,7 @@ func TestNativeCLIRefusesATableClauseTheProviderRefuses_FailurePath(t *testing.T
 			resolved, err := pathguard.ResolveCLIPath(schema)
 			c.Assert(err, qt.IsNil)
 
-			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--json")
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--format=json")
 
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(diagnostics, qt.Contains, "read SQL schema file "+resolved+test.at+" table clause of ")

@@ -2,6 +2,7 @@
 package ocireferrers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"ptah.run/internal/deploymentreport"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
 )
@@ -103,7 +105,8 @@ func NewRecords(descriptors []ocispec.Descriptor) []Record {
 	return records
 }
 
-// Write renders records in format.
+// Write renders records in format. The text table has a column for the label a
+// deployment report carries, when one of the records has a label.
 func Write(w io.Writer, format string, records []Record) error {
 	format, err := ParseFormat(format)
 	if err != nil {
@@ -120,22 +123,38 @@ func writeText(w io.Writer, records []Record) error {
 		_, err := fmt.Fprintln(w, "No referrers found.")
 		return err
 	}
-	if _, err := fmt.Fprintln(w, "DIGEST\tARTIFACT TYPE\tMEDIA TYPE\tSIZE"); err != nil {
+	labeled := slices.ContainsFunc(records, func(record Record) bool { return deploymentLabel(record) != "" })
+	header := []string{"DIGEST", "ARTIFACT TYPE", "MEDIA TYPE", "SIZE"}
+	if labeled {
+		header = append(header, "DEPLOYMENT LABEL")
+	}
+	if _, err := fmt.Fprintln(w, strings.Join(header, "\t")); err != nil {
 		return err
 	}
 	for _, record := range records {
-		if _, err := fmt.Fprintf(
-			w,
-			"%s\t%s\t%s\t%d\n",
+		row := []string{
 			escapeText(record.Digest),
 			escapeText(record.ArtifactType),
 			escapeText(record.MediaType),
-			record.Size,
-		); err != nil {
+			strconv.FormatInt(record.Size, 10),
+		}
+		if labeled {
+			row = append(row, cmp.Or(escapeText(deploymentLabel(record)), "-"))
+		}
+		if _, err := fmt.Fprintln(w, strings.Join(row, "\t")); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// deploymentLabel is the label a deployment report was published with, and
+// empty for one without a label and for a referrer of another type.
+func deploymentLabel(record Record) string {
+	if record.ArtifactType != ociartifact.DeploymentArtifactType {
+		return ""
+	}
+	return record.Annotations[deploymentreport.LabelAnnotation]
 }
 
 func escapeText(value string) string {

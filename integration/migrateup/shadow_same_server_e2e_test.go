@@ -108,11 +108,11 @@ func TestCheckDriftShadowOnTheTargetServerE2E_HappyPath(t *testing.T) {
 	}
 }
 
-// runUpWithin runs `migrations up --json` against url and stops it after
+// runUpWithin runs `migrations up --format json` against url and stops it after
 // timeout.
 func runUpWithin(c *qt.C, url, dir string, timeout time.Duration, extra ...string) (clirun.Result, migrator.RunResult) {
 	c.Helper()
-	args := append([]string{"migrations", "up", "--db-url", url, "--migrations-dir", dir, "--json"}, extra...)
+	args := append([]string{"migrations", "up", "--db-url", url, "--migrations-dir", dir, "--format=json"}, extra...)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: timeout}, args...)
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))

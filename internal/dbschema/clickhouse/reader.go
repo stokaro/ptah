@@ -245,16 +245,19 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		return nil, err
 	}
 
+	connected, err := r.readDatabase(ctx, dbName)
+	if err != nil {
+		return nil, err
+	}
 	if chpolicy.From(ctx).Cluster != "" {
-		var engine string
-		if err := r.db.QueryRowContext(ctx, "SELECT engine FROM system.databases WHERE name = ?", dbName).Scan(&engine); err != nil {
-			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", err)
+		if connected == nil {
+			return nil, fmt.Errorf("clickhouse: read database engine for cluster policy: %w", sql.ErrNoRows)
 		}
 		names := []string{dbName}
 		if !r.qualified {
 			names = append(names, "")
 		}
-		chpolicy.RecordDatabase(ctx, engine, names...)
+		chpolicy.RecordDatabase(ctx, chengine.Name(connected.Engine), names...)
 	}
 	storage, err := r.viewStorageTables(ctx, dbName)
 	if err != nil {
@@ -292,10 +295,14 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 		MatViews:    matViews,
 	}, revisiontable.IsNative)
 	noteRedactedViews(schema)
+	schema.ConnectedSchema = connected
 	schema.UnreadTables = read.unread
 	schema.Dictionaries = read.dictionaries
 	schema.FeatureCoverage, err = observedCoverage(schema.Tables, indexKnowledge, append(viewLimits, securityLimits...))
 	if err != nil {
+		return nil, err
+	}
+	if err := r.readDatabaseRowPolicies(ctx, dbName, schema); err != nil {
 		return nil, err
 	}
 	if !r.qualified {
@@ -303,36 +310,68 @@ func (r *Reader) readSchema(ctx context.Context) (*catalog.Database, error) {
 			return nil, err
 		}
 	}
-	if r.caps.Has(capability.RowLevelSecurity) {
-		// Reading system.row_policies needs a privilege of its own, exactly as
-		// system.roles and system.grants do, so the same degradation applies:
-		// an account that may not see the access catalog keeps its description
-		// of everything else, and the row policies are recorded as not
-		// inspected rather than as none. The owner's comparison refuses to
-		// conclude "this policy is missing" from a read that admits it did not
-		// look, so a declared policy becomes an undecided addition instead of
-		// a CREATE nothing verified.
-		//
-		// A run whose selectors leave every row policy out, `*[type=policy]`
-		// for example, sends no query to the catalog at all; see
-		// [leaveRowPoliciesOut].
-		if !readscope.Needs(ctx, readscope.Owned(chschema.RowPolicyKind)) {
-			if err := leaveRowPoliciesOut(schema); err != nil {
-				return nil, err
-			}
-			return schema, nil
-		}
-		if err := r.readRowPolicyState(ctx, dbName, schema); err != nil {
-			return nil, err
-		}
-	}
 	return schema, nil
+}
+
+// readDatabaseRowPolicies adds the row policies of the database to schema, where
+// the server has them and the run asks for them.
+//
+// Reading system.row_policies needs a privilege of its own, exactly as
+// system.roles and system.grants do, so the same degradation applies: an account
+// that may not see the access catalog keeps its description of everything else,
+// and the row policies are recorded as not inspected rather than as none. The
+// owner's comparison refuses to conclude "this policy is missing" from a read
+// that admits it did not look, so a declared policy becomes an undecided addition
+// instead of a CREATE nothing verified.
+//
+// A run whose selectors leave every row policy out, `*[type=policy]` for example,
+// sends no query to the catalog at all; see [leaveRowPoliciesOut].
+func (r *Reader) readDatabaseRowPolicies(ctx context.Context, dbName string, schema *catalog.Database) error {
+	switch {
+	case !r.caps.Has(capability.RowLevelSecurity):
+		return nil
+	case !readscope.Needs(ctx, readscope.Owned(chschema.RowPolicyKind)):
+		return leaveRowPoliciesOut(schema)
+	default:
+		return r.readRowPolicyState(ctx, dbName, schema)
+	}
+}
+
+// readDatabase reads the engine and the comment of database name, or nil where
+// the server does not show the database to the account.
+func (r *Reader) readDatabase(ctx context.Context, name string) (*catalog.Schema, error) {
+	database := &catalog.Schema{Name: name}
+	err := r.db.QueryRowContext(ctx, "SELECT engine_full, comment FROM system.databases WHERE name = ?", name).
+		Scan(&database.Engine, &database.Comment)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("clickhouse: read the engine of database %q: %w", name, err)
+	}
+	return database, nil
 }
 
 func (r *Reader) readServerObjects(ctx context.Context, dbName string, schema *catalog.Database) error {
 	if err := r.readLambdas(ctx, schema); err != nil {
 		return err
 	}
+	// Workload entities belong to the server, not to the database, and a
+	// read reports them so a comparison can tell a declared entity from one
+	// the server holds; the comparison, not the read, decides which of them
+	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
+	// selectors leave them out, `*[type=workload_entity]`, sends no query to
+	// either catalog.
+	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
+		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
+			return err
+		}
+	}
+	if err := r.readServerWideObjects(ctx, schema); err != nil {
+		return err
+	}
+	// The roles come last: a role is described where a grant, a row policy or a
+	// settings profile of the read names it.
 	if r.caps.Has(capability.RoleManagement) {
 		if err := r.readRBACInto(ctx, dbName, schema); err != nil {
 			// An account that may not read the access catalog must not lose the
@@ -357,17 +396,6 @@ func (r *Reader) readServerObjects(ctx context.Context, dbName string, schema *c
 				return err
 			}
 			schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
-		}
-	}
-	// Workload entities belong to the server, not to the database, and a
-	// read reports them so a comparison can tell a declared entity from one
-	// the server holds; the comparison, not the read, decides which of them
-	// a declaration claims (see chcompare.WorkloadEntityService). A run whose
-	// selectors leave them out, `*[type=workload_entity]`, sends no query to
-	// either catalog.
-	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
-		if err := r.readWorkloadEntityState(ctx, schema); err != nil {
-			return err
 		}
 	}
 	return nil

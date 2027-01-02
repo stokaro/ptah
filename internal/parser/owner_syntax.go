@@ -239,7 +239,7 @@ func (p *Parser) ownerSpan(site sqlext.Site, pattern sqlext.Pattern) (string, in
 		if groups.depth > 0 && p.endsGroups() {
 			break
 		}
-		if groups.depth == 0 && opening == 0 && !qualified && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site)) {
+		if groups.depth == 0 && opening == 0 && !qualified && (p.endsOwnerSpan(site) || p.isOwnerStop(pattern.Stops) || p.opensNextOption(site) || p.guardsOwnerStop(site, pattern.Stops)) {
 			break
 		}
 		// A closing parenthesis below the span's level belongs to what
@@ -306,6 +306,31 @@ func (p *Parser) endsOwnerSpan(site sqlext.Site) bool {
 	default:
 		return false
 	}
+}
+
+// guardsOwnerStop reports whether, among the options of a table, the current
+// token is a version guard whose body opens with a stop of the pattern, as the
+// server prints a partitioned table: `SECONDARY_ENGINE=rapid /*!50100 PARTITION
+// BY HASH (id) */`. The guard is an option of its own; see
+// [Parser.readGuardedTableOption]. Any other guard is part of the span, such as
+// `PARTITION BY KEY /*!50611 ALGORITHM = 1 */ (id)`, which the owner of the span
+// reads or refuses.
+func (p *Parser) guardsOwnerStop(site sqlext.Site, stops []string) bool {
+	if site != sqlext.TableOption || p.current.Type != lexer.TokenUnknown && p.current.Type != lexer.TokenComment {
+		return false
+	}
+	guard := p.current
+	start, end, ok := executableCommentBody(guard.Value)
+	if !ok {
+		return false
+	}
+	outer, current, previous := p.lexer, p.current, p.previous
+	p.lexer = outer.Range(guard.Start+start, guard.Start+end)
+	p.advance()
+	p.skipWhitespace()
+	opens := p.isOwnerStop(stops)
+	p.lexer, p.current, p.previous = outer, current, previous
+	return opens
 }
 
 // opensNextOption reports whether, at a column or an index option, the

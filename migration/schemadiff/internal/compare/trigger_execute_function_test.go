@@ -116,7 +116,7 @@ func TestTriggers_ARemovedTriggerDropsItsGeneratedFunctionInAnySchema(t *testing
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.Triggers(&schemamodel.Database{}, &catalog.Database{
+			on(c, platform.Postgres).triggers(&schemamodel.Database{}, &catalog.Database{
 				Triggers: []catalog.Trigger{{
 					Name: "t2", Schema: "app", Table: "items", Timing: "BEFORE", Event: "UPDATE", ForEach: "ROW",
 					ExecuteFunction: test.executed,
@@ -153,7 +153,7 @@ func TestTriggers_AReplacementRewritesTheGeneratedFunctionWhereItIs(t *testing.T
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.Triggers(&schemamodel.Database{
+			on(c, platform.Postgres).triggers(&schemamodel.Database{
 				Triggers: []schemamodel.Trigger{{
 					Name: "t2", Table: "app.items", Timing: "AFTER", Event: "UPDATE", ForEach: "ROW",
 					Body: "RETURN NEW;", FunctionReference: test.declared,

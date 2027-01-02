@@ -6,19 +6,24 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 )
 
 // ValidateColumnFacets accepts the column facets a MySQL-family column
-// definition writes, [mysqlschema.ColumnSettingsKind] in either
-// representation, and refuses every other kind with
-// [ptaherr.ErrUnsupportedFeature], so no setting is dropped in silence.
+// definition writes, [mysqlschema.ColumnSettingsKind] and
+// [mysqlsecondary.ColumnKind] in either representation, and refuses every
+// other kind with [ptaherr.ErrUnsupportedFeature], so no setting is dropped in
+// silence. [NotSecondaryClause] checks the server support of the second.
 func ValidateColumnFacets(facets schemaext.Facets) error {
 	for _, kind := range facets.Kinds() {
-		if kind != mysqlschema.ColumnSettingsKind {
+		if kind != mysqlschema.ColumnSettingsKind && kind != mysqlsecondary.ColumnKind {
 			return fmt.Errorf("%w: feature facet %q is not registered for MySQL-family columns", ptaherr.ErrUnsupportedFeature, kind)
 		}
 	}
-	_, _, err := ColumnClauses(facets)
+	if _, _, err := ColumnClauses(facets); err != nil {
+		return err
+	}
+	_, _, err := mysqlsecondary.Column(facets)
 	return err
 }
 

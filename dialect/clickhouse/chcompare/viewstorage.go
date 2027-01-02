@@ -9,11 +9,14 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var viewStorageOwner = ownerservice.On("ClickHouse view storage", platform.ClickHouse)
 
 // ViewStorageService compares a plain view's column types and where
 // materialized views keep their rows. A materialized view without a value has
@@ -45,20 +48,15 @@ type ViewStorageService struct{}
 // declarations carrying each adopted storage. Errors and cancellation return
 // no partial result. Inputs remain unchanged.
 func (ViewStorageService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: view storage comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := viewStorageOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse view storage comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.ViewStorageKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse view storage comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
@@ -69,14 +67,14 @@ func (ViewStorageService) CompareFacets(ctx context.Context, request schemaext.F
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse view owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !owner.Desired || !owner.Current || !request.Includes(chschema.ViewStorageKind, owner.Subject) {
+		if !owner.Desired || !owner.Current || !indexed.Includes(chschema.ViewStorageKind, owner.Subject) {
 			continue
 		}
-		if undecided, found := undescribed(request, chschema.ViewStorageKind, owner.Subject, "the ClickHouse materialized view's storage"); found {
+		if undecided, found := undescribed(indexed, chschema.ViewStorageKind, owner.Subject, "the ClickHouse materialized view's storage"); found {
 			result.Undecided = append(result.Undecided, undecided)
 			continue
 		}
-		if err := compareViewStorage(request, owner.Subject, &result); err != nil {
+		if err := compareViewStorage(indexed, owner.Subject, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -87,12 +85,12 @@ func (ViewStorageService) CompareFacets(ctx context.Context, request schemaext.F
 }
 
 // compareViewStorage compares the storage of one view both sides describe.
-func compareViewStorage(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
-	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewStorage](values(request.Desired, subject), chschema.ViewStorageKind)
+func compareViewStorage(request facetindex.Comparison, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
+	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewStorage](request.DesiredValues(subject), chschema.ViewStorageKind)
 	if err != nil {
 		return err
 	}
-	current, held, err := schemaext.FacetAs[*chschema.ObservedViewStorage](values(request.Current, subject), chschema.ViewStorageKind)
+	current, held, err := schemaext.FacetAs[*chschema.ObservedViewStorage](request.CurrentValues(subject), chschema.ViewStorageKind)
 	if err != nil {
 		return err
 	}
@@ -114,7 +112,7 @@ func compareViewStorage(request schemaext.FacetComparisonRequest, subject object
 		return comparePlainColumns(request, subject, result, desired, current)
 	}
 	if !declared && request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete {
-		return adoptViewStorage(result, subject, current)
+		return adoptViewStorage(request, result, subject, current)
 	}
 	if !declared {
 		desired = &chschema.DesiredViewStorage{Inner: new(chschema.DefaultInnerStorage())}
@@ -191,7 +189,7 @@ func storagePlace(target chschema.ViewTarget, inner *chschema.InnerStorage, sche
 // without a value adopts nothing, and neither does a view with the default
 // storage and columns its query may not give: a changed query replaces it, and
 // a list written for the query it had may not fit the new one.
-func adoptViewStorage(result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedViewStorage) error {
+func adoptViewStorage(request facetindex.Comparison, result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedViewStorage) error {
 	if current == nil || current.Inner != nil && current.OwnerReplacementLoss() == "" {
 		return nil
 	}
@@ -199,29 +197,12 @@ func adoptViewStorage(result *schemaext.FacetComparisonResult, subject objectide
 	if err != nil {
 		return err
 	}
-	return adoptFacet(result, subject, declared)
-}
-
-// adoptFacet records declared as the declaration of subject, which its source
-// leaves unmanaged.
-func adoptFacet(result *schemaext.FacetComparisonResult, subject objectidentity.ID, declared schemaext.Value) error {
-	adopted, err := values(result.Desired, subject).With(declared)
-	if err != nil {
-		return err
-	}
-	for i := range result.Desired.Records {
-		if result.Desired.Records[i].Subject.Key() == subject.Key() {
-			result.Desired.Records[i].Values = adopted
-			return nil
-		}
-	}
-	result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: subject, Values: adopted})
-	return nil
+	return request.Adopt(result, subject, declared)
 }
 
 // undescribed is the undecided change for a view whose value of kind the read,
 // or else the desired source, could not describe. described names the value.
-func undescribed(request schemaext.FacetComparisonRequest, kind schemaext.Kind, subject objectidentity.ID, described string) (schemaext.UndecidedChange, bool) {
+func undescribed(request facetindex.Comparison, kind schemaext.Kind, subject objectidentity.ID, described string) (schemaext.UndecidedChange, bool) {
 	for _, side := range []struct {
 		coverage schemaext.Coverage
 		name     string
@@ -237,7 +218,7 @@ func undescribed(request schemaext.FacetComparisonRequest, kind schemaext.Kind, 
 	return schemaext.UndecidedChange{}, false
 }
 
-func comparePlainColumns(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult, desired *chschema.DesiredViewStorage, current *chschema.ObservedViewStorage) error {
+func comparePlainColumns(request facetindex.Comparison, subject objectidentity.ID, result *schemaext.FacetComparisonResult, desired *chschema.DesiredViewStorage, current *chschema.ObservedViewStorage) error {
 	var want, held string
 	switch {
 	case desired != nil:
@@ -246,7 +227,7 @@ func comparePlainColumns(request schemaext.FacetComparisonRequest, subject objec
 		// The query supplies the stored types, so leaving them implicit is safe.
 		return nil
 	case request.Desired.Coverage.Lookup(chschema.ViewStorageKind, subject).State != schemaext.Complete:
-		return adoptViewStorage(result, subject, current)
+		return adoptViewStorage(request, result, subject, current)
 	}
 	if current != nil {
 		held = cmp.Or(current.PlainColumns, current.StoredColumns)

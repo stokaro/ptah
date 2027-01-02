@@ -33,7 +33,7 @@ func rowTTLGroup(parameter string) string {
 // rowTTLRatingPlan is the statements of a dry-run plan of file against target.
 func rowTTLRatingPlan(c *qt.C, target, file string) []dryRunStatement {
 	c.Helper()
-	planned := runPtahIn(c, "schema", "plan", "--db-url", target, "--schema-file", file, "--dry-run", "--json")
+	planned := runPtahIn(c, "schema", "plan", "--db-url", target, "--schema-file", file, "--dry-run", "--format=json")
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
 	var document struct {
 		Plan struct {

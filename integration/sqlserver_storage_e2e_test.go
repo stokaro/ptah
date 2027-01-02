@@ -385,7 +385,7 @@ func TestIntrospectSQLServerStorageNamedWithAComma_E2E(t *testing.T) {
 	database := sqlServerTableOf(c, "CREATE TABLE dbo.t (id INT NOT NULL)", "ALTER DATABASE CURRENT ADD FILEGROUP [a,b]",
 		"CREATE PARTITION FUNCTION pf (int) AS RANGE LEFT FOR VALUES (10)", "CREATE PARTITION SCHEME ps AS PARTITION pf TO ([a,b], [PRIMARY])")
 
-	refused := runPtahIn(c, "introspect", "--db-url", database, "--out", filepath.Join(c.TempDir(), "models"))
+	refused := runPtahIn(c, "introspect", "--db-url", database, "--output", filepath.Join(c.TempDir(), "models"))
 	described := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "hcl")
 
 	c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, historyComment(refused))

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
 
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/engine"
@@ -15,6 +17,7 @@ import (
 	"ptah.run/internal/devclean"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
+	"ptah.run/internal/serverwide"
 	"ptah.run/migration/migrator"
 )
 
@@ -24,7 +27,11 @@ type PlanBase struct {
 	Conn     *dbschema.DatabaseConnection
 	Context  context.Context
 	baseline devclean.Baseline
-	close    func() error
+	// run is what --from declares and the statements a verification replays,
+	// and kinds the objects of the whole server it tells apart.
+	run   serverwide.Run
+	kinds []schemaext.ServerObjectKind
+	close func() error
 }
 
 // Close restores the dev database before releasing the lock.
@@ -111,11 +118,23 @@ func (b *PlanBase) load(opts PlanBaseOptions) error {
 	if err != nil {
 		return err
 	}
-	plan, err := PlanApply(b.Context, b.Conn, ApplyOptions{Runtime: opts.Runtime, Desired: desired, ProjectRoots: opts.Roots, baseline: b.baseline})
+	// The dev server stands for a target that holds what --from declares, so
+	// every read of it leaves out the other objects of that server.
+	if b.run, err = (serverwide.Run{}).Declaring(desired.FeatureObjects); err != nil {
+		return err
+	}
+	b.kinds = opts.Runtime.Codecs().ServerObjectKinds()
+	b.Context = b.run.ReadContext(b.Context, b.kinds)
+	computation, err := computeApplyPlan(b.Context, b.Conn, ApplyOptions{Runtime: opts.Runtime, Desired: desired, ProjectRoots: opts.Roots, baseline: b.baseline})
 	if err != nil {
 		return err
 	}
-	statements, err := plan.Statements()
+	// What the dev server does not show of an object it holds is said by the
+	// comparison of the two states, which reads the object from it again.
+	if err := computation.undecided.Unknown().Err(); err != nil {
+		return err
+	}
+	statements, err := computation.executionPlan().Statements()
 	if err != nil {
 		return err
 	}
@@ -123,15 +142,18 @@ func (b *PlanBase) load(opts PlanBaseOptions) error {
 }
 
 // Verify rehearses the saved SQL on this private copy of --from, so a
-// second connection cannot accidentally claim or empty the starting schema.
-func (b *PlanBase) Verify(plan PlanFile, desired *schemamodel.Database, runtime PlanRuntime, policy DiffPolicy) error {
+// second connection cannot accidentally claim or empty the starting schema. An
+// object compared in part is named on diagnostics.
+func (b *PlanBase) Verify(plan PlanFile, desired *schemamodel.Database, runtime PlanRuntime, policy DiffPolicy, diagnostics io.Writer) error {
 	if plan.HasNative() || plan.HasInputReferences() {
 		return errors.New("checking a saved plan on a materialized --from requires SQL statements")
 	}
 	if err := b.replay(plan.StatementSQL()); err != nil {
 		return err
 	}
-	return VerifyAppliedPlanState(b.Context, b.Conn, desired, plan, "", runtime, policy)
+	b.run = b.run.And(b.Conn.Info().Dialect, plan.StatementSQL())
+	b.Context = b.run.ReadContext(b.Context, b.kinds)
+	return VerifyAppliedPlanState(b.Context, b.Conn, desired, plan, "", runtime, policy, diagnostics)
 }
 
 func (b *PlanBase) replay(statements []string) error {

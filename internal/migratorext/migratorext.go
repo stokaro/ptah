@@ -118,7 +118,15 @@ type Timeouts interface {
 type Checks interface {
 	// Validate refuses an assertion whose text the shared rules accept and
 	// the engine cannot run read-only.
-	Validate(assertion string) error
+	Validate(assertion, serverVersion string) error
+}
+
+// CommentReader is implemented by [Checks] of an engine with servers that run
+// the text of a comment which the common rules leave out.
+type CommentReader interface {
+	// RunnableComment returns the SQL inside comment, and whether the server can
+	// run it.
+	RunnableComment(comment, serverVersion string) (body string, runs bool)
 }
 
 // RollbackEvidence is what the migrator saw of a migration body whose
@@ -353,10 +361,14 @@ type Services struct {
 	// and sends no CREATE for a metadata table it shows, which lets an account
 	// with DML grants alone record in tables a DBA created for it.
 	CreateChecksPrivilegeFirst bool
-	// TriggerGrant reports that the catalog shows a table's triggers only to
-	// an account holding the TRIGGER privilege, so a run that must prove a
-	// table has no hidden writer proves the privilege first.
-	TriggerGrant bool
+	// Witness checks that the progress record the migrator keeps in a body's
+	// transaction tells what the server committed of the body. Nil is an
+	// engine whose server does not commit that transaction on its own, and the
+	// record is then written outside it.
+	Witness TransactionWitness
+	// SessionReads finds the statements that read session state a new session
+	// cannot be given, for a run that resumes a body. Nil finds none.
+	SessionReads SessionReads
 	// RollbackSurvivors reads what stays of a body after its transaction rolled
 	// back. Nil means the rollback takes the whole body.
 	RollbackSurvivors RollbackSurvivors

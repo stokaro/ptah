@@ -1,7 +1,6 @@
 package schemamodel
 
 import (
-	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -11,269 +10,23 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
-	"ptah.run/internal/sequenceorder"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/toposort"
 )
 
-// sortTablesByDependencies performs topological sort to order tables by their dependencies.
+// BuildDependencyGraph derives the dependency maps of r from its declarations
+// and stores them, replacing whatever they held: Dependencies and
+// SelfReferencingForeignKeys are the two maps of [TableGraphOf], and
+// FunctionDependencies maps each function to the functions its body calls,
+// directly or through a routine a feature object defines, such as an aggregate.
 //
-// Strongly connected components are collapsed into a condensation graph before
-// sorting. This keeps every cycle contiguous while still honoring dependencies
-// into and out of the cycle. Component members and ready components are ordered
-// by qualified table name so source declaration order cannot affect the result.
-func sortTablesByDependencies(r *Database) {
-	tableMap := make(map[string]Table, len(r.Tables))
-	for _, table := range r.Tables {
-		tableMap[table.QualifiedName()] = table
-	}
-	adjacency := internalTableDependencies(tableMap, r.Dependencies)
-	components := stronglyConnectedTableComponents(adjacency)
-	componentDependencies, componentDependents := tableComponentEdges(components, adjacency)
-	r.Tables = orderTableComponents(tableMap, components, componentDependencies, componentDependents)
-}
-
-func internalTableDependencies(tableMap map[string]Table, dependencies map[string][]string) map[string][]string {
-	adjacency := make(map[string][]string, len(tableMap))
-	for tableName := range tableMap {
-		internal := make(map[string]struct{})
-		for _, dependency := range dependencies[tableName] {
-			if _, exists := tableMap[dependency]; exists {
-				internal[dependency] = struct{}{}
-			}
-		}
-		adjacency[tableName] = slices.Sorted(maps.Keys(internal))
-	}
-	return adjacency
-}
-
-func stronglyConnectedTableComponents(adjacency map[string][]string) [][]string {
-	visited := make(map[string]bool, len(adjacency))
-	postorder := make([]string, 0, len(adjacency))
-	for _, tableName := range slices.Sorted(maps.Keys(adjacency)) {
-		appendTableDependencyPostorder(tableName, adjacency, visited, &postorder)
-	}
-
-	clear(visited)
-	reversed := reverseTableDependencies(adjacency)
-	components := make([][]string, 0, len(adjacency))
-	for _, tableName := range slices.Backward(postorder) {
-		component := collectTableDependencyComponent(tableName, reversed, visited)
-		if len(component) == 0 {
-			continue
-		}
-		sort.Strings(component)
-		components = append(components, component)
-	}
-	return components
-}
-
-func appendTableDependencyPostorder(tableName string, adjacency map[string][]string, visited map[string]bool, postorder *[]string) {
-	if visited[tableName] {
-		return
-	}
-	visited[tableName] = true
-	for _, dependency := range adjacency[tableName] {
-		appendTableDependencyPostorder(dependency, adjacency, visited, postorder)
-	}
-	*postorder = append(*postorder, tableName)
-}
-
-func reverseTableDependencies(adjacency map[string][]string) map[string][]string {
-	reversed := make(map[string][]string, len(adjacency))
-	for tableName := range adjacency {
-		reversed[tableName] = nil
-	}
-	for tableName, dependencies := range adjacency {
-		for _, dependency := range dependencies {
-			reversed[dependency] = append(reversed[dependency], tableName)
-		}
-	}
-	for tableName := range reversed {
-		sort.Strings(reversed[tableName])
-	}
-	return reversed
-}
-
-func collectTableDependencyComponent(tableName string, adjacency map[string][]string, visited map[string]bool) []string {
-	if visited[tableName] {
-		return nil
-	}
-	visited[tableName] = true
-	component := []string{tableName}
-	for _, dependency := range adjacency[tableName] {
-		component = append(component, collectTableDependencyComponent(dependency, adjacency, visited)...)
-	}
-	return component
-}
-
-func tableComponentEdges(
-	components [][]string,
-	adjacency map[string][]string,
-) (componentDependencies, componentDependents []map[int]struct{}) {
-	componentByTable := make(map[string]int, len(adjacency))
-	componentDependencies = make([]map[int]struct{}, len(components))
-	componentDependents = make([]map[int]struct{}, len(components))
-	for componentIndex, component := range components {
-		componentDependencies[componentIndex] = make(map[int]struct{})
-		componentDependents[componentIndex] = make(map[int]struct{})
-		for _, tableName := range component {
-			componentByTable[tableName] = componentIndex
-		}
-	}
-
-	for tableName, dependencies := range adjacency {
-		componentIndex := componentByTable[tableName]
-		for _, dependency := range dependencies {
-			dependencyComponent := componentByTable[dependency]
-			if componentIndex == dependencyComponent {
-				continue
-			}
-			componentDependencies[componentIndex][dependencyComponent] = struct{}{}
-			componentDependents[dependencyComponent][componentIndex] = struct{}{}
-		}
-	}
-	return componentDependencies, componentDependents
-}
-
-func orderTableComponents(
-	tableMap map[string]Table,
-	components [][]string,
-	componentDependencies,
-	componentDependents []map[int]struct{},
-) []Table {
-	remainingDependencies := make([]int, len(components))
-	queue := make([]int, 0, len(components))
-	for componentIndex, dependencies := range componentDependencies {
-		remainingDependencies[componentIndex] = len(dependencies)
-		if len(dependencies) == 0 {
-			queue = insertSortedTableComponent(queue, componentIndex, components)
-		}
-	}
-
-	ordered := make([]Table, 0, len(tableMap))
-	for len(queue) > 0 {
-		componentIndex := queue[0]
-		queue = queue[1:]
-		for _, tableName := range components[componentIndex] {
-			ordered = append(ordered, tableMap[tableName])
-		}
-		for dependentComponent := range componentDependents[componentIndex] {
-			remainingDependencies[dependentComponent]--
-			if remainingDependencies[dependentComponent] == 0 {
-				queue = insertSortedTableComponent(queue, dependentComponent, components)
-			}
-		}
-	}
-	return ordered
-}
-
-func insertSortedTableComponent(queue []int, componentIndex int, components [][]string) []int {
-	componentName := components[componentIndex][0]
-	position := sort.Search(len(queue), func(i int) bool {
-		return components[queue[i]][0] >= componentName
-	})
-	return slices.Insert(queue, position, componentIndex)
-}
-
-// BuildDependencyGraph analyzes foreign key relationships to build a dependency graph.
-//
-// It examines all fields and embedded fields to identify foreign key
-// relationships and builds a dependency graph that maps each table to the
-// tables it depends on — the information that decides the table creation order
-// foreign key constraints require.
-//
-// The analysis process:
-//  1. Initializes empty dependency lists for all tables
-//  2. Scans all fields for foreign key references (field.Foreign attribute)
-//  3. Expands any embedded columns not yet present and scans them for references
-//  4. Scans table-level FOREIGN KEY constraints
-//  5. Extracts referenced table names from foreign key specifications
-//  6. Maps each table to its list of dependencies
-//
-// Foreign key format examples:
-//   - "users(id)" -> depends on "users" table
-//   - "categories(uuid)" -> depends on "categories" table
-//
-// The derived maps are rebuilt from scratch, replacing whatever they held:
-// Dependencies and FunctionDependencies (keyed by qualified table name and
-// function name), plus SelfReferencingForeignKeys, because a table's reference
-// to itself is not a creation-order dependency and is planned separately.
 // [Finalize] and [Merge] call this and then order tables and functions from
 // the graphs, so most callers never invoke it directly.
 func BuildDependencyGraph(r *Database) {
-	resetDependencyMaps(r)
-	analyzeFieldForeignKeys(r)
-	analyzeConstraintForeignKeys(r)
-	analyzeFacetParents(r)
-	analyzeDeclaredTableDependencies(r)
-	analyzeSequenceDefaults(r)
+	graph := TableGraphOf(r)
+	r.Dependencies, r.SelfReferencingForeignKeys = graph.Dependencies, graph.SelfReferences
+	r.FunctionDependencies = make(map[string][]string, len(r.Functions))
 	buildFunctionDependencies(r)
-}
-
-// analyzeSequenceDefaults orders each table after the tables whose serial or
-// identity columns create a sequence one of its nextval defaults draws from;
-// see [sequenceorder.Dependencies].
-func analyzeSequenceDefaults(r *Database) {
-	for tableName, creators := range sequenceorder.Dependencies(sequenceOrderColumns(r)) {
-		for _, creator := range creators {
-			if !slices.Contains(r.Dependencies[tableName], creator) {
-				r.Dependencies[tableName] = append(r.Dependencies[tableName], creator)
-			}
-		}
-	}
-}
-
-// sequenceOrderColumns describes the columns of r whose table r declares, as
-// [sequenceorder.Dependencies] reads them.
-func sequenceOrderColumns(r *Database) []sequenceorder.Column {
-	tables := tablesByStructName(r.Tables)
-	columns := make([]sequenceorder.Column, 0, len(r.Fields))
-	for _, field := range r.Fields {
-		table := tables[field.StructName]
-		if table == nil {
-			continue
-		}
-		columns = append(columns, sequenceorder.Column{
-			Table: table.QualifiedName(), Schema: table.Schema, TableName: table.Name,
-			Name: field.Name, Type: field.Type, IdentityGeneration: field.IdentityGeneration,
-			IdentityOptions: field.IdentityOptions, Default: field.DefaultExpr,
-		})
-	}
-	return columns
-}
-
-// analyzeDeclaredTableDependencies adds the edges tables declare for
-// themselves, beyond the ones a foreign key implies.
-//
-// A foreign key is the only evidence the sort has, and it is not always the
-// whole truth: a table whose default calls a function reading another table, or
-// whose rows are loaded in an order the schema does not express, depends on
-// something no reference states. A declared edge says so directly.
-//
-// A name matching no table in this schema contributes no edge rather than an
-// error: the set is what this render carries, and a table scoped to another
-// dialect is absent from it by design. A qualified reference selects one
-// table. An unqualified reference keeps every matching table except itself.
-func analyzeDeclaredTableDependencies(r *Database) {
-	byBareName := make(map[string][]string, len(r.Tables))
-	for _, table := range r.Tables {
-		byBareName[table.Name] = append(byBareName[table.Name], table.QualifiedName())
-	}
-	for _, table := range r.Tables {
-		owner := table.QualifiedName()
-		for _, declared := range table.DependsOn {
-			ref, ok := tableref.Parse(declared)
-			if !ok {
-				continue
-			}
-			for _, candidate := range byBareName[ref.Name] {
-				if candidate == owner || ref.Qualified && candidate != tableref.Canonical(ref.Schema, ref.Name) {
-					continue
-				}
-				r.Dependencies[owner] = append(r.Dependencies[owner], candidate)
-			}
-		}
-	}
 }
 
 // Finalize prepares a programmatically constructed Database for rendering.
@@ -301,6 +54,7 @@ func Finalize(r *Database) {
 	restoreCompositeHelperDefinitions(r)
 	r.Fields = ProcessEmbeddedFields(r.EmbeddedFields, r.Fields)
 	NormalizeTableScopedNames(r)
+	settleAssumptions(r)
 	Deduplicate(r)
 	stashCompositeHelperDefinitions(r)
 	BuildDependencyGraph(r)
@@ -701,87 +455,6 @@ func resolveIndexOwners(indexes []Index, relations []indexRelation) []string {
 	return owners
 }
 
-// resetDependencyMaps discards derived state before rebuilding it from the
-// current schema declarations. Finalization is intentionally idempotent.
-func resetDependencyMaps(r *Database) {
-	r.Dependencies = make(map[string][]string, len(r.Tables))
-	r.FunctionDependencies = make(map[string][]string, len(r.Functions))
-	r.SelfReferencingForeignKeys = make(map[string][]SelfReferencingFK)
-
-	for _, table := range r.Tables {
-		r.Dependencies[table.QualifiedName()] = make([]string, 0)
-	}
-}
-
-// analyzeFieldForeignKeys reads finalized columns and materializes any missing
-// embedded columns for callers holding a raw declaration.
-func analyzeFieldForeignKeys(r *Database) {
-	tables := tablesByStructName(r.Tables)
-	analyze := func(field Field) {
-		if field.Foreign == "" {
-			return
-		}
-
-		refTable, _, _ := strings.Cut(field.Foreign, "(")
-		table := tables[field.StructName]
-		if table == nil {
-			return
-		}
-
-		processForeignKeyDependency(r, *table, refTable, &SelfReferencingFK{
-			FieldName:      field.Name,
-			Foreign:        field.Foreign,
-			ForeignKeyName: field.ForeignKeyName,
-			OnDelete:       field.OnDelete,
-			OnUpdate:       field.OnUpdate,
-			Deferrable:     field.Deferrable,
-			Initially:      field.Initially,
-			Match:          field.ForeignKeyMatch,
-			NotEnforced:    field.ForeignKeyNotEnforced,
-		})
-	}
-	for _, field := range r.Fields {
-		analyze(field)
-	}
-	if len(r.EmbeddedFields) == 0 {
-		return
-	}
-	materialized := fieldKeySet(r.Fields)
-	for _, field := range ProcessEmbeddedFields(r.EmbeddedFields, r.Fields) {
-		if _, present := materialized[fieldKeyFor(field)]; !present {
-			analyze(field)
-		}
-	}
-}
-
-func analyzeConstraintForeignKeys(r *Database) {
-	for _, constraint := range r.Constraints {
-		if constraint.ForeignTable == "" || strings.ToUpper(constraint.Type) != "FOREIGN KEY" {
-			continue
-		}
-		table := resolveTableReference(r.Tables, constraint.StructName, constraint.Table)
-		if table == nil {
-			continue
-		}
-		// Table-level constraints retain their structured local and referenced
-		// column lists. They must not be projected into SelfReferencingFK, whose
-		// field-level shape is intentionally single-column and lossy.
-		processForeignKeyDependency(r, *table, constraint.ForeignTable, nil)
-	}
-}
-
-// analyzeFacetParents orders a table after the table a facet says it requires.
-// A foreign key's dependency comes from its declaration, and this one from the
-// owner that holds it.
-func analyzeFacetParents(r *Database) {
-	for _, table := range r.Tables {
-		if parent, found := FacetParentTable(r.Tables, table); found && parent != table.QualifiedName() &&
-			!slices.Contains(r.Dependencies[table.QualifiedName()], parent) {
-			r.Dependencies[table.QualifiedName()] = append(r.Dependencies[table.QualifiedName()], parent)
-		}
-	}
-}
-
 // FacetParentTable returns the qualified name, as tables spell it, of the table a
 // facet of table requires, and false when no facet requires one. A document names
 // the default schema or leaves it out as it pleases, on the parent and on the
@@ -869,43 +542,6 @@ func ColumnsComeFromElsewhere(fields []Field, table Table) bool {
 	return defined && !slices.ContainsFunc(fields, func(field Field) bool { return field.StructName == table.StructName })
 }
 
-func tablesByStructName(tables []Table) map[string]*Table {
-	byName := make(map[string]*Table, len(tables))
-	for i := range tables {
-		name := tables[i].StructName
-		if byName[name] == nil {
-			byName[name] = &tables[i]
-		}
-	}
-	return byName
-}
-
-// processForeignKeyDependency processes a foreign key dependency, handling self-references appropriately
-func processForeignKeyDependency(r *Database, table Table, refTable string, selfRefFK *SelfReferencingFK) {
-	tableName := table.QualifiedName()
-	refTable = resolveReferenceTableName(r.Tables, table, refTable)
-	if tableName == refTable {
-		if selfRefFK != nil && !containsSelfReferencingForeignKey(r.SelfReferencingForeignKeys[tableName], *selfRefFK) {
-			r.SelfReferencingForeignKeys[tableName] = append(r.SelfReferencingForeignKeys[tableName], *selfRefFK)
-		}
-	} else if !slices.Contains(r.Dependencies[tableName], refTable) {
-		// Add dependency: table depends on refTable (only for non-self-referencing FKs)
-		r.Dependencies[tableName] = append(r.Dependencies[tableName], refTable)
-	}
-}
-
-func containsSelfReferencingForeignKey(foreignKeys []SelfReferencingFK, candidate SelfReferencingFK) bool {
-	for _, foreignKey := range foreignKeys {
-		if foreignKey.FieldName == candidate.FieldName &&
-			foreignKey.Foreign == candidate.Foreign &&
-			foreignKey.OnDelete == candidate.OnDelete &&
-			foreignKey.OnUpdate == candidate.OnUpdate {
-			return true
-		}
-	}
-	return false
-}
-
 // canonicalReference spells a qualified reference as [QualifyTableName]
 // does, and returns any other as it is.
 func canonicalReference(reference string) string {
@@ -914,35 +550,6 @@ func canonicalReference(reference string) string {
 		return reference
 	}
 	return QualifyTableName(ref.Schema, ref.Name)
-}
-
-func resolveReferenceTableName(tables []Table, current Table, refTable string) string {
-	ref, ok := tableref.Parse(refTable)
-	if !ok {
-		return refTable
-	}
-	if ref.Qualified {
-		return QualifyTableName(ref.Schema, ref.Name)
-	}
-	for _, table := range tables {
-		if table.Schema == current.Schema && table.Name == ref.Name {
-			return table.QualifiedName()
-		}
-	}
-	var match string
-	for _, table := range tables {
-		if table.Name != ref.Name {
-			continue
-		}
-		if match != "" {
-			return refTable
-		}
-		match = table.QualifiedName()
-	}
-	if match != "" {
-		return match
-	}
-	return refTable
 }
 
 // generateForeignKeyName generates a consistent foreign key constraint name
@@ -1297,9 +904,22 @@ func buildFunctionDependencies(r *Database) {
 			names[bare] = append(names[bare], fn.Name)
 		}
 	}
+	// What an aggregate calls has to exist before the aggregate, and so before
+	// a function that calls the aggregate.
+	through := make(map[string][]string)
+	for _, defined := range schemaext.DefinedRoutines(r.FeatureObjects) {
+		var callees []string
+		for _, call := range defined.Calls {
+			scanCalls(call+"()", func(name string) { callees = append(callees, names[name]...) })
+		}
+		through[defined.ID.Name.Source] = append(through[defined.ID.Name.Source], callees...)
+		if schema := defined.ID.Schema.Authored(); schema != "" {
+			through[schema+"."+defined.ID.Name.Source] = append(through[schema+"."+defined.ID.Name.Source], callees...)
+		}
+	}
 	for _, fn := range r.Functions {
 		record := func(name string) {
-			for _, callee := range names[name] {
+			for _, callee := range slices.Concat(names[name], through[name]) {
 				if callee != fn.Name {
 					deps[fn.Name][callee] = true
 				}
@@ -1327,8 +947,30 @@ func sortFunctionsByDependencies(r *Database) {
 
 	functionMap := buildFunctionMap(r.Functions)
 	sorted := performTopologicalSort(r.FunctionDependencies, functionMap)
-	handleCircularDependencies(&sorted, r.Functions)
+	// A function on a cycle, and one that calls it, has no place in the order.
+	// They stay, after the ones that have, and [Database.FunctionCycles] names
+	// the cycle.
+	addRemainingFunctions(&sorted, r.Functions)
 	r.Functions = sorted
+}
+
+// FunctionCycles returns the groups of functions and procedures that call one
+// another, directly or through others, as FunctionDependencies records the
+// calls. The names of a group are sorted, and so are the groups. A routine that
+// calls only itself is in none, and an unfinalized model has none.
+//
+// No order creates every routine of a group after the ones it calls. A server
+// that checks a body when it creates the routine refuses the first one it is
+// given, as PostgreSQL does for LANGUAGE sql, and one that does not, such as
+// PostgreSQL for LANGUAGE plpgsql, accepts them in any order. So a cycle is no
+// error here, and the caller decides what to say about it.
+func (r *Database) FunctionCycles() [][]string {
+	if r == nil {
+		return nil
+	}
+	cycles := toposort.Cycles(slices.Sorted(maps.Keys(r.FunctionDependencies)), r.FunctionDependencies)
+	slices.SortFunc(cycles, slices.Compare)
+	return cycles
 }
 
 // buildFunctionMap creates a map for quick function lookup by name. A name
@@ -1406,16 +1048,11 @@ func insertSortedString(values []string, value string) []string {
 	return values
 }
 
-// handleCircularDependencies detects and handles circular dependencies in function relationships.
-func handleCircularDependencies(sorted *[]Function, allFunctions []Function) {
-	if len(*sorted) != len(allFunctions) {
-		slog.Warn("Circular dependency detected in function relationships. Some functions may not be ordered correctly.")
-		addRemainingFunctions(sorted, allFunctions)
-	}
-}
-
 // addRemainingFunctions adds any functions not included in the sorted list to the end.
 func addRemainingFunctions(sorted *[]Function, allFunctions []Function) {
+	if len(*sorted) == len(allFunctions) {
+		return
+	}
 	for _, function := range allFunctions {
 		if !isFunctionInSorted(function, *sorted) {
 			*sorted = append(*sorted, function)

@@ -112,7 +112,7 @@ func ExampleAssessRendered() {
 }
 
 // ExampleRenderText writes the compact text table an operator reads in a
-// terminal — the same rendering `ptah migrations plan --report text` prints.
+// terminal — the same rendering `ptah migrations plan --format text` prints.
 // The subject column names the object each statement acts on, and prints `-`
 // for a statement that names none.
 func ExampleRenderText() {
@@ -131,7 +131,7 @@ func ExampleRenderText() {
 }
 
 // ExampleNewReport builds the machine-readable report envelope and writes it
-// as JSON — the document `ptah migrations plan --report json` prints on
+// as JSON — the document `ptah migrations plan --format json` prints on
 // standard output. Highest and Destructive are precomputed so a pipeline can
 // gate on the envelope without re-deriving them from the assessments.
 func ExampleNewReport() {

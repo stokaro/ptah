@@ -167,7 +167,7 @@ func decodePlanHCL(ctx context.Context, runtime safety.Runtime, contents []byte,
 	if err != nil {
 		return PlanFile{}, fmt.Errorf("invalid plan file %s: %w", path, err)
 	}
-	statements, err := planStatementsFromSQL(ctx, runtime, sqlutil.SplitSQLStatements(attributes["migration"]))
+	statements, err := planStatementsFromSQL(ctx, runtime, sqlutil.SplitStatementsWithComments(attributes["migration"]))
 	if err != nil {
 		return PlanFile{}, fmt.Errorf("assess plan file %s: %w", path, err)
 	}

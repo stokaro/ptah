@@ -65,8 +65,12 @@ type Config struct {
 	dataPolicy rowpolicy.Policy
 	// TestCases holds the selected test block by kind. An env replaces all global entries.
 	TestCases map[string]AtlasTests
-	// ScriptSources holds local script sources from the selected env.
+	// ScriptSources holds script sources from the selected env: local paths and
+	// file:// URLs, and references to published scripts.
 	ScriptSources []string
+	// ScriptRepo is the repository the `repo` block of the selected env's
+	// `script` block names, or nil when it has none.
+	ScriptRepo *ScriptRepo
 	// sourceFile is the path of a single parsed file, including an empty one.
 	sourceFile string
 	// schemaVariables holds extra attributes of the selected Atlas env.
@@ -137,6 +141,9 @@ type Config struct {
 	// `migrate apply` and `ptah migrations up` run it before any pending
 	// migration.
 	PreApplyDrift *PreApplyDrift
+	// SecurityScan holds the settings the `security` blocks of atlas.hcl give
+	// the vulnerability scan, or nil when the file has none.
+	SecurityScan *SecurityScan
 	// Transaction holds SQL to execute in each migration file transaction.
 	Transaction *TransactionSQL
 	applyRules  []applyRule
@@ -214,8 +221,10 @@ func (c Config) DeclaredSettings() []string {
 		"migration.repo":   c.Migration.Repo != nil,
 		"schema.mode":      len(mode.ExcludePatterns())+len(mode.Engines) != 0,
 		"schema.repo":      c.Schema.Repo.Storage != nil,
+		"script.repo":      c.ScriptRepo != nil,
 		"schema.variables": len(c.schemaVariables) != 0,
 		"schema_apply.log": c.SchemaApply.Log.Set,
+		"security":         c.SecurityScan != nil,
 	} {
 		if declared {
 			settings[name] = true
@@ -961,16 +970,26 @@ type MigrationConfig struct {
 }
 
 // RepoStorage holds the `url` and `backup` attributes of an atlas.hcl
-// env.migration.repo or env.schema.repo block. A URL and PTAH_ATLAS_REGISTRY
+// env.migration.repo, env.schema.repo or env.script.repo block. A URL and PTAH_ATLAS_REGISTRY
 // together are refused when an `atlas://` reference is resolved, rather than
 // one taking precedence.
 type RepoStorage struct {
-	// URL is the storage root repositories are read from: an oci://
+	// URL is the storage root repositories are read from: an oci:// or ecr://
 	// namespace or an s3://, gs:// or azureblob:// bucket.
 	URL string
 	// Backups are storage roots read from, in order, when URL is
 	// unavailable.
 	Backups []string
+}
+
+// ScriptRepo is the repository of the data scripts of an atlas.hcl env.
+type ScriptRepo struct {
+	// Name is the repository a `script push` without an argument writes, with an
+	// optional `:tag`. It may be empty.
+	Name string
+	// Storage is where the env's `atlas://` script references resolve, or nil
+	// when the block names no url and no backup.
+	Storage *RepoStorage
 }
 
 // storage returns the repo block as the `atlas://` resolver reads it. A nil
@@ -1404,7 +1423,7 @@ var schemaModeSettings = []schemaModeSetting{
 // This includes objects that appear only in cleanup plans.
 var modeObjectTypes = []string{
 	"extension", "sequence", "publication", "synonym", "extended_property",
-	"filegroup", "partition_function", "partition_scheme", "workload_entity",
+	"filegroup", "partition_function", "partition_scheme", "workload_entity", "settings_profile", "named_collection",
 	"collation", "dictionary", "event", "operator", "operator_class", "operator_family",
 	"cast", "conversion", "text_search_configuration", "text_search_dictionary", "text_search_parser", "text_search_template",
 	"database_object",
@@ -1570,6 +1589,7 @@ func Merge(base, override Config) Config {
 		drift.Exclude = slices.Clone(drift.Exclude)
 		result.PreApplyDrift = &drift
 	}
+	result.SecurityScan = mergeSecurityScan(base.SecurityScan, override.SecurityScan)
 	result.Schema = mergeSchema(result.Schema, override.Schema, override.presence, &result.presence)
 	result.Migration = mergeMigration(
 		result.Migration,

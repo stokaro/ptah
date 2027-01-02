@@ -42,12 +42,15 @@ func normalizeContextObject(input *protocol.ValueInput) (*protocol.NormalizedVal
 	}
 	operation := proto.CloneOf(input)
 	operation.Representation, operation.Value.Kind = protocol.ValueInput_OPERATION, operationKind
-	operation.Value.Owner.Kind = "table"
+	// An observed object names the database it was read in and may lie in any
+	// schema, where an operation names a table of the fixture's own.
+	operation.Value.Owner = &protocol.Reference{Engine: "fixture", Kind: "table", Name: input.GetValue().GetOwner().GetName()}
 	value, err := normalize(operation)
 	if err != nil {
 		return nil, err
 	}
 	value.Value.Kind = contextObjectKind
+	value.Value.Owner, value.NormalizedOwner = proto.CloneOf(input.GetValue().GetOwner()), proto.CloneOf(input.GetValue().GetOwner())
 	value.Value.Owner.Kind, value.NormalizedOwner.Kind = contextObjectKind, contextObjectKind
 	value.OperationSemantics = nil
 	return value, nil
@@ -56,6 +59,10 @@ func normalizeContextObject(input *protocol.ValueInput) (*protocol.NormalizedVal
 // An unchanged native object needs a step whenever the common plan removes
 // its input. The fixture models that step as creation of a marker table.
 func (p *owner) planObjectContext(ctx context.Context, request *protocol.PlanFeaturesRequest) (*protocol.PlannedFeatures, error) {
+	if refusal := contextRefusal(request); refusal != "" {
+		return &protocol.PlannedFeatures{Complete: true, Diagnostics: []*protocol.PlanningDiagnostic{{
+			Code: protocol.PlanningDiagnostic_UNSUPPORTED_FEATURE, Kind: contextObjectKind, Message: refusal}}}, nil
+	}
 	result := &protocol.PlannedFeatures{Complete: true}
 	contribution := &protocol.PlanningContribution{Owner: "example.org/fixture"}
 	for i, subject := range provider.PlanningObjectSubjects(request) {

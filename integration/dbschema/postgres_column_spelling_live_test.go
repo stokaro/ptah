@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 )
 
 // columnSpellingDocument is a table holding one declared column.
@@ -39,9 +40,9 @@ func TestPostgresLiveColumnSpellingsConverge(t *testing.T) {
 	} {
 		t.Run(column, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-			settleFormsDocument(c, conn, schemaName, columnSpellingDocument(column))
+			settleDocument(c, conn, schemaName, columnSpellingDocument(column))
 		})
 	}
 }
@@ -76,10 +77,10 @@ func TestPostgresLiveColumnSpellingChangePlans(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
-			settleFormsDocument(c, conn, schemaName, columnSpellingDocument(test.from))
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+			settleDocument(c, conn, schemaName, columnSpellingDocument(test.from))
 
-			statements := planFormsDocument(c, conn, schemaName, columnSpellingDocument(test.to))
+			statements := planDocument(c, conn, schemaName, columnSpellingDocument(test.to))
 
 			c.Assert(strings.Join(statements, "\n"), qt.Contains, test.wantInPlan,
 				qt.Commentf("%s", fmt.Sprint(statements)))
@@ -93,13 +94,13 @@ func TestPostgresLiveColumnSpellingChangePlans(t *testing.T) {
 // refused, and the timestamp column beside it still settles.
 func TestPostgresLiveColumnSpellingOneRefusedColumn(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(
 		`CREATE TABLE "%s".spelled (id integer PRIMARY KEY, t timestamptz DEFAULT '2020-01-01', n integer DEFAULT 1)`,
 		schemaName))
 	c.Assert(err, qt.IsNil)
 
-	statements := planFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `CREATE TABLE "%[1]s".spelled (
+	statements := planDocument(c, conn, schemaName, map[string]string{"schema.sql": `CREATE TABLE "%[1]s".spelled (
     id integer PRIMARY KEY,
     t  timestamptz DEFAULT '2020-01-01'::timestamp with time zone,
     n  integer DEFAULT ptah_no_such_function()
@@ -112,11 +113,11 @@ func TestPostgresLiveColumnSpellingOneRefusedColumn(t *testing.T) {
 
 func TestPostgresLiveDomainWithDot(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	c.Assert(conn.WithSession(c.Context(), func(pinned *dbschema.DatabaseConnection) error {
 		_, err := pinned.ExecContext(c.Context(), `SET search_path TO "`+schemaName+`", public`)
 		c.Assert(err, qt.IsNil)
-		settleFormsDocument(c, pinned, schemaName, map[string]string{"schema.sql": `CREATE DOMAIN "%[1]s"."a.b" AS integer;
+		settleDocument(c, pinned, schemaName, map[string]string{"schema.sql": `CREATE DOMAIN "%[1]s"."a.b" AS integer;
 CREATE TABLE "%[1]s".u(id integer NOT NULL,d "a.b");`})
 		return nil
 	}), qt.IsNil)

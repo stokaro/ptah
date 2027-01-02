@@ -186,7 +186,7 @@ func (r grantDriftRun) report(c *qt.C) (document, clirun.Result) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute},
 		"migrations", "drift", "--db-url", r.target, "--migrations-dir", r.dir, "--shadow-db", r.shadow,
-		"--trust-replay-sql", "--json",
+		"--trust-replay-sql", "--format=json",
 	)
 	var got document
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &got), qt.IsNil,

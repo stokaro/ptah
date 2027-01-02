@@ -153,6 +153,7 @@ func TestPlans_DeclareUndecidableOnlyWhereThisFileRecordsWhy(t *testing.T) {
 			// CoordinationNodes above is the same kind of key: it names what
 			// Ptah manages on YDB, which no statement can ask this engine.
 			capability.IndexRename,
+			capability.IndexReplacement,
 			capability.InlinePartitions,
 			capability.MigrationLockTimeout,
 			capability.MigrationStatementTimeout,
@@ -350,6 +351,7 @@ func TestPlans_DeclareUndecidableOnlyWhereThisFileRecordsWhy(t *testing.T) {
 			capability.ImmediateNewEnumValue,
 			capability.IndexComments,
 			capability.IndexRename,
+			capability.IndexReplacement,
 			capability.InlinePartitions,
 			capability.InstantAddColumnAnyPosition,
 			capability.MaintainPrivilege,
@@ -499,10 +501,10 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 		caps capability.Capabilities
 		want int
 	}{{
-		name: "postgres owes thirty-four fewer: InnoDB foreign key name scope and the SQLite rename property have no PostgreSQL spelling, the probe cannot ask whether a privilege exists, none of the three runtime policies nor the transaction wrapper is a statement it can send, TimescaleDB — hypertables and continuous aggregates both — is an extension none of these images has, the Oracle vector catalog column, schema privilege view and KEEP SEQUENCE grant are not relations it carries, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides and coordination_nodes and the three workload keys and comment_attributes name what Ptah's planner plans rather than what the server does, ClickHouse's workload entities have no PostgreSQL spelling, no engine of the family has a spelling of a TTL unit, how Ptah's plan replaces a routine is the planner's choice, no_backslash_escapes is read off the session's sql_mode, unchecked_function_data_access off the server's binary-log settings, and standard_string_size and offline_rebuilds_only are read off Oracle's MAX_STRING_SIZE and options",
+		name: "postgres owes thirty-five fewer: InnoDB foreign key name scope and the SQLite rename property have no PostgreSQL spelling, the probe cannot ask whether a privilege exists, none of the three runtime policies nor the transaction wrapper is a statement it can send, TimescaleDB — hypertables and continuous aggregates both — is an extension none of these images has, the Oracle vector catalog column, schema privilege view and KEEP SEQUENCE grant are not relations it carries, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides and coordination_nodes and the three workload keys and comment_attributes name what Ptah's planner plans rather than what the server does, ClickHouse's workload entities have no PostgreSQL spelling, no engine of the family has a spelling of a TTL unit, how Ptah's plan replaces a routine is the planner's choice, no_backslash_escapes is read off the session's sql_mode, unchecked_function_data_access off the server's binary-log settings, and standard_string_size and offline_rebuilds_only are read off Oracle's MAX_STRING_SIZE and options",
 		cell: measuredCell,
 		caps: capability.Postgres17(),
-		want: registered - 34,
+		want: registered - 35,
 	}, {
 		name: "mysql owes sixty-three fewer: the SQLite rename property, MAINTAIN, immediate enum label use and PostgreSQL DROP EXPRESSION have no MySQL spelling, role_management, row_level_ttl, row_deletion_policy and its epoch column, named_not_null_constraints, schema_comments, index_rename, inline_partitions, the two serial sequence keys, the six access keys only YDB or the planner decides, coordination_nodes, the three workload keys, ClickHouse's workload entities, comment_attributes, the twelve object-comment keys, the two TimescaleDB keys, the seven catalog keys, the three user-type kinds, the four runtime properties, the sequence grammar restriction, the routine replacement key, no_backslash_escapes, unchecked_function_data_access, standard_string_size and offline_rebuilds_only, which the connector reads off the session's sql_mode, the server's binary-log settings and Oracle's MAX_STRING_SIZE and options, name surfaces no MySQL path reads or no statement decides, and materialized_view_options has no materialized view to ask about",
 		cell: Cell{
@@ -522,14 +524,14 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 		caps: capability.MariaDB1011(),
 		want: registered - 63,
 	}, {
-		name: "cockroachdb 26.2 owes every row its preset enables a prerequisite for, less the thirty-seven its plan declares undecidable and the domain comment row, whose domain prerequisite is absent",
+		name: "cockroachdb 26.2 owes every row its preset enables a prerequisite for, less the thirty-eight its plan declares undecidable and the domain comment row, whose domain prerequisite is absent",
 		cell: Cell{
 			Dialect: platform.CockroachDB, Line: "26.2",
 			Preset: capability.CockroachDB26, PresetName: "CockroachDB26",
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.CockroachDB26(),
-		want: registered - 38,
+		want: registered - 39,
 	}, {
 		name: "cockroachdb 25.4 excludes the PostgreSQL-only DROP EXPRESSION row and the guarded drop and domain comment rows whose prerequisites are absent",
 		cell: Cell{
@@ -538,7 +540,7 @@ func TestDecidable_IsDerivedFromThePlanAndTheLine(t *testing.T) {
 			Refinement: RefinedByVersion,
 		},
 		caps: capability.CockroachDB25(),
-		want: registered - 39,
+		want: registered - 40,
 	}, {
 		name: "a banner-refined line owes nothing because no observation can be credited to it",
 		cell: Cell{

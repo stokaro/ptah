@@ -95,7 +95,7 @@ type Source struct {
 	// EnvAttr is the referenced attribute for env:// sources.
 	EnvAttr string
 	// OCIReference is the reference a [KindRemoteSchema] source pulls: an
-	// oci://, s3://, gs:// or azureblob:// location, as every Ptah artifact
+	// oci://, ecr://, s3://, gs:// or azureblob:// location, as every Ptah artifact
 	// API accepts.
 	OCIReference string
 	// Backups are the repositories that mirror OCIReference, read when its

@@ -40,3 +40,21 @@ func TestFilePlanRefusesProjectTarget(t *testing.T) {
 	_, err := os.Stat("target.db")
 	c.Assert(err, qt.ErrorIs, os.ErrNotExist)
 }
+
+// A declaration about the dev server that is not a boolean is refused by every
+// plan, also by one that builds nothing on a dev database.
+func TestSchemaPlanRefusesAMalformedDevDeclaration(t *testing.T) {
+	for _, name := range []string{"PTAH_TRUST_REPLAY_SQL", "PTAH_DEV_SERVER_DISPOSABLE"} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			t.Chdir(t.TempDir())
+			t.Setenv(name, "perhaps")
+			c.Assert(os.WriteFile("new.sql", []byte("CREATE TABLE users(id INTEGER PRIMARY KEY);"), 0o600), qt.IsNil)
+			_, stderr, code := runScript(c, "schema", "plan", "--from", "sqlite://target.db", "--to", "file://new.sql", "--dry-run")
+			c.Assert(code, qt.Equals, 1)
+			c.Assert(stderr, qt.Contains, name)
+			_, err := os.Stat("target.db")
+			c.Assert(err, qt.ErrorIs, os.ErrNotExist)
+		})
+	}
+}

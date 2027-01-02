@@ -228,7 +228,7 @@ func MeasureRollback(
 		return embedcutover.RollbackState{}, err
 	}
 	previous := loaded.Spec
-	structure, err := backend.ReadStructure(ctx, previous, pointer.Active)
+	structure, err := backend.ReadStructure(ctx, previous)
 	if err != nil {
 		return embedcutover.RollbackState{}, err
 	}

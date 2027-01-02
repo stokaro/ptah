@@ -53,7 +53,7 @@ func TestProviderScopedPlanKeepsViewGrants_HappyPath(t *testing.T) {
 		c.Assert(scopedStatements.FindAllString(planned, -1), qt.DeepEquals, run.planned, qt.Commentf("%s", run.name))
 		kept, _ := f.keptCommonObjects(c)
 		c.Assert(kept["grants"], qt.DeepEquals, run.held, qt.Commentf("%s", run.name))
-		c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json", "--schemas", "main"), qt.Contains, `"outcome": "no-changes"`,
+		c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json", "--schemas", "main"), qt.Contains, `"outcome": "no-changes"`,
 			qt.Commentf("%s", run.name))
 	}
 }

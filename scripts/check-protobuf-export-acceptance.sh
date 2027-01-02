@@ -59,7 +59,7 @@ export_schema() {
 	"$ptah_bin" schema export \
 		--to protobuf \
 		--root-dir "$source_root" \
-		--out "$proto_root/$proto_relative_path" \
+		--output "$proto_root/$proto_relative_path" \
 		--proto-package "$proto_package" \
 		--go-package "$go_package" \
 		"$@"
@@ -246,7 +246,7 @@ cp -R "$baseline" "$split_root/proto"
 split_proto="$split_root/proto"
 split_dir="$(dirname "$split_proto/$proto_relative_path")"
 
-# Turning the split on moves every message out of the --out file, which is
+# Turning the split on moves every message out of the --output file, which is
 # refused unless the move is asked for explicitly.
 if export_schema "$repo_root/internal/stubs" "$split_proto" --proto-split table 2>"$workspace/split-refusal.txt"; then
 	printf 'expected --proto-split=table to be refused against a single-file baseline\n' >&2
@@ -270,7 +270,7 @@ check_proto_module "$split_proto"
 	buf breaking --against "$baseline"
 )
 
-# Regeneration of the whole set, not only the --out file.
+# Regeneration of the whole set, not only the --output file.
 cp -R "$split_proto" "$workspace/split-first"
 export_schema "$repo_root/internal/stubs" "$split_proto" --proto-split table
 diff -r "$workspace/split-first" "$split_proto"

@@ -67,7 +67,7 @@ func TestVerifyBaselineClickHouseAcceptsAShadowDatabaseOfItsOwn(t *testing.T) {
 	info := target.Info()
 	options := shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: addressNamingDatabase(c, adminURL, shadowName),
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           info.Dialect,

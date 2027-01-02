@@ -7,7 +7,6 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // A national character declaration must match the column the server builds
@@ -40,7 +39,7 @@ func TestTableColumns_NationalCharacterAlias(t *testing.T) {
 				Name: "c", DataType: test.held, ColumnType: test.held,
 				IsNullable: "YES", EffectiveCollate: test.collation, TypeIsDeclaredText: test.dialect == "sqlserver",
 			}}}
-			diff := compare.TableColumnsWithDialect(schemamodel.Table{StructName: "T", Name: "t"}, current, desired, test.dialect)
+			diff := on(c, test.dialect).table(c, schemamodel.Table{StructName: "T", Name: "t"}, current, desired)
 			c.Assert(len(diff.ColumnsModified) > 0, qt.Equals, test.change)
 		})
 	}

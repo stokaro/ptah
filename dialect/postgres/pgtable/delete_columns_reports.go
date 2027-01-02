@@ -16,7 +16,7 @@ func DeleteColumnsReports() []schemaext.ReportDefinition {
 // ReportValues reports an ordered batch without inspecting a server. Invalid
 // representations, values, nil contexts and cancellation return no partial batch.
 func (DeleteColumnsService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return reportTableValues(ctx, request, DeleteColumnsKind, "ON DELETE selection", "postgres_foreign_key_delete_column_lists", deleteColumnsCount)
+	return reportTableValues(ctx, request, DeleteColumnsKind, "postgres_foreign_key_delete_column_lists", deleteColumnsCount)
 }
 
 func deleteColumnsCount(representation schemaext.Representation, value schemaext.Value) (int, error) {

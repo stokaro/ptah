@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/cli/inference"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/ignoredvars"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/introspect"
 	"ptah.run/internal/cli/license"
@@ -125,6 +126,9 @@ func NewRootCommand() *cobra.Command {
 	cmdflags.InstallStdlibValues(cmd)
 	withStdlibHelpValues(cmd)
 	installJSONFailures(cmd)
+	// The compatibility surface reads PTAH_FORMAT, so the report belongs to each
+	// tree and not to the verbs they share.
+	ignoredvars.Install(cmd, ignoredvars.Format, ignoredvars.Output, ignoredvars.SeedsDir)
 	return cmd
 }
 

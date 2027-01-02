@@ -121,7 +121,6 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 	database.DefinedTypes = slices.Clone(dbSchema.DefinedTypes)
 	database.Dictionaries = slices.Clone(dbSchema.Dictionaries)
 	convertFunctions(database, dbSchema.Functions)
-	database.FunctionDependencies = functionCalls(database.Functions)
 	convertSequences(database, dbSchema.Sequences)
 	convertViews(database, dbSchema.Views)
 	convertMaterializedViews(database, dbSchema.MatViews)
@@ -156,6 +155,7 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 		return nil, err
 	}
 	database.FeatureObjects, database.FeatureCoverage = objects, coverage
+	database.FunctionDependencies = functionCalls(database.Functions, objects)
 	return database, nil
 }
 
@@ -202,6 +202,7 @@ func convertSchemas(database *schemamodel.Database, schemas []catalog.Schema) {
 			Name:    schema.Name,
 			Comment: schema.Comment,
 			Charset: schema.Charset,
+			Engine:  schema.Engine,
 			Collate: schema.Collate,
 		})
 	}
@@ -231,7 +232,8 @@ func newDatabase() *schemamodel.Database {
 }
 
 // functionCalls is the call graph of the functions read back: each function's
-// name to the names of the read functions its body calls. A plan that creates
+// name to the names of the read functions its body calls, directly or through an
+// aggregate among objects. A plan that creates
 // them orders them by it ([schemamodel.Database.FunctionDependencies]), since
 // PostgreSQL resolves a LANGUAGE sql body when the function is created, so a
 // callee has to exist first. A document gets the graph from
@@ -240,10 +242,10 @@ func newDatabase() *schemamodel.Database {
 // and fails with `function auth.verified_claims() does not exist` where
 // auth.uid() calls it.
 //
-// The graph is built by the rule a document's is, over the functions alone, so
+// The graph is built by the rule a document's is, over the routines alone, so
 // the table graph a read state carries is left as the conversion built it.
-func functionCalls(functions []schemamodel.Function) map[string][]string {
-	graph := &schemamodel.Database{Functions: functions}
+func functionCalls(functions []schemamodel.Function, objects schemaext.Objects) map[string][]string {
+	graph := &schemamodel.Database{Functions: functions, FeatureObjects: objects}
 	schemamodel.BuildDependencyGraph(graph)
 	return graph.FunctionDependencies
 }
@@ -319,6 +321,9 @@ func convertTablesAndFields(
 		table.Mode = dbTable.Mode
 		for _, projection := range dbTable.Projections {
 			table.Projections = append(table.Projections, schemaext.TableProjection(projection))
+		}
+		for _, assumption := range dbTable.Assumptions {
+			table.Assumptions = append(table.Assumptions, schemaext.TableAssumption(assumption))
 		}
 		database.Tables = append(database.Tables, table)
 
@@ -872,14 +877,16 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 			comment = constraint.Comment
 		}
 		name := keptPrimaryKeyName(constraint, dialect)
+		parts := observedKeyParts(constraint, dialect)
 		if len(columns) == 1 && name == "" && !partitions[constraint.QualifiedTableName()] && len(constraint.IncludeColumns) == 0 &&
 			len(constraint.PrimaryKeyParts) == 0 && !constraint.Deferrable && method == "" && comment == "" &&
 			constraint.Facets.IsZero() && !constraint.WithoutOverlaps {
+			// The column's flag is the key, and the parts say beside it that
+			// the column ascends ([observedKeyParts]).
+			if len(parts) > 0 {
+				result[constraint.QualifiedTableName()] = tablePrimaryKey{parts: parts}
+			}
 			continue
-		}
-		var parts []schemamodel.PrimaryKeyPart
-		for _, part := range constraint.PrimaryKeyParts {
-			parts = append(parts, schemamodel.PrimaryKeyPart{Name: part.Name, Prefix: part.Prefix, Desc: part.Desc})
 		}
 		result[constraint.QualifiedTableName()] = tablePrimaryKey{
 			name:       name,
@@ -899,6 +906,25 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 		addFlaggedPrimaryKeys(result, dbSchema.Tables)
 	}
 	return result
+}
+
+// observedKeyParts is the parts of a key a read describes. On a target whose read
+// says which columns are descending or indexed by a prefix
+// ([descriptor.Comparison.PrimaryKeyParts]), a key read without parts has none of
+// either, and each of its columns is stated ascending: a comparison takes a key
+// with no parts for one whose source cannot state a direction.
+func observedKeyParts(constraint catalog.Constraint, dialect string) []schemamodel.PrimaryKeyPart {
+	var parts []schemamodel.PrimaryKeyPart
+	for _, part := range constraint.PrimaryKeyParts {
+		parts = append(parts, schemamodel.PrimaryKeyPart{Name: part.Name, Prefix: part.Prefix, Desc: part.Desc})
+	}
+	if described, _ := platform.Lookup(dialect); len(parts) > 0 || !described.Comparison.PrimaryKeyParts {
+		return parts
+	}
+	for _, column := range constraint.ColumnNamesOrDefault() {
+		parts = append(parts, schemamodel.PrimaryKeyPart{Name: column})
+	}
+	return parts
 }
 
 // addFlaggedPrimaryKeys adds the key of each table that the read leaves to the

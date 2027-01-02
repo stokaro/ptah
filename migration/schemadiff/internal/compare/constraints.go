@@ -3,7 +3,6 @@ package compare
 import (
 	"cmp"
 	"slices"
-	"sort"
 	"strings"
 
 	"ptah.run/catalog"
@@ -14,52 +13,23 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintowner"
 	"ptah.run/internal/exprkey"
-	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tablelookup"
 )
 
-// Constraints compares the constraints of both schemas under the offline
-// identifier rules of opts.Dialect, and records the result on diff. It is
-// [ConstraintsWithSemantics] for a caller without a connection.
+// ConstraintsWithRules compares the constraints of both schemas and records the
+// result on diff. An added constraint goes to ConstraintsAdded and a removed one
+// to ConstraintsRemoved. One whose definition changed goes to both, so the plan
+// drops it and adds it again.
 //
-// An added constraint goes to ConstraintsAdded and a removed one to
-// ConstraintsRemoved. One whose definition changed goes to both, so the plan
-// drops it and adds it again. A nil opts compares under no dialect's rules.
-func Constraints(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff, opts *config.CompareOptions) {
-	dialect := ""
-	if opts != nil {
-		dialect = opts.Dialect
-	}
-	ConstraintsWithSemantics(desired, current, diff, opts, identifier.ForDialect(dialect))
-}
-
-// ConstraintsWithSemantics is [Constraints] told which identifier rules the
-// target actually has, rather than the offline defaults its dialect name
-// implies. Table and index comparison already take the resolved rules; this
-// entry point exists so constraint comparison stops being the one side that
-// rebuilds them from the dialect string.
-//
-// The difference is not cosmetic on MySQL and MariaDB. A schema there is a
+// semantics are the identifier rules the target resolved, which are not always
+// the ones its dialect name implies. A schema of MySQL and MariaDB is a
 // database, so [identifier.ForDialect] cannot name the one that owns an
-// unqualified table and returns an empty DefaultSchema; only a connection can
-// supply it. Re-deriving the offline rules here discarded that value, the
-// normalization in [tableMemberKey] became a no-op, and every constraint the
-// database had was reported as removed -- the exact failure #1232 fixed on
-// PostgreSQL and SQLite, still live on MySQL because it could never see a
-// default schema (stokaro/ptah#1244).
-func ConstraintsWithSemantics(
-	desired *schemamodel.Database,
-	database *catalog.Database,
-	diff *difftypes.SchemaDiff,
-	opts *config.CompareOptions,
-	semantics identifier.Semantics,
-) {
-	ConstraintsWithRules(desired, database, diff, opts, semantics, nil)
-}
-
-// ConstraintsWithRules compares constraints with the selected target's
-// rules for settings beyond the common definitions.
+// unqualified table. Under its rules [tableMemberKey] pairs nothing there, and
+// every constraint the database holds reads as removed (stokaro/ptah#1244).
+//
+// rules are the target's rules for settings beyond the common definitions, nil
+// where it registers none. A nil opts compares under no dialect's rules.
 func ConstraintsWithRules(
 	desired *schemamodel.Database,
 	database *catalog.Database,
@@ -146,19 +116,23 @@ func ConstraintsWithRules(
 			slices.Compare(a.ForeignColumns, b.ForeignColumns),
 		)
 	})
-	sort.Slice(diff.ConstraintsRemoved, func(i, j int) bool {
-		a, b := diff.ConstraintsRemoved[i], diff.ConstraintsRemoved[j]
-		if a.TableName != b.TableName {
-			return a.TableName < b.TableName
-		}
-		return a.Name < b.Name
+	// MySQL holds constraints of several types under one name of a table.
+	slices.SortFunc(diff.ConstraintsRemoved, func(a, b difftypes.ConstraintRemovalInfo) int {
+		return cmp.Or(
+			strings.Compare(a.TableName, b.TableName),
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.Type, b.Type),
+			strings.Compare(a.CheckExpression, b.CheckExpression),
+			slices.Compare(a.Columns, b.Columns),
+			strings.Compare(a.ForeignTable, b.ForeignTable),
+		)
 	})
-	sort.Slice(diff.ForeignKeysRemovedWithTables, func(i, j int) bool {
-		a, b := diff.ForeignKeysRemovedWithTables[i], diff.ForeignKeysRemovedWithTables[j]
-		if a.TableName != b.TableName {
-			return a.TableName < b.TableName
-		}
-		return a.Name < b.Name
+	slices.SortFunc(diff.ForeignKeysRemovedWithTables, func(a, b difftypes.ForeignKeyRemovalInfo) int {
+		return cmp.Or(
+			strings.Compare(a.TableName, b.TableName),
+			strings.Compare(a.Name, b.Name),
+			strings.Compare(a.ForeignTable, b.ForeignTable),
+		)
 	})
 }
 
@@ -232,7 +206,7 @@ func resolveReferencesInTheirTablesSchema(
 ) {
 	scope := tablelookup.SessionScopeOf(dialect, semantics)
 	for key, constraint := range constraints {
-		if constraint.ForeignTable == "" || scope.BareInSession && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) &&
+		if constraint.ForeignTable == "" || scope.KeepsReference() && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) &&
 			!resolvedInAnotherSpelling(desired.Tables, constraint.ForeignTable, scope) {
 			continue
 		}
@@ -594,9 +568,8 @@ func constraintDefinitionsChanged(
 // primaryKeyConstraintChanged compares primary keys. The columns compare as
 // the dialect resolves names: Oracle reports an unquoted `id` as ID, and
 // compared as text, a key read back from Oracle 23 was dropped and added on
-// every plan. The access method compares as any MySQL-family index's does,
-// where the server keeps it; see [mysqlindex.MethodSatisfiedBy]. The settings
-// owners keep on the key are theirs to compare.
+// every plan. The access method and the settings owners keep on the key are
+// theirs to compare ([schemacomparison.Constraints]).
 func primaryKeyConstraintChanged(
 	genConstraint schemamodel.Constraint,
 	dbConstraint catalog.Constraint,
@@ -606,11 +579,10 @@ func primaryKeyConstraintChanged(
 	if comparisonOf(dialect).ConstraintComments && genConstraint.Comment != dbConstraint.Comment {
 		return true
 	}
-	return !sameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
+	return !schemaprep.SameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
 		!stringSetsEqual(genConstraint.IncludeColumns, dbConstraint.IncludeColumns) ||
 		deferralChanged(genConstraint, dbConstraint) ||
-		temporalKeyChanged(genConstraint, dbConstraint, semantics) ||
-		!mysqlindex.MethodSatisfiedBy(dialect, genConstraint.UsingMethod, getStringValue(dbConstraint.UsingMethod))
+		temporalKeyChanged(genConstraint, dbConstraint, semantics)
 }
 
 // declaredAndCheckConstraints collects the desired side's declared constraints
@@ -829,7 +801,7 @@ func uniqueConstraintChanged(
 	semantics identifier.Semantics,
 ) bool {
 	// Reordering columns changes the leading keys of the backing index.
-	return !sameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
+	return !schemaprep.SameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
 		!stringSetsEqual(genConstraint.IncludeColumns, dbConstraint.IncludeColumns) ||
 		!nullsDistinctEqual(genConstraint.NullsDistinct, dbConstraint.NullsDistinct) ||
 		deferralChanged(genConstraint, dbConstraint) ||
@@ -853,7 +825,7 @@ func temporalKeyChanged(
 	if !genConstraint.WithoutOverlaps {
 		return false
 	}
-	return !sameColumnNames(semantics, lastOf(genConstraint.Columns), lastOf(dbConstraint.ColumnNamesOrDefault()))
+	return !schemaprep.SameColumnNames(semantics, lastOf(genConstraint.Columns), lastOf(dbConstraint.ColumnNamesOrDefault()))
 }
 
 // lastOf answers the last element of columns as a list of its own, or none.

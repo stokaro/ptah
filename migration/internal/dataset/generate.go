@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"slices"
 	"strconv"
@@ -52,6 +53,11 @@ type generatedColumn struct {
 	stream   *rand.Rand
 	nullRate float64
 	value    func(int) (string, error)
+	// write fills the column from the columns it reads, and column is its
+	// shape.
+	write  func(GeneratedRow) (sql.NullString, error)
+	reads  []string
+	column Column
 }
 
 // generate builds the rows of a generated table, except reference values.
@@ -60,6 +66,10 @@ type generatedColumn struct {
 func (t *plannedTable) generate(seed int64) error {
 	spec := t.source.spec.Generate
 	t.record = TableRecord{Table: t.shape.Name, Source: "generate", RowsRead: spec.Rows}
+	order, err := evaluationOrder(spec.Columns)
+	if err != nil {
+		return err
+	}
 	generators := make([]generatedColumn, 0, len(spec.Columns))
 	for index, columnSpec := range spec.Columns {
 		t.columns = append(t.columns, columnSpec.Column)
@@ -77,19 +87,35 @@ func (t *plannedTable) generate(seed int64) error {
 			generators = append(generators, generatedColumn{})
 			continue
 		}
+		if columnSpec.expression != nil {
+			generators = append(generators, generatedColumn{
+				name: columnSpec.Column, stream: stream, column: column,
+				write: columnSpec.expression.Writer(), reads: columnSpec.expression.Reads,
+			})
+			continue
+		}
 		value, err := valueGenerator(columnSpec, column, stream)
 		if err != nil {
 			return fmt.Errorf("column %s: %w", columnSpec.Column, err)
 		}
 		generators = append(generators, generatedColumn{
-			name: columnSpec.Column, stream: stream, nullRate: columnSpec.NullRate, value: value,
+			name: columnSpec.Column, stream: stream, nullRate: columnSpec.NullRate, value: value, column: column,
 		})
 	}
 	t.rows = make([]row, 0, spec.Rows)
 	values := make([]sql.NullString, len(generators))
 	for i := range spec.Rows {
-		for index, generator := range generators {
+		for _, index := range order {
+			generator := generators[index]
 			values[index] = sql.NullString{}
+			if generator.write != nil {
+				value, err := generator.evaluate(i, generators, values)
+				if err != nil {
+					return fmt.Errorf("column %s: generated row %d: %w", generator.name, i+1, err)
+				}
+				values[index] = value
+				continue
+			}
 			if generator.value == nil || generator.nullRate > 0 && generator.stream.Float64() < generator.nullRate {
 				continue
 			}
@@ -102,6 +128,17 @@ func (t *plannedTable) generate(seed int64) error {
 		t.rows = append(t.rows, packRow(values))
 	}
 	return nil
+}
+
+// evaluate writes the column of row i from the columns its expression reads,
+// which the evaluation order has filled.
+func (g generatedColumn) evaluate(i int, generators []generatedColumn, values []sql.NullString) (sql.NullString, error) {
+	row := GeneratedRow{Index: i, Column: g.column, Random: g.stream, Values: make(map[string]RowValue, len(g.reads))}
+	for _, name := range g.reads {
+		index := slices.IndexFunc(generators, func(other generatedColumn) bool { return other.name == name })
+		row.Values[name] = RowValue{Column: generators[index].column, Value: values[index]}
+	}
+	return g.write(row)
 }
 
 // valueGenerator returns the function that writes row i of a column, or
@@ -159,6 +196,69 @@ func normalValue(value float64, column Column) (string, error) {
 	}
 	return text, nil
 }
+
+// exactDigits is how many significant digits [FormatNumber] keeps of a number that
+// was computed with more precision than a machine number. The 512 bits of a number
+// in an HCL file hold 154, and the last of them carry the error of reading a
+// decimal fraction as a binary one.
+const exactDigits = 150
+
+// maxExponent bounds the numbers [FormatNumber] rounds itself. It is far above
+// what a numeric column with a precision holds, and the server refuses the rest.
+const maxExponent = 1 << 13
+
+// FormatNumber writes a number the way a numeric column stores it. Its digits are
+// those of the number, and not of the nearest float64. A column that sets a scale
+// gets the value rounded to it as the server rounds, halves away from zero, and a
+// floating-point column gets the nearest number of its type.
+func FormatNumber(value *big.Float, column Column) string {
+	if nearest, ok := nearestFloat(value, column); ok {
+		return nearest
+	}
+	digits := exactDigits
+	if value.Prec() <= 64 && !value.IsInt() {
+		// A drawn number. Its shortest form names it, and its exact one spells
+		// out the binary fraction.
+		digits = -1
+	}
+	text := value.Text('g', digits)
+	if exponent := value.MantExp(nil); !column.Bounded || value.IsInf() || exponent > maxExponent || exponent < -maxExponent {
+		return text
+	}
+	exact, ok := new(big.Rat).SetString(text)
+	if !ok {
+		return text
+	}
+	if column.Scale >= 0 {
+		return exact.FloatString(column.Scale)
+	}
+	// A negative scale counts the digits before the decimal point that are zero.
+	unit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-column.Scale)), nil)
+	return exact.Quo(exact, new(big.Rat).SetInt(unit)).FloatString(0) + strings.Repeat("0", -column.Scale)
+}
+
+// nearestFloat writes the number of a floating-point column nearest to value. It
+// reports false for another column, and for a value outside the range of the type,
+// which would become infinity or zero. That one goes to the server as it is, and the
+// server refuses it.
+func nearestFloat(value *big.Float, column Column) (string, bool) {
+	var nearest float64
+	bits := 64
+	switch {
+	case column.Float32:
+		single, _ := value.Float32()
+		nearest, bits = float64(single), 32
+	case column.Float64:
+		nearest, _ = value.Float64()
+	default:
+		return "", false
+	}
+	outside := math.IsInf(nearest, 0) != value.IsInf() || nearest == 0 && value.Sign() != 0
+	return strconv.FormatFloat(nearest, 'g', -1, bits), !outside
+}
+
+// RandomUUID is a version 4 UUID drawn from stream.
+func RandomUUID(stream *rand.Rand) string { return uuidValue(stream) }
 
 // formatNumeric writes a generated number as the column stores it: with the
 // scale of a numeric column that sets one, so the server has nothing to

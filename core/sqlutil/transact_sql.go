@@ -15,11 +15,11 @@ import (
 
 // splitTransactSQL cuts a script of a dialect whose text is T-SQL
 // (sqlserverbatch.Reads) into the statements Ptah sends one by one. The sent of
-// the result holds each as [SplitSQLStatementsForDialect] returns it, and its
+// the result holds each as [SplitStatementsWithCommentsForDialect] returns it, and its
 // sources each as [SplitSourceStatements] does, so the two lists are cut at the
-// same places. sent is never nil, as [SplitSQLStatementsForDialect] promises.
+// same places. sent is never nil, as [SplitStatementsWithCommentsForDialect] promises.
 //
-// A GO line ends a batch, as [SplitSQLStatementsForDialect] documents. Inside a
+// A GO line ends a batch, as [SplitStatementsWithCommentsForDialect] documents. Inside a
 // batch a piece never ends inside a statement: statements end where SQL Server
 // ends them, as internal/sqlserverbatch reads the batch, so a BEGIN ... END
 // block, a TRY block with its CATCH block, and an IF or a WHILE with the

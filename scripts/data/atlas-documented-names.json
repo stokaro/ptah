@@ -1,0 +1,318 @@
+{
+  "commands": {
+    "cloud database describe": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "cloud database list": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "cloud migration describe": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "cloud migration list": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "cloud repo create": {
+      "status": "declined",
+      "note": "A registry repository comes into being with the first push."
+    },
+    "cloud repo describe": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "cloud repo lingraph": {
+      "status": "declined",
+      "note": "`ptah schema lineage` writes the graph of a schema, also as OpenLineage."
+    },
+    "cloud repo list": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "cloud repo secgraph": {
+      "status": "declined",
+      "note": "No hosted service. `ptah-compat cloud` names the local commands that answer the same questions."
+    },
+    "config validate": {
+      "status": "declined",
+      "note": "Every command that reads `atlas.hcl` refuses a construct it cannot evaluate, and names it."
+    },
+    "copilot": {
+      "status": "declined",
+      "note": "Ptah works with the agent a team already has: `ptah mcp`, `ptah assist` and the skills of `ptah skill install`."
+    },
+    "login": {
+      "status": "declined",
+      "note": "No account and no license check."
+    },
+    "logout": {
+      "status": "declined",
+      "note": "No account and no license check."
+    },
+    "migrate apply": {
+      "status": "community"
+    },
+    "migrate checkpoint": {
+      "status": "supported",
+      "note": "Also `ptah migrations checkpoint`."
+    },
+    "migrate diff": {
+      "status": "community"
+    },
+    "migrate down": {
+      "status": "supported",
+      "note": "Also `ptah migrations down`."
+    },
+    "migrate drift": {
+      "status": "supported",
+      "note": "Set `PTAH_ATLAS_MIGRATE_DRIFT=1`. Native: `ptah migrations drift`."
+    },
+    "migrate edit": {
+      "status": "supported",
+      "note": "Also `ptah migrations edit`."
+    },
+    "migrate hash": {
+      "status": "community"
+    },
+    "migrate import": {
+      "status": "community"
+    },
+    "migrate lint": {
+      "status": "community"
+    },
+    "migrate ls": {
+      "status": "supported",
+      "note": "Also `ptah migrations ls`, without a database."
+    },
+    "migrate new": {
+      "status": "community"
+    },
+    "migrate push": {
+      "status": "supported",
+      "note": "Pushes to an OCI registry or a bucket."
+    },
+    "migrate rebase": {
+      "status": "supported",
+      "note": "Also `ptah migrations rebase`."
+    },
+    "migrate rm": {
+      "status": "supported",
+      "note": "Also `ptah migrations rm`."
+    },
+    "migrate set": {
+      "status": "community"
+    },
+    "migrate show": {
+      "status": "supported",
+      "note": "Also `ptah migrations show`, without a database."
+    },
+    "migrate status": {
+      "status": "community"
+    },
+    "migrate test": {
+      "status": "supported",
+      "note": "Also `ptah migrations test`."
+    },
+    "migrate validate": {
+      "status": "community"
+    },
+    "schema apply": {
+      "status": "community"
+    },
+    "schema clean": {
+      "status": "community"
+    },
+    "schema diff": {
+      "status": "community"
+    },
+    "schema inspect": {
+      "status": "community"
+    },
+    "schema lint": {
+      "status": "partial",
+      "note": "Naming and declared rules run. Atlas `.rule.hcl` imports do not."
+    },
+    "schema plan": {
+      "status": "supported",
+      "note": "Saves and applies plan files. Also `ptah schema plan`."
+    },
+    "schema plan approve": {
+      "status": "declined",
+      "note": "Plans live in files. Review `ptah schema plan --output` in a pull request instead."
+    },
+    "schema plan lint": {
+      "status": "supported",
+      "note": "Lints a plan file."
+    },
+    "schema plan list": {
+      "status": "declined",
+      "note": "Plans live in files. Review `ptah schema plan --output` in a pull request instead."
+    },
+    "schema plan new": {
+      "status": "supported",
+      "note": "Writes a plan file with SQL of your own."
+    },
+    "schema plan pull": {
+      "status": "declined",
+      "note": "Plans live in files. Review `ptah schema plan --output` in a pull request instead."
+    },
+    "schema plan push": {
+      "status": "declined",
+      "note": "Plans live in files. Review `ptah schema plan --output` in a pull request instead."
+    },
+    "schema plan rm": {
+      "status": "declined",
+      "note": "Plans live in files. Review `ptah schema plan --output` in a pull request instead."
+    },
+    "schema plan test": {
+      "status": "supported",
+      "note": "Runs the tests of a plan file."
+    },
+    "schema plan validate": {
+      "status": "supported",
+      "note": "Checks a plan file against its two states."
+    },
+    "schema push": {
+      "status": "supported",
+      "note": "Pushes to an OCI registry or a bucket."
+    },
+    "schema stats inspect": {
+      "status": "partial",
+      "note": "Writes OpenMetrics only. Also `ptah schema stats`."
+    },
+    "schema test": {
+      "status": "supported",
+      "note": "Also `ptah schema test`."
+    },
+    "schema validate": {
+      "status": "supported",
+      "note": "Also `ptah schema validate`."
+    },
+    "script": {
+      "status": "supported",
+      "note": "Lists the four commands below."
+    },
+    "script exec": {
+      "status": "supported",
+      "note": "Declared in HCL, as in Atlas."
+    },
+    "script loop": {
+      "status": "supported",
+      "note": "Declared in HCL, as in Atlas."
+    },
+    "script push": {
+      "status": "supported",
+      "note": "Writes an OCI registry or a bucket. The `repo` block of `script` names it."
+    },
+    "script query": {
+      "status": "supported",
+      "note": "Declared in HCL, as in Atlas."
+    },
+    "script test": {
+      "status": "supported",
+      "note": "Runs on a dev database."
+    },
+    "security scan": {
+      "status": "supported",
+      "note": "Set `PTAH_ATLAS_SECURITY_SCAN=1`. Native: `ptah db vulnerabilities`."
+    },
+    "tool docker": {
+      "status": "supported",
+      "note": "With `kill`. Refuses a database that is not empty. Native: `ptah db start` and `ptah db stop`."
+    },
+    "version": {
+      "status": "community"
+    },
+    "whoami": {
+      "status": "declined",
+      "note": "No account and no license check."
+    }
+  },
+  "data_sources": {
+    "aws_rds_token": {
+      "status": "community"
+    },
+    "azure_db_token": {
+      "status": "supported",
+      "note": "Uses the default Azure credential."
+    },
+    "blob_dir": {
+      "status": "supported",
+      "note": "Reads the plain files below an S3, Google Cloud Storage or Azure prefix."
+    },
+    "cloud_databases": {
+      "status": "declined",
+      "note": "Reads Atlas Cloud. Query the tenants with `data.sql`."
+    },
+    "composite_schema": {
+      "status": "supported",
+      "note": "Joins several schema sources."
+    },
+    "databricks_lakebase_token": {
+      "status": "supported",
+      "note": "Uses the Databricks credentials of the environment."
+    },
+    "external": {
+      "status": "community"
+    },
+    "external_schema": {
+      "status": "community"
+    },
+    "gcp_cloudsql_token": {
+      "status": "community"
+    },
+    "hcl_schema": {
+      "status": "community"
+    },
+    "remote_schema": {
+      "status": "community"
+    },
+    "runtimevar": {
+      "status": "community"
+    },
+    "sql": {
+      "status": "community"
+    },
+    "template_dir": {
+      "status": "community"
+    }
+  },
+  "directives": {
+    "atlas:assert": {
+      "status": "partial",
+      "note": "`oneof` in a check file. An assertion on a lint code is not read."
+    },
+    "atlas:delimiter": {
+      "status": "community"
+    },
+    "atlas:executor": {
+      "status": "declined",
+      "note": "A migration that names one is refused before the first statement. Ptah starts online tools with `+ptah online_ddl_tool`."
+    },
+    "atlas:import": {
+      "status": "supported",
+      "note": "In SQL schema files."
+    },
+    "atlas:nolint": {
+      "status": "community"
+    },
+    "atlas:renamed_from": {
+      "status": "supported",
+      "note": "In SQL schema files. HCL has `renamed_from`."
+    },
+    "atlas:sensitive": {
+      "status": "supported",
+      "note": "Hides the values of the statement in every report."
+    },
+    "atlas:txmode": {
+      "status": "community"
+    },
+    "atlas:txtar": {
+      "status": "supported",
+      "note": "Check, migration and down files of one archive."
+    }
+  }
+}

@@ -60,6 +60,9 @@ data "template_dir" "unused_template" {
 data "remote_dir" "unused_remote" {
   name = "missing-cloud-directory"
 }
+data "blob_dir" "unused_bucket" {
+  url = "file://not-a-bucket"
+}
 data "remote_schema" "unused_remote_schema" {
   name = "missing-cloud-schema"
 }
@@ -290,6 +293,8 @@ func TestParseAtlas_ChecksTheNamesOfADeclaredDataSource_FailurePath(t *testing.T
 		{"azure_db_token name", "azure_db_token", `tenant = "t"`, `.*construct "tenant" at atlas.hcl:2`},
 		{"databricks_lakebase_token name", "databricks_lakebase_token", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
 		{"databricks_lakebase_token no endpoint", "databricks_lakebase_token", ``, `.*"x" requires endpoint at atlas.hcl:1`},
+		{"blob_dir name", "blob_dir", `path = "x"`, `.*construct "path" at atlas.hcl:2`},
+		{"blob_dir no url", "blob_dir", ``, `.*"x" requires url at atlas.hcl:1`},
 		{"remote_dir name", "remote_dir", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},
 		{"remote_dir no name", "remote_dir", ``, `.*"x" requires name at atlas.hcl:1`},
 		{"remote_schema name", "remote_schema", `bogus = 1`, `.*construct "bogus" at atlas.hcl:2`},

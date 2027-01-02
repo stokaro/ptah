@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 )
 
@@ -20,6 +21,20 @@ type TableCreation struct {
 	// Expressions came from. It constrains the routines the columns call and
 	// creates nothing, so it is not in the result.
 	Existing bool
+}
+
+// CalledThrough names the routines that the routines of feature owners call
+// where text names those, such as the state function of an aggregate a view
+// reads. They have to exist before the object text is the definition of. owned
+// are the routines the schema declares.
+func CalledThrough(text string, owned []schemaext.DefinedRoutine) []string {
+	var calls []string
+	for _, defined := range owned {
+		if ReferencesIdentifier(text, defined.ID.Name.Source) {
+			calls = append(calls, defined.Calls...)
+		}
+	}
+	return calls
 }
 
 // TableStep is one statement of the table phase: a table, or a routine a table

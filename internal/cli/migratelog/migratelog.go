@@ -12,19 +12,18 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 	"testing/fstest"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"ptah.run/config/projectconfig"
 	"ptah.run/dbschema"
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/jsonreport"
@@ -35,20 +34,13 @@ import (
 const (
 	dbURLFlag = "db-url"
 	limitFlag = "limit"
-	jsonFlag  = "json"
 )
 
 type options struct {
-	dbURL               string
-	limit               int
-	jsonOutput          bool
-	connectTimeout      string
-	configPath          string
-	envName             string
-	migrationsSchema    string
-	migrationsTable     string
-	migrationsEngine    string
-	revisionTableFormat string
+	revisiontarget.Options
+
+	limit      int
+	jsonOutput bool
 }
 
 // NewMigrateLogCommand returns the migrations log command.
@@ -84,57 +76,38 @@ command never decides that.`,
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
+	opts.RegisterFlags(flags)
 	flags.IntVar(&opts.limit, limitFlag, 50, "Maximum attempts to show; 0 shows every recorded attempt")
 	envbinding.BindAs(flags.Lookup(limitFlag), "log-limit")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Output the log as JSON")
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the log")
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
 }
 
 func runMigrateLog(cmd *cobra.Command, opts options) error {
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.ConfigPath)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	opts.dbURL = dbcli.EffectiveString(cmd, dbURLFlag, opts.dbURL,
-		projectCfg.StringValue(projectconfig.StringDatabaseURL))
-	opts.migrationsSchema = dbcli.EffectiveString(cmd, dbcli.MigrationsSchemaFlagName,
-		opts.migrationsSchema, projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema))
-	opts.migrationsTable = dbcli.EffectiveString(cmd, dbcli.MigrationsTableFlagName,
-		opts.migrationsTable, projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable))
-	opts.revisionTableFormat = dbcli.EffectiveString(cmd, dbcli.RevisionTableFormatFlagName,
-		opts.revisionTableFormat, projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat))
-	connectTimeoutValue := dbcli.EffectiveString(cmd, dbcli.ConnectTimeoutFlagName,
-		opts.connectTimeout, projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout))
+	if err := opts.ApplyProject(cmd, projectCfg); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 
-	if strings.TrimSpace(opts.dbURL) == "" {
-		return cmdutil.Fail(cmd, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required")))
+	if err := opts.RequireDatabase(projectCfg); err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	if opts.limit < 0 {
 		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), fmt.Errorf("--%s must not be negative", limitFlag), limitFlag))
 	}
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
+	settings, err := opts.Parse()
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 
-	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	defer cancel()
-	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
+	conn, err := revisiontarget.Connect(cmd.Context(), opts.DatabaseURL, settings.ConnectTimeout)
 	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("error connecting to database: %w", err))
+		return cmdutil.Fail(cmd, err)
 	}
 	defer dbschema.CloseAndWarn(conn)
 
@@ -146,13 +119,13 @@ func runMigrateLog(cmd *cobra.Command, opts options) error {
 		return cmdutil.Fail(cmd, err)
 	}
 	mig = mig.
-		WithMigrationsTable(opts.migrationsSchema, opts.migrationsTable).
-		WithMigrationsEngine(opts.migrationsEngine).
+		WithMigrationsTable(opts.MigrationsSchema, opts.MigrationsTable).
+		WithMigrationsEngine(opts.MigrationsEngine).
 		// The same setting the writing commands read. A project that turned
 		// the log off is told so here rather than shown an empty table, which
 		// reads as a database nothing has ever happened to.
 		WithMigrationLog(projectCfg.Migration.MigrationLogEnabled()).
-		WithRevisionTableFormat(revisionFormat)
+		WithRevisionTableFormat(settings.RevisionFormat)
 
 	attempts, err := mig.MigrationLog(cmd.Context(), opts.limit)
 	if err != nil {
@@ -191,7 +164,7 @@ type logRecord struct {
 	Error        string     `json:"error,omitempty"`
 }
 
-// logDocument is what --json prints.
+// logDocument is what --format json prints.
 type logDocument struct {
 	jsonreport.Header
 	// Attempts are the log's attempts, newest first. The list is never null.

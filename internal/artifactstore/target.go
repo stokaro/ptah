@@ -21,7 +21,7 @@ const (
 	maxResolvedManifestBytes = 4 << 20
 )
 
-// Bucket is the object-storage operation set [Target] needs. The S3, Google
+// Bucket is the object-storage operation set [Target] and [ReadDirectory] need. The S3, Google
 // Cloud Storage and Azure implementations come from [Open]; a test supplies
 // its own.
 type Bucket interface {
@@ -36,6 +36,16 @@ type Bucket interface {
 	// PutIfAbsent writes data at key only when the key is absent, as one
 	// conditional request, and returns [ErrObjectExists] otherwise.
 	PutIfAbsent(ctx context.Context, key string, data []byte) error
+	// List calls visit for each object whose key starts with prefix, page by
+	// page, and stops at the first error visit returns, which it returns
+	// unchanged. A prefix no key starts with visits nothing.
+	List(ctx context.Context, prefix string, visit func(Object) error) error
+}
+
+// Object is one entry of a listing.
+type Object struct {
+	Key  string
+	Size int64
 }
 
 // Target is one repository in a bucket, read and written as an oras.Target.

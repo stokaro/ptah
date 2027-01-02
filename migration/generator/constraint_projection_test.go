@@ -2,6 +2,7 @@ package generator_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -233,6 +234,139 @@ func TestGeneratorRefusesMalformedConstraintProjection(t *testing.T) {
 			opts.Runtime = invalidConstraintProjection{Runtime: opts.Runtime, result: test.result}
 			_, err := generator.PlanBidirectionalSchemaDiff(t.Context(), opts)
 			c.Assert(err, qt.ErrorIs, schemaprojection.ErrInvalid)
+		})
+	}
+}
+
+// MySQL keeps the names of a foreign key, a CHECK and a key of one table apart.
+// A migration that adds or removes the three under one name, or changes only
+// the column beside them, plans a rollback that names each with its kind.
+func TestConstraintProjectionKeepsTheKindsOfOneNameApart(t *testing.T) {
+	kinds := []string{"CHECK", "FOREIGN KEY", "UNIQUE"}
+	schema := func(constrained, extra bool) *schemamodel.Database {
+		database := &schemamodel.Database{
+			Tables: []schemamodel.Table{{Name: "p", StructName: "P"}, {Name: "t", StructName: "T"}},
+			Fields: []schemamodel.Field{
+				{Name: "id", StructName: "P", Type: "INT", Primary: true}, {Name: "id", StructName: "T", Type: "INT", Primary: true},
+				{Name: "x", StructName: "T", Type: "INT", Nullable: true},
+			},
+			Constraints: []schemamodel.Constraint{
+				{Name: "c1", StructName: "T", Table: "t", Type: "CHECK", CheckExpression: "x > 0"},
+				{Name: "c1", StructName: "T", Table: "t", Type: "UNIQUE", Columns: []string{"x"}},
+				{Name: "c1", StructName: "T", Table: "t", Type: "FOREIGN KEY", Columns: []string{"x"}, ForeignTable: "p", ForeignColumn: "id"},
+			}[:map[bool]int{true: 3}[constrained]],
+		}
+		database.Fields = append(database.Fields, []schemamodel.Field{{Name: "z", StructName: "T", Type: "INT", Nullable: true}}[:map[bool]int{true: 1}[extra]]...)
+		return database
+	}
+	tests := []struct {
+		name           string
+		before, after  *schemamodel.Database
+		added, removed []string
+	}{
+		{name: "all leave", before: schema(true, false), after: schema(false, false), added: kinds},
+		{name: "all are added", before: schema(false, false), after: schema(true, false), removed: kinds},
+		{name: "a column beside them", before: schema(true, false), after: schema(true, true)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime, caps := builtintest.Runtime(), capability.MySQL84()
+			current, err := goschematodb.ToDBSchema(t.Context(), test.before, "mysql", runtime)
+			c.Assert(err, qt.IsNil)
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.after, current, catalog.ServerInfo{Dialect: "mysql", Capabilities: caps}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: test.after, CurrentSchema: current, Dialect: "mysql", Capabilities: caps,
+			})
+
+			c.Assert(err, qt.IsNil)
+			var added, removed []string
+			for _, addition := range plan.Reverse.Diff.ConstraintsAdded {
+				added = append(added, addition.Type)
+			}
+			for _, removal := range plan.Reverse.Diff.ConstraintsRemoved {
+				removed = append(removed, removal.Type)
+			}
+			slices.Sort(added)
+			slices.Sort(removed)
+			c.Assert(added, qt.DeepEquals, test.added)
+			c.Assert(removed, qt.DeepEquals, test.removed)
+		})
+	}
+}
+
+// namesakePlan plans the migration that gives the table t the constraints of
+// constraints under the one name c1. tables is how many of the tables p and t
+// the database holds before it.
+func namesakePlan(c *qt.C, dialect string, caps capability.Capabilities, tables int, constraints ...schemamodel.Constraint) error {
+	c.Helper()
+	runtime := builtintest.Runtime()
+	desired := &schemamodel.Database{
+		Tables: []schemamodel.Table{{Name: "p", StructName: "P"}, {Name: "t", StructName: "T"}},
+		Fields: []schemamodel.Field{
+			{Name: "id", StructName: "P", Type: "INT", Primary: true}, {Name: "id", StructName: "T", Type: "INT", Primary: true},
+			{Name: "x", StructName: "T", Type: "INT", Nullable: true},
+		},
+	}
+	before := &schemamodel.Database{Tables: desired.Tables[:tables], Fields: desired.Fields}
+	current, err := goschematodb.ToDBSchema(c.Context(), before, dialect, runtime)
+	c.Assert(err, qt.IsNil)
+	desired.Constraints = constraints
+	diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), desired, current, catalog.ServerInfo{Dialect: dialect, Capabilities: caps}, nil, runtime)
+	c.Assert(err, qt.IsNil)
+	_, err = generator.PlanBidirectionalSchemaDiff(c.Context(), generator.BidirectionalSchemaPlanOptions{
+		Runtime: runtime, Diff: diff, DesiredSchema: desired, CurrentSchema: current, Dialect: dialect, Capabilities: caps,
+	})
+	return err
+}
+
+var (
+	namesakeCheck      = schemamodel.Constraint{Name: "c1", StructName: "T", Table: "t", Type: "CHECK", CheckExpression: "x > 0"}
+	namesakeUnique     = schemamodel.Constraint{Name: "c1", StructName: "T", Table: "t", Type: "UNIQUE", Columns: []string{"x"}}
+	namesakeForeignKey = schemamodel.Constraint{
+		Name: "c1", StructName: "T", Table: "t", Type: "FOREIGN KEY", Columns: []string{"x"}, ForeignTable: "p", ForeignColumn: "id",
+	}
+)
+
+func TestConstraintProjectionTakesNamesakes_HappyPath(t *testing.T) {
+	tests := []struct {
+		name, dialect string
+		caps          capability.Capabilities
+		tables        int
+		constraints   []schemamodel.Constraint
+	}{
+		{name: "MySQL, a new table", dialect: "mysql", caps: capability.MySQL84(), tables: 1, constraints: []schemamodel.Constraint{namesakeCheck, namesakeUnique, namesakeForeignKey}},
+		{name: "MySQL, a held table", dialect: "mysql", caps: capability.MySQL84(), tables: 2, constraints: []schemamodel.Constraint{namesakeCheck, namesakeUnique, namesakeForeignKey}},
+		{name: "MariaDB, a new table", dialect: "mariadb", caps: capability.MariaDB1011(), tables: 1, constraints: []schemamodel.Constraint{namesakeUnique, namesakeForeignKey}},
+		{name: "MariaDB, a held table", dialect: "mariadb", caps: capability.MariaDB1011(), tables: 2, constraints: []schemamodel.Constraint{namesakeUnique, namesakeForeignKey}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(namesakePlan(c, test.dialect, test.caps, test.tables, test.constraints...), qt.IsNil)
+		})
+	}
+}
+
+// MariaDB answers Error 1826 to a CHECK beside another constraint of its name,
+// and the statements before it have then run.
+func TestConstraintProjectionTakesNamesakes_FailurePath(t *testing.T) {
+	tests := []struct {
+		name        string
+		tables      int
+		constraints []schemamodel.Constraint
+	}{
+		{name: "a check and a unique of a new table", tables: 1, constraints: []schemamodel.Constraint{namesakeCheck, namesakeUnique}},
+		{name: "a check and a unique of a held table", tables: 2, constraints: []schemamodel.Constraint{namesakeCheck, namesakeUnique}},
+		{name: "a foreign key and a check of a held table", tables: 2, constraints: []schemamodel.Constraint{namesakeForeignKey, namesakeCheck}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(namesakePlan(c, "mariadb", capability.MariaDB1011(), test.tables, test.constraints...), qt.ErrorMatches,
+				`.*cannot project conflicting addition of constraint "c1"`)
 		})
 	}
 }

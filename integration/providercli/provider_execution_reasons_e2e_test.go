@@ -41,7 +41,7 @@ func oneMigration(c *qt.C, table string) string {
 	return dir
 }
 
-// failedRun is what a failed `migrations up --json` printed: its standard
+// failedRun is what a failed `migrations up --format json` printed: its standard
 // error, the run document's error message, and the error the history records
 // for the migration.
 type failedRun struct {
@@ -53,10 +53,10 @@ type failedRun struct {
 // all is every text of the run.
 func (r failedRun) all() string { return r.diagnostics + r.message + r.recorded }
 
-// failedUp runs `migrations up --json` over dir, which must fail.
+// failedUp runs `migrations up --format json` over dir, which must fail.
 func failedUp(c *qt.C, f providerCLI, dir string) failedRun {
 	c.Helper()
-	out, diagnostics, code := executeProviderCLI(c.Context(), migrationArguments(f, "up", "--migrations-dir", dir, "--tx-mode", "file", "--json"))
+	out, diagnostics, code := executeProviderCLI(c.Context(), migrationArguments(f, "up", "--migrations-dir", dir, "--tx-mode", "file", "--format=json"))
 	c.Assert(code, qt.Equals, 2, qt.Commentf("%s\n%s", diagnostics, out))
 	f.assertStopped(c)
 	var result migrator.RunResult

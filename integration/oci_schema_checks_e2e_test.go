@@ -15,6 +15,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -61,10 +62,8 @@ func TestOCISchemaChecksBindTheApprovedAssertionsE2E(t *testing.T) {
 
 	registry := requiredOCIRegistry(t)
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binaryPath := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	table := fmt.Sprintf("users_%d", time.Now().UnixNano()%100000)
 	entitiesDir := filepath.Join(workDir, "entities")
@@ -114,10 +113,8 @@ func TestOCISchemaChecksRefuseAnArtifactWithoutThemE2E(t *testing.T) {
 
 	registry := requiredOCIRegistry(t)
 	dbURL := dbtarget.URL(c, dbtarget.PostgreSQL)
-	repoRoot := e2eRepoRoot(t)
 	workDir := c.TempDir()
-	binaryPath := filepath.Join(workDir, "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	entitiesDir := filepath.Join(workDir, "entities")
 	c.Assert(os.MkdirAll(entitiesDir, 0o750), qt.IsNil)

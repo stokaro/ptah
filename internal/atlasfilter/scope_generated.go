@@ -216,7 +216,7 @@ func (s *scopeSelection) generatedGrantSelected(
 		schema, _ := splitQualified(grant.OnRoutine)
 		return s.grantedRelationSchemaSelected(schema) || slices.ContainsFunc(out.Functions, func(function schemamodel.Function) bool {
 			return function.Name == grant.OnRoutine
-		})
+		}) || ownedRoutines(out.FeatureObjects, s.def)[declaredOwnedRoutine(grant, s.def)]
 	case grant.OnObject != "":
 		schema, _ := splitQualified(grant.OnObject)
 		return s.grantedRelationSchemaSelected(schema) || s.vocabulary.objectGrantKept(out.FeatureObjects, grant.ObjectKind, grant.OnObject)

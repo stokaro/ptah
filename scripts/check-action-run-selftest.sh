@@ -71,6 +71,15 @@ run_mutation "lint always uses the current directory flag" \
 run_mutation "lint always uses the released directory flag" \
 	'echo --migrations-dir' \
 	'echo --dir'
+run_mutation "the plans always use the current format flag" \
+	'echo --report' \
+	'echo --format'
+run_mutation "the plans always use the released format flag" \
+	'echo --format' \
+	'echo --report'
+run_mutation "the safety plan prints text" \
+	'"$format_flag" json --check-destructive' \
+	'"$format_flag" text --check-destructive'
 run_mutation "allow-value-rounding no longer reaches the plans" \
 	'	common_args+=(--allow-value-rounding)' \
 	'	:'
@@ -106,6 +115,37 @@ run_mutation "the generate step no longer runs" \
 	mkdir -p ' \
 	'if false; then
 	mkdir -p '
+
+run_mutation "the environment reaches no command" \
+	'	project_args+=(--env "$INPUT_ENV")' \
+	'	:'
+run_mutation "the project file reaches no command" \
+	'	project_args+=(--config "$INPUT_CONFIG")' \
+	'	:'
+run_mutation "the variables reach no command" \
+	'	project_args+=(--var "$var")' \
+	'	:'
+run_mutation "lint gets no project settings" \
+	'			lint_project_args=("${project_args[@]}")' \
+	'			:'
+run_mutation "lint gets a project file where it takes a policy file" \
+	' || reads_project_file lint; then' \
+	' || true; then'
+run_mutation "lint-dev-url is dropped" \
+	'		lint_args+=(--dev-url "$INPUT_LINT_DEV_URL")' \
+	'		:'
+run_mutation "the commands stay in the checkout" \
+	'	cd "$working_directory"' \
+	'	:'
+run_mutation "the new files are listed from the working directory" \
+	'printf '"'%s\\n'"' "$path_prefix$1"' \
+	'printf '"'%s\\n'"' "$1"'
+run_mutation "a run without a database starts" \
+	'elif [[ -n "${INPUT_ENV:-}" && -z "${INPUT_DB_URL:-}" ]]; then' \
+	'elif [[ -z "${INPUT_DB_URL:-}" ]]; then'
+run_mutation "the job summary leaves the findings out" \
+	'node "$action_path/findings.js"' \
+	'true'
 
 if [ "$failures" -ne 0 ]; then
 	echo "check-action-run-selftest: $failures mutation(s) were not refused" >&2

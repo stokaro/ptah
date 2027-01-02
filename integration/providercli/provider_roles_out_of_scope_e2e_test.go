@@ -23,7 +23,7 @@ func TestProviderRoleOutOfScopeIsNotAltered_HappyPath(t *testing.T) {
 	f := newProviderCLI(c, spec)
 	c.Assert(os.WriteFile(f.schemaPath, []byte("roles:\n  outsider: {login: true}\n"), 0o600), qt.IsNil)
 
-	planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(planned, qt.Contains, `"outcome": "no-changes"`)
 }

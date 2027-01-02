@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# An unknown value is refused, and so is an empty one, which a workflow gets from
+# a variable nobody set: read as false, it would skip the verification the
+# workflow asked for.
+case "${PTAH_VERIFY_SIGNATURE-false}" in
+	true) verify_signature=true ;;
+	false) verify_signature=false ;;
+	*)
+		printf 'verify-signature is true or false, not %s\n' "${PTAH_VERIFY_SIGNATURE:-empty}" >&2
+		exit 1
+		;;
+esac
+
 if [[ -n "${PTAH_BINARY_PATH:-}" ]]; then
+	if [[ "$verify_signature" == true ]]; then
+		printf 'verify-signature verifies a release download, and binary-path downloads none; set one of them\n' >&2
+		exit 1
+	fi
+	cd "${PTAH_WORKING_DIRECTORY:-.}"
 	ptah_dir="$(cd "$(dirname "$PTAH_BINARY_PATH")" && pwd)"
 	ptah_bin="$ptah_dir/$(basename "$PTAH_BINARY_PATH")"
 	if [[ ! -x "$ptah_bin" ]]; then
@@ -10,6 +27,11 @@ if [[ -n "${PTAH_BINARY_PATH:-}" ]]; then
 	fi
 	printf 'ptah-bin=%s\n' "$ptah_bin" >>"$GITHUB_OUTPUT"
 	exit 0
+fi
+
+if [[ "$verify_signature" == true ]] && ! command -v cosign >/dev/null 2>&1; then
+	printf 'verify-signature needs cosign on PATH; run sigstore/cosign-installer in an earlier step\n' >&2
+	exit 1
 fi
 
 version="${PTAH_VERSION:-latest}"
@@ -73,6 +95,10 @@ selection="$(
 case "$selection_status" in
 	0) ;;
 	2)
+		if [[ "$verify_signature" == true ]]; then
+			printf 'refusing to build from source: the release has no archive for %s/%s, so there is no signature to verify\n' "$os" "$arch" >&2
+			exit 1
+		fi
 		install_from_source "$selection"
 		exit 0
 		;;
@@ -88,6 +114,8 @@ esac
 asset_name="$(printf '%s\n' "$selection" | sed -n 1p)"
 asset_url="$(printf '%s\n' "$selection" | sed -n 2p)"
 checksums_url="$(printf '%s\n' "$selection" | sed -n 3p)"
+release_tag="$(printf '%s\n' "$selection" | sed -n 4p)"
+signature_url="$(printf '%s\n' "$selection" | sed -n 5p)"
 
 sha256_of() {
 	if command -v sha256sum >/dev/null 2>&1; then
@@ -104,6 +132,25 @@ archive="$tmp_dir/$asset_name"
 checksums="$tmp_dir/checksums.txt"
 curl "${curl_args[@]}" "$asset_url" -o "$archive"
 curl "${curl_args[@]}" "$checksums_url" -o "$checksums"
+
+# The checksum finds a damaged download. Someone who can replace the files of a
+# release can replace checksums.txt too, and only the signature shows that. The
+# identity names the release workflow at this tag, so a signature that another
+# workflow or another release made does not pass.
+if [[ "$verify_signature" == true ]]; then
+	if [[ -z "$signature_url" ]]; then
+		printf 'refusing to install: %s has no checksums.txt.sigstore.json to verify\n' "$release_tag" >&2
+		exit 1
+	fi
+	curl "${curl_args[@]}" "$signature_url" -o "$tmp_dir/checksums.txt.sigstore.json"
+	if ! cosign verify-blob --bundle "$tmp_dir/checksums.txt.sigstore.json" \
+		--certificate-identity "https://github.com/stokaro/ptah/.github/workflows/release.yml@refs/tags/$release_tag" \
+		--certificate-oidc-issuer https://token.actions.githubusercontent.com \
+		"$checksums"; then
+		printf 'refusing to install: the signature of checksums.txt did not verify for %s\n' "$release_tag" >&2
+		exit 1
+	fi
+fi
 
 # Verify before anything is unpacked, and refuse on every way the check can fail
 # to happen: no line for the archive, an empty digest, a missing hash tool, a

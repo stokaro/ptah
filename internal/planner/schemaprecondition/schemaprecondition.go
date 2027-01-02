@@ -38,8 +38,9 @@ import (
 // The renderers decide what survives: PostgreSQL writes COMMENT ON SCHEMA, SQL
 // Server stores the comment as an extended property with
 // sp_addextendedproperty, and the MySQL-family renderer writes DEFAULT
-// CHARACTER SET and COLLATE. Attaching all three here keeps that decision in
-// one place per dialect rather than in the planner.
+// CHARACTER SET and COLLATE, and ClickHouse writes ENGINE and COMMENT.
+// Attaching them all here keeps that decision in one place per dialect rather
+// than in the planner.
 //
 // A name two declarations fold onto yields the bare creation as well. Two
 // schemas that compare equal name no one declaration, and attaching one of
@@ -54,6 +55,7 @@ func Node(name string, declared []schemamodel.Schema, semantics identifier.Seman
 	node.Comment = match.Comment
 	node.Charset = match.Charset
 	node.Collate = match.Collate
+	node.Engine = match.Engine
 	return node
 }
 

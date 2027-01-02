@@ -140,6 +140,44 @@ so does every verb that does work. So a second `backfill` started against a run
 another process is already embedding fences the first at its next commit, rather
 than both writing.
 
+### The audit trail
+
+The last part of the report is the run's history, oldest entry first:
+
+```text
+audit trail, newest 4 of 12:
+  - 2027-01-02T10:04:11Z phase backfilled -> caught_up by ptah-cli, fencing token 3
+  - 2027-01-02T10:05:02Z phase caught_up -> verified by ptah-cli, fencing token 3
+  - 2027-01-02T10:09:40Z cutover verified -> cut_over by an operator, fencing token 4: queries read generation 97c8c318, which replaced 0728c88b (plan 74693d8d)
+  - 2027-01-02T11:30:19Z rollback cut_over -> rolled_back by ptah-cli, fencing token 5: queries read generation 0728c88b again, which replaced 97c8c318
+```
+
+The pointer records only the active and the previous generation. After a cutover
+and a rollback it reads as it did before both, and this history is the record in
+the database that they happened. Real entries carry the whole digests.
+
+| Entry | Written when |
+| --- | --- |
+| `claimed` | A worker takes the run |
+| `phase` | The run reaches another phase |
+| `checkpoint` | A batch commits |
+| `paused`, `resumed`, `abandoned` | An operator stops, continues or ends the run |
+| `failed` | The run stops with a failure |
+| `fenced` | A worker's write is refused, because a later worker took the run |
+| `cutover`, `rollback` | The pointer moves. The newest run of the generation on the other side of the move gets the entry too |
+| `retired` | The run's generation is destroyed |
+
+A backfill writes an entry for each batch, so `status` shows the newest 20. Use
+`--events 1000` for more, and `--format json` to filter them. The last entry's
+`sequence` is the length of the whole history.
+
+Ptah writes an entry after the step it describes has committed. If that write
+fails, the step stands. The command then prints `warning: run ... the audit event
+... was not written` on standard error and keeps its exit status. `status` keeps its
+exit status as well when it cannot read the history, for example because the
+account may not read `ptah_embedding_event`. It then prints `warning: the audit
+trail is not shown: ...`.
+
 ## Reading `verify`
 
 ```console

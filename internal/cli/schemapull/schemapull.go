@@ -60,12 +60,12 @@ served it.
 that holds registry credentials and must not report what an artifact says. The
 manifest, artifact type, format, layer media types, sizes, digests and file names
 are still checked. The next command that reads the file reports what it cannot
-read. The schema goes to --out, which has to end in .hcl, and managed-data.json is
+read. The schema goes to --output, which has to end in .hcl, and managed-data.json is
 always written beside it, empty when the artifact carries no rows.
 
 A git+https:// or git+ssh:// reference names a repository. --branch, --tag or
 --commit says which commit, and --path the schema file in its tree; the file's
-bytes are written unchanged, so --out should keep its extension. One commit is
+bytes are written unchanged, so --output should keep its extension. One commit is
 fetched shallowly and only that path is read: no working tree, hook, filter,
 submodule or LFS step. The commit and the content digest are reported; with
 --commit and --expect-digest, other content is refused. HTTPS authenticates
@@ -84,7 +84,7 @@ Bearer token from PTAH_HTTPS_TOKEN.
 
 An artifact can also carry the release checks that schema push --checks
 published. A pull writes the schema and the reference rows and leaves the checks
-in the artifact: the receipt says so, and --json names checks.sql under
+in the artifact: the receipt says so, and --format json names checks.sql under
 unwritten. ptah db verify --checks runs them from the pinned oci:// reference.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(cmd, args[0], opts)
@@ -93,8 +93,8 @@ unwritten. ptah db verify --checks runs them from the pinned oci:// reference.`,
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
 
 	flags := cmd.Flags()
-	flags.StringVar(&opts.output, "out", "", "Output file to create (required)")
-	flags.BoolVar(&opts.json, "json", false, "Print what was pulled as one JSON document")
+	flags.StringVar(&opts.output, "output", "", "Output file to create (required)")
+	sourcepull.RegisterDocument(cmd, &opts.json)
 	flags.BoolVar(&opts.skipParse, skipParseFlag, false,
 		"OCI: write the artifact without reading its schema; the next command that reads the file reports what it cannot read")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
@@ -202,7 +202,7 @@ func printOCIReport(cmd *cobra.Command, opts *options, pulled pulledArtifact, wr
 			Unparsed:  opts.skipParse, ServedBy: dbcli.ServedBy(opts.backups, pulled.backup), Backup: pulled.backup,
 		})
 	}
-	// Every path is printed, not only the one --out named. An artifact that
+	// Every path is printed, not only the one --output named. An artifact that
 	// declares rows is materialized as two files, and a person who is told
 	// about one of them has no reason to keep the other.
 	fmt.Fprintf(
@@ -235,7 +235,7 @@ func runChecksHint(pulled pulledArtifact) string {
 		pulled.reference.PinnedString(pulled.descriptor.Digest.String())
 }
 
-// ociReport is the --json document of an OCI pull. Unparsed is present only on
+// ociReport is the --format json document of an OCI pull. Unparsed is present only on
 // a pull that did not read the schema.
 type ociReport struct {
 	Source    string   `json:"source"`

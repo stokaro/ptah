@@ -3,9 +3,11 @@
 // database or in its active transaction, and its rows come back in pages. A
 // read-only statement must be one SELECT or WITH query, and runs on a
 // connection SQLite holds query-only. The address fault uncounted-rows reports
-// no row count, as an engine that does not measure one would, and the fault
+// no row count, as an engine that does not measure one would, the fault
 // read-only-statements refuses every other statement, so a test can tell which
-// access a host asked for.
+// access a host asked for, the fault one-open-result refuses a statement while
+// the session holds an open result, as an engine does that streams a result on
+// its connection, and the fault lost-insert runs an INSERT and loses the reply.
 //
 // Arguments arrive plain, or typed under contract 25.15's
 // sessions.typed-arguments. SQLite's parameters have no type, so a typed
@@ -81,6 +83,9 @@ func (s *Service) RunStatement(ctx context.Context, request *protocol.RunStateme
 	}
 	err := s.Sessions.WithSession(ctx, request.GetSessionId(), request.GetTransactionId(), func(access backend.Access) error {
 		switch {
+		case access.Fault == "one-open-result" && s.holds(request.GetSessionId()):
+			reply.Outcome, reply.Refusal = protocol.StatementResult_REFUSED, "the session holds an open result"
+			return nil
 		case !readOnly && access.Fault == "read-only-statements":
 			reply.Outcome, reply.Refusal = protocol.StatementResult_REFUSED, "the fixture runs read-only statements alone at this address"
 			return nil
@@ -125,6 +130,18 @@ func (s *Service) CloseStatement(_ context.Context, request *protocol.CloseState
 	}
 	s.mu.Unlock()
 	return &protocol.Empty{}, nil
+}
+
+// holds reports whether a result of the session is open.
+func (s *Service) holds(session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, open := range s.open {
+		if open.session == session {
+			return true
+		}
+	}
+	return false
 }
 
 // unprovable names why a read-only statement cannot be proved to change
@@ -239,6 +256,9 @@ func exec(ctx context.Context, access backend.Access, request *protocol.RunState
 	if err != nil {
 		failed(reply, err)
 		return nil
+	}
+	if access.Fault == "lost-insert" && strings.HasPrefix(strings.ToUpper(request.GetSql()), "INSERT") {
+		return fmt.Errorf("fixture lost the reply of a statement it ran")
 	}
 	reply.Outcome = protocol.StatementResult_SUCCEEDED
 	if access.Fault == "uncounted-rows" {

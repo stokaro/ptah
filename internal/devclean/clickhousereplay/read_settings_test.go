@@ -52,6 +52,11 @@ func TestGuardValidate_FailurePathReadSetting(t *testing.T) {
 			wantErr:   `clickhouse migration replay rejects additional_result_filter setting because .*`,
 		},
 		{
+			name:      "a name whose value is missing",
+			statement: "CREATE WORKLOAD w SETTINGS weight =",
+			wantErr:   `clickhouse migration replay rejects CREATE WORKLOAD because .*`,
+		},
+		{
 			name:      "a custom key",
 			statement: "SET parallel_replicas_custom_key = 'x'",
 			wantErr:   `clickhouse migration replay rejects parallel_replicas_custom_key setting because the server reads its value as SQL.*`,

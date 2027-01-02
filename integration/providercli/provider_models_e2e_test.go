@@ -71,12 +71,12 @@ func TestHostResolvesProviderModelsInSharedRegistry(t *testing.T) {
 		t.Run(payload, func(t *testing.T) {
 			c := qt.New(t)
 			result, err := registry.Decode(c.Context(), []schemaext.Envelope{inputs[0], providerModelEnvelope(c, desired, payload)})
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, `provider normalize values failed \(Unknown\)`)
 			c.Assert(result, qt.IsNil)
 		})
 	}
 	incomplete, err := registry.Decode(c.Context(), []schemaext.Envelope{providerModelEnvelope(c, observed, `{}`)})
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider normalize values failed \(Unknown\)`)
 	c.Assert(incomplete, qt.IsNil)
 	// Once resolved, copying, encoding, and fingerprinting need no provider.
 	host.Close()
@@ -91,7 +91,7 @@ func TestHostResolvesProviderModelsInSharedRegistry(t *testing.T) {
 	_, err = registry.Encode(c.Context(), schemaext.Desired, []schemaext.Payload{copied})
 	c.Assert(err, qt.IsNil)
 	unresolved, err := registry.Decode(c.Context(), encoded)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(unresolved, qt.IsNil)
 	canceled, cancel := context.WithCancel(c.Context())
 	cancel()

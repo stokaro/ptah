@@ -18,7 +18,7 @@ var noBackslashEscapes = capability.ForDialect(platform.MySQL).With(capability.N
 // strings end: a backslash before a closing quote ends the string, so a
 // semicolon after it ends the statement and one inside it does not. The
 // default sql_mode reads the same backslash as an escape.
-func TestSplitSQLStatementsForSession(t *testing.T) {
+func TestSplitStatementsWithCommentsForSession(t *testing.T) {
 	tests := []struct {
 		name string
 		sql  string
@@ -52,7 +52,7 @@ func TestSplitSQLStatementsForSession(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForSession(test.sql, platform.MySQL, test.caps), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForSession(test.sql, platform.MySQL, test.caps), qt.DeepEquals, test.want)
 		})
 	}
 }

@@ -361,7 +361,7 @@ you are in the example repository and have built its Python executable.
 Supply a disposable database so the suite can test reads, locks, and changes.
 
 ```bash
-go install ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.50.0
+go install ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.53.1-0.20270101223818-fb5bfa19365a
 test_dir=$(mktemp -d)
 PTAH_CONFORMANCE_ADDRESS="polyglot://$test_dir/check.db" \
   ptah-provider-conformance -executable "$PWD/build/python/ptah-provider-python" \
@@ -374,8 +374,8 @@ directory to `PATH`. The runner reads the database address from
 `PTAH_CONFORMANCE_ADDRESS`, an optional credential canary address from
 `PTAH_CONFORMANCE_CREDENTIAL_ADDRESS`, and the requests and changes from
 `-fixtures`. A request of `live.calls` leaves the session ID out, and the runner
-fills it in. The fixture fields `reply`, `tables` and `live.calls` need an SDK
-release newer than v0.53.0; an older runner refuses a file that holds them.
+fills it in. A runner of SDK v0.53.0 or older refuses a file that holds the
+fixture fields `reply`, `tables` or `live.calls`.
 Set the probe credential to `ptah-conformance-canary-3f9c1a`.
 A nonempty credential address without this text causes exit 2.
 Pass `-sha256` to verify a known digest before launch. The runner

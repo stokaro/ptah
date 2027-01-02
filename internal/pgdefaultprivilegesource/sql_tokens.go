@@ -26,12 +26,7 @@ func newPrivilegeTokens(target string, claim sqlext.Claim) *privilegeTokens {
 	if t.target != "" {
 		options = dialectlexer.Options(t.target)
 	}
-	scan := lexer.NewLexerWithOptions(claim.Text, options)
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			t.tokens = append(t.tokens, token)
-		}
-	}
+	t.tokens = lexer.Significant(claim.Text, options)
 	if len(t.tokens) > 0 && t.tokens[len(t.tokens)-1].Type == lexer.TokenSemicolon {
 		t.tokens = t.tokens[:len(t.tokens)-1]
 	}

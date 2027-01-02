@@ -3,6 +3,7 @@ package pgpublication
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"ptah.run/core/schemaext"
 )
@@ -51,8 +52,9 @@ var (
 		Allowed: []string{"schema", "table", "row_filter", "columns"}, Required: []string{"schema", "table"}, NonEmpty: []string{"row_filter", "columns"}}
 )
 
-// Codecs returns the version-one desired and observed codecs of the
-// publication model, in that order. Each call returns independent
+// Codecs returns every codec the owner registers, all of version one: the
+// desired and the observed one of the publication model, in that order, then
+// those of [ChangeCodec] and [OperationCodecs]. Each call returns independent
 // definitions. The codecs validate representation invariants; they resolve no
 // defaults and claim no support. A decoder accepts only the spelling the
 // encoder writes, so an omitted value written out, such as an empty owner, is
@@ -60,6 +62,11 @@ var (
 // each. Every refusal is a [schemaext.InvalidModelError] wrapping
 // [schemaext.ErrInvalidValue].
 func Codecs() []schemaext.Codec {
+	return slices.Concat(modelCodecs(), []schemaext.Codec{ChangeCodec()}, OperationCodecs())
+}
+
+// modelCodecs are the codecs of a declared and of a read publication.
+func modelCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DesiredPublication]{
 			Prototype: &DesiredPublication{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredDefinition),

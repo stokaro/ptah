@@ -205,6 +205,7 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	desired = scopedDatabaseDeclarations(desired, database, opts)
+	unstated := schemaext.UnstatedParts(desired.FeatureObjects, database.FeatureObjects)
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -347,6 +348,7 @@ func compareReportingUndecidedAdditions(
 	// Compare PostgreSQL functions (PostgreSQL-specific feature)
 	compare.FunctionsWithSemantics(desired, database, diff, opts.Dialect, identifierSemantics, opts.RoutineArguments, rules.Routines,
 		routineCapabilities(caps, opts))
+	compare.RoutinesInUse(diff, desired, database, comparisonChanges(featureResult), identifierSemantics)
 	if err := attachRoutineChanges(diff, desired, database, comparisonChanges(featureResult), identifierSemantics); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -391,23 +393,13 @@ func compareReportingUndecidedAdditions(
 	// such as a YDB topic, rides the object: the source's silence about the
 	// object is silence about its grants, and so is its silence about an
 	// object the owner keeps.
-	compare.GrantsWithOptions(clickhouserbac.ForComparison(opts.Dialect, desired), database, diff, identifierSemantics, compare.GrantOptions{
-		Objects:           compare.OwnedObjects{Names: grantObjectNames(runtime), Desired: authoredFeatures, Effective: desired.FeatureObjects},
-		DesiredComplete:   opts.DesiredGrantsComplete,
-		DesiredRead:       opts.DesiredReadGrants,
-		ReplayedPatterns:  opts.ReplayedGrantPatterns,
-		ColumnsBySpelling: platform.ColumnPrivilegeIsBySpelling(opts.Dialect),
-		// A revoke on a table the plan creates fails on a target where a
-		// REVOKE on a table takes only a grant on that table.
-		TableRevokesTakeOnlyTableGrants: platform.TableRevokeTakesOnlyTableGrants(opts.Dialect),
-		// So does one on a routine the plan creates, where a REVOKE on a
-		// routine takes only a grant on that routine.
-		RoutineRevokesTakeOnlyRoutineGrants: platform.RoutineRevokeTakesOnlyRoutineGrants(opts.Dialect),
-		AllPrivileges:                       targetAllPrivileges(opts.Dialect),
-		Memberships:                         membershipplan.Read(desired, identifierSemantics, caps),
-		RoutineNamesFold:                    routineNamesFold(opts.Dialect),
-		RoutineKindsApart:                   routineKindsApart(opts.Dialect),
-	})
+	grantOptions := compare.GrantOptionsOf(opts.Dialect)
+	grantOptions.Objects = compare.OwnedObjects{Names: grantObjectNames(runtime), Desired: authoredFeatures, Effective: desired.FeatureObjects}
+	grantOptions.DesiredComplete = opts.DesiredGrantsComplete
+	grantOptions.DesiredRead = opts.DesiredReadGrants
+	grantOptions.ReplayedPatterns = opts.ReplayedGrantPatterns
+	grantOptions.Memberships = membershipplan.Read(desired, identifierSemantics, caps)
+	compare.GrantsWithOptions(clickhouserbac.ForComparison(opts.Dialect, desired), database, diff, identifierSemantics, grantOptions)
 
 	// Compare common table constraints (CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY).
 	// A target that decides CHECK equivalence answers for the CHECKs of the
@@ -417,9 +409,11 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
-	if err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics); err != nil {
+	keptKeys, err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics)
+	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	warnKeptKeyParts(ctx, keptKeys)
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
@@ -474,7 +468,7 @@ func compareReportingUndecidedAdditions(
 	}
 	compare.RemovalDependencies(diff, database, opts.Dialect, identifierSemantics, cov)
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
-	return diff, Diagnostics{Common: undecided, Features: features}, nil
+	return diff, Diagnostics{Common: undecided, Features: features, Unstated: unstated}, nil
 }
 
 // refuseComparisonChanges checks interactions that only the complete diff
@@ -483,6 +477,9 @@ func refuseComparisonChanges(ctx context.Context, runtime any, target string, se
 	desired schemaext.FeatureState, current *catalog.Database, diff *difftypes.SchemaDiff,
 ) error {
 	if err := refuseCreatesBesideKeptNamesakes(diff, current, target, semantics); err != nil {
+		return err
+	}
+	if err := refuseKeyRenamesOntoHeldNames(diff, current, target, semantics); err != nil {
 		return err
 	}
 	if err := refuseReservedChanges(ctx, runtime, target, semantics, desired, current, diff); err != nil {
@@ -666,7 +663,7 @@ func validateDeclaredBeforeComparison(
 	caps := comparisonCapabilities(info.Dialect, info.Capabilities)
 	semantics := info.IdentifierSemantics.Normalize(info.Dialect)
 	if err := grantcover.Validate(info.Dialect, desired, database, grantcover.Target{
-		AllPrivileges: targetAllPrivileges(info.Dialect), Semantics: semantics, Memberships: membershipplan.Read(desired, semantics, caps),
+		AllPrivileges: compare.GrantOptionsOf(info.Dialect).AllPrivileges, Semantics: semantics, Memberships: membershipplan.Read(desired, semantics, caps),
 	}); err != nil {
 		return err
 	}
@@ -924,6 +921,7 @@ func compareSchemaContainers(
 	default:
 		compare.CurrentDatabase(diff, desired, database, opts.Dialect, semantics)
 	}
+	compare.DatabaseEngines(diff, desired, database, opts.Dialect, semantics)
 	if comparisons.Get(opts.Dialect).DeclaredSchemas {
 		compare.DeclaredSchemas(diff, desired, database.Schemas, cov, semantics)
 		return
@@ -959,34 +957,6 @@ type desiredSpeller interface {
 type selectionRuntime interface {
 	Selections() selectext.Set
 }
-
-// targetAllPrivileges is what the privilege keyword ALL grants on each object
-// kind of dialect, as its descriptor states it. A dialect no descriptor claims,
-// such as the empty one of a comparison of two files, states no list.
-func targetAllPrivileges(dialect string) descriptor.AllPrivileges {
-	return allPrivileges.Get(dialect)
-}
-
-var allPrivileges = descriptortable.New(func(described descriptor.Dialect) descriptor.AllPrivileges {
-	return described.AllPrivileges
-})
-
-// routineNamesFold reports whether dialect compares a routine name without
-// case; see [descriptor.Comparison.RoutineNamesFold].
-func routineNamesFold(dialect string) bool {
-	return comparisons.Get(dialect).RoutineNamesFold
-}
-
-// routineKindsApart reports whether dialect holds a function and a procedure
-// of one name as two routines, which its grants name by kind and name alone;
-// see [descriptor.StatementGrammar.RoutineGrantsByName].
-func routineKindsApart(dialect string) bool {
-	return routineGrantsByName.Get(dialect)
-}
-
-var routineGrantsByName = descriptortable.New(func(described descriptor.Dialect) bool {
-	return described.Grammar.Statements.RoutineGrantsByName
-})
 
 // grantObjectNames reads the owner's object a grant names through the
 // selections of runtime, and names none for a runtime without them.
@@ -1034,6 +1004,9 @@ func targetComparisonInputs(
 	rules, err := runtime.ComparisonRules(selected.Name())
 	if err != nil {
 		return targetInputs{}, err
+	}
+	if rules.Read != nil {
+		rules = rules.Read.RulesFor(database, rules)
 	}
 	desired, err = heldCheckNames(ctx, desired, database, opts.Dialect, loweringSemantics(opts), caps, rules.Checks, session)
 	if err != nil {

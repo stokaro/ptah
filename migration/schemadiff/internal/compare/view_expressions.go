@@ -193,15 +193,21 @@ func singleOperand(tokens []lexer.Token, low, high int) bool {
 }
 
 // countStarAsZero answers the edit that writes the COUNT(*) at index as
-// count(0), as
-// MySQL 26.10 and MariaDB 12.3 store it: both count every row. A name after
-// AS is a column's name, not a call, and keeps its spelling.
+// count(0), as MySQL 26.10 and MariaDB 12.3 store it, and COUNT(1) as well, as
+// TiDB 8.5 stores it: each counts every row. A name after AS is a column's
+// name, not a call, and keeps its spelling.
 func countStarAsZero(_ string, tokens []lexer.Token, index int) []bodyEdit {
-	if !isWord(tokens, index, "count") || !isOperator(tokens, index+1, "(") || !isOperator(tokens, index+2, "*") ||
+	if !isWord(tokens, index, "count") || !isOperator(tokens, index+1, "(") || !countsEveryRow(tokens, index+2) ||
 		!isOperator(tokens, index+3, ")") || isOperator(tokens, index-1, ".") || isWord(tokens, index-1, "as") {
 		return nil
 	}
 	return []bodyEdit{{start: tokens[index+2].Start, end: tokens[index+2].End, text: "0"}}
+}
+
+// countsEveryRow reports the argument of a COUNT that counts every row: the
+// star, or the literal 1.
+func countsEveryRow(tokens []lexer.Token, index int) bool {
+	return isOperator(tokens, index, "*") || index < len(tokens) && tokens[index].Value == "1"
 }
 
 // conditionWithoutGroup answers the edits that take off the parentheses at

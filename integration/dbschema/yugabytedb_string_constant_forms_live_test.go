@@ -3,35 +3,13 @@
 package dbschema_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/core/platform"
-	"ptah.run/dbschema"
-	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/schemafile"
 )
-
-// newYugabyteFormsSchema creates a scratch schema on YugabyteDB, dropped when
-// the test ends.
-func newYugabyteFormsSchema(c *qt.C) (*dbschema.DatabaseConnection, string) {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.YugabyteDB))
-	c.Assert(err, qt.IsNil)
-	schemaName := fmt.Sprintf("ptah_forms_%d", time.Now().UnixNano())
-	_, err = conn.ExecContext(c.Context(), `CREATE SCHEMA "`+schemaName+`"`)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`" CASCADE`)
-		dbschema.CloseAndWarn(conn)
-	})
-	return conn, schemaName
-}
 
 // YugabyteDB reads a continued string and a U&'...' string by PostgreSQL's
 // rules. Each spelling is applied by the server, the stored text is read back,
@@ -53,19 +31,14 @@ func TestYugabyteLiveStringConstantSpellingsCompareClean(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newYugabyteFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.YugabyteDB)
 			_, err := conn.ExecContext(c.Context(), fmt.Sprintf(stringConstantFormsDocument, schemaName, test.spelling))
 			c.Assert(err, qt.IsNil)
 			c.Assert(storedStringConstants(c, conn, schemaName), qt.DeepEquals, []string{test.want, test.want, test.want})
 
-			declared, err := schemafile.LoadSources(c.Context(), []schemafile.Source{{URL: writeFormsDocument(c, schemaName, map[string]string{
+			c.Assert(planDocument(c, conn, schemaName, map[string]string{
 				"schema.sql": fmt.Sprintf(stringConstantFormsDocument, "%[1]s", test.spelling),
-			})}},
-				schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(), Dialect: platform.YugabyteDB},
-			)
-			c.Assert(err, qt.IsNil)
-
-			c.Assert(planDocumentAgainstLive(c, conn, declared, schemaName), qt.HasLen, 0)
+			}), qt.HasLen, 0)
 		})
 	}
 }

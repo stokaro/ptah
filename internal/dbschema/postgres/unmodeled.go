@@ -41,13 +41,7 @@ func (r *Reader) readUnmodeledObjects(ctx context.Context, database *catalog.Dat
 func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Database, schemaName string) error {
 	const query = `
 		SELECT kind, name, table_name FROM (
-			SELECT 'aggregate' AS kind,
-			       p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS name,
-			       '' AS table_name,
-			       p.pronamespace AS namespace
-			FROM pg_catalog.pg_proc p WHERE p.prokind = 'a'
-			UNION ALL
-			SELECT 'rewrite rule', c.relname || '.' || r.rulename, c.relname, c.relnamespace
+			SELECT 'rewrite rule' AS kind, c.relname || '.' || r.rulename AS name, c.relname AS table_name, c.relnamespace AS namespace
 			FROM pg_catalog.pg_rewrite r
 			JOIN pg_catalog.pg_class c ON c.oid = r.ev_class
 			WHERE r.rulename <> '_RETURN'
@@ -64,6 +58,14 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 			SELECT 'text search template', tmplname, '', tmplnamespace FROM pg_catalog.pg_ts_template
 			UNION ALL
 			SELECT 'conversion', conname, '', connamespace FROM pg_catalog.pg_conversion
+			UNION ALL
+			SELECT 'operator', o.oprname || '(' || CASE WHEN o.oprleft = 0 THEN 'NONE' ELSE format_type(o.oprleft, NULL) END || ', ' ||
+			    CASE WHEN o.oprright = 0 THEN 'NONE' ELSE format_type(o.oprright, NULL) END || ')', '', o.oprnamespace
+			FROM pg_catalog.pg_operator o
+			WHERE NOT EXISTS (
+			    SELECT 1 FROM pg_catalog.pg_depend d
+			    WHERE d.classid = 'pg_catalog.pg_operator'::regclass AND d.objid = o.oid AND d.deptype = 'e'
+			)
 			UNION ALL
 			SELECT a.kind, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', '', p.pronamespace
 			FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang

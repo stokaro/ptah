@@ -51,19 +51,19 @@ func appliedRecordTarget(c *qt.C, declaration string, environment ...string) (*r
 	return r, schema
 }
 
-// plan runs `ptah schema plan --json` with the schema file, writing the plan
+// plan runs `ptah schema plan --format json` with the schema file, writing the plan
 // beside it.
 func (r *recordTarget) plan(c *qt.C, schema string) clirun.Result {
 	c.Helper()
 	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "plan", "--provider-config", r.manifest, "--db-url", r.address,
-		"--schema-file", schema, "--output", filepath.Join(filepath.Dir(schema), "change.plan.json"), "--json")
+		"--schema-file", schema, "--output", filepath.Join(filepath.Dir(schema), "change.plan.json"), "--format=json")
 }
 
 // apply runs `ptah schema apply` over the plan the last plan wrote.
 func (r *recordTarget) apply(c *qt.C, schema string) clirun.Result {
 	c.Helper()
 	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, "schema", "apply", "--provider-config", r.manifest, "--db-url", r.address,
-		"--plan", filepath.Join(filepath.Dir(schema), "change.plan.json"), "--auto-approve", "--json")
+		"--plan", filepath.Join(filepath.Dir(schema), "change.plan.json"), "--auto-approve", "--format=json")
 }
 
 // A reserved record is the provider's storage: a declaration that leaves it

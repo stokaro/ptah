@@ -240,18 +240,7 @@ func (s syntax) trailingClauses(tokens []lexer.Token) (key Key, head []lexer.Tok
 // significantTokens lexes text as dialect reads it, without white space and
 // comments. Offsets are relative to text.
 func significantTokens(text, dialect string) []lexer.Token {
-	scanner := lexer.NewLexerWithOptions(text, dialectlexer.Options(dialect))
-	var tokens []lexer.Token
-	for {
-		token := scanner.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.Significant(text, dialectlexer.Options(dialect))
 }
 
 // isNameToken reports whether a token can be a column name in a key list. The

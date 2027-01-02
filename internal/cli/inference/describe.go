@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/flagvalue"
 )
@@ -45,7 +46,7 @@ is checked by the environment receiving it before anything there is touched.`,
 		},
 	}
 	addSpecFlags(cmd, &options)
-	cmd.Flags().StringVar(&format, "format", "text",
+	outputformat.Register(cmd.Flags(), &format, "text",
 		"Output format: text or json")
 	return cmd
 }

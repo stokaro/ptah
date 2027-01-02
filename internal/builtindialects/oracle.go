@@ -82,6 +82,7 @@ func oracle() descriptor.Dialect {
 		// and ALL_TAB_PRIVS reports the grant on an object of type SEQUENCE,
 		// measured on 23.26.3.
 		Conversion: descriptor.Conversion{
+			PrimaryKeyNames:      true,
 			SequenceGrantsByName: true,
 			PortableTypes:        oraclePortableTypes(),
 			CurrentTimeWords:     []string{"CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP"},
@@ -114,6 +115,7 @@ func oracle() descriptor.Dialect {
 
 		// How a connection reaches the server.
 		Driver: "oracle",
+		URLs:   descriptor.URLs{DefaultPort: 1521},
 
 		// Measured on 23.26: LIMIT answers ORA-03049, while `OFFSET n ROWS
 		// FETCH NEXT m ROWS ONLY` is accepted without an ORDER BY, so Oracle
@@ -252,7 +254,10 @@ END;`,
 			// Oracle has no word for RESTRICT (ORA-02000) and reports the rule
 			// of a key without a clause as NO ACTION, which is what a declared
 			// RESTRICT renders as.
-			RestrictIsNoAction:           true,
+			RestrictIsNoAction: true,
+			// ALTER TABLE RENAME CONSTRAINT renames a key a foreign key
+			// references too, measured on Oracle Free 23.26.
+			PrimaryKeyRenames:            true,
 			TimePrecision:                descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:                    descriptor.BareTypes{Stated: true, FloatBits: 126, FloatKeepsPrecision: true, IntervalLeading: 2},
 			RewritesGeneratedExpressions: true,
@@ -288,6 +293,7 @@ END;`,
 			// MODIFY (id DROP IDENTITY) leaves the column nullable unless it
 			// is a primary key column. An existing column takes no identity:
 			// ORA-30673, column to be modified is not an identity column.
+			IdentityOptionsOracle: true,
 			AutoIncrementIdentity: true,
 		},
 
@@ -309,10 +315,15 @@ END;`,
 		// Measured on Oracle Free 23: ALTER TABLE "PTAH"."copie" RENAME TO
 		// "COPIE" keeps the table's rows, and RENAME COLUMN "prénom" TO
 		// "PRÉNOM" keeps the column's values; an unquoted copie and prénom
-		// reach both afterward.
+		// reach both afterward. A reference without a schema, measured on 23.26
+		// as PTAH: CREATE TABLE app.orders with REFERENCES users, and ALTER
+		// TABLE app.orders2 with the same, reference PTAH.USERS beside an
+		// APP.USERS, and CREATE TABLE app.node with REFERENCES node answers
+		// ORA-00942. With CURRENT_SCHEMA set to APP the reference is APP.USERS.
 		Schemas: descriptor.Schemas{
-			RenameTable:  "ALTER TABLE {table} RENAME TO {name}",
-			RenameColumn: "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
+			BareReferenceInSessionSchema: true,
+			RenameTable:                  "ALTER TABLE {table} RENAME TO {name}",
+			RenameColumn:                 "ALTER TABLE {table} RENAME COLUMN {column} TO {name}",
 		},
 		Reach: oracleReach(),
 

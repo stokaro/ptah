@@ -10,6 +10,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // A primary key a column declares is the table's key on Oracle, and a MODIFY
@@ -155,8 +157,7 @@ func TestOracleColumnPrimaryKeyE2E_ApplyChangesTheKey(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	for _, test := range oracleColumnKeyCases {
 		t.Run(test.name, func(t *testing.T) {
@@ -191,8 +192,7 @@ func TestOracleColumnPrimaryKeyE2E_DownRestoresTheKey(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	const keyedColumns = `SELECT c.table_name || ' P ' || LISTAGG(cc.column_name, ',') WITHIN GROUP (ORDER BY cc.position) ` +
 		`FROM user_constraints c JOIN user_cons_columns cc ON cc.constraint_name = c.constraint_name ` +
 		`WHERE c.constraint_type = 'P' AND c.table_name = 'T' GROUP BY c.table_name, c.constraint_name ORDER BY 1`

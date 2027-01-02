@@ -22,25 +22,18 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
-	"ptah.run/internal/exeext"
+	"ptah.run/internal/clirun"
 )
 
-// objectStorageBinaries are the shipped programs, built once per test.
+// objectStorageBinaries are the shipped programs.
 type objectStorageBinaries struct {
 	ptah   string
 	compat string
 }
 
-func buildObjectStorageBinaries(c *qt.C, ctx context.Context, repoRoot string) objectStorageBinaries {
+func buildObjectStorageBinaries(c *qt.C) objectStorageBinaries {
 	c.Helper()
-	bin := c.TempDir()
-	binaries := objectStorageBinaries{
-		ptah:   filepath.Join(bin, "ptah"+exeext.Suffix),
-		compat: filepath.Join(bin, "ptah-compat"+exeext.Suffix),
-	}
-	buildPtah(c, ctx, repoRoot, binaries.ptah)
-	buildPtahCompat(c, ctx, repoRoot, binaries.compat)
-	return binaries
+	return objectStorageBinaries{ptah: clirun.Build(c, clirun.Ptah), compat: clirun.Build(c, clirun.Compat)}
 }
 
 // runInDir runs binary in dir with the process environment plus extra, and
@@ -200,7 +193,7 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 	s3Endpoint := requiredTestService(t, s3EndpointEnv)
 	gcsHost := requiredTestService(t, gcsEmulatorEnv)
 	azureConnection := requiredTestService(t, azureConnectionEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 
 	// Each root also sets the variables its provider's credential chain
 	// reads, which the binaries inherit.
@@ -229,7 +222,7 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 
 			out := filepath.Join(work, "pulled")
 			pulled, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
-				"migrations", "pull", reference, "--out", out, "--json")
+				"migrations", "pull", reference, "--output", out, "--format=json")
 			c.Assert(err, qt.IsNil, qt.Commentf("%s%s", pulled, diagnostics))
 			var receipt struct {
 				Source string `json:"source"`
@@ -260,7 +253,7 @@ func TestObjectStorageAtlasRepoE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	c.Setenv("PTAH_ATLAS_REGISTRY", "")
 
 	proxy := startTCPProxy(c, endpointHost(c, endpoint))
@@ -310,10 +303,10 @@ func TestObjectStorageAtlasRepoE2E(t *testing.T) {
 	t.Run("an unsupported scheme is refused", func(t *testing.T) {
 		c := qt.New(t)
 		database := filepath.Join(c.TempDir(), "unsupported.db")
-		writeAtlasProject(c, work, repoProject(database, "prod", "ecr://123456789012.dkr.ecr.us-east-1.amazonaws.com/registry"))
+		writeAtlasProject(c, work, repoProject(database, "prod", "ftp://files.example/registry"))
 		out, err := runInDir(ctx, work, binaries.compat, nil, "migrate", "apply", "--env", "prod")
 		c.Assert(err, qt.IsNotNil)
-		c.Assert(out, qt.Contains, `uses the scheme "ecr", which Ptah does not support`)
+		c.Assert(out, qt.Contains, `uses the scheme "ftp", which Ptah does not support`)
 	})
 
 	// A certificate nothing trusts is an answer about the configuration. The
@@ -367,7 +360,7 @@ func TestOCIRepoURLE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	registry := requiredOCIRegistry(t)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	namespace := "oci://" + registry + "/" + uniqueBucketName(c)
 	work := c.TempDir()
 

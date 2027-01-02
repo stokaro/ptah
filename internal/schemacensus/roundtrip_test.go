@@ -3,6 +3,7 @@ package schemacensus_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -11,9 +12,19 @@ import (
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
+	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/mssql/mssqlproperty"
+	"ptah.run/feature/synonym"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/convert/goschematodb"
+	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/schemacensus"
+	"ptah.run/migration/schemadiff"
 )
 
 // TestRoundTrip_PreservesEveryFixtureExceptWhereRecorded is the preservation
@@ -152,6 +163,143 @@ func TestRoundTrip_EveryRecordedEntrySaysWhy(t *testing.T) {
 
 	c.Assert(blank, qt.HasLen, 0,
 		qt.Commentf("round-trip entries with no reason:\n%s", strings.Join(blank, "\n")))
+}
+
+// TestRoundTrip_EveryGapNamesItsIssue refuses a gap with nothing that leads to
+// its repair. A gap tells a user that two schemas are in sync when they are
+// not, so a sentence that says where the change went is not enough. An
+// exemption is right as it is, and names no issue to close.
+func TestRoundTrip_EveryGapNamesItsIssue(t *testing.T) {
+	c := qt.New(t)
+
+	c.Assert(gapsNamingNoIssue(schemacensus.RoundTripGaps()), qt.HasLen, 0)
+	c.Assert(entriesNamingAnIssue(schemacensus.RoundTripExemptions()), qt.HasLen, 0)
+}
+
+// TestRoundTrip_AGapIsHeldToAnIssueURL is the control of the gate above, which
+// a register with no gap would pass whatever it accepted.
+func TestRoundTrip_AGapIsHeldToAnIssueURL(t *testing.T) {
+	c := qt.New(t)
+	planted := []schemacensus.Unreached{
+		{Field: "owned", Issue: "https://github.com/stokaro/ptah/issues/8002"},
+		{Field: "nothing"},
+		{Field: "a number", Issue: "stokaro/ptah#8002"},
+		{Field: "no number", Issue: "https://github.com/stokaro/ptah/issues/"},
+		{Field: "a zero", Issue: "https://github.com/stokaro/ptah/issues/0"},
+		{Field: "a pull request", Issue: "https://github.com/stokaro/ptah/pull/5447"},
+		{Field: "another repository", Issue: "https://github.com/stokaro/ptah-operator/issues/1"},
+		{Field: "a comment", Issue: "https://github.com/stokaro/ptah/issues/8002 and more"},
+	}
+
+	c.Assert(gapsNamingNoIssue(planted), qt.DeepEquals, []string{
+		"nothing", "a number", "no number", "a zero", "a pull request", "another repository", "a comment",
+	})
+	c.Assert(entriesNamingAnIssue(planted[:2]), qt.DeepEquals, []string{"owned"})
+}
+
+// TestWriteMarkdown_ShowsTheGaps reads the published page for the register,
+// under the heading a reader looks for it by.
+func TestWriteMarkdown_ShowsTheGaps(t *testing.T) {
+	c := qt.New(t)
+	var page, register strings.Builder
+	c.Assert(schemacensus.WriteMarkdown(&page), qt.IsNil)
+
+	schemacensus.WriteGaps(&register, schemacensus.RoundTripGaps())
+
+	c.Assert(page.String(), qt.Contains, "### Compared fields a change of which plans nothing\n\n"+register.String()+"\n### ")
+}
+
+// TestWriteGaps_LinksAGapToItsIssue plants a gap, since a register with none
+// shows no link. The empty register says so in place of an empty table.
+func TestWriteGaps_LinksAGapToItsIssue(t *testing.T) {
+	c := qt.New(t)
+	var planted, empty strings.Builder
+
+	schemacensus.WriteGaps(&planted, []schemacensus.Unreached{
+		{Field: "a.Field", Dialects: []string{"mysql"}, Issue: "https://github.com/stokaro/ptah/issues/8002", Reason: "the reason"},
+	})
+	schemacensus.WriteGaps(&empty, nil)
+
+	c.Assert(planted.String(), qt.Contains, "| Field | Dialects | Directions | Issue | Why |\n")
+	c.Assert(planted.String(), qt.Contains, "| `a.Field` | `mysql` | both | https://github.com/stokaro/ptah/issues/8002 | the reason |\n")
+	c.Assert(empty.String(), qt.Matches, `No known gaps\.(.|\n)*`)
+	c.Assert(empty.String(), qt.Not(qt.Contains), "| Field |")
+}
+
+// TestRoundTrip_AnotherIdentityIsAnotherObject measures the exemption of the
+// fields an object is known by. The probe changes the value and leaves the
+// reference, which no source can do. A source that writes another name
+// changes both, and the comparison creates the object of that name.
+func TestRoundTrip_AnotherIdentityIsAnotherObject(t *testing.T) {
+	property := func(change func(*mssqlproperty.Property)) schemaext.Object {
+		value := mssqlproperty.Property{Name: "note", Schema: "dbo", Table: "t", Column: "id", Value: "v"}
+		change(&value)
+		return mssqlproperty.DeclaredObject(mssqlproperty.DesiredProperty{Property: value})
+	}
+	alias := func(schema, name string) schemaext.Object {
+		return synonym.DeclaredObject(synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: name, Schema: schema, Target: "dbo.t"}})
+	}
+	function := func(name string) schemaext.Object {
+		return mssqlstorage.DeclaredFunction(mssqlstorage.DesiredFunction{Name: name, Input: "int", Range: "RIGHT", Values: []string{"100"}})
+	}
+	group := func(name string) schemaext.Object {
+		return mssqlstorage.DeclaredFilegroup(mssqlstorage.DesiredFilegroup{Name: name, Files: []mssqlstorage.File{{Name: "f", Path: "/data/f.ndf"}}})
+	}
+	scheme := func(name string) schemaext.Object {
+		return mssqlstorage.DeclaredScheme(mssqlstorage.DesiredScheme{Name: name, Function: "pf", Filegroups: []string{"fg"}})
+	}
+	tests := []struct {
+		name          string
+		held, desired schemaext.Object
+	}{
+		{name: "a property's name", held: property(func(*mssqlproperty.Property) {}), desired: property(func(p *mssqlproperty.Property) { p.Name = "other" })},
+		{name: "a property's schema", held: property(func(*mssqlproperty.Property) {}), desired: property(func(p *mssqlproperty.Property) { p.Schema = "app" })},
+		{name: "a property's table", held: property(func(*mssqlproperty.Property) {}), desired: property(func(p *mssqlproperty.Property) { p.Table = "u" })},
+		{name: "a property's column", held: property(func(*mssqlproperty.Property) {}), desired: property(func(p *mssqlproperty.Property) { p.Column = "b" })},
+		{name: "a filegroup's name", held: group("fg"), desired: group("fg2")},
+		{name: "a partition function's name", held: function("pf"), desired: function("pf2")},
+		{name: "a partition scheme's name", held: scheme("ps"), desired: scheme("ps2")},
+		{name: "a synonym's name", held: alias("dbo", "s"), desired: alias("dbo", "s2")},
+		{name: "a synonym's schema", held: alias("dbo", "s"), desired: alias("app", "s")},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held := declaringObject(c, test.held)
+			live, err := goschematodb.ToDBSchema(c.Context(), held, "sqlserver", builtintest.Runtime())
+			c.Assert(err, qt.IsNil)
+
+			diff, err := schemadiff.CompareWithDatabaseInfo(c.Context(), declaringObject(c, test.desired), live,
+				catalog.ServerInfo{Dialect: "sqlserver", Capabilities: capability.ForDialect("sqlserver")}, nil, builtintest.Runtime())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(changedSubjects(diff), qt.Contains, test.desired.Ref)
+		})
+	}
+}
+
+// changedSubjects is every object a diff changes through its owner.
+func changedSubjects(diff *difftypes.SchemaDiff) []objectidentity.ID {
+	subjects := make([]objectidentity.ID, 0, len(diff.FeatureChanges))
+	for _, change := range diff.FeatureChanges {
+		subjects = append(subjects, change.Subject)
+	}
+	return subjects
+}
+
+// declaringObject is a schema that declares one object and describes every
+// kind it could hold.
+func declaringObject(c *qt.C, object schemaext.Object) *schemamodel.Database {
+	c.Helper()
+	objects, err := schemaext.NewObjects(object)
+	c.Assert(err, qt.IsNil)
+	complete := schemaext.Knowledge{State: schemaext.Complete}
+	coverage, err := must.Must(mssqlproperty.Coverage(schemaext.Desired, complete, nil)).
+		Merge(must.Must(mssqlstorage.Coverage(schemaext.Desired, complete, nil)))
+	c.Assert(err, qt.IsNil)
+	coverage, err = coverage.Merge(must.Must(synonym.Coverage(schemaext.Desired, complete, nil)))
+	c.Assert(err, qt.IsNil)
+	return &schemamodel.Database{FeatureObjects: objects, FeatureCoverage: coverage}
 }
 
 // TestRoundTrip_MeasuresMostOfTheCorpus is the non-vacuity control. A
@@ -441,6 +589,31 @@ func roundTripEntriesWithNoReason() []string {
 		}
 	}
 	return blank
+}
+
+// issueURL is the address of an issue of this repository.
+var issueURL = regexp.MustCompile(`^https://github\.com/stokaro/ptah/issues/[1-9][0-9]*$`)
+
+// gapsNamingNoIssue is every entry whose issue is not the address of one.
+func gapsNamingNoIssue(entries []schemacensus.Unreached) []string {
+	var fields []string
+	for _, entry := range entries {
+		if !issueURL.MatchString(entry.Issue) {
+			fields = append(fields, entry.Field)
+		}
+	}
+	return fields
+}
+
+// entriesNamingAnIssue is every entry that names an issue at all.
+func entriesNamingAnIssue(entries []schemacensus.Unreached) []string {
+	var fields []string
+	for _, entry := range entries {
+		if entry.Issue != "" {
+			fields = append(fields, entry.Field)
+		}
+	}
+	return fields
 }
 
 // alternatesThatDoNotFit is every alternate naming no field, or holding a

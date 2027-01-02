@@ -63,11 +63,12 @@ func dropReverseConstraintsRestoredByTableCreation(
 	reversed *difftypes.SchemaDiff,
 	removedWithTables difftypes.ConstraintRemovals,
 	prior *schemamodel.Database,
+	references tablelookup.Scope,
 ) {
 	if reversed == nil || prior == nil || len(reversed.TablesAdded) == 0 {
 		return
 	}
-	restored := tableCreationRestores(prior, reversed.TablesAdded.Names())
+	restored := tableCreationRestores(prior, reversed.TablesAdded.Names(), references)
 	if len(restored) == 0 {
 		return
 	}
@@ -131,7 +132,7 @@ type recreatedTableRestore struct {
 // do — through [deporder.TablesForCreate], the same call
 // `addNewTables`/`addForeignKeyConstraintsForNewTables` make — so this
 // function's idea of "this plan creates that table" cannot drift from theirs.
-func tableCreationRestores(prior *schemamodel.Database, tablesAdded []string) recreatedTableRestores {
+func tableCreationRestores(prior *schemamodel.Database, tablesAdded []string, references tablelookup.Scope) recreatedTableRestores {
 	created := deporder.TablesForCreate(prior, tablesAdded)
 	if len(created) == 0 {
 		return nil
@@ -150,7 +151,7 @@ func tableCreationRestores(prior *schemamodel.Database, tablesAdded []string) re
 			if field.Primary {
 				restore.hasPrimaryKey = true
 			}
-			if name, ok := recreatedForeignKeyName(prior, table, field); ok {
+			if name, ok := recreatedForeignKeyName(prior, table, field, references); ok {
 				restore.foreignKeyNames[name] = struct{}{}
 			}
 		}
@@ -163,10 +164,11 @@ func tableCreationRestores(prior *schemamodel.Database, tablesAdded []string) re
 // which field-level references it emits, and under which constraint name.
 //
 // A reference that resolves back to its own table is not emitted there — the
-// planners route self-references through a separate list the introspected
-// schema does not populate — so it is reported as not restored, and its ALTER
-// stays.
-func recreatedForeignKeyName(prior *schemamodel.Database, table schemamodel.Table, field schemamodel.Field) (string, bool) {
+// planners route self-references through a separate list the reversal leaves
+// empty — so it is reported as not restored, and its ALTER stays. references is
+// how the planner of the reversed diff reads the table a reference names: read
+// another way, a key would be planned twice or not at all.
+func recreatedForeignKeyName(prior *schemamodel.Database, table schemamodel.Table, field schemamodel.Field, references tablelookup.Scope) (string, bool) {
 	if strings.TrimSpace(field.Foreign) == "" {
 		return "", false
 	}
@@ -174,9 +176,7 @@ func recreatedForeignKeyName(prior *schemamodel.Database, table schemamodel.Tabl
 	if ref == nil {
 		return "", false
 	}
-	// The prior schema is a database read, which names the schema of every
-	// table it holds alike, so no default schema joins two spellings here.
-	if tablelookup.ResolveReference(prior.Tables, table, ref.Table, tablelookup.Scope{}) == table.QualifiedName() {
+	if tablelookup.ReferencesItself(prior.Tables, table, ref.Table, references) {
 		return "", false
 	}
 	if field.ForeignKeyName != "" {

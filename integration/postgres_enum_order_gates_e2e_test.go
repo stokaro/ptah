@@ -61,7 +61,7 @@ var orderGates = []struct {
 		says: "warning: Not planned: "},
 	{name: "migrations drift", program: "ptah", args: []string{"migrations", "drift", "--db-url", "{history}", "--migrations-dir", "{dir}", "--shadow-db", "{dev}"},
 		says: "No drift to correct: the database matches the schema its 1 applied migration produces, except for the order of enum values."},
-	{name: "migrations drift as JSON", program: "ptah", args: []string{"migrations", "drift", "--db-url", "{history}", "--migrations-dir", "{dir}", "--shadow-db", "{dev}", "--json"},
+	{name: "migrations drift as JSON", program: "ptah", args: []string{"migrations", "drift", "--db-url", "{history}", "--migrations-dir", "{dir}", "--shadow-db", "{dev}", "--format=json"},
 		says: `"not_planned": [`},
 	{name: "migrate drift", program: "ptah-compat", args: []string{"migrate", "drift", "--url", "{applied}", "--dir", "file://{project}/migrations", "--dev-url", "{dev}"},
 		says: "No drift to correct: the database matches the schema its 1 applied migration produces, except for the order of enum values."},

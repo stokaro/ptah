@@ -17,6 +17,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the pgx driver for database/sql
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 )
 
@@ -53,8 +54,7 @@ func TestAtlasProjectConfigMigrateStatusAndUpE2E(t *testing.T) {
 	defer cancel()
 
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", dbURL)
 	c.Assert(err, qt.IsNil)
@@ -70,7 +70,7 @@ func TestAtlasProjectConfigMigrateStatusAndUpE2E(t *testing.T) {
 	writeAtlasProjectConfigFixture(c, repoRoot, workDir)
 	seedAtlasProjectConfigDatabaseState(c, ctx, testDBURL)
 
-	output, err := runPtahInDir(ctx, workDir, binaryPath, "migrations", "status", "--env", "local", "--json")
+	output, err := runPtahInDir(ctx, workDir, binaryPath, "migrations", "status", "--env", "local", "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("migrations status output:\n%s", output))
 	c.Assert(readStatusField(c, output, "total_migrations"), qt.Equals, float64(2))
 	c.Assert(readStatusField(c, output, "current_version"), qt.Equals, float64(20260719010000))
@@ -85,7 +85,7 @@ func TestAtlasProjectConfigMigrateStatusAndUpE2E(t *testing.T) {
 	c.Assert(output, qt.Contains, "Migration directory format: atlas")
 	c.Assert(output, qt.Contains, "Database is now at version: 20260719010101")
 
-	output, err = runPtahInDir(ctx, workDir, binaryPath, "migrations", "status", "--env", "local", "--json")
+	output, err = runPtahInDir(ctx, workDir, binaryPath, "migrations", "status", "--env", "local", "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("final migrations status output:\n%s", output))
 	c.Assert(readStatusField(c, output, "current_version"), qt.Equals, float64(20260719010101))
 	c.Assert(readStatusField(c, output, "applied_migrations"), qt.DeepEquals, []any{

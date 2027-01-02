@@ -56,7 +56,7 @@ func TestIntrospectPreservesTriggerOrderMySQL(t *testing.T) {
 			target := createSkipMySQLDatabase(c, admin, "ptah_trigger_replay")
 			models := filepath.Join(c.TempDir(), "models")
 
-			runNativeExportCommand(c, "introspect", "--db-url", source, "--out", models)
+			runNativeExportCommand(c, "introspect", "--db-url", source, "--output", models)
 			runNativeExportCommand(c, "schema", "apply", "--db-url", target, "--root-dir", models, "--auto-approve")
 
 			namedSchemaExec(c, target, "INSERT INTO records VALUES (1, 1)")

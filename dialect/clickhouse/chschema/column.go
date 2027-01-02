@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/wireshape"
 )
 
 // ColumnKind identifies the storage clauses of one ClickHouse column: its
@@ -49,6 +50,17 @@ type DesiredColumn struct {
 type ObservedColumn struct {
 	Codec string `json:"codec,omitempty"`
 	TTL   string `json:"ttl,omitempty"`
+}
+
+// WithoutSortedStorage is what the column keeps in a copy of its table whose
+// engine is not one of the MergeTree family: the codec. The server leaves the
+// TTL out of such a copy, measured alike on 24.10 and 26.12. It is nil where
+// nothing is left.
+func (v *DesiredColumn) WithoutSortedStorage() schemaext.Value {
+	if v == nil || v.Codec == "" {
+		return nil
+	}
+	return &DesiredColumn{Codec: v.Codec}
 }
 
 // Kind returns the owned column identity.
@@ -185,11 +197,11 @@ func ColumnCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DesiredColumn]{
 			Prototype: &DesiredColumn{}, Representation: schemaext.Desired, Version: 1, Definition: ColumnWireDefinition(),
-			Shape: decodeColumnShape, Validate: ValidateDesiredColumn,
+			Shape: wireshape.Object(columnShape), Validate: ValidateDesiredColumn,
 		}.Codec(),
 		schemaext.ModelCodec[*ObservedColumn]{
 			Prototype: &ObservedColumn{}, Representation: schemaext.Observed, Version: 1, Definition: ColumnWireDefinition(),
-			Shape: decodeColumnShape, Validate: ValidateObservedColumn,
+			Shape: wireshape.Object(columnShape), Validate: ValidateObservedColumn,
 		}.Codec(),
 	}
 }
@@ -202,9 +214,4 @@ var columnCoverageSource = schemaext.OwnedCoverageSource(Owner, ColumnCodecs)
 // column it declares without a clause declares the clause absent.
 func ColumnCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
 	return columnCoverageSource(ColumnKind, representation, knowledge, subjects)
-}
-
-func decodeColumnShape(data json.RawMessage) error {
-	_, err := schemaext.DecodeObject(data, columnShape)
-	return err
 }

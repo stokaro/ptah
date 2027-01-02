@@ -77,3 +77,65 @@ func TestExtensionDropsAreDestructive(t *testing.T) {
 		})
 	}
 }
+
+// TestOwnerCommandsReportTheirChanges pins that the ALTER and DROP statements
+// Ptah writes for a named collection, a settings profile and an aggregate are
+// read, count as the changes they make, and meet destructive/drop-object where
+// they drop.
+func TestOwnerCommandsReportTheirChanges(t *testing.T) {
+	dropped, none := []string{"destructive/drop-object"}, make([]string, 0)
+	tests := []struct {
+		name, dialect, sql string
+		want               changeProjection
+		rules              []string
+	}{
+		{"a dropped named collection", "clickhouse", "DROP NAMED COLLECTION source;", changeProjection{Kind: lint.SchemaChangeDrop, Object: "source"}, dropped},
+		{"a guarded drop of a named collection", "clickhouse", "DROP NAMED COLLECTION IF EXISTS source;", changeProjection{Kind: lint.SchemaChangeDrop, Object: "source"}, dropped},
+		{"a changed named collection", "clickhouse", "ALTER NAMED COLLECTION source SET password = $PTAH_SECRET_X NOT OVERRIDABLE DELETE port, host;",
+			changeProjection{Kind: lint.SchemaChangeModify, Object: "source"}, none},
+		{"a dropped settings profile", "clickhouse", "DROP SETTINGS PROFILE analyst;", changeProjection{Kind: lint.SchemaChangeDrop, Object: "analyst"}, dropped},
+		{"a changed settings profile", "clickhouse", "ALTER SETTINGS PROFILE analyst SETTINGS INHERIT default, max_threads = 8 MAX 16 CONST TO ALL EXCEPT admin;",
+			changeProjection{Kind: lint.SchemaChangeModify, Object: "analyst"}, none},
+		{"a settings profile without settings and users", "clickhouse", "ALTER SETTINGS PROFILE analyst SETTINGS NONE TO NONE;", changeProjection{Kind: lint.SchemaChangeModify, Object: "analyst"}, none},
+		{"a dropped aggregate", "postgres", `DROP AGGREGATE "app"."sumsq"(double precision);`, changeProjection{Kind: lint.SchemaChangeDrop, Object: "app.sumsq(double precision)"}, dropped},
+		{"a comment on an aggregate", "postgres", `COMMENT ON AGGREGATE "app"."sumsq"(double precision) IS 'sum';`, changeProjection{Kind: lint.SchemaChangeModify, Object: "app.sumsq(double precision)"}, none},
+		{"a guarded drop of an aggregate", "postgres", "DROP AGGREGATE IF EXISTS total(*) CASCADE;", changeProjection{Kind: lint.SchemaChangeDrop, Object: "total(*)"}, dropped},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			analysis, err := lint.AnalyzeFS(c.Context(), builtintest.Runtime(), fixture(map[string]string{"1_change.sql": test.sql}),
+				lint.Options{DirFormat: migrationfile.DirFormatAtlas, Dialect: test.dialect})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(projectChanges(fileByName(c, analysis, "1_change.sql").Changes), qt.DeepEquals, []changeProjection{test.want})
+			c.Assert(lintOneDialect(c, test.dialect, test.sql), qt.DeepEquals, test.rules)
+		})
+	}
+}
+
+// TestOwnerCommandsOutsideTheGrammar_FailurePath pins that lint says it did not
+// read a statement whose form the owner does not know, and quotes no value of a
+// named collection.
+func TestOwnerCommandsOutsideTheGrammar_FailurePath(t *testing.T) {
+	tests := []struct{ name, dialect, sql, want string }{
+		{"a drop on a cluster", "clickhouse", "DROP NAMED COLLECTION source ON CLUSTER main;", "ON CLUSTER is not supported"},
+		{"a value without quotes", "clickhouse", "ALTER NAMED COLLECTION source SET password = hunter2;", "expected a number, a string, true or false"},
+		{"an ALTER without a change", "clickhouse", "ALTER NAMED COLLECTION source;", "expected SET or DELETE"},
+		{"a renamed profile", "clickhouse", "ALTER SETTINGS PROFILE analyst RENAME TO reader;", "expected SETTINGS or TO"},
+		{"two dropped profiles", "clickhouse", "DROP SETTINGS PROFILE analyst, reader;", "unexpected text after the statement"},
+		{"two dropped aggregates", "postgres", "DROP AGGREGATE total(*), sumsq(float8);", "after DROP AGGREGATE total"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			findings := ofRule(analyzeUnparsed(c, test.dialect, test.sql, "SELECT 1;", lint.UnparsedAll), "coverage/unparsed-statement")
+
+			c.Assert(findings, qt.HasLen, 1)
+			c.Assert(findings[0].Message, qt.Contains, test.want)
+			c.Assert(findings[0].Message, qt.Not(qt.Contains), "hunter2")
+		})
+	}
+}

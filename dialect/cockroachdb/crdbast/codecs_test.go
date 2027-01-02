@@ -21,7 +21,7 @@ func TestAlterRowTTL_CodecRoundTripsAndClonesIndependently(t *testing.T) {
 	codec := crdbast.Codecs()[0]
 	encoded, err := codec.Encode(op)
 	c.Assert(err, qt.IsNil)
-	c.Assert(string(encoded), qt.Equals, `{"change":{"after":{"ttl_expiration_expression":"b"},"before":{"ttl_expiration_expression":"a","ttl_pause":true}}}`)
+	c.Assert(string(encoded), qt.Equals, `{"change":{"before":{"ttl_expiration_expression":"a","ttl_pause":true},"after":{"ttl_expiration_expression":"b"}}}`)
 	decoded, err := codec.Decode(encoded)
 	c.Assert(err, qt.IsNil)
 	c.Assert(decoded, qt.DeepEquals, op)

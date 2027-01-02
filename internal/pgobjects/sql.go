@@ -258,13 +258,8 @@ func (p *parser) mapping(d *Definition) {
 }
 
 func scanStatement(text string) parser {
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.Postgres))
 	p := parser{}
-	for t := scan.NextToken(); t.Type != lexer.TokenEOF; t = scan.NextToken() {
-		if t.Type != lexer.TokenWhitespace && t.Type != lexer.TokenComment {
-			p.tokens = append(p.tokens, t)
-		}
-	}
+	p.tokens = lexer.Significant(text, dialectlexer.Options(platform.Postgres))
 	return p
 }
 

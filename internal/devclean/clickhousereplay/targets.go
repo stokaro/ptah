@@ -22,7 +22,7 @@ func clickHouseTargets(tokens []lexer.Token) ([][]string, bool) {
 	if len(tokens) == 0 {
 		return nil, true
 	}
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "DROP":
 		return dropTargets(tokens)
 	case "TRUNCATE":
@@ -58,15 +58,15 @@ func unreadTargetRefusal(verb string) error {
 // which the guard refuses as a server object, reads as unreadable.
 func dropTargets(tokens []lexer.Token) ([][]string, bool) {
 	index := 1
-	for keywordAt(tokens, index, "TEMPORARY") || keywordAt(tokens, index, "HYPOTHETICAL") {
+	for lexer.KeywordsAt(tokens, index, "TEMPORARY") || lexer.KeywordsAt(tokens, index, "HYPOTHETICAL") {
 		index++
 	}
 	switch {
-	case keywordAt(tokens, index, "TABLE"), keywordAt(tokens, index, "VIEW"), keywordAt(tokens, index, "DICTIONARY"):
+	case lexer.KeywordsAt(tokens, index, "TABLE"), lexer.KeywordsAt(tokens, index, "VIEW"), lexer.KeywordsAt(tokens, index, "DICTIONARY"):
 		return nameList(tokens, skipIfClauses(tokens, index+1))
-	case keywordAt(tokens, index, "INDEX"):
+	case lexer.KeywordsAt(tokens, index, "INDEX"):
 		_, next := replay.QualifiedIdentifierAt(tokens, skipIfClauses(tokens, index+1))
-		if !keywordAt(tokens, next, "ON") {
+		if !lexer.KeywordsAt(tokens, next, "ON") {
 			return nil, false
 		}
 		return nameList(tokens, next+1)
@@ -79,13 +79,13 @@ func dropTargets(tokens []lexer.Token) ([][]string, bool) {
 // refuses it on a run that does not trust its SQL.
 func truncateTargets(tokens []lexer.Token) ([][]string, bool) {
 	index := 1
-	if keywordAt(tokens, index, "TEMPORARY") {
+	if lexer.KeywordsAt(tokens, index, "TEMPORARY") {
 		index++
 	}
 	switch {
-	case keywordAt(tokens, index, "DATABASE"), keywordAt(tokens, index, "ALL"), keywordAt(tokens, index, "TABLES"):
+	case lexer.KeywordsAt(tokens, index, "DATABASE"), lexer.KeywordsAt(tokens, index, "ALL"), lexer.KeywordsAt(tokens, index, "TABLES"):
 		return nil, true
-	case keywordAt(tokens, index, "TABLE"), keywordAt(tokens, index, "VIEW"), keywordAt(tokens, index, "DICTIONARY"):
+	case lexer.KeywordsAt(tokens, index, "TABLE"), lexer.KeywordsAt(tokens, index, "VIEW"), lexer.KeywordsAt(tokens, index, "DICTIONARY"):
 		index++
 	}
 	return nameList(tokens, skipIfClauses(tokens, index))
@@ -95,10 +95,10 @@ func truncateTargets(tokens []lexer.Token) ([][]string, bool) {
 // REPLACE DICTIONARY replaces.
 func replaceTargets(tokens []lexer.Token) ([][]string, bool) {
 	index := 1
-	if keywordAt(tokens, index, "TEMPORARY") {
+	if lexer.KeywordsAt(tokens, index, "TEMPORARY") {
 		index++
 	}
-	if !keywordAt(tokens, index, "TABLE") && !keywordAt(tokens, index, "DICTIONARY") {
+	if !lexer.KeywordsAt(tokens, index, "TABLE") && !lexer.KeywordsAt(tokens, index, "DICTIONARY") {
 		return nil, false
 	}
 	name, next := targetName(tokens, skipIfClauses(tokens, index+1))
@@ -112,8 +112,8 @@ func replaceTargets(tokens []lexer.Token) ([][]string, bool) {
 // stand before any source.
 func renameTargets(tokens []lexer.Token) ([][]string, bool) {
 	index := 1
-	if keywordAt(tokens, index, "TABLE") || keywordAt(tokens, index, "DICTIONARY") ||
-		keywordAt(tokens, index, "DATABASE") {
+	if lexer.KeywordsAt(tokens, index, "TABLE") || lexer.KeywordsAt(tokens, index, "DICTIONARY") ||
+		lexer.KeywordsAt(tokens, index, "DATABASE") {
 		index++
 	}
 	return namePairs(tokens, index, "TO")
@@ -122,7 +122,7 @@ func renameTargets(tokens []lexer.Token) ([][]string, bool) {
 // exchangeTargets reads both names of every pair of an EXCHANGE TABLES or
 // EXCHANGE DICTIONARIES.
 func exchangeTargets(tokens []lexer.Token) ([][]string, bool) {
-	if !keywordAt(tokens, 1, "TABLES") && !keywordAt(tokens, 1, "DICTIONARIES") {
+	if !lexer.KeywordsAt(tokens, 1, "TABLES") && !lexer.KeywordsAt(tokens, 1, "DICTIONARIES") {
 		return nil, false
 	}
 	return namePairs(tokens, 2, "AND")
@@ -133,16 +133,16 @@ func exchangeTargets(tokens []lexer.Token) ([][]string, bool) {
 // GRANT reads no table.
 func checkTargets(tokens []lexer.Token) ([][]string, bool) {
 	switch {
-	case keywordAt(tokens, 1, "GRANT"):
+	case lexer.KeywordsAt(tokens, 1, "GRANT"):
 		return nil, true
-	case clickHouseKeywordSequenceAt(tokens, 1, "ALL", "TABLES"):
+	case lexer.KeywordsAt(tokens, 1, "ALL", "TABLES"):
 		return [][]string{{"*", "*"}}, true
-	case keywordAt(tokens, 1, "TABLE"), keywordAt(tokens, 1, "DATABASE"):
+	case lexer.KeywordsAt(tokens, 1, "TABLE"), lexer.KeywordsAt(tokens, 1, "DATABASE"):
 		name, next := targetName(tokens, 2)
 		if next == 0 {
 			return nil, false
 		}
-		if keywordAt(tokens, 1, "DATABASE") {
+		if lexer.KeywordsAt(tokens, 1, "DATABASE") {
 			name = append(name, "*")
 		}
 		return [][]string{name}, true
@@ -157,7 +157,7 @@ func namePairs(tokens []lexer.Token, index int, separator string) ([][]string, b
 	var targets [][]string
 	for {
 		left, next := targetName(tokens, skipIfClauses(tokens, index))
-		if next == 0 || !keywordAt(tokens, next, separator) {
+		if next == 0 || !lexer.KeywordsAt(tokens, next, separator) {
 			return nil, false
 		}
 		right, next := targetName(tokens, next+1)
@@ -183,7 +183,7 @@ func nameList(tokens []lexer.Token, index int) ([][]string, bool) {
 		if next == 0 {
 			return nil, false
 		}
-		if keywordAt(tokens, next, "UUID") && next+1 < len(tokens) && tokens[next+1].Type == lexer.TokenString {
+		if lexer.KeywordsAt(tokens, next, "UUID") && next+1 < len(tokens) && tokens[next+1].Type == lexer.TokenString {
 			next += 2
 		}
 		targets = append(targets, name)
@@ -218,8 +218,8 @@ func targetName(tokens []lexer.Token, index int) ([]string, int) {
 // skipIfClauses returns the index after the IF EXISTS and IF EMPTY clauses at
 // index. A table called if stays a name, since neither word follows it.
 func skipIfClauses(tokens []lexer.Token, index int) int {
-	for clickHouseKeywordSequenceAt(tokens, index, "IF", "EXISTS") ||
-		clickHouseKeywordSequenceAt(tokens, index, "IF", "EMPTY") {
+	for lexer.KeywordsAt(tokens, index, "IF", "EXISTS") ||
+		lexer.KeywordsAt(tokens, index, "IF", "EMPTY") {
 		index += 2
 	}
 	return index
@@ -229,12 +229,12 @@ func skipIfClauses(tokens []lexer.Token, index int) int {
 // names of a DROP, TRUNCATE, RENAME or EXCHANGE.
 func endsNames(tokens []lexer.Token, index int) bool {
 	return index >= len(tokens) ||
-		clickHouseKeywordSequenceAt(tokens, index, "ON", "CLUSTER") ||
-		clickHouseKeywordSequenceAt(tokens, index, "SYNC") ||
-		clickHouseKeywordSequenceAt(tokens, index, "NO", "DELAY") ||
-		clickHouseKeywordSequenceAt(tokens, index, "SETTINGS") ||
-		clickHouseKeywordSequenceAt(tokens, index, "FORMAT") ||
-		clickHouseKeywordSequenceAt(tokens, index, "INTO", "OUTFILE")
+		lexer.KeywordsAt(tokens, index, "ON", "CLUSTER") ||
+		lexer.KeywordsAt(tokens, index, "SYNC") ||
+		lexer.KeywordsAt(tokens, index, "NO", "DELAY") ||
+		lexer.KeywordsAt(tokens, index, "SETTINGS") ||
+		lexer.KeywordsAt(tokens, index, "FORMAT") ||
+		lexer.KeywordsAt(tokens, index, "INTO", "OUTFILE")
 }
 
 // rejectClickHouseCrossDatabaseTargets refuses a statement that writes to a

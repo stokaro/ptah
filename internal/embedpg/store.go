@@ -691,37 +691,53 @@ func (s *Store) explainSaveRefusal(ctx context.Context, run embedrun.Run) error 
 
 // AppendEvent records what happened.
 //
-// The sequence is chosen inside the INSERT so that two workers appending at
-// once cannot both read the same maximum. What they can do is collide on the
-// primary key, and the loser gets a duplicate-key error rather than a silently
-// reordered history.
+// The sequence is chosen inside the INSERT. Two workers appending at once can
+// still read the same maximum: a claim and the worker it fences do. They collide
+// on the primary key, and the loser chooses again, so neither event is lost and
+// the history is never reordered.
 func (s *Store) AppendEvent(ctx context.Context, event embedrun.Event) error {
 	const query = `INSERT INTO ` + embedstore.EventTable + ` (
 		sequence, run_id, kind, at, actor, fencing_token, from_phase, to_phase, detail,
 		rows_scanned, rows_embedded, rows_skipped, rows_deleted, batches_committed)
 		SELECT COALESCE(MAX(sequence), 0) + 1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
 		FROM ` + embedstore.EventTable + ` WHERE run_id = $1`
-	if _, err := s.db.ExecContext(ctx, query,
-		event.RunID, string(event.Kind), event.At.UTC(), nullable(event.Actor), event.FencingToken,
-		nullable(string(event.FromPhase)), nullable(string(event.ToPhase)), nullable(event.Detail),
-		event.Counts.RowsScanned, event.Counts.RowsEmbedded, event.Counts.RowsSkipped,
-		event.Counts.RowsDeleted, event.Counts.BatchesCommitted,
-	); err != nil {
-		return fmt.Errorf("append event for run %s: %w", event.RunID, err)
+	var err error
+	for range maxEventAttempts {
+		_, err = s.db.ExecContext(ctx, query,
+			event.RunID, string(event.Kind), event.At.UTC(), nullable(event.Actor), event.FencingToken,
+			nullable(string(event.FromPhase)), nullable(string(event.ToPhase)), nullable(event.Detail),
+			event.Counts.RowsScanned, event.Counts.RowsEmbedded, event.Counts.RowsSkipped,
+			event.Counts.RowsDeleted, event.Counts.BatchesCommitted,
+		)
+		if err == nil {
+			return nil
+		}
+		if failure, known := errors.AsType[serverAnswer](err); !known || failure.SQLState() != uniqueViolation {
+			break
+		}
 	}
-	return nil
+	return fmt.Errorf("append event for run %s: %w", event.RunID, err)
 }
 
-// Events reads a run's history in order.
-func (s *Store) Events(ctx context.Context, runID string) ([]embedrun.Event, error) {
+// maxEventAttempts bounds how often an event chooses its sequence again. Each
+// attempt loses only to an event that was written meanwhile.
+const maxEventAttempts = 20
+
+// uniqueViolation is the SQLSTATE of a duplicate key.
+const uniqueViolation = "23505"
+
+// Events reads the newest events of a run's history, oldest first.
+func (s *Store) Events(ctx context.Context, runID string, newest int) ([]embedrun.Event, error) {
 	if _, err := s.Run(ctx, runID); err != nil {
 		return nil, err
 	}
-	const query = `SELECT run_id, kind, at, COALESCE(actor,''), fencing_token,
+	const query = `SELECT sequence, run_id, kind, at, COALESCE(actor,''), fencing_token,
 		COALESCE(from_phase,''), COALESCE(to_phase,''), COALESCE(detail,''),
 		rows_scanned, rows_embedded, rows_skipped, rows_deleted, batches_committed
-		FROM ` + embedstore.EventTable + ` WHERE run_id = $1 ORDER BY sequence`
-	rows, err := s.db.QueryContext(ctx, query, runID)
+		FROM ` + embedstore.EventTable + ` WHERE run_id = $1 ORDER BY sequence DESC LIMIT $2`
+	// PostgreSQL reads a NULL limit as none.
+	limit := sql.NullInt64{Int64: int64(newest), Valid: newest > 0}
+	rows, err := s.db.QueryContext(ctx, query, runID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("read events for run %s: %w", runID, err)
 	}
@@ -738,6 +754,7 @@ func (s *Store) Events(ctx context.Context, runID string) ([]embedrun.Event, err
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read events for run %s: %w", runID, err)
 	}
+	slices.Reverse(events)
 	return events, nil
 }
 
@@ -797,15 +814,15 @@ func (s *Store) MovePointerWithMaintenance(
 func (s *Store) MovePointerWithRollback(
 	ctx context.Context, pointer embedstore.Pointer, expectedActive string,
 	expectedMaintainedUntil, eligibilityNotAfter time.Time,
-) (time.Time, error) {
+) (embedstore.CutoverMove, error) {
 	var move embedstore.CutoverMove
 	err := s.movePointer(
 		ctx, pointer, expectedActive, "", 0, false, expectedActive,
 		expectedMaintainedUntil, eligibilityNotAfter, &move)
 	if err != nil {
-		return time.Time{}, err
+		return embedstore.CutoverMove{}, err
 	}
-	return move.CutOverAt, nil
+	return move, nil
 }
 
 func (s *Store) movePointer(
@@ -951,33 +968,34 @@ func validatePointerMoveDestination(
 
 func authorizePointerMove(
 	ctx context.Context, tx *sql.Tx, operation pointerMoveOperation,
-) (embedrun.Run, error) {
+) (embedrun.Transition, error) {
 	if operation.requiredRunID == "" {
-		return embedrun.Run{}, nil
+		return embedrun.Transition{}, nil
 	}
 	run, err := scanRun(
 		tx.QueryRowContext(ctx, selectRunForUpdateSQL, operation.requiredRunID),
 		operation.requiredRunID)
 	if err != nil {
-		return embedrun.Run{}, err
+		return embedrun.Transition{}, err
 	}
 	if run.GenerationIdentity != operation.pointer.Active {
-		return embedrun.Run{}, fmt.Errorf("%w: run %s authorizes generation %s, not %s",
+		return embedrun.Transition{}, fmt.Errorf("%w: run %s authorizes generation %s, not %s",
 			embedstore.ErrConflict, operation.requiredRunID,
 			run.GenerationIdentity, operation.pointer.Active)
 	}
 	if run.Terminal() {
-		return embedrun.Run{}, fmt.Errorf("%w: run %s is %s",
+		return embedrun.Transition{}, fmt.Errorf("%w: run %s is %s",
 			embedrun.ErrTerminal, operation.requiredRunID, run.Status)
 	}
+	before := run.Phase
 	run.FencingToken++
 	if err := run.Reach(run.FencingToken, embedrun.PhaseCutOver); err != nil {
-		return embedrun.Run{}, fmt.Errorf(
+		return embedrun.Transition{}, fmt.Errorf(
 			"record cutover on run %s: %w", operation.requiredRunID, err)
 	}
 	run.LeaseOwner = ""
 	run.LeaseExpires = time.Time{}
-	return run, nil
+	return embedrun.Transition{From: before, Run: run}, nil
 }
 
 func validatePointerMovePrevious(
@@ -1026,7 +1044,7 @@ func validatePointerMovePrevious(
 
 func lockRollbackRuns(
 	ctx context.Context, tx *sql.Tx, operation pointerMoveOperation,
-) ([]embedrun.Run, error) {
+) ([]embedrun.Transition, error) {
 	identity := operation.rolledBackGeneration
 	if identity == "" {
 		return nil, nil
@@ -1039,7 +1057,7 @@ func lockRollbackRuns(
 	if err != nil {
 		return nil, fmt.Errorf("read runs for rollback generation %s: %w", identity, err)
 	}
-	var runs []embedrun.Run
+	var runs []embedrun.Transition
 	for rows.Next() {
 		run, scanErr := scanRun(rows, identity)
 		if scanErr != nil {
@@ -1049,6 +1067,7 @@ func lockRollbackRuns(
 		if !run.Phase.LeadsTo(embedrun.PhaseRolledBack) || run.Terminal() {
 			continue
 		}
+		before := run.Phase
 		run.FencingToken++
 		if err := run.Reach(run.FencingToken, embedrun.PhaseRolledBack); err != nil {
 			_ = rows.Close()
@@ -1056,7 +1075,7 @@ func lockRollbackRuns(
 		}
 		run.LeaseOwner = ""
 		run.LeaseExpires = time.Time{}
-		runs = append(runs, run)
+		runs = append(runs, embedrun.Transition{From: before, Run: run})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -1158,24 +1177,26 @@ func commitPointerMove(
 	pointer embedstore.Pointer,
 	target string,
 	move *embedstore.CutoverMove,
-	authorizing embedrun.Run,
-	rolledBackRuns []embedrun.Run,
+	authorizing embedrun.Transition,
+	rolledBackRuns []embedrun.Transition,
 ) error {
 	if err := updatePreviousMaintenance(ctx, tx, operation, pointer, target, move); err != nil {
 		return err
 	}
 	if operation.requiredRunID != "" {
-		authorizing.ActivePointer = pointer.Active
-		authorizing.RollbackEligible = !move.PreviousMaintainedUntil.IsZero()
-		if err := recordPointerRun(ctx, tx, authorizing, "cutover"); err != nil {
+		authorizing.Run.ActivePointer = pointer.Active
+		authorizing.Run.RollbackEligible = !move.PreviousMaintainedUntil.IsZero()
+		if err := recordPointerRun(ctx, tx, authorizing.Run, "cutover"); err != nil {
 			return err
 		}
+		move.Runs = append(move.Runs, authorizing)
 	}
-	for _, run := range rolledBackRuns {
-		run.ActivePointer, run.RollbackEligible = pointer.Active, false
-		if err := recordPointerRun(ctx, tx, run, "rollback"); err != nil {
+	for _, displaced := range rolledBackRuns {
+		displaced.Run.ActivePointer, displaced.Run.RollbackEligible = pointer.Active, false
+		if err := recordPointerRun(ctx, tx, displaced.Run, "rollback"); err != nil {
 			return err
 		}
+		move.Runs = append(move.Runs, displaced)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("move pointer for %s: %w", target, err)
@@ -1362,19 +1383,23 @@ func decodeCursor(encoded sql.NullString) ([]string, error) {
 // on the command line is not that, and the guards on what they asked for --
 // the plan digest a cutover binds to, the freshness a rollback needs -- are the
 // ones that decide whether the work happens at all.
-func (s *Store) ReachPhase(ctx context.Context, runID string, to embedrun.Phase) error {
+func (s *Store) ReachPhase(ctx context.Context, runID string, to embedrun.Phase) (embedrun.Transition, error) {
 	run, err := s.Run(ctx, runID)
 	if err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
 	before := run.Phase
 	if err := run.Reach(run.FencingToken, to); err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
-	if run.Phase == before {
-		return nil
+	change := embedrun.Transition{From: before, Run: run}
+	if !change.Moved() {
+		return change, nil
 	}
-	return s.SaveRun(ctx, run)
+	if err := s.SaveRun(ctx, run); err != nil {
+		return embedrun.Transition{}, err
+	}
+	return change, nil
 }
 
 // ClaimRun takes a run for a worker, writing the lease and nothing else.

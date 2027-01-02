@@ -62,6 +62,7 @@ type Client struct {
 	options ClientOptions
 	store   credentials.Store
 	tls     *tls.Config
+	ecr     ecrLogins
 }
 
 // NewClient creates a client backed by the credential chain in
@@ -194,14 +195,17 @@ func (c *Client) repository(ref Reference) (*remote.Repository, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create OCI repository client: %w", err)
 	}
-	repository.PlainHTTP = c.options.PlainHTTP
+	// The login of an ECR registry is good for every repository the identity
+	// can reach, and ECR serves no plain HTTP, so PlainHTTP, which permits it
+	// for a local registry, does not apply to one.
+	repository.PlainHTTP = c.options.PlainHTTP && ref.ecr.Registry == ""
 	repository.MaxMetadataBytes = c.options.Limits.ManifestBytes
 	repository.ReferrerListMaxPages = c.options.Limits.ReferrerPages
 	repository.TagListMaxPages = c.options.Limits.ReferrerPages
 	repository.Client = &auth.Client{
 		Client:     newHTTPClient(c.options.OperationTimeout, c.tls),
 		Cache:      auth.NewCache(),
-		Credential: c.credential,
+		Credential: c.credentialFor(ref),
 	}
 	return repository, nil
 }
@@ -221,6 +225,22 @@ func (c *Client) attachmentTarget(ref Reference) (*remote.Repository, error) {
 
 func (c *Client) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, c.options.OperationTimeout)
+}
+
+// credentialFor answers the registry's challenge with the AWS credential chain
+// for an ecr:// reference, and with the login chain for every other one.
+func (c *Client) credentialFor(ref Reference) auth.CredentialFunc {
+	if ref.ecr.Registry == "" {
+		return c.credential
+	}
+	return func(ctx context.Context, hostport string) (auth.Credential, error) {
+		if hostport != ref.ecr.Registry {
+			return auth.EmptyCredential, nil
+		}
+		ctx, cancel := c.operationContext(ctx)
+		defer cancel()
+		return c.ecr.get(ctx, ref.ecr)
+	}
 }
 
 func (c *Client) credential(ctx context.Context, hostport string) (auth.Credential, error) {

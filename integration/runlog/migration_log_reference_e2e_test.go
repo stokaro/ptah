@@ -25,7 +25,7 @@ func runLogEntries(reference string) []migrationLogRow {
 
 // The reference and the origin a caller gives are on both entries of the run,
 // as the server holds them, and both documents report them: the run's own and
-// `ptah migrations log --json`.
+// `ptah migrations log --format json`.
 func TestMigrationsUpStoresTheRunReferenceE2E(t *testing.T) {
 	for _, engine := range runLogEngines {
 		t.Run(engine.name, func(t *testing.T) {

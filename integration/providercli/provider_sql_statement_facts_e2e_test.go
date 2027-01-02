@@ -33,8 +33,8 @@ func TestNativeCLIReadsADropViewIfExistsTheServerSkips(t *testing.T) {
 	writeSQLSchema(c, dir, map[string]string{"schema.sql": "CREATE TABLE t (id INTEGER NOT NULL);\nDROP VIEW IF EXISTS t;\n"})
 	schema := filepath.Join(dir, "schema.sql")
 
-	planned := f.success(c, "plan", "--schema-file", schema, "--output", f.planPath, "--json")
-	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	planned := f.success(c, "plan", "--schema-file", schema, "--output", f.planPath, "--format=json")
+	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 
 	c.Assert(planned, qt.Contains, `"outcome": "changes"`)
 	c.Assert(applied, qt.Contains, `"outcome": "applied"`)
@@ -59,7 +59,7 @@ func TestNativeCLIRefusesADropViewTheServerRefuses_FailurePath(t *testing.T) {
 			dir := filepath.Dir(f.schemaPath)
 			writeSQLSchema(c, dir, map[string]string{"schema.sql": "CREATE TABLE t (id INTEGER NOT NULL);\n" + test.drop + "\n"})
 
-			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", filepath.Join(dir, "schema.sql"), "--output", f.planPath, "--json")
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", filepath.Join(dir, "schema.sql"), "--output", f.planPath, "--format=json")
 
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(diagnostics, qt.Contains, test.want)

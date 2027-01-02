@@ -47,7 +47,7 @@ func verifyCheckedRollback(c *qt.C, dir string, skipChecks bool) error {
 	return shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 		TargetConnection:  targetConn,
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(c.TempDir(), "shadow.db"),
-		FS:                os.DirFS(dir),
+		MigrationsFS:      os.DirFS(dir),
 		CurrentVersion:    20260721120100,
 		TargetVersion:     20260721120000,
 		ProviderOptions: []migrator.FSProviderOption{

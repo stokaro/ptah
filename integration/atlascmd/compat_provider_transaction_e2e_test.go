@@ -9,6 +9,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/testutils"
 )
 
@@ -35,7 +36,7 @@ func compatTransactionFixture(c *qt.C, binaries compatProviderBinaries) (f compa
 func TestCompatProviderRefusesATransactionItsProviderCannotOpen(t *testing.T) {
 	parent := qt.New(t)
 	binaries := compatProviderBinaries{
-		compat:   buildSchemaInspectBinary(parent, "ptah-compat", "ptah.run/cmd/ptah-compat"),
+		compat:   clirun.Build(parent, clirun.Compat),
 		provider: testutils.BuildFixtureProvider(parent, "provider"),
 	}
 	tests := []struct {

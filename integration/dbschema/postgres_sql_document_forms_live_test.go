@@ -3,23 +3,14 @@
 package dbschema_test
 
 import (
-	"context"
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
-	"ptah.run/dbschema"
 	"ptah.run/dialect/postgres/pgroutine"
-	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/schemafile"
 )
 
 // These tests read a PostgreSQL SQL schema document through the path every CLI
@@ -27,70 +18,6 @@ import (
 // second plan has to be empty: a form the reader accepts but that does not
 // survive the round trip through the server would plan the same statement on
 // every run (stokaro/ptah#3562).
-
-// newFormsSchema creates a schema of its own on the PostgreSQL target and
-// drops it when the test ends.
-func newFormsSchema(c *qt.C) (*dbschema.DatabaseConnection, string) {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.PostgreSQL))
-	c.Assert(err, qt.IsNil)
-	schemaName := fmt.Sprintf("ptah_forms_%d", time.Now().UnixNano())
-	_, err = conn.ExecContext(c.Context(), `CREATE SCHEMA "`+schemaName+`"`)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`" CASCADE`)
-		dbschema.CloseAndWarn(conn)
-	})
-	return conn, schemaName
-}
-
-// writeFormsDocument writes the files of a schema document, each body with the
-// schema name substituted for %[1]s, and returns the path to load: the file
-// itself when there is one, the directory when there are several.
-func writeFormsDocument(c *qt.C, schemaName string, files map[string]string) string {
-	c.Helper()
-	dir := c.TempDir()
-	path := dir
-	for name, body := range files {
-		path = filepath.Join(dir, name)
-		c.Assert(os.WriteFile(path, []byte(fmt.Sprintf(body, schemaName)), 0o600), qt.IsNil)
-	}
-	if len(files) > 1 {
-		return dir
-	}
-	return path
-}
-
-// planFormsDocument loads the document and plans it against the live schema.
-func planFormsDocument(
-	c *qt.C, conn *dbschema.DatabaseConnection, schemaName string, files map[string]string,
-) []string {
-	c.Helper()
-	declared, err := schemafile.LoadSources(c.Context(), []schemafile.Source{{URL: writeFormsDocument(c, schemaName, files)}},
-		schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres},
-	)
-	c.Assert(err, qt.IsNil)
-	return planDocumentAgainstLive(c, conn, declared, schemaName)
-}
-
-// settleFormsDocument applies what the document plans, checks that planning it
-// again finds nothing to do, and returns the schema the server now reports.
-func settleFormsDocument(
-	c *qt.C, conn *dbschema.DatabaseConnection, schemaName string, files map[string]string,
-) *catalog.Database {
-	c.Helper()
-	statements := planFormsDocument(c, conn, schemaName, files)
-	c.Assert(statements, qt.Not(qt.HasLen), 0)
-	for _, statement := range statements {
-		_, err := conn.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("statement:\n%s", statement))
-	}
-	c.Assert(planFormsDocument(c, conn, schemaName, files), qt.HasLen, 0,
-		qt.Commentf("the document plans again after its own statements ran"))
-	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{schemaName})
-	c.Assert(err, qt.IsNil)
-	return live
-}
 
 func liveColumnDefault(c *qt.C, live *catalog.Database, table, column string) string {
 	c.Helper()
@@ -112,9 +39,9 @@ func liveColumnDefault(c *qt.C, live *catalog.Database, table, column string) st
 // '{}'::text[][] comes back as '{}'::text[]: the server keeps no dimensions.
 func TestPostgresLiveSQLDocumentArrayCastDefaultsConverge(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-	live := settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `
+	live := settleDocument(c, conn, schemaName, map[string]string{"schema.sql": `
 CREATE TABLE "%[1]s".casts (
     id       integer PRIMARY KEY,
     site_ids uuid[] NOT NULL DEFAULT '{}'::uuid[],
@@ -133,12 +60,12 @@ CREATE TABLE "%[1]s".casts (
 // that changed, so the clean second plan is agreement and not blindness.
 func TestPostgresLiveSQLDocumentArrayCastDefaultChangePlans(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{"schema.sql": `
 CREATE TABLE "%[1]s".casts (id integer PRIMARY KEY, site_ids uuid[] NOT NULL DEFAULT '{}'::uuid[]);
 `})
 
-	statements := planFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `
+	statements := planDocument(c, conn, schemaName, map[string]string{"schema.sql": `
 CREATE TABLE "%[1]s".casts (
     id       integer PRIMARY KEY,
     site_ids uuid[] NOT NULL DEFAULT '{00000000-0000-0000-0000-000000000001}'::uuid[]
@@ -181,9 +108,9 @@ ALTER TABLE "%[1]s".users ADD COLUMN note text;
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-			live := settleFormsDocument(c, conn, schemaName, test.files)
+			live := settleDocument(c, conn, schemaName, test.files)
 
 			c.Assert(liveColumnNames(c, live, "users"), qt.DeepEquals, test.wantColumns)
 		})
@@ -218,9 +145,9 @@ func TestPostgresLiveSQLDocumentStrictFunctionConverges(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-			live := settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `
+			live := settleDocument(c, conn, schemaName, map[string]string{"schema.sql": `
 CREATE FUNCTION "%[1]s".add_arrays(a integer[], b integer[]) RETURNS integer[]
     LANGUAGE sql IMMUTABLE ` + test.clause + ` PARALLEL SAFE
     AS $$ SELECT a || b $$;
@@ -239,12 +166,12 @@ CREATE FUNCTION "%[1]s".add_arrays(a integer[], b integer[]) RETURNS integer[]
 // so the comparison reads the property rather than folding it away.
 func TestPostgresLiveSQLDocumentStrictnessChangePlans(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{"schema.sql": `
 CREATE FUNCTION "%[1]s".twice(a integer) RETURNS integer LANGUAGE sql IMMUTABLE STRICT AS $$ SELECT a * 2 $$;
 `})
 
-	statements := planFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `
+	statements := planDocument(c, conn, schemaName, map[string]string{"schema.sql": `
 CREATE FUNCTION "%[1]s".twice(a integer) RETURNS integer LANGUAGE sql IMMUTABLE CALLED ON NULL INPUT AS $$ SELECT a * 2 $$;
 `})
 

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 func TestAtlasProjectMigrationDirectorySymlinkConfinementE2E(t *testing.T) {
@@ -17,9 +19,7 @@ func TestAtlasProjectMigrationDirectorySymlinkConfinementE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	t.Cleanup(cancel)
 
-	repoRoot := e2eRepoRoot(t)
-	compatBinary := filepath.Join(t.TempDir(), "ptah-compat")
-	buildPtahCompat(c, ctx, repoRoot, compatBinary)
+	compatBinary := clirun.Build(c, clirun.Compat)
 
 	t.Run("project root symlink retains the real project directory", func(t *testing.T) {
 		c := qt.New(t)

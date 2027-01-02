@@ -32,12 +32,7 @@ func newRangeTokens(target string, claim sqlext.Claim) *rangeTokens {
 	if t.target != "" {
 		t.options = dialectlexer.Options(t.target)
 	}
-	scan := lexer.NewLexerWithOptions(t.text, t.options)
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			t.tokens = append(t.tokens, token)
-		}
-	}
+	t.tokens = lexer.Significant(t.text, t.options)
 	if len(t.tokens) > 0 && t.tokens[len(t.tokens)-1].Type == lexer.TokenSemicolon {
 		t.tokens = t.tokens[:len(t.tokens)-1]
 	}

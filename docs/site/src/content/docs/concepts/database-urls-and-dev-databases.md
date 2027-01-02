@@ -1028,7 +1028,8 @@ trust.
 A `docker://` or
 [`docker+<driver>://`](../../atlas/migrate-commands/#a-dev-database-from-a-named-image)
 dev URL starts a server for one command and removes it afterwards, so the
-server holds only what the run put there. On such a server,
+server holds only what the run put there. To keep a container, use
+[`ptah db start`](../../operate/local-database/). On a server of one command,
 replay also runs the statements it refuses elsewhere only because their effect
 reaches past the dev database:
 
@@ -1247,7 +1248,8 @@ guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On ClickHouse, `KILL` and `MOVE`, which act on the whole server, stay refused
-under trust. So do a query parameter, set or used, a statement the server
+under trust. So do a statement about a settings profile, a quota, a workload or
+a resource, which limits or schedules the run's own work, a query parameter, set or used, a statement the server
 reads otherwise than the guard, a `SET dialect` to a language other than
 `clickhouse`, and `allow_settings_after_format_in_insert` or
 `implicit_select` turned on: the guard cannot say where such a statement acts.

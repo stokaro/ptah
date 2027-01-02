@@ -12,6 +12,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 )
 
 // TestDeclaredCommentIsNotATransactionDirectiveE2E declares a table comment
@@ -23,8 +24,7 @@ import (
 func TestDeclaredCommentIsNotATransactionDirectiveE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(qt.New(t), ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	c := qt.New(t)
 	dbURL := renderOmissionDatabases["sqlite"](c)
 	dir := c.TempDir()
@@ -65,8 +65,7 @@ func TestLiveObjectNameIsNotAFileDirectiveE2E(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(qt.New(t), ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(qt.New(t), clirun.Ptah)
 	for _, test := range tests {
 		t.Run(test.engine, func(t *testing.T) {
 			c := qt.New(t)
@@ -103,8 +102,7 @@ func TestLiveObjectNameIsNotAFileDirectiveE2E(t *testing.T) {
 func TestAtlasChangeHeadingIsNotAFileDirectiveE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(t.TempDir(), "atlas")
-	buildPtahCompat(qt.New(t), ctx, e2eRepoRoot(t), binary)
+	binary := clirun.BuildAs(qt.New(t), clirun.Compat, "atlas")
 	c := qt.New(t)
 	dbURL := renderOmissionDatabases["sqlite"](c)
 	dir := c.TempDir()

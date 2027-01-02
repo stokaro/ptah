@@ -96,12 +96,15 @@ while [ ! -s "$port_file" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.05; do
 }
 base="http://127.0.0.1:$(cat "$port_file")"
 
-# release_json <archive-name> <with-checksums: yes|no> -> writes $site/api/releases/tags/v1.0.0
+# release_json <archive-name> <with-checksums: yes|no|signed> -> writes $site/api/releases/tags/v1.0.0
 release_json() {
 	local name="$1" with_checksums="$2" assets
 	assets="{\"name\":\"$name\",\"browser_download_url\":\"$base/$name\"}"
-	if [ "$with_checksums" = yes ]; then
+	if [ "$with_checksums" != no ]; then
 		assets="$assets,{\"name\":\"checksums.txt\",\"browser_download_url\":\"$base/checksums.txt\"}"
+	fi
+	if [ "$with_checksums" = signed ]; then
+		assets="$assets,{\"name\":\"checksums.txt.sigstore.json\",\"browser_download_url\":\"$base/checksums.txt.sigstore.json\"}"
 	fi
 	mkdir -p "$site/api/releases/tags"
 	printf '{"tag_name":"v1.0.0","assets":[%s]}\n' "$assets" >"$site/api/releases/tags/v1.0.0"
@@ -118,6 +121,8 @@ chmod +x "$work/bin/go"
 runner=""
 bindir=""
 status=0
+# More environment for the installer, as NAME=value.
+install_env=()
 
 # run_install leaves the exit status in $status and the output in $out.
 run_install() {
@@ -131,6 +136,7 @@ run_install() {
 		PATH="$work/bin:$PATH" PTAH_VERSION="${1:-v1.0.0}" PTAH_ACTION_API_URL="${2:-$base/api}" \
 		GITHUB_ACTION_PATH="$action_path" RUNNER_TEMP="$runner" \
 		GITHUB_PATH="$runner/path" GITHUB_OUTPUT="$runner/output" \
+		${install_env[@]+"${install_env[@]}"} \
 		bash "$script" >"$work/out" 2>&1 || status=$?
 	bindir="$runner/ptah-action-bin"
 }
@@ -188,6 +194,71 @@ if expect "a release without checksums.txt is refused" [ "$status" -ne 0 ] &&
 	expect "no source build was attempted" not grep -q "installing from source" "$work/out" &&
 	expect "nothing was installed" not test -e "$bindir/ptah"; then
 	pass "a release without checksums.txt is refused, not built from source"
+fi
+
+# verify-signature. The stand-in for cosign passes one bundle and one file, and
+# records how it was called. A system cosign must not answer in its place, so
+# the case without cosign runs with a PATH that holds only what the script uses.
+cat >"$work/bin/cosign" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$RUNNER_TEMP/cosign-call"
+grep -q '^good$' "$3"
+STUB
+chmod +x "$work/bin/cosign"
+printf '%s  %s\n' "$good" "$asset" >"$site/checksums.txt"
+printf 'good\n' >"$site/checksums.txt.sigstore.json"
+install_env=(PTAH_VERIFY_SIGNATURE=true)
+release_json "$asset" signed
+run_install
+if expect "a signed release installs (exit $status)" [ "$status" -eq 0 ] &&
+	expect "ptah is installed" test -x "$bindir/ptah" &&
+	expect "the signature is checked against the release workflow at the tag" \
+		grep -Fxq 'https://github.com/stokaro/ptah/.github/workflows/release.yml@refs/tags/v1.0.0' "$runner/cosign-call" &&
+	expect "and against the issuer of GitHub Actions" \
+		grep -Fxq 'https://token.actions.githubusercontent.com' "$runner/cosign-call"; then
+	pass "verify-signature installs a signed release"
+fi
+refused() {
+	local description="$1" needle="$2"
+	if expect "$description: the step fails" [ "$status" -ne 0 ] &&
+		expect "$description: the error says why" grep -q -- "$needle" "$work/out" &&
+		expect "$description: nothing was installed" not test -e "$bindir/ptah" &&
+		expect "$description: no source build" not test -f "$runner/go-call"; then
+		pass "verify-signature: $description is refused"
+	fi
+}
+printf 'forged\n' >"$site/checksums.txt.sigstore.json"
+run_install
+refused "a signature that does not match" "signature of checksums.txt did not verify for v1.0.0"
+release_json "$asset" yes
+run_install
+refused "a release without a signature" "has no checksums.txt.sigstore.json"
+release_json "ptah_other_platform.tar.gz" signed
+run_install
+refused "a release without an archive for the runner" "no signature to verify"
+release_json "$asset" signed
+install_env=(PTAH_VERIFY_SIGNATURE=true PTAH_BINARY_PATH="$stage/ptah")
+run_install
+refused "a binary-path" "binary-path downloads none"
+install_env=(PTAH_VERIFY_SIGNATURE=yes)
+run_install
+refused "a value that is not a boolean" "true or false, not yes"
+install_env=(PTAH_VERIFY_SIGNATURE=)
+run_install
+refused "an empty value" "true or false, not empty"
+mkdir "$work/tools"
+for tool in bash env uname tr mktemp rm mkdir sed awk node curl tar cp chmod "${hasher[0]}"; do
+	ln -s "$(command -v "$tool")" "$work/tools/$tool"
+done
+install_env=(PTAH_VERIFY_SIGNATURE=true PATH="$work/tools")
+run_install
+refused "a runner without cosign" "needs cosign on PATH"
+install_env=()
+printf 'forged\n' >"$site/checksums.txt.sigstore.json"
+run_install
+if expect "without the input nothing verifies the signature" [ "$status" -eq 0 ] &&
+	expect "cosign is not called" not test -e "$runner/cosign-call"; then
+	pass "verify-signature is off by default"
 fi
 
 release_json "ptah_other_platform.tar.gz" yes

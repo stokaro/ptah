@@ -211,13 +211,13 @@ func sqlServerGrantees(tokens []lexer.Token) (grantees []string, ok bool) {
 		}
 		index++
 	}
-	if sqlServerKeywordSequenceAt(tokens, index, "WITH", "GRANT", "OPTION") {
+	if lexer.KeywordsAt(tokens, index, "WITH", "GRANT", "OPTION") {
 		index += 3
 	}
-	if sqlServerKeywordSequenceAt(tokens, index, "CASCADE") {
+	if lexer.KeywordsAt(tokens, index, "CASCADE") {
 		index++
 	}
-	if revoke && sqlServerKeywordSequenceAt(tokens, index, "AS") && index+1 < len(tokens) &&
+	if revoke && lexer.KeywordsAt(tokens, index, "AS") && index+1 < len(tokens) &&
 		tokens[index+1].Type == lexer.TokenIdentifier {
 		index += 2
 	}
@@ -253,15 +253,15 @@ func sqlServerGranteeListStart(tokens []lexer.Token, words ...string) int {
 // the run, and so do an application role, which carries a password, and a
 // user, which can map a server login.
 func sqlServerDatabaseRole(tokens []lexer.Token, roles replay.DatabaseRoleScope) (confined bool, err error) {
-	if !roles.Dropped || !replay.IsDDLAction(tokens) || !sqlServerKeywordSequenceAt(tokens, 1, "ROLE") {
+	if !roles.Dropped || !replay.IsDDLAction(tokens) || !lexer.KeywordsAt(tokens, 1, "ROLE") {
 		return false, nil
 	}
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "CREATE":
 		return true, nil
 	case "DROP":
 		index := 2
-		if sqlServerKeywordSequenceAt(tokens, index, "IF", "EXISTS") {
+		if lexer.KeywordsAt(tokens, index, "IF", "EXISTS") {
 			index += 2
 		}
 		if index >= len(tokens) {
@@ -282,7 +282,7 @@ func sqlServerDatabaseRole(tokens []lexer.Token, roles replay.DatabaseRoleScope)
 }
 
 func sqlServerRejectsExternalTableDDL(tokens []lexer.Token) bool {
-	return replay.NormalizedIdentifier(tokens[0]) != "DROP" &&
+	return replay.Keyword(tokens, 0) != "DROP" &&
 		sqlServerDDLStartsWith(tokens, "EXTERNAL", "TABLE")
 }
 
@@ -299,7 +299,7 @@ func sqlServerExternalOrServerOperation(tokens []lexer.Token, scope replay.Scope
 			return first + " external storage operation"
 		}
 	case "BULK":
-		if sqlServerKeywordSequenceAt(tokens, 1, "INSERT") && !scope.TrustedSQL {
+		if lexer.KeywordsAt(tokens, 1, "INSERT") && !scope.TrustedSQL {
 			return "BULK INSERT external data operation"
 		}
 	case "DBCC":
@@ -313,7 +313,7 @@ func sqlServerExternalOrServerOperation(tokens []lexer.Token, scope replay.Scope
 }
 
 func sqlServerDefinesExecutableBody(tokens []lexer.Token) bool {
-	if replay.NormalizedIdentifier(tokens[0]) == "DROP" &&
+	if replay.Keyword(tokens, 0) == "DROP" &&
 		sqlServerDDLStartsWith(tokens, "FUNCTION") {
 		return false
 	}
@@ -324,9 +324,9 @@ func sqlServerDefinesExecutableBody(tokens []lexer.Token) bool {
 }
 
 func sqlServerDatabaseLocalDBCC(tokens []lexer.Token) bool {
-	return sqlServerKeywordSequenceAt(tokens, 1, "CHECKIDENT") ||
-		sqlServerKeywordSequenceAt(tokens, 1, "CHECKTABLE") ||
-		sqlServerKeywordSequenceAt(tokens, 1, "CHECKCONSTRAINTS")
+	return lexer.KeywordsAt(tokens, 1, "CHECKIDENT") ||
+		lexer.KeywordsAt(tokens, 1, "CHECKTABLE") ||
+		lexer.KeywordsAt(tokens, 1, "CHECKCONSTRAINTS")
 }
 
 func sqlServerHasGlobalScope(tokens []lexer.Token) bool {
@@ -335,13 +335,13 @@ func sqlServerHasGlobalScope(tokens []lexer.Token) bool {
 		!sqlServerDDLStartsWith(tokens, "EVENT", "NOTIFICATION") {
 		return false
 	}
-	return sqlServerContainsKeywordSequence(tokens, "ON", "SERVER") ||
-		sqlServerContainsKeywordSequence(tokens, "ON", "ALL", "SERVER")
+	return replay.ContainsKeywords(tokens, "ON", "SERVER") ||
+		replay.ContainsKeywords(tokens, "ON", "ALL", "SERVER")
 }
 
 func sqlServerHasDatabaseTriggerScope(tokens []lexer.Token) bool {
 	return sqlServerTriggerStatement(tokens) &&
-		sqlServerContainsKeywordSequence(tokens, "ON", "DATABASE")
+		replay.ContainsKeywords(tokens, "ON", "DATABASE")
 }
 
 func sqlServerTriggerStatement(tokens []lexer.Token) bool {
@@ -353,7 +353,7 @@ func sqlServerTriggerStatement(tokens []lexer.Token) bool {
 	}
 	first := replay.NormalizedIdentifier(tokens[0])
 	return (first == "ENABLE" || first == "DISABLE") &&
-		sqlServerKeywordSequenceAt(tokens, 1, "TRIGGER")
+		lexer.KeywordsAt(tokens, 1, "TRIGGER")
 }
 
 // validateSQLServerExecute refuses an EXEC, which can run anything, unless it is a
@@ -428,11 +428,11 @@ func sqlServerExecutableTokens(tokens []lexer.Token) []lexer.Token {
 }
 
 func sqlServerDMLStatementAt(tokens []lexer.Token, index int) bool {
-	return sqlServerKeywordSequenceAt(tokens, index, "SELECT") ||
-		sqlServerKeywordSequenceAt(tokens, index, "INSERT") ||
-		sqlServerKeywordSequenceAt(tokens, index, "UPDATE") ||
-		sqlServerKeywordSequenceAt(tokens, index, "DELETE") ||
-		sqlServerKeywordSequenceAt(tokens, index, "MERGE")
+	return lexer.KeywordsAt(tokens, index, "SELECT") ||
+		lexer.KeywordsAt(tokens, index, "INSERT") ||
+		lexer.KeywordsAt(tokens, index, "UPDATE") ||
+		lexer.KeywordsAt(tokens, index, "DELETE") ||
+		lexer.KeywordsAt(tokens, index, "MERGE")
 }
 
 func sqlServerSelectIntoTemporaryObject(tokens []lexer.Token) bool {
@@ -452,41 +452,11 @@ func sqlServerSelectIntoTargetIndex(tokens []lexer.Token) int {
 	if first != "SELECT" && first != "WITH" {
 		return replay.MutationTargetNotFound
 	}
-	intoIndex := sqlServerFindKeyword(tokens, "INTO", 1)
+	intoIndex := replay.FindKeyword(tokens, "INTO", 1)
 	if intoIndex == replay.MutationTargetNotFound {
 		return replay.MutationTargetNotFound
 	}
 	return intoIndex + 1
-}
-
-func sqlServerFindKeyword(tokens []lexer.Token, value string, start int) int {
-	for index := max(start, 0); index < len(tokens); index++ {
-		if tokens[index].MatchIdentifierValue(value) {
-			return index
-		}
-	}
-	return replay.MutationTargetNotFound
-}
-
-func sqlServerContainsKeywordSequence(tokens []lexer.Token, values ...string) bool {
-	for index := range len(tokens) {
-		if sqlServerKeywordSequenceAt(tokens, index, values...) {
-			return true
-		}
-	}
-	return false
-}
-
-func sqlServerKeywordSequenceAt(tokens []lexer.Token, index int, values ...string) bool {
-	if index < 0 || index+len(values) > len(tokens) {
-		return false
-	}
-	for offset, value := range values {
-		if !tokens[index+offset].MatchIdentifierValue(value) {
-			return false
-		}
-	}
-	return true
 }
 
 func sqlServerDDLStartsWith(tokens []lexer.Token, values ...string) bool {
@@ -494,10 +464,10 @@ func sqlServerDDLStartsWith(tokens []lexer.Token, values ...string) bool {
 		return false
 	}
 	index := 1
-	if sqlServerKeywordSequenceAt(tokens, index, "OR", "ALTER") {
+	if lexer.KeywordsAt(tokens, index, "OR", "ALTER") {
 		index += 2
 	}
-	return sqlServerKeywordSequenceAt(tokens, index, values...)
+	return lexer.KeywordsAt(tokens, index, values...)
 }
 
 func sqlServerExternalTableWritesData(tokens []lexer.Token) bool {

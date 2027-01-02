@@ -12,12 +12,12 @@ import (
 type SplitPolicy string
 
 const (
-	// SplitNone writes exactly one file, at --out. It is the default because the
+	// SplitNone writes exactly one file, at --output. It is the default because the
 	// generated file is the compatibility state: a schema that already has a
 	// single-file baseline must keep it until the caller asks otherwise.
 	SplitNone SplitPolicy = "none"
 	// SplitTable writes one file per exported table, named after the message it
-	// holds, next to the --out file. Every generated enum stays in the --out
+	// holds, next to the --output file. Every generated enum stays in the --output
 	// file, which the table files import, because one enum is routinely shared
 	// by columns of several tables and protobuf has no way to declare it twice.
 	SplitTable SplitPolicy = "table"
@@ -37,7 +37,7 @@ const (
 	MoveRelocate MovePolicy = "relocate"
 )
 
-// defaultAnchorName is the anchor's base name when --out is empty. --out is
+// defaultAnchorName is the anchor's base name when --output is empty. --output is
 // required by the CLI, so this only guards direct library use.
 const defaultAnchorName = "schema.proto"
 
@@ -46,7 +46,7 @@ const defaultAnchorName = "schema.proto"
 // Ptah does not own the caller's lint policy.
 var generatedFileNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*\.proto$`)
 
-// anchorName is the base name of the file --out points at.
+// anchorName is the base name of the file --output points at.
 func anchorName(outPath string) string {
 	if outPath == "" {
 		return defaultAnchorName
@@ -62,7 +62,7 @@ func packageDir(pkg string) string {
 
 // logicalPath is the path handed to the protobuf compiler, and the path a
 // generated file imports a sibling by. Using the package directory keeps
-// compiler diagnostics meaningful even when --out lives somewhere else, and
+// compiler diagnostics meaningful even when --output lives somewhere else, and
 // makes the emitted import resolve from the buf module root.
 func logicalPath(pkgDir, base string) string {
 	if pkgDir == "" {
@@ -107,11 +107,11 @@ func (b *builder) assignFiles(desired desiredShape, anchor string) (map[string]s
 		owners := claimed[name]
 		sort.Strings(owners)
 		// EqualFold, not ==: on a case-insensitive filesystem "product.proto"
-		// and a --out named "Product.Proto" are one file, and writing both would
+		// and a --output named "Product.Proto" are one file, and writing both would
 		// silently leave whichever was written last.
 		if strings.EqualFold(name, anchor) {
 			return nil, fmt.Errorf(
-				"message(s) %s would be written to %q, which is the file --out already names and which holds the generated enums; point --out at a different file name",
+				"message(s) %s would be written to %q, which is the file --output already names and which holds the generated enums; point --output at a different file name",
 				strings.Join(quoteAll(owners), ", "), name)
 		}
 		if len(owners) > 1 {

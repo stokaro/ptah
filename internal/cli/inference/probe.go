@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/embedgen"
 	"ptah.run/internal/embedprovider"
 	"ptah.run/internal/embedspec"
@@ -60,7 +61,7 @@ It returns 1 when a check fails, so a pipeline can gate on it.`,
 		},
 	}
 	addSpecFlags(cmd, &options)
-	cmd.Flags().StringVar(&format, "format", "text", "Output format: text or json")
+	outputformat.Register(cmd.Flags(), &format, "text", "Output format: text or json")
 	cmd.Flags().DurationVar(&timeout, "provider-timeout", 30*time.Second,
 		"How long one provider request may take")
 	return cmd

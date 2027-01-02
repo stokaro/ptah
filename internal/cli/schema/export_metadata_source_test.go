@@ -168,7 +168,7 @@ func TestSchemaExportRefusesInvalidYAMLMetadataBeforeReplacingOutput(t *testing.
 	c.Assert(os.WriteFile(outPath, original, 0o600), qt.IsNil)
 
 	stdout, stderr, err := runSchemaExport(
-		"--to", "graphql", "--schema-file", sourcePath, "--out", outPath,
+		"--to", "graphql", "--schema-file", sourcePath, "--output", outPath,
 	)
 
 	c.Assert(err, qt.IsNotNil)
@@ -195,7 +195,7 @@ func TestSchemaExportRefusesInvalidSharedOpenAPINameBeforeReplacingOutput(t *tes
 	c.Assert(os.WriteFile(outPath, original, 0o600), qt.IsNil)
 
 	stdout, stderr, err := runSchemaExport(
-		"--to", "openapi-v3", "--schema-file", sourcePath, "--out", outPath,
+		"--to", "openapi-v3", "--schema-file", sourcePath, "--output", outPath,
 	)
 
 	c.Assert(err, qt.IsNotNil)

@@ -80,7 +80,7 @@ func TestClassify_CountsTheRealPoliciesApart(t *testing.T) {
 		{name: "refused by its own gate", class: cmdref.Refused, want: 12},
 		{name: "refused by its group", class: cmdref.RefusedByGroup, want: 10},
 		{name: "absorbed by the group", class: cmdref.AbsorbedByGroup, want: 4},
-		{name: "unknown command", class: cmdref.UnknownCommand, want: 7},
+		{name: "unknown command", class: cmdref.UnknownCommand, want: 11},
 	}
 
 	counted := make(map[cmdref.Availability]int)

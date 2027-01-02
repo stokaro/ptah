@@ -168,13 +168,14 @@ func runAtlasSchemaPlanLint(cmd *cobra.Command, opts atlasSchemaPlanLintOptions)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	transition.devServerDisposable = devServerDisposable
 	opts.atlasSchemaPlanTransitionFlags = transition
 	if err := validateAtlasSchemaPlanLintOptions(cmd, opts); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 
 	verified, err := verifyAtlasSchemaPlanFile(
-		cmd, atlasSchemaPlanLintVerb, opts.file, opts.atlasSchemaPlanTransitionFlags, devServerDisposable, policy)
+		cmd, atlasSchemaPlanLintVerb, opts.file, opts.atlasSchemaPlanTransitionFlags, policy)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}

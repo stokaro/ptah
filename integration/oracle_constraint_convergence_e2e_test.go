@@ -4,13 +4,14 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 func TestOracleNamedNotNullConvergesE2E(t *testing.T) {
@@ -47,8 +48,7 @@ func TestOracleUnnamedCheckE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	schemaPath := writeDeclaredSchema(c,
 		"CREATE TABLE things (id NUMBER(10) PRIMARY KEY, qty NUMBER(10), CHECK (id > 0), CONSTRAINT qty_pos CHECK (qty >= 0));\n")
@@ -85,8 +85,7 @@ func TestOracleForeignKeyDeferralE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE parent (id NUMBER(10) PRIMARY KEY)`,
@@ -121,8 +120,7 @@ func TestOracleChangeReportE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	account, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE "orders" (id NUMBER(10) PRIMARY KEY, "Old" NUMBER(10))`,
@@ -153,8 +151,7 @@ func TestOracleCheckDeferralE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE dk (id NUMBER(10) PRIMARY KEY, n NUMBER(10), ` +
@@ -228,8 +225,7 @@ func TestOracleDisabledCheckE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE t11 (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b NUMBER(10), d NUMBER(10), ` +
@@ -290,8 +286,7 @@ func TestOracleChangedCheckE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE t12 (id NUMBER(10) PRIMARY KEY, a NUMBER(10), b NUMBER(10), ` +
@@ -341,8 +336,7 @@ func TestOracleLeftoverReplacementCheckE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE t13 (id NUMBER(10) PRIMARY KEY, a NUMBER(10), CONSTRAINT ck13 CHECK (a > 0))`,
@@ -388,8 +382,7 @@ func TestOracleLeftoverCheckUnderAForeignKeyNameE2E(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 	_, dbURL, conn := oracleCaseSensitiveAccount(c, ctx)
 	runAsAccount(c, ctx, conn, []string{
 		`CREATE TABLE p15 (id NUMBER(10) PRIMARY KEY)`,

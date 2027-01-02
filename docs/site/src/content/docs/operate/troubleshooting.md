@@ -297,7 +297,7 @@ with exit code 1, naming a view and an option:
 unsupported feature: view my_docs holds security_invoker=true and the schema does not state it.
 ```
 
-Under `--json`, `schema plan` and `schema apply` report `outcome: refused` with
+Under `--format json`, `schema plan` and `schema apply` report `outcome: refused` with
 the refusal code `view-security-option`, and `view_options` names each view and
 option. See [Refusal codes](../../direct/apply/#refusal-codes).
 
@@ -347,7 +347,7 @@ MySQL or MariaDB view, its definer and the connected account:
 unsupported feature: view my_docs runs with the privileges of its definer owner@% under SQL SECURITY DEFINER, and replacing it as app@% would make app@% its definer.
 ```
 
-Under `--json`, `schema plan` and `schema apply` report `outcome: refused` with
+Under `--format json`, `schema plan` and `schema apply` report `outcome: refused` with
 the refusal code `view-definer`, and `view_definers` names each view with its
 `definer` and `account`. See [Refusal codes](../../direct/apply/#refusal-codes).
 
@@ -394,7 +394,7 @@ definer, the connected account and a privilege:
 refusing before any statement runs: view my_docs names the definer owner@%, and the connected account deploy@% lacks SET_ANY_DEFINER, which naming another account needs. Grant it with GRANT SET_ANY_DEFINER ON *.* TO 'deploy'@'%', or apply as owner@%
 ```
 
-Under `--json`, `schema apply` reports `outcome: refused` with the refusal code
+Under `--format json`, `schema apply` reports `outcome: refused` with the refusal code
 `definer-privilege`. See [Refusal codes](../../direct/apply/#refusal-codes).
 
 **Likely cause**

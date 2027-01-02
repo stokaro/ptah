@@ -18,7 +18,7 @@ func TestPostgresCommitInWrappedBodyIsRefusedBeforeExecutionE2E(t *testing.T) {
 		"CREATE TABLE committed (id INT PRIMARY KEY); COMMIT; INSERT INTO absent (id) VALUES (1);")
 
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		"migrations", "up", "--db-url", target.url, "--migrations-dir", dir, "--json")
+		"migrations", "up", "--db-url", target.url, "--migrations-dir", dir, "--format=json")
 	c.Assert(result.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	c.Assert(result.Stdout+result.Stderr, qt.Contains, "controls transaction state")
 	c.Assert(target.rowsIn(c, "committed"), qt.Equals, -1)

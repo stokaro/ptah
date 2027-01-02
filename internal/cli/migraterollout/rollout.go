@@ -3,7 +3,7 @@
 //
 // The shared package decides which target runs when and what its outcome
 // means. This package reads the definition and the state file, binds the
-// release, and runs each target as `ptah migrations up --json` in a process of
+// release, and runs each target as `ptah migrations up --format json` in a process of
 // its own -- the same binary, the same command, the same guards. A process per
 // target is what lets targets run in parallel: a command run in this process
 // holds the process-wide logging and telemetry state for its whole duration.
@@ -28,6 +28,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/execpolicy"
@@ -39,7 +40,6 @@ const (
 	migrationsDirFlag = "migrations-dir"
 	stateFileFlag     = "state-file"
 	retryFailedFlag   = "retry-failed"
-	jsonFlag          = "json"
 )
 
 // planCommand is the command path a plan failure document names.
@@ -120,7 +120,7 @@ before the canary succeeds.`,
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.definition, definitionFlag, "", "Path to the rollout definition, a YAML file (required)")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the resolved plan as one JSON document")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the resolved plan")
 	cmdutil.ConfigureCommand(cmd)
 	return cmd
 }
@@ -160,7 +160,7 @@ state file.
 The release is bound before anything runs: a local directory is captured once
 and every target reads that copy, and an oci:// tag is resolved to its digest
 once and every target pulls that digest. Each target then runs
-"ptah migrations up --json" in a process of its own, with its own migration
+"ptah migrations up --format json" in a process of its own, with its own migration
 lock, integrity check, dirty-revision guard and pre-migration checks.
 
 The state file must not exist yet; "resume" continues a recorded run. Exit
@@ -211,10 +211,10 @@ again only with --retry-failed. Targets the run never started run in turn.`,
 func registerRunFlags(cmd *cobra.Command, opts *runOptions) {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.definition, definitionFlag, "", "Path to the rollout definition, a YAML file (required)")
-	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference holding the migration release (required)")
+	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "", "Local directory, or an oci://, ecr://, s3://, gs:// or azureblob:// reference holding the migration release (required)")
 	flags.StringVar(&opts.stateFile, stateFileFlag, "", "Path to the rollout state file, which records every stage and target outcome (required)")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the rollout state as one JSON document; progress goes to standard error")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the rollout state; progress then goes to standard error")
 }
 
 // runRollout starts or resumes a rollout.
@@ -386,7 +386,7 @@ func loadPlan(path string) (migrationrollout.Plan, error) {
 }
 
 // failDocument prints err as the failure document of command on cmd's standard
-// output and returns it, so a --json caller parsing that stream always finds
+// output and returns it, so a --format json caller parsing that stream always finds
 // one document there. The document has the secrets of the addresses the run
 // opened taken out, as the error line has.
 func failDocument(cmd *cobra.Command, contractVersion int, command string, err error) error {

@@ -10,8 +10,12 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 	"ptah.run/internal/mysqlpartition"
+	"ptah.run/internal/ownerservice"
 )
+
+var partitionOwner = ownerservice.On("PostgreSQL partition", PersistenceTargets()...)
 
 // PartitionService converts and compares partition facets using captured data.
 // Its zero value is ready for concurrent use and performs no database work.
@@ -20,7 +24,7 @@ type PartitionService struct{}
 // ConvertFeatures preserves partition keys across schema representations.
 // Cancellation, invalid values, or invalid directions return no partial batch.
 func (PartitionService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	return convertTableFeatures(ctx, request, "partition", convertPartition)
+	return partitionOwner.Convert(ctx, request, convertPartition)
 }
 
 func convertPartition(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
@@ -54,20 +58,21 @@ func (PartitionService) CompareFacets(ctx context.Context, request schemaext.Fac
 // alone. A reason it answers leaves that owner undecided, and an error discards the
 // batch.
 func compareTableOwners(ctx context.Context, request schemaext.FacetComparisonRequest, kind schemaext.Kind,
-	compare func(schemaext.FacetComparisonRequest, schemaext.ParentState) (string, error),
+	compare func(facetindex.Comparison, schemaext.ParentState) (string, error),
 ) (schemaext.FacetComparisonResult, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
+	if err := partitionOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{kind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid %s comparison kinds", schemaext.ErrInvalidValue, kind)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		reason, err := compare(request, owner)
+		reason, err := compare(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -78,7 +83,7 @@ func compareTableOwners(ctx context.Context, request schemaext.FacetComparisonRe
 	return completedPersistence(ctx, result)
 }
 
-func comparePartition(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (string, error) {
+func comparePartition(request facetindex.Comparison, owner schemaext.ParentState) (string, error) {
 	if !HoldsPersistence(owner.Subject) {
 		return "", fmt.Errorf("%w: partition requires a table subject", schemaext.ErrInvalidValue)
 	}
@@ -168,12 +173,12 @@ func RefuseForeignPartition(target string) error {
 	}
 }
 
-func partitionOperands(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*DesiredPartition, *ObservedPartition, error) {
-	desired, _, err := schemaext.FacetAs[*DesiredPartition](tableFacets(request.Desired, subject), PartitionKind)
+func partitionOperands(request facetindex.Comparison, subject objectidentity.ID) (*DesiredPartition, *ObservedPartition, error) {
+	desired, _, err := schemaext.FacetAs[*DesiredPartition](request.DesiredValues(subject), PartitionKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedPartition](tableFacets(request.Current, subject), PartitionKind)
+	current, _, err := schemaext.FacetAs[*ObservedPartition](request.CurrentValues(subject), PartitionKind)
 	if err != nil {
 		return nil, nil, err
 	}

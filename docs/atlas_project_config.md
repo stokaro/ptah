@@ -126,6 +126,7 @@ The supported attributes map to Ptah settings as follows:
 | `format.migrate.apply` | `ptah-compat migrate apply --format` default |
 | `format.migrate.diff` | `ptah-compat migrate diff --format` default |
 | `format.migrate.down` | `ptah-compat migrate down --format` default |
+| `security.min_severity`, `security.fail_on`, `security.cve` | Thresholds and accepted advisories of `ptah-compat security scan` when `PTAH_ATLAS_SECURITY_SCAN=1` |
 | `format.migrate.drift` | Template for each target of `ptah-compat migrate drift` when `PTAH_ATLAS_MIGRATE_DRIFT=1` |
 | `format.migrate.lint` | `ptah-compat migrate lint --format` default |
 | `format.migrate.status` | `ptah-compat migrate status --format` default |
@@ -137,7 +138,7 @@ The supported attributes map to Ptah settings as follows:
 | `diff.concurrent_index.drop` | PostgreSQL concurrent index removal for standalone index drops, capability-gated |
 | `diff "<dialect>"` | At the top level or in an env, whose `skip` replaces the top-level ones. `allow_recreate = true` lets a ClickHouse plan create a table again, keeping its rows. Nested `skip` and `concurrent_index` apply to that dialect and refuse another dialect's plan they would change. Native `ptah` reads the block too. Strict compatibility refuses it |
 | `env.migration.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
-| `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
+| `env.migration.repo.url` | The storage an `atlas://` migration directory resolves against: an `oci://` or `ecr://` namespace or an `s3://`, `gs://` or `azureblob://` bucket. Refused beside `PTAH_ATLAS_REGISTRY`; strict compatibility leaves it unread |
 | `env.migration.repo.backup` | Storage roots read, in order, when `url` is unavailable. Strict compatibility leaves it unread |
 | `env.schema.repo.name` | Accepted and type-checked; no local behavior, matching the community binary |
 
@@ -267,7 +268,7 @@ value to an Atlas-style resource exclusion of the kinds it covers:
 | `tables` | `*[type=table]` |
 | `views` | `*[type=view\|materialized_view\|continuous_aggregate]` |
 | `triggers` | `*[type=trigger]` |
-| `funcs` | `*[type=function]`, which names procedures too |
+| `funcs` | `*[type=function\|aggregate]`; `function` names procedures too |
 | `types` | `*[type=enum\|domain\|composite_type\|range\|type]` |
 | `roles` | `*[type=role]` |
 | `permissions` | `*[type=grant\|default_privilege]` |
@@ -523,8 +524,8 @@ absolute project values must resolve inside that directory after symbolic-link
 resolution. Explicit CLI `--dir` values keep CLI semantics and resolve relative
 to the process working directory unless they are absolute.
 
-A `migration.dir` can also name a remote directory. An `oci://`, `s3://`,
-`gs://` or `azureblob://` directory is pulled, and an `atlas://` directory is
+A `migration.dir` can also name a remote directory. An `oci://`, `ecr://`,
+`s3://`, `gs://` or `azureblob://` directory is pulled, and an `atlas://` directory is
 read from the storage that `env.migration.repo.url` or `PTAH_ATLAS_REGISTRY`
 names. Any other URI scheme is rejected.
 
@@ -632,7 +633,7 @@ The four project data sources are evaluated only when a selected environment,
 a global `lint` or `diff` block, a top-level attribute, or a `locals` value
 references them. Dependencies between locals and data sources are evaluated
 first. A declared but unreferenced recognized source is not opened or executed.
-This lazy behavior also applies to `hcl_schema`, `external_schema`,
+This lazy behavior also applies to `hcl_schema`, `external_schema`, `blob_dir`,
 `remote_dir`, `remote_schema`, `aws_rds_token`, `gcp_cloudsql_token`,
 `databricks_lakebase_token` and `azure_db_token`. A token source mints a
 short-lived password. Lakebase requires the Databricks CLI, an `endpoint`
@@ -650,6 +651,12 @@ sources merge, with each labeled part checked against the schema its label
 names. Strict CE mode refuses the block, referenced or not, as the community
 binary does. The site page `atlas/project-config.md#composite-schema-data-source`
 describes it.
+
+A referenced `blob_dir` is a read-only migration directory of the plain files below
+a bucket prefix, `atlas.sum` included. Its `url` takes the object-storage schemes,
+parameters and credentials of an artifact reference, and no tag or digest. A prefix
+that holds objects and no migration file is an empty history, with a warning. Strict
+CE mode refuses the block, referenced or not.
 
 A referenced `remote_schema` names the OCI artifact holding a desired schema.
 `name` is required; `tag` selects a moving tag and defaults to `latest`, and
@@ -1003,7 +1010,7 @@ This means a repo can keep an Atlas-shaped migration setup while still letting
 one-off CLI invocations override any value:
 
 ```bash
-ptah migrations status --env local --json
+ptah migrations status --env local --format json
 ptah migrations up --env local
 ptah migrations up --env local --db-url postgres://override/db
 ```
@@ -1143,7 +1150,9 @@ test {
 Sources can be files or directories relative to the project. Missing files
 fail the command. Explicit paths replace `src` and `--var` overrides `vars`.
 An environment's separate `script { src = "file://scripts" }` supplies the
-scripts to execute with its `url`. Use `dev` for script tests. Strict mode
+scripts to execute with its `url`. Use `dev` for script tests. A `repo` block in it
+takes `name`, `url` and `backup`: the repository that `script push` writes and an
+`atlas://` script source is read from. Strict mode
 keeps the community behavior for `test`. It validates object values for
 `migrate` and `schema` but does not run cases.
 

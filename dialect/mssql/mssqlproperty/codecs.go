@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/namedobject"
 )
 
 // ChangeKind identifies a change of one extended property.
@@ -38,18 +39,15 @@ var (
 // encoder writes: a key in another letter case, a null, and an omitted value
 // written out are refused. Every refusal is a [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
-	return []schemaext.Codec{
-		schemaext.ModelCodec[*DesiredProperty]{
-			Prototype: &DesiredProperty{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(definition),
-			Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, desiredShape); return err }, Validate: ValidateDesired,
-		}.Codec(),
-		schemaext.ModelCodec[*ObservedProperty]{
-			Prototype: &ObservedProperty{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(definition),
-			Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, observedShape); return err }, Validate: ValidateObserved,
-		}.Codec(),
-		changeCodec(),
-		operationCodec(),
-	}
+	desired := schemaext.ModelCodec[*DesiredProperty]{
+		Prototype: &DesiredProperty{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(definition),
+		Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, desiredShape); return err }, Validate: ValidateDesired,
+	}.Codec()
+	observed := schemaext.ModelCodec[*ObservedProperty]{
+		Prototype: &ObservedProperty{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(definition),
+		Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, observedShape); return err }, Validate: ValidateObserved,
+	}.Codec()
+	return []schemaext.Codec{desired, observed, changeCodec(desired, observed), operationCodec()}
 }
 
 // Coverage records what one source knows about extended properties: knowledge
@@ -80,17 +78,13 @@ func (v *Change) Copy() *Change {
 	if v == nil {
 		return nil
 	}
-	result := &Change{}
-	if v.Before != nil {
-		before := *v.Before
-		result.Before = &before
-	}
-	if v.After != nil {
-		after := *v.After
-		result.After = &after
-	}
-	return result
+	return &Change{Before: namedobject.Copy(v.Before), After: namedobject.Copy(v.After)}
 }
+
+// RemovesState reports whether the change drops a property the declaration no
+// longer names. A change of the value removes nothing a caller applying
+// additively wants kept.
+func (v *Change) RemovesState() bool { return v != nil && namedobject.Removes(v.Before, v.After) }
 
 // ValidateChange requires an operand, valid operands, and a property on the
 // same kind of object on both sides: the database, a schema, a table or a
@@ -98,23 +92,16 @@ func (v *Change) Copy() *Change {
 // which it has from the server's collation. That collation is not known here,
 // and it can pair more than letter case, such as `Café` with `Cafe`.
 func ValidateChange(v *Change) error {
-	if v == nil || (v.Before == nil && v.After == nil) {
-		return fmt.Errorf("%w: an extended property change requires an operand", schemaext.ErrInvalidValue)
+	if v == nil {
+		v = &Change{}
 	}
-	if v.Before != nil {
-		if err := ValidateObserved(v.Before); err != nil {
-			return err
-		}
-	}
-	if v.After != nil {
-		if err := ValidateDesired(v.After); err != nil {
-			return err
-		}
-	}
-	if v.Before != nil && v.After != nil && !sameObjectKind(v.Before.Property, v.After.Property) {
-		return fmt.Errorf("%w: extended property change operands name properties of different kinds of object", schemaext.ErrInvalidValue)
-	}
-	return nil
+	return namedobject.ValidateOperands("extended property", v.Before, v.After, ValidateObserved, ValidateDesired,
+		func(before *ObservedProperty, after *DesiredProperty) error {
+			if !sameObjectKind(before.Property, after.Property) {
+				return fmt.Errorf("%w: extended property change operands name properties of different kinds of object", schemaext.ErrInvalidValue)
+			}
+			return nil
+		})
 }
 
 // sameObjectKind reports whether two properties are on the same kind of
@@ -124,29 +111,10 @@ func sameObjectKind(a, b Property) bool {
 	return named(a.Schema) == named(b.Schema) && named(a.Table) == named(b.Table) && named(a.Column) == named(b.Column)
 }
 
-func changeCodec() schemaext.Codec {
-	shape := schemaext.ObjectShape{Name: "SQL Server extended property change", Allowed: []string{"before", "after"}}
-	return schemaext.ModelCodec[*Change]{
-		Prototype: &Change{}, Representation: schemaext.Change, Version: 1,
-		Definition: json.RawMessage(`{"before":"the observed property; omitted when the change adds it","after":"the declared property; omitted when the change drops it"}`),
-		Shape: func(data json.RawMessage) error {
-			fields, err := schemaext.DecodeObject(data, shape)
-			if err != nil {
-				return err
-			}
-			codecs := Codecs()
-			for key, codec := range map[string]schemaext.Codec{"after": codecs[0], "before": codecs[1]} {
-				if raw, found := fields[key]; found {
-					if _, err := codec.Decode(raw); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		},
-		Validate: ValidateChange,
-		Clone:    (*Change).Copy,
-	}.Codec()
+func changeCodec(desired, observed schemaext.Codec) schemaext.Codec {
+	return namedobject.ChangeCodec("SQL Server extended property change",
+		`{"before":"the observed property; omitted when the change adds it","after":"the declared property; omitted when the change drops it"}`,
+		&Change{}, observed, desired, ValidateChange, (*Change).Copy)
 }
 
 // Action is the procedure an [Operation] runs.
@@ -241,9 +209,4 @@ func operationCodec() schemaext.Codec {
 		Validate: (*Operation).Validate,
 		Clone:    (*Operation).Copy,
 	}.Codec()
-}
-
-// RemovesState reports a drop so additive schema tests keep unrelated objects.
-func (v *Change) RemovesState() bool {
-	return v != nil && v.Before != nil && v.After == nil
 }

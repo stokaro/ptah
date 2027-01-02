@@ -230,6 +230,29 @@ func TestNewResolver_FailurePath(t *testing.T) {
 			wantErr: `.*a version ladder needs a default preset`,
 		},
 		{
+			name: "a compatible server with an upper case token",
+			capabilities: descriptor.Capabilities{DefaultPreset: "MySQL84", Compatible: []descriptor.CompatibleServer{{
+				Name: "Other", BannerToken: "-Other-",
+				Versions: descriptor.Versions{Scheme: "dotted", Floor: "MySQL84", Attribution: "through-newest"},
+			}}},
+			wantErr: `.*compatible server "Other" needs a name and a lowercase banner token, and has the token "-Other-"`,
+		},
+		{
+			name: "a compatible server with no ladder",
+			capabilities: descriptor.Capabilities{DefaultPreset: "MySQL84", Compatible: []descriptor.CompatibleServer{{
+				Name: "Other", BannerToken: "-other-",
+			}}},
+			wantErr: `.*compatible server "Other" has no version ladder`,
+		},
+		{
+			name: "a compatible server with an unknown preset",
+			capabilities: descriptor.Capabilities{DefaultPreset: "MySQL84", Compatible: []descriptor.CompatibleServer{{
+				Name: "Other", BannerToken: "-other-",
+				Versions: descriptor.Versions{Scheme: "dotted", Floor: "Other1", Attribution: "through-newest"},
+			}}},
+			wantErr: `.*compatible server "Other": versions: floor: preset "Other1" is neither declared nor one this package ships`,
+		},
+		{
 			name:         "an undeclared scheme",
 			capabilities: ladder(descriptor.Versions{Scheme: "semver", Floor: "MySQL84", Attribution: "through-newest"}),
 			wantErr:      `.*versions: scheme "semver" is not one of .*`,
@@ -486,6 +509,25 @@ func TestNewResolver_FailurePath_DeclaredPresets(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, descriptor.ErrInvalidDescriptor)
 			c.Assert(err, qt.ErrorMatches, tt.wantErr)
 			c.Assert(resolver, qt.IsNil)
+		})
+	}
+}
+
+// TestCompatibleServer names the product a version string carries only where
+// that product speaks the dialect and has none of its own.
+func TestCompatibleServer(t *testing.T) {
+	tests := []struct{ name, dialect, version, want string }{
+		{name: "tidb", dialect: "mysql", version: "8.0.11-TiDB-v8.5.8", want: "TiDB"},
+		{name: "mysql itself", dialect: "mysql", version: "8.4.13"},
+		{name: "a dialect of its own", dialect: "mysql", version: "11.8.9-MariaDB"},
+		{name: "another dialect", dialect: "mariadb", version: "8.0.11-TiDB-v8.5.8"},
+		{name: "no dialect", dialect: "nope", version: "8.0.11-TiDB-v8.5.8"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(capability.CompatibleServer(test.dialect, test.version), qt.Equals, test.want)
+			c.Assert(capability.ResolveServerVersion(test.dialect, test.version).CompatibleServer, qt.Equals, test.want)
 		})
 	}
 }

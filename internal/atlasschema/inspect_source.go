@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"ptah.run/catalog"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/renderer"
 	"ptah.run/core/schemaext"
@@ -26,10 +27,12 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/rolescope"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemastate"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
@@ -543,7 +546,7 @@ func loadInspectDeclaration(
 		// --url env://src` against a file with a required variable the block
 		// supplies is exit 0 there and was exit 1 here, `missing value for
 		// required variable "tenant"`.
-		return schemafile.LoadSources(ctx, set.SchemaFileSources(), schemafile.Options{
+		schema, err := schemafile.LoadSources(ctx, set.SchemaFileSources(), schemafile.Options{
 			Contexts:              opts.Runtime,
 			YAML:                  opts.Runtime.YAML(),
 			SQL:                   opts.Runtime.SQL(),
@@ -561,6 +564,11 @@ func loadInspectDeclaration(
 			UnrequestedSchemas:    opts.UnrequestedSchemas,
 			Vars:                  opts.Vars,
 		})
+		if err != nil {
+			return nil, err
+		}
+		schemafile.ReportFunctionCycles(ctx, opts.Diagnostics, schema)
+		return schema, nil
 	}
 	// Each resolves to a schema IR rather than to files: an external program
 	// prints one, a registry artifact records one, and a composition merges
@@ -681,6 +689,12 @@ func materializeOnLockedDev(
 		if err != nil {
 			return err
 		}
+		// The statements name a variable in place of a secret the document
+		// states, such as the password of a role.
+		secrets, err := rolepassword.Declared(desired)
+		if err != nil {
+			return err
+		}
 		// Scoped before the reset, so a document that reaches outside the dev
 		// database is refused with nothing on the dev database touched.
 		statements, err = scopeMaterializationToDev(statements, materializedConn.Info())
@@ -707,10 +721,14 @@ func materializeOnLockedDev(
 		if err := devclean.DatabaseRealmKeeping(ctx, materializedConn, baseline); err != nil {
 			return fmt.Errorf("reset dev database: %w", err)
 		}
-		if err := executeApplyStatements(ctx, materializedConn.Writer(), statements); err != nil {
+		if err := executeApplyStatements(rolepassword.With(ctx, secrets), materializedConn.Writer(), statements); err != nil {
 			return fmt.Errorf("materialize schema on dev database: %w", err)
 		}
-		return consume(materializedConn, baseline)
+		run, err := serverwide.Of(materializedConn.Info().Dialect, statements).Declaring(desired.FeatureObjects)
+		if err != nil {
+			return err
+		}
+		return consume(materializedConn, baseline.WithRun(run))
 	})
 }
 
@@ -777,6 +795,11 @@ func renderMaterializedSchema(
 // refused before the dev database is reset, by the rule
 // [devclean.RefuseUnconfinedRoles] holds, since nothing would drop the role.
 //
+// The other objects of the server a document declares, such as a ClickHouse
+// settings profile or workload, take the same path, by
+// [devclean.RefuseUnconfinedObjects]. Without it a file of a named collection,
+// read through a dev database, would leave its credentials on that server.
+//
 // The desired state is copied rather than edited. Which roles one dev database
 // happened to have is a fact about that database, not about the document, and
 // the value belongs to a caller that may still use it -- retry against another
@@ -786,8 +809,12 @@ func devMaterializableSchema(ctx context.Context,
 	desired *schemamodel.Database,
 	diag io.Writer,
 ) (*schemamodel.Database, error) {
-	if desired == nil || len(desired.Roles) == 0 {
+	if desired == nil {
 		return desired, nil
+	}
+	serverObjects, err := serverObjectsOf(desired)
+	if err != nil || len(desired.Roles) == 0 && len(serverObjects) == 0 {
+		return desired, err
 	}
 	devSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), devConn, nil)
 	if err != nil {
@@ -800,13 +827,43 @@ func devMaterializableSchema(ctx context.Context,
 	if err := devclean.RefuseUnconfinedRoles(ctx, devConn.Info(), roleNames(create)); err != nil {
 		return nil, fmt.Errorf("materialize schema on dev database: %w", err)
 	}
-	if len(alreadyOnServer) == 0 {
+	held := make(map[objectidentity.Key]bool)
+	var missing []string
+	for _, object := range serverObjects {
+		name := fmt.Sprintf("%s %q", object.Value.(schemaext.ServerObject).ServerObjectLabel(), object.Ref.Name.Source)
+		if !devSchema.FeatureObjects.Has(object.Ref) {
+			missing = append(missing, name)
+			continue
+		}
+		held[object.Ref.Key()] = true
+		if diag != nil {
+			_, _ = fmt.Fprintf(diag, "note: the server hosting the dev database already holds the %s the schema declares, so it is not created there; "+
+				"the inspected result describes it as the server has it.\n", name)
+		}
+	}
+	if err := devclean.RefuseUnconfinedObjects(ctx, devConn.Info(), missing); err != nil {
+		return nil, fmt.Errorf("materialize schema on dev database: %w", err)
+	}
+	if len(alreadyOnServer) == 0 && len(held) == 0 {
 		return desired, nil
 	}
 	rolescope.ReportNotCreatedOnDev(diag, alreadyOnServer)
 	materializable := *desired
 	materializable.Roles = create
+	materializable.FeatureObjects = desired.FeatureObjects.Select(func(ref objectidentity.ID) bool { return !held[ref.Key()] })
 	return &materializable, nil
+}
+
+// serverObjectsOf returns the declared objects that belong to the whole server.
+func serverObjectsOf(desired *schemamodel.Database) ([]schemaext.Object, error) {
+	objects, err := desired.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(objects, func(object schemaext.Object) bool {
+		_, server := object.Value.(schemaext.ServerObject)
+		return !server
+	}), nil
 }
 
 // roleNames returns the names of roles, in order.
@@ -835,8 +892,12 @@ func readValidatedInspectDevSchema(
 	devConn *dbschema.DatabaseConnection,
 	opts inspectDevReadOptions,
 ) (*catalog.Database, InspectOptions, error) {
-	schema, names, err := readInspectSchemaWithNames(readscope.Authored(ctx), devConn, opts.inspect.Schemas)
+	kinds := opts.inspect.Runtime.Codecs().ServerObjectKinds()
+	schema, names, err := readInspectSchemaWithNames(opts.baseline.ReadContext(readscope.Authored(ctx), kinds), devConn, opts.inspect.Schemas)
 	if err != nil {
+		return nil, InspectOptions{}, fmt.Errorf("read dev database schema: %w", err)
+	}
+	if err := opts.baseline.RefuseUnread(schema, kinds); err != nil {
 		return nil, InspectOptions{}, fmt.Errorf("read dev database schema: %w", err)
 	}
 	if err := opts.baseline.RestorePreview(schema); err != nil {

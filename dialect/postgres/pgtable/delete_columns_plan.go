@@ -13,7 +13,7 @@ import (
 	"ptah.run/core/schemacapture"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/ownerservice"
 )
 
 // PlanFeatures replaces a surviving foreign key when its delete selection
@@ -22,7 +22,7 @@ import (
 // dropping the key, restoring it and restoring its comment are atomic. Missing
 // or conflicting captured state refuses the complete batch; no server is read.
 func (DeleteColumnsService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := deleteColumnsContext(ctx, request.Target); err != nil {
+	if err := checkDeleteColumns(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{DeleteColumnsKind}) {
@@ -35,37 +35,35 @@ func (DeleteColumnsService) PlanFeatures(ctx context.Context, request featurepla
 		}
 		contribution, plan, err := planDeleteColumns(request, record, i)
 		if err != nil {
-			return completedPersistence(ctx, deleteColumnsRefusal(err, new(i), nil))
+			return completedPersistence(ctx, deleteColumnsPlanner.RefuseChange(i, err))
 		}
 		if len(contribution.Steps) > 0 {
 			result.Contributions = append(result.Contributions, contribution)
 		}
 		result.Changes = append(result.Changes, plan)
 	}
-	for i, table := range request.Tables {
-		if len(request.ParentKinds) == 0 || table.Action == "" {
-			continue
-		}
-		strategy, err := deleteColumnsParent(table.Action)
-		if err != nil {
-			return completedPersistence(ctx, deleteColumnsRefusal(err, nil, new(i)))
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: DeleteColumnsKind, Action: table.Action, Strategy: strategy})
+	receipts, refused := deleteColumnsPlanner.Receipts(request, deleteColumnsStrategies)
+	if refused != nil {
+		return completedPersistence(ctx, *refused)
 	}
+	result.Parents = receipts
 	return completedPersistence(ctx, result)
 }
-func deleteColumnsParent(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable, featureplan.RebuildTable:
-		return "the common foreign-key definitions carry their declared ON DELETE column selections", nil
-	case featureplan.DropTable:
-		return "remove ON DELETE column selections with their foreign keys", nil
-	case featureplan.AlterTable:
-		return "retain selections unless the common constraint replacement or a selection change writes their declarations", nil
-	default:
-		return "", fmt.Errorf("%w: unsupported parent action %q for ON DELETE column selections", schemaext.ErrInvalidValue, action)
-	}
+
+// deleteColumnsPlanner refuses what the service cannot plan. A refused change
+// names the kind of the selection.
+var deleteColumnsPlanner = ownerservice.Planner{Feature: "PostgreSQL foreign-key ON DELETE column list", Model: DeleteColumnsKind, Change: DeleteColumnsKind}
+
+// deleteColumnsStrategies says what the common table operations do with the
+// selections of a table's foreign keys.
+var deleteColumnsStrategies = ownerservice.Strategies{
+	Subject: "ON DELETE column selections have",
+	Create:  "the common foreign-key definitions carry their declared ON DELETE column selections",
+	Alter:   "retain selections unless the common constraint replacement or a selection change writes their declarations",
+	Drop:    "remove ON DELETE column selections with their foreign keys",
+	Rebuild: "the common foreign-key definitions carry their declared ON DELETE column selections",
 }
+
 func planDeleteColumns(request featureplan.Request, record schemaext.ChangeRecord, position int) (plangraph.Contribution[featureplan.Operation], featureplan.ChangePlan, error) {
 	var contribution plangraph.Contribution[featureplan.Operation]
 	plan := featureplan.ChangePlan{Subject: record.Subject, Kind: DeleteColumnsChangeKind}
@@ -185,10 +183,6 @@ func commonReplacesDeleteKey(request featureplan.Request, subject objectidentity
 		return false, fmt.Errorf("%w: common plan creates or removes a foreign key whose selection changes", schemaext.ErrInvalidValue)
 	}
 	return dropped, nil
-}
-func deleteColumnsRefusal(err error, change, parent *int) featureplan.Result {
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{Problem: schemavalidation.Diagnostic{
-		Code: schemavalidation.UnsupportedFeature, Kind: string(DeleteColumnsKind), Feature: "PostgreSQL foreign-key ON DELETE column list", Message: err.Error()}, Change: change, Parent: parent}}}
 }
 
 func deleteColumnsTableSurvives(table featureplan.Table) bool {

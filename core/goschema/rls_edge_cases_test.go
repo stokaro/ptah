@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/annotation"
 	"ptah.run/core/goschema"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
@@ -157,6 +158,73 @@ func TestParseFS_DetachedRowSecurity_FailurePath(t *testing.T) {
 			c.Assert(err, qt.IsNotNil)
 			c.Assert(err.Error(), qt.Contains, test.want)
 			c.Assert(err.Error(), qt.Contains, "policies.go:3")
+		})
+	}
+}
+
+// rowSecuritySource writes directive in the doc comment of the users struct
+// under "struct", and in a comment of its own after the struct under "file".
+func rowSecuritySource(directive string) map[string]string {
+	const table = "//ptah:schema:table name=\"users\"\n"
+	const body = "type User struct {\n\t//ptah:schema:field name=\"id\" type=\"INTEGER\" primary=\"true\"\n\tID int\n}\n"
+	return map[string]string{
+		"struct": "package test\n\n" + table + directive + "\n" + body,
+		"file":   "package test\n\n" + table + body + "\n" + directive + "\n",
+	}
+}
+
+// Both placements read a row-level security directive alike: in the doc
+// comment of the table's struct, and in a comment of the file.
+func TestParseSource_RowSecurityPlacements_HappyPath(t *testing.T) {
+	policy := rowSecuritySource(`//ptah:schema:rls:policy name="own" table="users" for="SELECT" to="app" using="true" ` +
+		`with_check="false" as="restrictive" comment="c" dialects="mysql"`)
+	enable := rowSecuritySource(`//ptah:schema:rls:enable table="users" force="true" comment="c" dialects="mysql"`)
+	for _, placement := range []string{"struct", "file"} {
+		t.Run(placement, func(t *testing.T) {
+			c := qt.New(t)
+
+			declared, err := goschema.ParseSource(annotation.None(), "schema.go", policy[placement])
+			c.Assert(err, qt.IsNil)
+			enabled, err := goschema.ParseSource(annotation.None(), "schema.go", enable[placement])
+			c.Assert(err, qt.IsNil)
+
+			c.Assert(declared.RLSPolicies, qt.DeepEquals, []schemamodel.RLSPolicy{{
+				StructName: "User", Name: "own", Table: "users", PolicyFor: "SELECT", ToRoles: "app", UsingExpression: "true",
+				WithCheckExpression: "false", Comment: "c", Restrictive: true, Dialects: []string{"mysql"},
+			}})
+			c.Assert(enabled.RLSEnabledTables, qt.DeepEquals, []schemamodel.RLSEnabledTable{{
+				StructName: "User", Table: "users", Comment: "c", Forced: true, Dialects: []string{"mysql"},
+			}})
+		})
+	}
+}
+
+// An incomplete directive is refused at either placement with one error.
+func TestParseSource_RowSecurityPlacements_FailurePath(t *testing.T) {
+	tests := []struct {
+		name, directive, placement string
+		wantIs                     error
+		wantErr                    string
+	}{
+		{name: "no policy name on a struct", directive: `//ptah:schema:rls:policy table="users" using="true"`, placement: "struct",
+			wantIs: ptaherr.ErrMissingRequiredAttribute, wantErr: `missing required annotation attribute "name" on //ptah:schema:rls:policy at User`},
+		{name: "no policy name in the file", directive: `//ptah:schema:rls:policy table="users" using="true"`, placement: "file",
+			wantIs: ptaherr.ErrMissingRequiredAttribute, wantErr: `missing required annotation attribute "name" on //ptah:schema:rls:policy at schema\.go:9`},
+		{name: "a nameless policy for another target", directive: `//ptah:schema:rls:policy using="true" dialects="mysql"`, placement: "struct",
+			wantIs: ptaherr.ErrMissingRequiredAttribute, wantErr: `missing required annotation attribute "name" on //ptah:schema:rls:policy at User`},
+		{name: "a strength on a struct", directive: `//ptah:schema:rls:policy name="own" table="users" as="x"`, placement: "struct",
+			wantIs: ptaherr.ErrInvalidAttributeValue, wantErr: `as on //ptah:schema:rls:policy at User: must be PERMISSIVE or RESTRICTIVE, got "x"`},
+		{name: "a strength in the file", directive: `//ptah:schema:rls:policy name="own" table="users" as="x"`, placement: "file",
+			wantIs: ptaherr.ErrInvalidAttributeValue, wantErr: `as on //ptah:schema:rls:policy at schema\.go:9: must be PERMISSIVE or RESTRICTIVE, got "x"`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			_, err := goschema.ParseSource(rowSecurityOwners, "schema.go", rowSecuritySource(test.directive)[test.placement])
+
+			c.Assert(err, qt.ErrorIs, test.wantIs)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 		})
 	}
 }

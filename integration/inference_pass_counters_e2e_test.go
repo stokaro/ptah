@@ -97,6 +97,7 @@ func assertACatchUpReportsOnlyWhatChanged(
 		`UPDATE articles SET title = 'First rewritten', updated_at = '9' WHERE id = 1`)
 	c.Assert(err, qt.IsNil)
 
+	settleChanges(c, ctx, db)
 	output := runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 

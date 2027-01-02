@@ -75,7 +75,8 @@ and the reason, and, where the server refused the read, the grant that lets
 the connection's user read it. The parts differ by engine:
 
 - On ClickHouse the check covers skipping indexes, refresh schedules,
-  workload entities, access catalogs, materialized view storage, the
+  workload entities, settings profiles, named collections, access catalogs,
+  materialized view storage, the
   security clause of views, and unmodeled objects. A replay confined to the
   shadow database can withhold the access catalog as described in
   [Managed ClickHouse](#managed-clickhouse).

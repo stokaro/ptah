@@ -101,6 +101,10 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 				Table: creation.Table, Fields: creation.Fields, Enums: creation.Enums, Constraints: creation.Constraints}})
 		names[subject.Key()] = creation.Name
 	}
+	handedOver, err := handedOverRoutines(diff)
+	if err != nil {
+		return nil, err
+	}
 	metadata := make([]featureplan.CommonStep, len(nodes))
 	for i, effects := range pgeffects.Sequence(builder, nodes) {
 		// A statement whose own footprint is unknown stays unknown: a read
@@ -108,7 +112,7 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		if effects != nil && (i >= windows.Removal || !dropsAnObjectWithTypes(nodes[i])) {
 			effects = append(effects, typeReads(diff, nodes[i], request.Types)...)
 		}
-		metadata[i].Effects = effects
+		metadata[i].Effects = slices.DeleteFunc(effects, func(effect plangraph.Effect) bool { return handedOver[effect.Subject.Key()] })
 	}
 	graph, err := featurehost.NewGraph(commonOwner, nodes, metadata, windows)
 	if err != nil {
@@ -128,6 +132,27 @@ func (p *Planner) scheduleFeatures(ctx context.Context, runtime featureplan.Runt
 		scheduled = append(scheduled, step.Payload...)
 	}
 	return scheduled, nil
+}
+
+// handedOverRoutines are the routines a feature owner creates or drops, such as
+// an aggregate. Where a common statement creates or drops a function of the same
+// name and argument types, one of the two takes the name of the other, and
+// [releaseNamespaceNames] orders them over the scheduled plan; the windows put the
+// creation first, which the graph would refuse.
+func handedOverRoutines(diff *difftypes.SchemaDiff) (map[objectidentity.Key]bool, error) {
+	created, err := schemaext.CreatedRoutines(diff.FeatureChanges)
+	if err != nil {
+		return nil, err
+	}
+	removed, err := schemaext.RemovedRoutines(diff.FeatureChanges)
+	if err != nil {
+		return nil, err
+	}
+	keys := make(map[objectidentity.Key]bool)
+	for _, routine := range slices.Concat(created, removed) {
+		keys[routine.ID.Key()] = true
+	}
+	return keys, nil
 }
 
 func hasFeatureChanges(target string, diff *difftypes.SchemaDiff) bool {

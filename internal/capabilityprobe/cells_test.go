@@ -360,8 +360,13 @@ var notADatabase = map[string]bool{
 // exercise the extension's own catalog rather than any capability. The day it
 // grows a preset, it moves to databaseImages and this entry goes
 // (stokaro/ptah#1026).
+//
+// TiDB is another product that speaks the mysql dialect. It has a preset,
+// TiDB75, and no cell by decision: it is served on a best-effort basis, and
+// unclaimedPresets says so.
 var describedByAnotherImage = map[string]string{
 	"timescale/timescaledb": platform.Postgres,
+	"pingcap/tidb":          platform.MySQL,
 }
 
 // TestCells_DeclareEveryDatabaseContainerThisRepositoryStarts derives the
@@ -420,6 +425,7 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 	// emulators, which are not databases. Two CockroachDB lines run, the
 	// newest and 25.4, which reads triggers without their conditions.
 	// PostgreSQL loads pg_stat_statements at startup for the WAL profile tests.
+	// TiDB starts by hand, because its image has no client for a health check.
 	c.Assert(repositories, qt.ContentEquals, []string{
 		"chrislusf/seaweedfs",
 		"clickhouse/clickhouse-server",
@@ -435,6 +441,7 @@ func TestDockerRun_FindsTheDatabasesTheWorkflowStartsByHand(t *testing.T) {
 		"mysql",
 		"mysql",
 		"mysql",
+		"pingcap/tidb",
 		"postgres",
 		"yugabytedb/yugabyte",
 	})

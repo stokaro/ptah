@@ -436,7 +436,7 @@ func TestIntrospectSQLServerBesideAnEncryptedView_FailurePath(t *testing.T) {
 	database := sqlServerTableOf(c, sqlServerEncryptedViewSetup...)
 	out := filepath.Join(c.TempDir(), "models")
 
-	run := runPtahIn(c, "introspect", "--db-url", database, "--out", out)
+	run := runPtahIn(c, "introspect", "--db-url", database, "--output", out)
 
 	c.Assert(run.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
 	c.Assert(run.Stderr, qt.Contains, "the read holds no definition of view dbo.ve: it is created WITH ENCRYPTION")

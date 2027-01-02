@@ -3,6 +3,7 @@ package embedstore
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -397,18 +398,23 @@ func (m *Memory) AppendEvent(_ context.Context, event embedrun.Event) error {
 	if _, found := m.runs[event.RunID]; !found {
 		return fmt.Errorf("%w: run %s", ErrNotFound, event.RunID)
 	}
+	event.Sequence = int64(len(m.events[event.RunID])) + 1
 	m.events[event.RunID] = append(m.events[event.RunID], event)
 	return nil
 }
 
-// Events reads a run's history in order.
-func (m *Memory) Events(_ context.Context, runID string) ([]embedrun.Event, error) {
+// Events reads the newest events of a run's history, oldest first.
+func (m *Memory) Events(_ context.Context, runID string, newest int) ([]embedrun.Event, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, found := m.runs[runID]; !found {
 		return nil, fmt.Errorf("%w: run %s", ErrNotFound, runID)
 	}
-	return slices.Clone(m.events[runID]), nil
+	events := m.events[runID]
+	if newest > 0 && len(events) > newest {
+		events = events[len(events)-newest:]
+	}
+	return slices.Clone(events), nil
 }
 
 // Pointer reads which generation a target's queries currently read.
@@ -461,15 +467,15 @@ func (m *Memory) MovePointerWithMaintenance(
 func (m *Memory) MovePointerWithRollback(
 	_ context.Context, pointer Pointer, expectedActive string,
 	expectedMaintainedUntil, eligibilityNotAfter time.Time,
-) (time.Time, error) {
+) (CutoverMove, error) {
 	var move CutoverMove
 	err := m.movePointer(
 		pointer, expectedActive, "", 0, false, expectedActive,
 		expectedMaintainedUntil, eligibilityNotAfter, &move)
 	if err != nil {
-		return time.Time{}, err
+		return CutoverMove{}, err
 	}
-	return move.CutOverAt, nil
+	return move, nil
 }
 
 type pointerMovePlan struct {
@@ -486,9 +492,9 @@ type pointerMovePlan struct {
 
 type preparedPointerMove struct {
 	pointer        Pointer
-	authorizingRun embedrun.Run
+	authorizingRun embedrun.Transition
 	previous       Generation
-	rolledBackRuns map[string]embedrun.Run
+	rolledBackRuns []embedrun.Transition
 	move           CutoverMove
 }
 
@@ -519,9 +525,10 @@ func (m *Memory) movePointer(
 	if err != nil {
 		return err
 	}
-	m.commitPointerMove(plan, prepared)
+	moved := m.commitPointerMove(plan, prepared)
 	if committed != nil {
 		*committed = prepared.move
+		committed.Runs = moved
 	}
 	return nil
 }
@@ -611,29 +618,30 @@ func (m *Memory) destinationForPointerMove(plan pointerMovePlan) (Generation, er
 	return destination, nil
 }
 
-func (m *Memory) authorizingRunForPointerMove(plan pointerMovePlan) (embedrun.Run, error) {
+func (m *Memory) authorizingRunForPointerMove(plan pointerMovePlan) (embedrun.Transition, error) {
 	if plan.requiredRunID == "" {
-		return embedrun.Run{}, nil
+		return embedrun.Transition{}, nil
 	}
 	authorizing, found := m.runs[plan.requiredRunID]
 	if !found {
-		return embedrun.Run{}, fmt.Errorf("%w: run %s", ErrNotFound, plan.requiredRunID)
+		return embedrun.Transition{}, fmt.Errorf("%w: run %s", ErrNotFound, plan.requiredRunID)
 	}
 	if authorizing.GenerationIdentity != plan.pointer.Active {
-		return embedrun.Run{}, fmt.Errorf("%w: run %s authorizes generation %s, not %s",
+		return embedrun.Transition{}, fmt.Errorf("%w: run %s authorizes generation %s, not %s",
 			ErrConflict, plan.requiredRunID, authorizing.GenerationIdentity, plan.pointer.Active)
 	}
 	if authorizing.Terminal() {
-		return embedrun.Run{}, fmt.Errorf("%w: run %s is %s",
+		return embedrun.Transition{}, fmt.Errorf("%w: run %s is %s",
 			embedrun.ErrTerminal, plan.requiredRunID, authorizing.Status)
 	}
+	before := authorizing.Phase
 	authorizing.FencingToken++
 	if err := authorizing.Reach(authorizing.FencingToken, embedrun.PhaseCutOver); err != nil {
-		return embedrun.Run{}, fmt.Errorf("record cutover on run %s: %w", plan.requiredRunID, err)
+		return embedrun.Transition{}, fmt.Errorf("record cutover on run %s: %w", plan.requiredRunID, err)
 	}
 	authorizing.LeaseOwner = ""
 	authorizing.LeaseExpires = time.Time{}
-	return authorizing, nil
+	return embedrun.Transition{From: before, Run: authorizing}, nil
 }
 
 func (m *Memory) previousGenerationForPointerMove(plan pointerMovePlan) (Generation, error) {
@@ -665,27 +673,29 @@ func (m *Memory) previousGenerationForPointerMove(plan pointerMovePlan) (Generat
 	return previous, nil
 }
 
-func (m *Memory) runsForPointerRollback(plan pointerMovePlan) (map[string]embedrun.Run, error) {
-	rolledBackRuns := make(map[string]embedrun.Run)
+func (m *Memory) runsForPointerRollback(plan pointerMovePlan) ([]embedrun.Transition, error) {
 	if plan.rolledBackGeneration == "" {
-		return rolledBackRuns, nil
+		return nil, nil
 	}
 	if plan.rolledBackGeneration != plan.expectedActive {
 		return nil, fmt.Errorf("%w: rollback generation %s is not expected active generation %s",
 			ErrConflict, plan.rolledBackGeneration, plan.expectedActive)
 	}
-	for id, run := range m.runs {
+	var rolledBackRuns []embedrun.Transition
+	for _, id := range slices.Sorted(maps.Keys(m.runs)) {
+		run := m.runs[id]
 		if run.GenerationIdentity != plan.rolledBackGeneration ||
 			!run.Phase.LeadsTo(embedrun.PhaseRolledBack) || run.Terminal() {
 			continue
 		}
+		before := run.Phase
 		run.FencingToken++
 		if err := run.Reach(run.FencingToken, embedrun.PhaseRolledBack); err != nil {
 			return nil, fmt.Errorf("record rollback on run %s: %w", id, err)
 		}
 		run.LeaseOwner = ""
 		run.LeaseExpires = time.Time{}
-		rolledBackRuns[id] = run
+		rolledBackRuns = append(rolledBackRuns, embedrun.Transition{From: before, Run: run})
 	}
 	return rolledBackRuns, nil
 }
@@ -722,13 +732,17 @@ func (m *Memory) timePointerMove(
 	return pointer, move, nil
 }
 
-func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointerMove) {
+// commitPointerMove writes the prepared rows and returns the runs it moved. The
+// caller holds m.mu.
+func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointerMove) []embedrun.Transition {
 	pointer := prepared.pointer
 	m.pointers[pointerKey(pointer.TargetSchema, pointer.TargetTable)] = pointer
+	var moved []embedrun.Transition
 	if plan.requiredRunID != "" {
-		prepared.authorizingRun.ActivePointer = pointer.Active
-		prepared.authorizingRun.RollbackEligible = !prepared.move.PreviousMaintainedUntil.IsZero()
-		m.runs[plan.requiredRunID] = copyRun(prepared.authorizingRun)
+		authorizing := prepared.authorizingRun
+		authorizing.Run.ActivePointer = pointer.Active
+		authorizing.Run.RollbackEligible = !prepared.move.PreviousMaintainedUntil.IsZero()
+		moved = append(moved, authorizing)
 	}
 	if plan.managePrevious && pointer.Previous != "" {
 		// A zero stabilization duration is an explicit request to leave no
@@ -739,10 +753,14 @@ func (m *Memory) commitPointerMove(plan pointerMovePlan, prepared preparedPointe
 		previous.MaintainedUntil = prepared.move.PreviousMaintainedUntil
 		m.generations[pointer.Previous] = previous
 	}
-	for id, run := range prepared.rolledBackRuns {
-		run.ActivePointer, run.RollbackEligible = pointer.Active, false
-		m.runs[id] = copyRun(run)
+	for _, displaced := range prepared.rolledBackRuns {
+		displaced.Run.ActivePointer, displaced.Run.RollbackEligible = pointer.Active, false
+		moved = append(moved, displaced)
 	}
+	for _, change := range moved {
+		m.runs[change.Run.ID] = copyRun(change.Run)
+	}
+	return moved
 }
 
 // refuseTerminalOnlyGeneration refuses a generation with run history but no

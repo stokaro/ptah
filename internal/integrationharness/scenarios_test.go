@@ -115,6 +115,16 @@ func TestSQLServerCompatibleScenariosAreExplicit(t *testing.T) {
 	}
 }
 
+// The matrix starts ClickHouse lines for the scenarios below. A flag that goes
+// leaves a run that skips everything.
+func TestClickHouseCompatibleScenariosAreExplicit(t *testing.T) {
+	c := qt.New(t)
+	compatible := slices.DeleteFunc(integrationharness.GetAllScenarios(), func(scenario integrationharness.TestScenario) bool {
+		return !scenario.ClickHouseCompatible
+	})
+	c.Assert(scenarioNames(compatible), qt.ContentEquals, []string{"cleanup_support", "dynamic_clickhouse_mergetree_engine"})
+}
+
 func scenarioNames(scenarios []integrationharness.TestScenario) []string {
 	names := make([]string, 0, len(scenarios))
 	for _, scenario := range scenarios {

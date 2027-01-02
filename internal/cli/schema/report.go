@@ -7,21 +7,19 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/drift"
-	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
-	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerdiagnostic"
 )
 
 // humanOutput is where `schema plan` writes for a person.
 //
-// Under --json the document is the output, so everything written for a person
+// Under --format json the document is the output, so everything written for a person
 // goes to standard error. A `Planned schema changes:` block in front of the
 // document would reach a caller as a parse error rather than as a help.
 func (o schemaPlanOptions) humanOutput(cmd *cobra.Command) io.Writer {
@@ -40,22 +38,7 @@ func (o schemaApplyOptions) humanOutput(cmd *cobra.Command) io.Writer {
 	return cmd.OutOrStdout()
 }
 
-// disableJSONEnvBinding keeps --json off the PTAH_* binding every other flag
-// on the verb has.
-//
-// --json decides what standard output is, so it belongs to the invocation.
-// PTAH_JSON is also what `ptah migrations up --json` and the other versioned
-// verbs read, and an environment that exported it for them would turn every
-// `schema plan` and `schema apply` there into a JSON run, changing the output
-// of commands that never asked for a document. A caller that parses the
-// document types the flag.
-func disableJSONEnvBinding(flags *pflag.FlagSet, name string) {
-	if err := cmdflags.DisableEnvBinding(flags, name); err != nil {
-		panic(err)
-	}
-}
-
-// resultDocument is the one --json document a verb writes on standard output.
+// resultDocument is the one --format json document a verb writes on standard output.
 //
 // It is written on the failing path as well as the successful one, because the
 // caller that most needs the result is the one whose run stopped. It is written
@@ -71,7 +54,7 @@ func newResultDocument(cmd *cobra.Command, enabled bool) *resultDocument {
 	return &resultDocument{enabled: enabled, out: cmd.OutOrStdout()}
 }
 
-// write writes report, and does nothing without --json or when a document was
+// write writes report, and does nothing without --format json or when a document was
 // already written.
 func (d *resultDocument) write(report any) error {
 	if !d.enabled || d.written {
@@ -88,7 +71,7 @@ func (d *resultDocument) writeOnPanic(report any) {
 }
 
 // writeReport writes one JSON document to w, indented the way `ptah
-// migrations up --json` indents its own.
+// migrations up --format json` indents its own.
 func writeReport(w io.Writer, report any) error {
 	encoder := json.NewEncoder(w)
 	encoder.SetIndent("", "  ")
@@ -102,9 +85,7 @@ func writeReport(w io.Writer, report any) error {
 // before its RunE starts. Provider processes never write to that stream.
 func reportProviderFailure(cmd *cobra.Command, err error) error {
 	err = dburldisplay.RedactRecordedError(cmd.Context(), err)
-	jsonOutput, _ := cmd.Flags().GetBool("json")
-	format, _ := cmd.Flags().GetString("format")
-	if jsonOutput || flagvalue.Is(format, "json") {
+	if outputformat.Requested(cmd.Flags()) {
 		var report any
 		switch cmd.Name() {
 		case "plan":

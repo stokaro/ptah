@@ -15,6 +15,7 @@ import (
 var atlasLazyDataSourceTypes = map[string]struct{}{
 	"aws_rds_token":             {},
 	"azure_db_token":            {},
+	"blob_dir":                  {},
 	"databricks_lakebase_token": {},
 	"composite_schema":          {},
 	"external":                  {},
@@ -171,6 +172,9 @@ func (e *atlasEvaluator) collectDataSources(blocks []*hclsyntax.Block) error {
 		}
 		if block.Labels[0] == "azure_db_token" && e.parser.rejectAzureDBToken {
 			return azureDBTokenRefusal()
+		}
+		if block.Labels[0] == "blob_dir" && e.parser.rejectBlobDir {
+			return blobDirRefusal()
 		}
 		if _, ok := atlasLazyDataSourceTypes[block.Labels[0]]; !ok || block.Labels[0] == "cloud_databases" && e.parser.rejectCloudDatabases {
 			return unsupported(block.Type+"."+block.Labels[0], block.TypeRange)

@@ -33,6 +33,13 @@ func PinSnapshot(ctx context.Context, source string) (Pin, error) {
 
 // ReopenSource revalidates the file or snapshot represented by a pin.
 func ReopenSource(ctx context.Context, pin Pin) (*Dataset, error) {
+	if pin.definition != nil {
+		opened, err := pin.definition.open()
+		if err != nil {
+			return nil, &unreadable{err: err}
+		}
+		return verifyPin(opened, pin)
+	}
 	if pin.archiveSource == "" {
 		return Reopen(pin)
 	}

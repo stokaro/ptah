@@ -1,12 +1,12 @@
 package chast
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // ModifyRefreshKind identifies an in-place change to a refreshable
@@ -51,48 +51,7 @@ func (v *ModifyRefresh) Validate() error {
 
 func refreshCodec() schemaext.Codec {
 	schedule := chschema.RefreshCodecs()[0]
-	value := func(payload schemaext.Payload) (*ModifyRefresh, error) {
-		v, ok := payload.(*ModifyRefresh)
-		if !ok {
-			return nil, fmt.Errorf("%w: expected ClickHouse MODIFY REFRESH, got %T", schemaext.ErrInvalidValue, payload)
-		}
-		return v, v.Validate()
-	}
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		v, err := value(payload)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(v)
-	}
-	return schemaext.Codec{
-		Prototype: &ModifyRefresh{}, Representation: schemaext.Operation, Version: 1,
-		Definition: json.RawMessage(fmt.Sprintf(`{"schedule":%s}`, schedule.Definition)),
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			v, err := value(payload)
-			if err != nil {
-				return nil, err
-			}
-			return v.CloneExtension(), nil
-		},
-		Encode: encode, Canonical: encode,
-		Decode: func(data json.RawMessage) (schemaext.Payload, error) {
-			fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
-			if err != nil {
-				return nil, err
-			}
-			if len(fields) != 1 || fields["schedule"] == nil {
-				return nil, fmt.Errorf("%w: ClickHouse MODIFY REFRESH requires exactly schedule", schemaext.ErrInvalidValue)
-			}
-			decoded, err := schedule.Decode(fields["schedule"])
-			if err != nil {
-				return nil, err
-			}
-			v, err := value(&ModifyRefresh{Schedule: decoded.(*chschema.DesiredRefresh).Schedule})
-			if err != nil {
-				return nil, err
-			}
-			return v, nil
-		},
-	}
+	keys := []string{"schedule"}
+	return operationCodec(&ModifyRefresh{}, fmt.Sprintf(`{"schedule":%s}`, schedule.Definition),
+		wireshape.Operation(schemaext.ObjectShape{Name: "ClickHouse MODIFY REFRESH", Allowed: keys, Required: keys}, "schedule", schedule))
 }

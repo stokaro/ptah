@@ -102,7 +102,7 @@ const calledSchemaQuery = `SELECT COALESCE(OBJECT_SCHEMA_NAME(OBJECT_ID(QUOTENAM
 // the denied one.
 func deniesCalled(ctx context.Context, q migratorext.Queryer, answer mssql.Error, name string) bool {
 	var schema string
-	if err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.SQLServer, calledSchemaQuery), name).Scan(&schema); err != nil {
+	if err := q.QueryRowContext(ctx, sqlutil.Rebind(calledSchemaQuery, platform.SQLServer), name).Scan(&schema); err != nil {
 		return false
 	}
 	return schema == "" || strings.Contains(answer.Message, "schema '"+schema+"'")
@@ -117,7 +117,7 @@ WHERE name = ? AND type IN ('P', 'PC', 'RF', 'SN', 'X') AND HAS_PERMS_BY_NAME(DB
 // namesOne reports whether the database holds one procedure called name.
 func namesOne(ctx context.Context, q migratorext.Queryer, name string) bool {
 	var count int
-	err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.SQLServer, sameNameQuery), name).Scan(&count)
+	err := q.QueryRowContext(ctx, sqlutil.Rebind(sameNameQuery, platform.SQLServer), name).Scan(&count)
 	return err == nil && count == 1
 }
 
@@ -130,7 +130,7 @@ const describeQuery = `SELECT error_number FROM sys.dm_exec_describe_first_resul
 // server then says about the batch that every path through it fails, and not that
 // it does not parse.
 func doesNotParse(ctx context.Context, q migratorext.Queryer, batch string, answers []mssql.Error) bool {
-	rows, err := q.QueryContext(ctx, sqlutil.Rebind(platform.SQLServer, describeQuery), batch)
+	rows, err := q.QueryContext(ctx, sqlutil.Rebind(describeQuery, platform.SQLServer), batch)
 	if err != nil {
 		return false
 	}

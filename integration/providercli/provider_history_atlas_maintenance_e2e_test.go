@@ -162,7 +162,7 @@ func TestProviderAtlasHistoryChecksumBatchRecovery(t *testing.T) {
 			c.Assert(reconcile, qt.IsFalse)
 			files["1_one.sql"] = `CREATE TABLE "edited_source" ("id" INTEGER);`
 			_, err = atlasChecksumRunner(c, fresh, files).VerifyAppliedChecksums(c.Context())
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, "(?s)migration 1 checksum mismatch: .*")
 		})
 	}
 }

@@ -106,16 +106,19 @@ func TestConformanceOfTheFixtureProvider(t *testing.T) {
 	c.Assert(report.Provider.ID, qt.Equals, "example.org/fixture")
 }
 
-// buildConformanceCommand builds the suite's command from the in-tree SDK.
+// buildConformanceCommand builds the suite's command from the in-tree SDK, once
+// for the package.
 func buildConformanceCommand(c *qt.C) string {
 	c.Helper()
-	command := filepath.Join(c.TempDir(), "ptah-provider-conformance.exe")
-	build := exec.CommandContext(c.Context(), "go", "build", "-o", command, "./cmd/ptah-provider-conformance")
-	build.Dir = fixtureSDK(c)
-	build.Env = append(os.Environ(), "GOWORK=off")
-	output, err := build.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
-	return command
+	return cachedFixture(c, "the conformance command", func(output string) string {
+		command := filepath.Join(output, "ptah-provider-conformance.exe")
+		build := exec.CommandContext(c.Context(), "go", "build", "-o", command, "./cmd/ptah-provider-conformance")
+		build.Dir = fixtureSDK(c)
+		build.Env = append(os.Environ(), "GOWORK=off")
+		combined, err := build.CombinedOutput()
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", combined))
+		return command
+	})
 }
 
 // The command runs the same suite against an executable and prints the

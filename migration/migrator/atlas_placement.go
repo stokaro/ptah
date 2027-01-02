@@ -31,13 +31,13 @@ func (m *Migrator) refuseStrandedAtlasHistory(ctx context.Context) error {
 	if connected == "" || connected == m.migrationsSchema {
 		return nil
 	}
-	rows, err := m.conn.QueryContext(ctx, sqlutil.Rebind(m.connectionDialect(), `
+	rows, err := m.conn.QueryContext(ctx, sqlutil.Rebind(`
 		SELECT n.nspname
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relname = ?
 		  AND c.relkind IN ('r', 'p')
-		  AND n.nspname IN (?, ?)`),
+		  AND n.nspname IN (?, ?)`, m.connectionDialect()),
 		m.migrationsTable, m.migrationsSchema, connected,
 	)
 	if err != nil {

@@ -37,11 +37,18 @@ type DatasetStep struct {
 	// Snapshot names a ZIP containing dataset.yaml and its CSVs. The value
 	// is a local path or an S3, Google Cloud Storage, or Azure Blob Storage URL.
 	Snapshot string `yaml:"snapshot"`
+	// Definition is a dataset an Atlas test file declares. The reader of that
+	// format sets it.
+	Definition *DatasetDefinition `yaml:"-"`
 }
 
 func (s *DatasetStep) validate() error {
 	manifest, snapshot := strings.TrimSpace(s.Manifest), strings.TrimSpace(s.Snapshot)
 	switch {
+	case s.Definition != nil && (manifest != "" || snapshot != ""):
+		return fmt.Errorf("dataset takes either a definition or a file")
+	case s.Definition != nil:
+		return nil
 	case manifest == "" && snapshot == "":
 		return fmt.Errorf("dataset requires a manifest or snapshot")
 	case manifest != "" && snapshot != "":
@@ -51,6 +58,10 @@ func (s *DatasetStep) validate() error {
 }
 
 func (s *DatasetStep) sourceKey() string {
+	if s.Definition != nil {
+		// Two files can declare a dataset under one name.
+		return fmt.Sprintf("definition:%p", s.Definition)
+	}
 	if snapshot := strings.TrimSpace(s.Snapshot); snapshot != "" {
 		return "snapshot:" + snapshot
 	}
@@ -58,6 +69,9 @@ func (s *DatasetStep) sourceKey() string {
 }
 
 func (s *DatasetStep) pin(ctx context.Context) (dataset.Pin, error) {
+	if s.Definition != nil {
+		return s.Definition.definition.Pin()
+	}
 	if snapshot := strings.TrimSpace(s.Snapshot); snapshot != "" {
 		return dataset.PinSnapshot(ctx, snapshot)
 	}
@@ -80,6 +94,9 @@ type DatasetRecord struct {
 	// Seed selects the rows of a sampled table and drives every generator.
 	Seed   int64          `json:"seed"`
 	Tables []DatasetTable `json:"tables"`
+	// Skipped lists the files of a directory that name no table of the
+	// database.
+	Skipped []string `json:"skipped,omitempty"`
 }
 
 // DatasetTable is what a dataset step did to one table, in load order.
@@ -90,6 +107,9 @@ type DatasetTable struct {
 	// File and FileSHA256 identify a CSV file, named as the manifest names it.
 	File       string `json:"file,omitempty"`
 	FileSHA256 string `json:"file_sha256,omitempty"`
+	// SkippedColumns lists the columns of a file in a directory that the table
+	// does not have. Their values were not loaded.
+	SkippedColumns []string `json:"skipped_columns,omitempty"`
 	// RowsRead counts the rows of the file, or the rows generated.
 	RowsRead int `json:"rows_read"`
 	// RowsWithoutParent counts the rows of the file left out because a
@@ -205,23 +225,34 @@ func loadedText(record dataset.Record) string {
 		loaded += table.RowsLoaded
 		notStored += table.RowsNotStored
 	}
-	text := fmt.Sprintf("loaded %d row(s) into %d table(s) from %s sha256:%s",
-		loaded, len(record.Tables), record.Manifest, record.SHA256[:16])
-	if notStored > 0 {
-		text += fmt.Sprintf("; the server did not store %d more row(s), as when a BEFORE trigger returns NULL", notStored)
+	parts := []string{fmt.Sprintf("loaded %d row(s) into %d table(s) from %s sha256:%s",
+		loaded, len(record.Tables), record.Manifest, record.SHA256[:16])}
+	if len(record.Skipped) > 0 {
+		parts = append(parts, "skipped "+strings.Join(record.Skipped, ", ")+", which names no table of the database")
 	}
-	return text
+	for _, table := range record.Tables {
+		if len(table.SkippedColumns) > 0 {
+			parts = append(parts, fmt.Sprintf("skipped column(s) %s of %s, which %s does not have",
+				strings.Join(table.SkippedColumns, ", "), table.File, table.Table))
+		}
+	}
+	if notStored > 0 {
+		parts = append(parts, fmt.Sprintf("the server did not store %d more row(s), as when a BEFORE trigger returns NULL", notStored))
+	}
+	return strings.Join(parts, "; ")
 }
 
 func datasetRecord(record dataset.Record) *DatasetRecord {
 	converted := &DatasetRecord{
 		Manifest: record.Manifest, SHA256: record.SHA256, SnapshotSHA256: record.SnapshotSHA256, Seed: record.Seed,
-		Tables: make([]DatasetTable, 0, len(record.Tables)),
+		Skipped: record.Skipped,
+		Tables:  make([]DatasetTable, 0, len(record.Tables)),
 	}
 	for _, table := range record.Tables {
 		entry := DatasetTable{
 			Table: table.Table, Source: table.Source, File: table.File, FileSHA256: table.FileSHA256,
-			RowsRead: table.RowsRead, RowsWithoutParent: table.RowsWithoutParent, RowsLoaded: table.RowsLoaded,
+			SkippedColumns: table.SkippedColumns,
+			RowsRead:       table.RowsRead, RowsWithoutParent: table.RowsWithoutParent, RowsLoaded: table.RowsLoaded,
 			RowsNotStored: table.RowsNotStored, Sample: table.Sample,
 		}
 		for _, mask := range table.Masks {
@@ -242,6 +273,9 @@ func datasetTableText(table DatasetTable) string {
 	fmt.Fprintf(&b, ": %d read", table.RowsRead)
 	if table.RowsWithoutParent > 0 {
 		fmt.Fprintf(&b, ", %d without a kept parent", table.RowsWithoutParent)
+	}
+	if len(table.SkippedColumns) > 0 {
+		fmt.Fprintf(&b, ", skipped column(s) %s", strings.Join(table.SkippedColumns, ", "))
 	}
 	if table.Sample != "" {
 		fmt.Fprintf(&b, ", sample %s", table.Sample)

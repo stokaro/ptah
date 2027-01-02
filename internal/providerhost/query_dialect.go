@@ -94,6 +94,15 @@ func lexicalRules(declared *protocol.QueryLexical) descriptor.Lexical {
 		// The lexer reads it for a backtick-quoted name; the writer reads it
 		// from the spelling, see querySpelling.
 		IdentifierBackslashEscapes: declared.GetIdentifierBackslashEscapes(),
+		LineComments:               slices.Clone(declared.GetLineComments()),
+		LineCommentsEndAtLineFeed:  declared.GetLineCommentsEndAtLineFeed(),
+		AlternativeQuoting:         declared.GetAlternativeQuoting(),
+		UnicodeQuotes:              declared.GetUnicodeQuotes(),
+		ControlAndHexEscapes:       declared.GetControlAndHexEscapes(),
+		Whitespace:                 declared.GetWhitespace(),
+		DollarNames:                declared.GetDollarNames(),
+		DigitLeadingNames:          declared.GetDigitLeadingNames(),
+		NonASCIINames:              declared.GetNonAsciiNames(),
 	}
 }
 

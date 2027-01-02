@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
 )
@@ -45,7 +46,7 @@ type Format string
 // RegisterFormatFlag registers --format on flags, bound to target, with the
 // text format as its default.
 func RegisterFormatFlag(flags *pflag.FlagSet, target *string) {
-	flags.StringVar(target, FormatFlag, string(FormatText), "Output format: text, json, or reference")
+	outputformat.Register(flags, target, string(FormatText), "Output format: text, json, or reference")
 }
 
 // ParseFormat validates a --format value for a push to destination, ignoring

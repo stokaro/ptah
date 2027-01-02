@@ -197,7 +197,7 @@ func documentFields(c *qt.C, stdout string) []string {
 }
 
 // TestMigrateDownPlanJSONRefusedPlan_FailurePath refuses the derived plan
-// under --confirm --json. The refusal stops the run before it starts, so the
+// under --confirm --format json. The refusal stops the run before it starts, so the
 // document carries the outcome, the error and the dialect of the server the
 // run reached, and no planned versions, no status and no migration log.
 func TestMigrateDownPlanJSONRefusedPlan_FailurePath(t *testing.T) {
@@ -205,7 +205,7 @@ func TestMigrateDownPlanJSONRefusedPlan_FailurePath(t *testing.T) {
 	dir, dbPath := planExcludeDir(c, "exclude: [external_audt]\n")
 	f := documentRollback{dir: dir, dbURL: "sqlite://" + dbPath}
 
-	stdout, stderr, err := f.down("--target", "1", "--plan", "--shadow-db", devURL(c), "--confirm", "--json")
+	stdout, stderr, err := f.down("--target", "1", "--plan", "--shadow-db", devURL(c), "--confirm", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(refusedUnmatchedAudit), qt.Commentf("%s", stderr))
 	c.Assert(documentFields(c, stdout), qt.DeepEquals, []string{"command", "contract_version", "dialect", "direction", "error", "outcome"})
@@ -235,7 +235,7 @@ func TestMigrateDownPlanJSONPlanned_HappyPath(t *testing.T) {
 			dir, dbPath := noDownBodyDir(c)
 			f := documentRollback{dir: dir, dbURL: "sqlite://" + dbPath}
 
-			stdout, stderr, err := f.down(append([]string{"--target", "0", "--plan", "--shadow-db", devURL(c), "--json"}, test.args...)...)
+			stdout, stderr, err := f.down(append([]string{"--target", "0", "--plan", "--shadow-db", devURL(c), "--format=json"}, test.args...)...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 			document := decodeRunDocument(c, stdout)

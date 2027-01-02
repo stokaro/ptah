@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // Only one of the two engines records the USING clause it was given, so only
@@ -26,8 +25,9 @@ import (
 // MariaDB records the declaration on every engine that takes an index, so a
 // desired HASH against a server reporting BTREE is a real difference there.
 // MySQL records it only on MEMORY, so the same comparison on the default
-// engine would plan a rebuild the server immediately undoes. See
-// stokaro/ptah#2834.
+// engine would plan a rebuild the server immediately undoes. The catalogs here
+// hold no table, so nothing says which engine MySQL stored the index with;
+// schemadiff.TestCompare_TheMethodOfAMemoryTable reads one.
 
 func accessMethodPair(desiredType, reportedType string) (*schemamodel.Database, *catalog.Database) {
 	return &schemamodel.Database{
@@ -60,7 +60,7 @@ func TestIndexes_MariaDBAccessMethod_FailurePath(t *testing.T) {
 			desired, current := accessMethodPair(test.desiredType, test.reportedType)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, current, diff, platform.MariaDB, builtinRules(c, platform.MariaDB))
+			on(c, platform.MariaDB).indexes(desired, current, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, want)
 			c.Assert(diff.IndexRemovals(), qt.DeepEquals, want)
@@ -70,8 +70,8 @@ func TestIndexes_MariaDBAccessMethod_FailurePath(t *testing.T) {
 
 // The quiet rows, and each is a control against a different wrong fix: a
 // matching method converges, an index asking for nothing takes whatever the
-// engine chose, and MySQL does not react at all because its catalog records
-// the clause only on MEMORY.
+// engine chose, and MySQL does not react to an index of a table whose engine
+// was not read, because its catalog records the clause only on MEMORY.
 func TestIndexes_MariaDBAccessMethod_HappyPath(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -93,7 +93,7 @@ func TestIndexes_MariaDBAccessMethod_HappyPath(t *testing.T) {
 			desired, current := accessMethodPair(test.desiredType, test.reportedType)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, current, diff, test.dialect, builtinRules(c, test.dialect))
+			on(c, test.dialect).indexes(desired, current, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)

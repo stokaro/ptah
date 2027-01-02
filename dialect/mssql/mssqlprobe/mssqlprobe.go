@@ -14,10 +14,10 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqlrender"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/probetx"
 )
@@ -66,19 +66,15 @@ type probe struct {
 	undecided []int
 }
 
+var policyOwner = ownerservice.On("SQL Server security policy", platform.SQLServer)
+
 // NormalizeObjects returns every declared policy, with
 // [mssqlschema.DesiredSecurityPolicy.Normalized] attached to those the server
 // spelled. A session that could not open an isolated transaction leaves every
 // declaration unanswered.
 func (Service) NormalizeObjects(ctx context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := policyOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.NormalizationResult{}, err
-	}
-	if platform.NormalizeDialect(request.Target) != platform.SQLServer {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: SQL Server security policy normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if request.Session == nil {
 		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a probe session", schemaext.ErrInvalidValue)

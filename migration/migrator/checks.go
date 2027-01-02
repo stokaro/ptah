@@ -242,7 +242,7 @@ func parseCheckArgs(args, dialect string) (Check, error) {
 			return Check{}, fmt.Errorf(`+ptah check keep="" names no type; name the type that holds every value, or leave the key out`)
 		}
 	}
-	if statements := sqlutil.SplitStatementsForDialect(dialect, check.Assert); len(statements) > 1 {
+	if statements := sqlutil.SplitStatementsWithoutCommentsForDialect(check.Assert, dialect); len(statements) > 1 {
 		return Check{}, fmt.Errorf("+ptah check assert must be a single statement, got %d", len(statements))
 	}
 	// Drop any trailing statement terminator(s) and whitespace so drivers that
@@ -614,8 +614,8 @@ func runCheckAssertion(
 // opaque literal on the other.
 //
 // The second is a sequence, which is a side effect inside the database rather
-// than reach outside it: SQL Server's NEXT VALUE FOR and Oracle's NEXTVAL
-// advance a counter no rollback restores.
+// than reach outside it: SQL Server's NEXT VALUE FOR, Oracle's NEXTVAL and the
+// sequence functions of TiDB advance a counter no rollback restores.
 //
 // Every rule reads the effective SQL rather than the text as written, for the
 // reason the effective form exists: a MySQL-family executable comment carries
@@ -635,7 +635,7 @@ func validateCheckAssertionStatically(assertion, dialect, serverVersion string) 
 		return err
 	}
 	for _, effective := range forms {
-		if err := validateEffectiveCheckAssertion(effective, dialect); err != nil {
+		if err := validateEffectiveCheckAssertion(effective, dialect, serverVersion); err != nil {
 			return err
 		}
 	}
@@ -643,7 +643,7 @@ func validateCheckAssertionStatically(assertion, dialect, serverVersion string) 
 }
 
 // validateEffectiveCheckAssertion applies every rule to one effective form.
-func validateEffectiveCheckAssertion(effective, dialect string) error {
+func validateEffectiveCheckAssertion(effective, dialect, serverVersion string) error {
 	if err := validateCheckAssertion(effective, dialect); err != nil {
 		return err
 	}
@@ -658,7 +658,7 @@ func validateEffectiveCheckAssertion(effective, dialect string) error {
 		)
 	}
 	if checks := builtin.Lookup(dialect).Checks; checks != nil {
-		if err := checks.Validate(effective); err != nil {
+		if err := checks.Validate(effective, serverVersion); err != nil {
 			return err
 		}
 	}
@@ -692,7 +692,7 @@ func validateCheckGroups(groups []checkGroup, rule assertionRule, version versio
 }
 
 func validateCheckAssertion(effectiveSQL, dialect string) error {
-	statements := sqlutil.SplitSQLStatementsForDialect(effectiveSQL, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(effectiveSQL, dialect)
 	if len(statements) != 1 {
 		return fmt.Errorf("check assertion must be one read-only SELECT statement, got %d statements", len(statements))
 	}
@@ -720,6 +720,10 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 	// MySQL 8.0 reads five guard digits and treats any following digits as
 	// SQL. Check both readings on a five-digit server. On a six-digit
 	// server the sixth digit belongs to the guard.
+	runnable := func(string) (string, bool) { return "", false }
+	if reader, ok := builtin.Lookup(dialect).Checks.(migratorext.CommentReader); ok {
+		runnable = func(comment string) (string, bool) { return reader.RunnableComment(comment, serverVersion) }
+	}
 	widths := []int{6}
 	if server, ok := mysqlExecutableCommentServerVersion(serverVersion); ok && server < 100000 && checkLexerOptions(dialect).ExecutableComments == lexer.ExecutableCommentsMySQL {
 		widths = append(widths, 5)
@@ -729,7 +733,9 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 		for _, backslashEscapes := range []bool{false, true} {
 			options := checkLexerOptions(dialect)
 			options.BackslashEscapes = backslashEscapes
-			form, err := effectiveCheckSQLWithOptions(source, options, width, serverVersion)
+			form, err := effectiveCheckSQLWithOptions(source, checkCommentRules{
+				options: options, width: width, serverVersion: serverVersion, runnable: runnable,
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -741,15 +747,31 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 	return forms, nil
 }
 
-func effectiveCheckSQLWithOptions(
-	source string,
-	options lexer.Options,
-	width int, serverVersion string,
-) (string, error) {
-	lexr := lexer.NewLexerWithOptions(source, options)
+// checkCommentRules is how a server reads the comments of an assertion.
+type checkCommentRules struct {
+	options       lexer.Options
+	width         int
+	serverVersion string
+	// runnable returns the SQL of a comment that the server runs beside the
+	// executable ones of its dialect.
+	runnable func(comment string) (string, bool)
+}
+
+func effectiveCheckSQLWithOptions(source string, rules checkCommentRules) (string, error) {
+	lexr := lexer.NewLexerWithOptions(source, rules.options)
 	var effective strings.Builder
 	for {
 		tok := lexr.NextToken()
+		if tok.Type == lexer.TokenComment || tok.Type == lexer.TokenUnknown {
+			if body, runs := rules.runnable(tok.Value); runs {
+				expanded, err := effectiveCheckSQLWithOptions(body, rules)
+				if err != nil {
+					return "", err
+				}
+				effective.WriteString(" " + expanded + " ")
+				continue
+			}
+		}
 		switch tok.Type {
 		case lexer.TokenEOF:
 			return effective.String(), nil
@@ -757,11 +779,11 @@ func effectiveCheckSQLWithOptions(
 			effective.WriteByte(' ')
 			continue
 		case lexer.TokenUnknown:
-			comment, ok := parseExecutableComment(tok.Value, width)
+			comment, ok := parseExecutableComment(tok.Value, rules.width)
 			if !ok {
 				return "", fmt.Errorf("check assertion contains an unrecognized SQL token")
 			}
-			applies, err := executableCommentApplies(comment, serverVersion)
+			applies, err := executableCommentApplies(comment, rules.serverVersion)
 			if err != nil {
 				return "", err
 			}
@@ -769,7 +791,7 @@ func effectiveCheckSQLWithOptions(
 				effective.WriteByte(' ')
 				continue
 			}
-			expanded, err := effectiveCheckSQLWithOptions(comment.body, options, width, serverVersion)
+			expanded, err := effectiveCheckSQLWithOptions(comment.body, rules)
 			if err != nil {
 				return "", err
 			}

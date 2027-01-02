@@ -23,6 +23,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/migratesum"
 	"ptah.run/internal/ociartifact"
@@ -109,8 +110,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 	registry := requiredOCIRegistry(t)
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -147,7 +147,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", reference,
-		"--out", firstPullDir,
+		"--output", firstPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("pull output:\n%s", pullOutput))
@@ -194,7 +194,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		"migrations", "status",
 		"--db-url", databaseURL,
 		"--migrations-dir", firstDigestReference,
-		"--json",
+		"--format=json",
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("status output:\n%s", statusOutput))
@@ -333,7 +333,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", reference,
-		"--out", conflictPullDir,
+		"--output", conflictPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("post-conflict pull output:\n%s", conflictPullOutput))
@@ -359,7 +359,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", firstDigestReference,
-		"--out", pinnedPullDir,
+		"--output", pinnedPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("digest-pinned pull output:\n%s", pinnedPullOutput))
@@ -371,7 +371,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", reference,
-		"--out", latestPullDir,
+		"--output", latestPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("latest pull output:\n%s", latestPullOutput))
@@ -386,8 +386,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 	registry := requiredOCIRegistry(t)
 	adminURL := requiredPostgresE2EURL(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	adminDB, err := sql.Open("pgx", adminURL)
 	c.Assert(err, qt.IsNil)
@@ -424,7 +423,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"schema", "pull", reference,
-		"--out", pulledSchema,
+		"--output", pulledSchema,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("schema pull output:\n%s", pullOutput))
@@ -471,7 +470,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 		"migrations", "plan",
 		"--schema-file", schemaDigestReference,
 		"--db-url", databaseURL,
-		"--report", "json",
+		"--format", "json",
 		"--attach",
 		"--plain-http",
 	)
@@ -527,7 +526,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 		"migrations", "plan",
 		"--schema-file", destructiveDigestReference,
 		"--db-url", databaseURL,
-		"--report", "json",
+		"--format", "json",
 		"--check-destructive",
 		"--attach",
 		"--plain-http",
@@ -647,8 +646,7 @@ func TestOCIMigrationTagSumProvenanceE2E(t *testing.T) {
 
 	registry := requiredOCIRegistry(t)
 	repoRoot := e2eRepoRoot(t)
-	binaryPath := filepath.Join(t.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 
 	suffix := time.Now().UnixNano()
 	migrationsDir := filepath.Join(t.TempDir(), "migrations")

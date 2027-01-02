@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // CREATE FUNCTION discards type modifiers in both arguments and results.
@@ -40,9 +39,9 @@ func TestFunctionDefinitions_PostgresDiscardsRoutineTypeModifiers(t *testing.T) 
 			declared := schemamodel.Function{
 				Name: "f", Parameters: test.declaredParameters, Returns: test.declaredReturns,
 			}
-			diff := compare.FunctionDefinitionsWithDialect(declared, catalog.Function{
+			diff := on(c, platform.Postgres).function(c, declared, catalog.Function{
 				Name: "f", Parameters: test.recordedParameters, Returns: test.recordedReturns,
-			}, platform.Postgres)
+			})
 			c.Assert(diff.Changes["returns"], qt.Equals, "")
 			c.Assert(diff.Changes["parameters"], qt.Equals, "")
 			c.Assert(diff.Desired, qt.DeepEquals, declared)
@@ -72,8 +71,8 @@ func TestFunctionDefinitions_PostgresReturnTypeCaseMatchesCatalog(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			declared := schemamodel.Function{Name: "f", Returns: test.declared}
-			diff := compare.FunctionDefinitionsWithDialect(declared,
-				catalog.Function{Name: "f", Returns: test.recorded}, platform.Postgres)
+			diff := on(c, platform.Postgres).function(c, declared,
+				catalog.Function{Name: "f", Returns: test.recorded})
 			c.Assert(diff.Changes["returns"], qt.Equals, "")
 			c.Assert(diff.Desired, qt.DeepEquals, declared)
 		})
@@ -99,10 +98,8 @@ func TestFunctionDefinitions_RoutineModifierNormalizationKeepsRealChanges(t *tes
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Returns: test.declared},
-				catalog.Function{Name: "f", Returns: test.recorded}, test.dialect,
-			)
+			diff := on(c, test.dialect).function(c, schemamodel.Function{Name: "f", Returns: test.declared},
+				catalog.Function{Name: "f", Returns: test.recorded})
 			c.Assert(diff.Changes["returns"], qt.Not(qt.Equals), "")
 		})
 	}

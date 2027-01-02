@@ -2,11 +2,30 @@
 set -euo pipefail
 
 ptah_bin="${PTAH_BIN:?PTAH_BIN is required}"
+action_path="${GITHUB_ACTION_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+
+# Every relative path of a run starts at the working directory. The comment and
+# the workflow read the paths this script reports at the root of the checkout,
+# so a path that leaves the script is absolute or carries the directory.
+path_prefix=""
+working_directory="${INPUT_WORKING_DIRECTORY:-}"
+if [[ -n "$working_directory" ]]; then
+	if [[ ! -d "$working_directory" ]]; then
+		echo "working-directory $working_directory is not a directory" >&2
+		exit 2
+	fi
+	path_prefix="${working_directory%/}/"
+	cd "$working_directory"
+fi
+
 output_dir="${INPUT_OUTPUT_DIR:-}"
 if [[ -z "$output_dir" ]]; then
 	output_dir="$(mktemp -d)"
 else
 	mkdir -p "$output_dir"
+	if [[ -n "$path_prefix" ]]; then
+		output_dir="$(cd "$output_dir" && pwd)"
+	fi
 fi
 
 plan_path="$output_dir/ptah-plan.txt"
@@ -75,11 +94,25 @@ if [[ -n "${INPUT_DEV_URL:-}" && -z "${INPUT_DB_URL:-}" ]]; then
 elif [[ -n "${INPUT_DB_URL:-}" && -z "${INPUT_DEV_URL:-}" ]]; then
 	database_args=(--db-url "$INPUT_DB_URL")
 	generate_database_args=("${database_args[@]}" --migrations-dir "$migration_dir")
+elif [[ -n "${INPUT_ENV:-}" && -z "${INPUT_DB_URL:-}" ]]; then
+	# The project environment names the database.
+	database_args=()
+	generate_database_args=(--migrations-dir "$migration_dir")
 else
-	echo "Set exactly one of db-url and dev-url." >&2
+	echo "Set exactly one of db-url and dev-url, or env for a project environment that names the database." >&2
 	exit 2
 fi
-common_args=(migrations plan "${source_args[@]}" "${database_args[@]}")
+project_args=()
+if [[ -n "${INPUT_CONFIG:-}" ]]; then
+	project_args+=(--config "$INPUT_CONFIG")
+fi
+if [[ -n "${INPUT_ENV:-}" ]]; then
+	project_args+=(--env "$INPUT_ENV")
+fi
+while IFS= read -r var; do
+	project_args+=(--var "$var")
+done < <(read_lines "${INPUT_VARS:-}")
+common_args=(migrations plan "${source_args[@]}" ${database_args[@]+"${database_args[@]}"} ${project_args[@]+"${project_args[@]}"})
 if [[ "$schemas" != "$schemas_unset" ]]; then
 	common_args+=(--schemas "$schemas")
 fi
@@ -96,11 +129,14 @@ fi
 # The action and the CLI ship independently. Check the installed binary
 # before generating files. Match flag declarations so --dir-format and
 # examples in the help text cannot select a directory flag.
-directory_flag() {
+read_help() {
 	if ! help="$("$ptah_bin" migrations "$1" --help)"; then
 		echo "Could not read ptah migrations $1 --help" >&2
 		exit 2
 	fi
+}
+directory_flag() {
+	read_help "$1"
 	if grep -Eq '^[[:space:]]*--migrations-dir[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
 		echo --migrations-dir
 	elif grep -Eq '^[[:space:]]*--dir[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
@@ -111,27 +147,66 @@ directory_flag() {
 	fi
 }
 
+# The plan takes the form of its output with --format, or with --report in an
+# older CLI.
+plan_format_flag() {
+	read_help plan
+	if grep -Eq '^[[:space:]]*--format[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
+		echo --format
+	elif grep -Eq '^[[:space:]]*--report[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
+		echo --report
+	else
+		echo "ptah migrations plan requires a CLI with --format or --report" >&2
+		exit 2
+	fi
+}
+
+# An older CLI reads --config of lint as a lint policy file, and a project file
+# there ends the lint with a parse error. Its help says which file it takes.
+reads_project_file() {
+	read_help "$1"
+	grep -Eq '^[[:space:]]*--config[[:space:]]+string[[:space:]]+Path to a ptah\.yaml' <<<"$help"
+}
+
 lint_dir_flag=""
+lint_project_args=()
 validate_dir_flag=""
 hash_dir_flag=""
 if [[ "${INPUT_LINT:-true}" == "true" ]]; then
 	lint_dir_flag="$(directory_flag lint)"
+	if [[ "${#project_args[@]}" -ne 0 ]]; then
+		if [[ -z "${INPUT_CONFIG:-}" ]] || reads_project_file lint; then
+			lint_project_args=("${project_args[@]}")
+		else
+			echo "::warning::This version of ptah migrations lint cannot read the project file ${INPUT_CONFIG}, so lint ran without it. Update Ptah, or set working-directory to the directory of the file and leave config out."
+		fi
+	fi
 fi
 if [[ "${INPUT_GENERATE:-false}" == "true" && ( -e "$migration_dir/ptah.sum" || -L "$migration_dir/ptah.sum" ) ]]; then
 	validate_dir_flag="$(directory_flag validate)"
 	hash_dir_flag="$(directory_flag hash)"
 fi
+format_flag="$(plan_format_flag)"
 
 set +e
-"$ptah_bin" "${common_args[@]}" --report text >"$plan_path" 2>&1
+"$ptah_bin" "${common_args[@]}" "$format_flag" text >"$plan_path" 2>&1
 plan_status="$?"
 
-safety_args=("${common_args[@]}" --report json --check-destructive)
+safety_args=("${common_args[@]}" "$format_flag" json --check-destructive)
 if [[ "${INPUT_ALLOW_DESTRUCTIVE:-false}" == "true" ]]; then
 	safety_args+=(--allow-destructive)
 fi
 "$ptah_bin" "${safety_args[@]}" >"$safety_path" 2>"$safety_error_path"
 safety_status="$?"
+
+# reported_path prints a path of the working directory as the steps after this
+# one read it.
+reported_path() {
+	case "$1" in
+		/*) printf '%s\n' "$1" ;;
+		*) printf '%s\n' "$path_prefix$1" ;;
+	esac
+}
 
 generated_sum_path=""
 generate_status="0"
@@ -146,7 +221,7 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 	before="$(mktemp)"
 	after="$(mktemp)"
 	find "$migration_dir" -type f -name '*.sql' | LC_ALL=C sort >"$before"
-	generate_args=(migrations generate "${source_args[@]}" "${generate_database_args[@]}")
+	generate_args=(migrations generate "${source_args[@]}" "${generate_database_args[@]}" ${project_args[@]+"${project_args[@]}"})
 	if [[ -n "${INPUT_GENERATE_NAME:-}" ]]; then
 		generate_args+=(--name "$INPUT_GENERATE_NAME")
 	fi
@@ -162,7 +237,7 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 	# Never authorize an unrelated edit by hashing a directory that failed validation.
 	: >"$generate_path"
 	if [[ -n "$validate_dir_flag" ]]; then
-		"$ptah_bin" migrations validate "$validate_dir_flag" "$migration_dir" >>"$generate_path" 2>&1
+		"$ptah_bin" migrations validate "$validate_dir_flag" "$migration_dir" ${project_args[@]+"${project_args[@]}"} >>"$generate_path" 2>&1
 		generate_status="$?"
 	fi
 	if [[ "$generate_status" == 0 ]]; then
@@ -170,13 +245,15 @@ if [[ "${INPUT_GENERATE:-false}" == "true" ]]; then
 		generate_status="$?"
 	fi
 	find "$migration_dir" -type f -name '*.sql' | LC_ALL=C sort >"$after"
-	comm -13 "$before" "$after" >"$generated_list_path"
+	comm -13 "$before" "$after" | while IFS= read -r file; do
+		reported_path "$file"
+	done >"$generated_list_path"
 	rm -f "$before" "$after"
 	if [[ "$generate_status" == 0 && -n "$hash_dir_flag" && -s "$generated_list_path" ]]; then
 		"$ptah_bin" migrations hash "$hash_dir_flag" "$migration_dir" >>"$generate_path" 2>&1
 		generate_status="$?"
 		if [[ "$generate_status" == 0 ]]; then
-			generated_sum_path="$migration_dir/ptah.sum"
+			generated_sum_path="$(reported_path "$migration_dir/ptah.sum")"
 		fi
 	fi
 fi
@@ -187,6 +264,10 @@ if [[ -n "$lint_dir_flag" ]]; then
 	if [[ -n "${INPUT_DIALECT:-}" ]]; then
 		lint_args+=(--dialect "$INPUT_DIALECT")
 	fi
+	if [[ -n "${INPUT_LINT_DEV_URL:-}" ]]; then
+		lint_args+=(--dev-url "$INPUT_LINT_DEV_URL")
+	fi
+	lint_args+=(${lint_project_args[@]+"${lint_project_args[@]}"})
 	# Scope the lint to a changeset when the caller named one. Without this the
 	# action lints the whole directory on every run, which on a repository with
 	# history means reporting migrations that shipped long ago and cannot be
@@ -249,5 +330,6 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
 			printf '| Generate | exit %s, %s file(s) |\n' \
 				"$generate_status" "$(wc -l <"$generated_list_path" | tr -d ' ')"
 		fi
+		PTAH_LINT_PATH="$lint_path" PTAH_WORKING_DIRECTORY="$working_directory" node "$action_path/findings.js"
 	} >>"$GITHUB_STEP_SUMMARY"
 fi

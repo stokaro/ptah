@@ -71,13 +71,18 @@ func validateConstraintKeyParts(dialect string, node *ast.ConstraintNode) error 
 	if node == nil {
 		return nil
 	}
+	if node.Type == ast.AssumeConstraint {
+		if err := refuseAssumption(dialect, node.Name, "of this statement"); err != nil {
+			return err
+		}
+	}
 	switch node.Type {
 	case ast.UniqueConstraint, ast.PrimaryKeyConstraint:
 		if hasNamedColumn(node.Columns) || constraintHasEffectiveColumnPart(node.ColumnParts) {
 			return nil
 		}
 		return emptyKeyPartsError(dialect, constraintKind(node.Type), node.Name, "at least one column")
-	case ast.CheckConstraint:
+	case ast.CheckConstraint, ast.AssumeConstraint:
 		if strings.TrimSpace(node.Expression) != "" {
 			return nil
 		}

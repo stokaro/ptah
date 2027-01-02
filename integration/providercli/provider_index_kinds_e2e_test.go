@@ -174,7 +174,7 @@ func introspectsTheItemsTable(t *testing.T, connected string, engines []provider
 	out := c.TempDir()
 
 	_, diagnostics, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", connected,
-		"--db-url", strings.Replace(f.address, "fixture:", connected+":", 1), "--out", out, "--single-file"})
+		"--db-url", strings.Replace(f.address, "fixture:", connected+":", 1), "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -370,7 +370,7 @@ func TestProviderIndexKindsHCLExport_HappyPath(t *testing.T) {
 	out := filepath.Join(c.TempDir(), "schema.hcl")
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"schema", "export", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--to", "hcl", "--root-dir", models, "--out", out})
+		"--to", "hcl", "--root-dir", models, "--output", out})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(out)

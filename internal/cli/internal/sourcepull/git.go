@@ -39,7 +39,7 @@ func FetchGit(ctx context.Context, raw string, f Flags, kind Kind) (gitsource.Re
 	})
 }
 
-// GitReport is the --json document of a Git pull.
+// GitReport is the --format json document of a Git pull.
 type GitReport struct {
 	Source        string       `json:"source"`
 	Reference     string       `json:"reference"`

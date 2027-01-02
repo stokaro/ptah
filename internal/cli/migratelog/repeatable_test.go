@@ -48,7 +48,7 @@ func TestLogJSON_NamesARepeatableMigration(t *testing.T) {
 	c := qt.New(t)
 	url := repeatableFixture(c)
 
-	stdout := runLog(c, "--db-url", url, "--json")
+	stdout := runLog(c, "--db-url", url, "--format=json")
 
 	records := decodeAttempts(c, stdout)
 	c.Assert(records, qt.HasLen, 2)

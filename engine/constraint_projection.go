@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaprojection"
 )
@@ -76,7 +78,7 @@ func validateConstraintRequest(request schemaprojection.ConstraintRequest) error
 			if operand.Name == "" || builder.TableParts(operand.Schema, operand.TableName).Key() != parent {
 				return fmt.Errorf("%w: constraint operand has no name or belongs to another table", schemaprojection.ErrInvalid)
 			}
-			identity := builder.ConstraintParts(operand.Schema, operand.TableName, operand.Name).Key()
+			identity := constraintKey(request.Identifiers, *operand)
 			if key != (objectidentity.Key{}) && key != identity {
 				return fmt.Errorf("%w: constraint replacement changes identity", schemaprojection.ErrInvalid)
 			}
@@ -86,17 +88,28 @@ func validateConstraintRequest(request schemaprojection.ConstraintRequest) error
 			return fmt.Errorf("%w: absent or duplicate constraint transition", schemaprojection.ErrInvalid)
 		}
 		seen[key] = true
-		if !matchesConstraintOperand(change.Before, request.Before.Constraints, key, builder) ||
-			!matchesConstraintOperand(change.After, request.After.Constraints, key, builder) {
+		if !matchesConstraintOperand(change.Before, request.Before.Constraints, key, request.Identifiers) ||
+			!matchesConstraintOperand(change.After, request.After.Constraints, key, request.Identifiers) {
 			return fmt.Errorf("%w: constraint transition disagrees with captured state", schemaprojection.ErrInvalid)
 		}
 	}
 	return nil
 }
 
-func matchesConstraintOperand(operand *catalog.Constraint, constraints []catalog.Constraint, key objectidentity.Key, builder objectidentity.Builder) bool {
+// constraintKey identifies a constraint by its table and name, and by its kind
+// where the engine keeps the names of each kind apart, as MySQL does for a
+// foreign key, a CHECK and a key of one table.
+func constraintKey(semantics identifier.Semantics, constraint catalog.Constraint) objectidentity.Key {
+	id := objectidentity.NewBuilder(semantics).ConstraintParts(constraint.Schema, constraint.TableName, constraint.Name)
+	if kind := strings.ToUpper(strings.TrimSpace(constraint.Type)); semantics.ConstraintNamesPerType {
+		id.Signature = objectidentity.NewParts(objectidentity.Part{Source: kind, Normalized: kind})
+	}
+	return id.Key()
+}
+
+func matchesConstraintOperand(operand *catalog.Constraint, constraints []catalog.Constraint, key objectidentity.Key, semantics identifier.Semantics) bool {
 	for _, constraint := range constraints {
-		if builder.ConstraintParts(constraint.Schema, constraint.TableName, constraint.Name).Key() == key {
+		if constraintKey(semantics, constraint) == key {
 			return operand != nil && reflect.DeepEqual(*operand, constraint)
 		}
 	}
@@ -119,7 +132,7 @@ func validateProjectedTable(request schemaprojection.ConstraintRequest, state sc
 	}
 	clear(seen)
 	for _, constraint := range state.Constraints {
-		key := builder.ConstraintParts(constraint.Schema, constraint.TableName, constraint.Name).Key()
+		key := constraintKey(request.Identifiers, constraint)
 		if builder.TableParts(constraint.Schema, constraint.TableName).Key() != parent || (constraint.Name != "" && seen[key]) {
 			return fmt.Errorf("%w: duplicate or misowned projected constraint", schemaprojection.ErrInvalid)
 		}

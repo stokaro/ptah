@@ -64,7 +64,7 @@ func TestSchemaExportExposureOmitsHiddenColumns(t *testing.T) {
 			outPath := filepath.Join(resolvedTempDir(c), "out")
 
 			args := append([]string{
-				"--to", test.format, "--root-dir", dir, "--out", outPath,
+				"--to", test.format, "--root-dir", dir, "--output", outPath,
 			}, test.extra...)
 			_, stderr, err := runSchemaExport(args...)
 
@@ -100,7 +100,7 @@ func TestSchemaExportExposureAllowlistWithholdsUndeclaredColumns(t *testing.T) {
 			outPath := filepath.Join(resolvedTempDir(c), "out")
 
 			args := append([]string{
-				"--to", test.format, "--root-dir", dir, "--out", outPath,
+				"--to", test.format, "--root-dir", dir, "--output", outPath,
 				"--api-field-policy", "allowlist",
 			}, test.extra...)
 			_, stderr, err := runSchemaExport(args...)
@@ -139,7 +139,7 @@ func TestSchemaExportExposureRefusesAnUnknownPolicy(t *testing.T) {
 			outPath := filepath.Join(resolvedTempDir(c), "out")
 
 			args := append([]string{
-				"--to", test.format, "--root-dir", dir, "--out", outPath,
+				"--to", test.format, "--root-dir", dir, "--output", outPath,
 				"--api-field-policy", "strict",
 			}, test.extra...)
 			_, stderr, err := runSchemaExport(args...)
@@ -175,7 +175,7 @@ type User struct {
 	c.Assert(os.WriteFile(filepath.Join(dir, "model.go"), []byte(source), 0o600), qt.IsNil)
 	outPath := filepath.Join(resolvedTempDir(c), "out")
 
-	_, stderr, err := runSchemaExport("--to", "openapi-v3", "--root-dir", dir, "--out", outPath)
+	_, stderr, err := runSchemaExport("--to", "openapi-v3", "--root-dir", dir, "--output", outPath)
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(stderr+err.Error(), qt.Contains, "nome")

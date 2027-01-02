@@ -1,7 +1,7 @@
 // Package mysqlcomparison holds the rules MySQL and MariaDB give the shared
-// schema comparison ([schemacomparison.Rules]): how an index definition and a
-// generated column's expression read on the two engines, and which index the
-// server built for a foreign key. The built-in runtime registers them on its
+// schema comparison ([schemacomparison.Rules]): how an index definition, the
+// method of a primary key and a generated column's expression read on the two
+// engines, and which index the server built for a foreign key. The built-in runtime registers them on its
 // MySQL and MariaDB targets, so the shared comparison holds no knowledge of
 // either engine of its own.
 package mysqlcomparison
@@ -21,18 +21,57 @@ import (
 	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/mysqlname"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/schemaprep"
 )
 
 // Rules returns the comparison rules of dialect, MySQL or MariaDB. The two
 // engines differ in the access methods they record and in which index can back
 // a foreign key, and the rules ask dialect's descriptor and the helpers they
 // share with the reader about both.
+//
+// Whether MySQL keeps an index's access method depends on the storage engine
+// of the table, which a read reports on the table. The rules therefore bind to
+// a read ([schemacomparison.Rules.Read]), and unbound they know no engine.
 func Rules(dialect string) schemacomparison.Rules {
 	return schemacomparison.Rules{
 		Indexes:              Indexes{dialect: dialect},
+		Constraints:          Constraints{dialect: dialect},
 		GeneratedExpressions: GeneratedExpressions{quoting: normalize.QuotingOf(dialect)},
 		ForeignKeyIndexes:    foreignKeyIndexes.Get(dialect),
+		Read:                 readRules{dialect: dialect},
 	}
+}
+
+// readRules binds the rules of dialect to a read.
+type readRules struct{ dialect string }
+
+// RulesFor returns registered with the index and the constraint rules knowing
+// the storage engine of each table of current.
+func (r readRules) RulesFor(current *catalog.Database, registered schemacomparison.Rules) schemacomparison.Rules {
+	engines := tableEnginesOf(current)
+	registered.Indexes = Indexes{dialect: r.dialect, engines: engines}
+	registered.Constraints = Constraints{dialect: r.dialect, engines: engines}
+	return registered
+}
+
+// tableEngines are the storage engines of the tables of one read, by the name
+// the read qualifies each with. A table it does not hold has an engine nobody
+// read.
+type tableEngines map[string]string
+
+func tableEnginesOf(current *catalog.Database) tableEngines {
+	if current == nil {
+		return nil
+	}
+	engines := make(tableEngines, len(current.Tables))
+	for _, table := range current.Tables {
+		// A value of another type is refused where the options are compared.
+		options, _, err := schemaext.FacetAs[*mysqlschema.ObservedTable](table.Facets, mysqlschema.TableKind)
+		if err == nil && options != nil {
+			engines[table.QualifiedName()] = options.Engine
+		}
+	}
+	return engines
 }
 
 // foreignKeyIndexes holds the foreign key index rules each descriptor states.
@@ -71,6 +110,7 @@ var foreignKeyIndexes = descriptortable.New(func(described descriptor.Dialect) F
 // take as the drop and the add in one statement (stokaro/ptah#3853).
 type Indexes struct {
 	dialect string
+	engines tableEngines
 }
 
 // NeedsIndexKeyParts recognizes the keys that STATISTICS describes more
@@ -97,14 +137,14 @@ func (Indexes) NeedsIndexKeyParts(index catalog.Index) bool {
 // line up with the declaration, and the shared comparison compares the names
 // it was read with.
 func (i Indexes) OptionsEqual(desired schemamodel.Index, current catalog.Index) bool {
-	if methodChanged(desired, current, i.dialect) || desired.Comment != current.Comment || !sameParser(desired.Facets, current.Facets) {
+	if i.methodChanged(desired, current) || desired.Comment != current.Comment || !sameParser(desired.Facets, current.Facets) {
 		return false
 	}
 	if current.KeyPartsIncomplete {
 		return true
 	}
-	desiredParts := declaredParts(desired)
-	currentParts := reportedParts(current)
+	desiredParts := schemaprep.IndexKey(desired)
+	currentParts := schemaprep.ReportedIndexKey(current)
 	if len(desiredParts) != len(currentParts) {
 		// A different number of key parts is the shared comparison's to report.
 		return true
@@ -130,40 +170,42 @@ func (Indexes) RenameCarries(schemaext.Kind) bool {
 // Both sides go through one classifier, which is what keeps this from becoming
 // a string comparison that agrees with the renderer today and stops agreeing
 // the moment either spelling moves.
-func methodChanged(desired schemamodel.Index, current catalog.Index, dialect string) bool {
+func (i Indexes) methodChanged(desired schemamodel.Index, current catalog.Index) bool {
 	if !mysqlindex.KindOf(desired.Type).SatisfiedBy(mysqlindex.KindOf(current.Method)) {
 		return true
 	}
 	// The USING clause is a second question about the same field, and it needs
-	// the dialect because only one of the two engines records what was asked
-	// for. [mysqlindex.MethodSatisfiedBy] carries the per-engine measurement.
-	return !mysqlindex.MethodSatisfiedBy(dialect, desired.Type, current.Method)
+	// the dialect and the storage engine, because MySQL keeps what was asked
+	// for on some engines only. [mysqlindex.MethodSatisfiedBy] carries the
+	// measurement.
+	return !mysqlindex.MethodSatisfiedBy(i.dialect, i.engines[current.QualifiedTableName()], desired.Type, current.Method)
 }
 
-// declaredParts are the key parts of a declared index, or its fields as
-// ascending parts where it declares no parts.
-func declaredParts(index schemamodel.Index) []schemamodel.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
-	}
-	parts := make([]schemamodel.IndexPart, len(index.Fields))
-	for position, field := range index.Fields {
-		parts[position] = schemamodel.IndexPart{Name: field}
-	}
-	return parts
+// Constraints compares the access method of a MySQL or MariaDB primary key,
+// which both engines keep on the index that holds the key.
+type Constraints struct {
+	dialect string
+	engines tableEngines
 }
 
-// reportedParts are the key parts of a reported index, or its columns as
-// ascending parts where the reader reported no parts.
-func reportedParts(index catalog.Index) []catalog.IndexPart {
-	if len(index.Parts) > 0 {
-		return index.Parts
+// OptionsChanged reports whether a primary key asks for another access method
+// than the held key has, where the server keeps one; see
+// [mysqlindex.MethodSatisfiedBy]. Every other constraint answers false.
+func (c Constraints) OptionsChanged(desired schemamodel.Constraint, current catalog.Constraint) bool {
+	if !strings.EqualFold(desired.Type, "PRIMARY KEY") {
+		return false
 	}
-	parts := make([]catalog.IndexPart, len(index.Columns))
-	for position, column := range index.Columns {
-		parts[position] = catalog.IndexPart{Name: column}
+	held := ""
+	if current.UsingMethod != nil {
+		held = *current.UsingMethod
 	}
-	return parts
+	return !mysqlindex.MethodSatisfiedBy(c.dialect, c.engines[current.QualifiedTableName()], desired.UsingMethod, held)
+}
+
+// Rebuild returns the declared key as it is: a method the declaration leaves
+// out is the server's to choose.
+func (Constraints) Rebuild(desired schemamodel.Constraint, _ catalog.Constraint) schemamodel.Constraint {
+	return desired
 }
 
 // GeneratedExpressions reads the expression of a MySQL or MariaDB generated
@@ -247,7 +289,7 @@ func (f ForeignKeyIndexes) BackingIndexes(
 	key catalog.Constraint,
 	semantics identifier.Semantics,
 ) []catalog.Index {
-	columns := uniqueStringsPreserveOrder(key.ColumnNamesOrDefault())
+	columns := schemaprep.WithoutRepeats(key.ColumnNamesOrDefault())
 	if len(columns) == 0 {
 		return nil
 	}
@@ -382,41 +424,13 @@ func indexBacksForeignKey(
 	if !known || len(parts) < len(columns) {
 		return false
 	}
-	return sameColumnNames(semantics, columns, parts[:len(columns)])
+	return schemaprep.SameColumnNames(semantics, columns, parts[:len(columns)])
 }
 
 // identifiersEqual compares two index names under the target's own rules.
 func identifiersEqual(semantics identifier.Semantics, left, right string) bool {
 	return semantics.IndexIdentityKey(strings.TrimSpace(left)) ==
 		semantics.IndexIdentityKey(strings.TrimSpace(right))
-}
-
-// sameColumnNames compares two column lists in order, under the target's
-// column-name comparison.
-func sameColumnNames(semantics identifier.Semantics, left, right []string) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for position, name := range left {
-		if semantics.ColumnIdentityKey(name) != semantics.ColumnIdentityKey(right[position]) {
-			return false
-		}
-	}
-	return true
-}
-
-// uniqueStringsPreserveOrder drops the repeats of values, keeping the first.
-func uniqueStringsPreserveOrder(values []string) []string {
-	result := make([]string, 0, len(values))
-	seen := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		if _, ok := seen[value]; ok {
-			continue
-		}
-		seen[value] = struct{}{}
-		result = append(result, value)
-	}
-	return result
 }
 
 func sameParser(desired, current schemaext.Facets) bool {

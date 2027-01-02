@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"oras.land/oras-go/v2/registry"
+
+	"ptah.run/internal/ecrref"
 )
 
 const (
@@ -70,6 +72,17 @@ type Reference struct {
 	// object is the canonical object-storage reference, for an artifact kept
 	// in a bucket rather than a registry. See [Reference.IsObjectStorage].
 	object string
+	// ecr says how to sign in to the registry of an ecr:// reference, and is
+	// zero for every other one, whose login the credential chain holds.
+	ecr ecrref.SignIn
+}
+
+// IsRegistryRef reports whether raw names an artifact in a registry, in one of
+// the two spellings [ParseRef] reads. Commands ask it where a registry can do
+// something a bucket or a directory cannot, so that both spellings of one
+// repository reach the same code.
+func IsRegistryRef(raw string) bool {
+	return strings.HasPrefix(raw, Scheme) || ecrref.Is(raw)
 }
 
 // layoutReference is the reference a layout endpoint reports having written to.
@@ -85,8 +98,9 @@ func layoutReference(raw, tag string) Reference {
 // rather than a registry.
 func (r Reference) IsLayout() bool { return r.layout != "" }
 
-// ParseRef parses an oci://registry/repository[:tag][@digest] reference.
-// An omitted selector resolves to :latest.
+// ParseRef parses an oci://registry/repository[:tag][@digest] reference, or the
+// ecr:// form of one, which [ecrref] describes. An omitted selector resolves to
+// :latest.
 //
 // A reference may name a tag and a digest together, which is the shape a
 // promotion pipeline emits: "the artifact we call :release, resolved to these
@@ -98,6 +112,14 @@ func ParseRef(raw string) (Reference, error) {
 		return Reference{}, fmt.Errorf("%w: reference must not be empty or contain surrounding whitespace", ErrInvalidReference)
 	}
 	value, ok := strings.CutPrefix(raw, Scheme)
+	var signIn ecrref.SignIn
+	if ecrref.Is(raw) {
+		parsed, err := ecrref.Parse(raw)
+		if err != nil {
+			return Reference{}, fmt.Errorf("%w: %w", ErrInvalidReference, err)
+		}
+		value, ok, signIn = parsed.Registry+"/"+parsed.Path, true, parsed.SignIn
+	}
 	if !ok {
 		return Reference{}, fmt.Errorf("%w: expected %s prefix", ErrInvalidReference, Scheme)
 	}
@@ -122,6 +144,7 @@ func ParseRef(raw string) (Reference, error) {
 		selector:   selector,
 		tag:        tag,
 		digest:     isDigest,
+		ecr:        signIn,
 	}, nil
 }
 
@@ -196,8 +219,8 @@ func (r Reference) Tag() string {
 	return r.tag
 }
 
-// PinnedString renders the canonical oci:// form that selects digest exactly,
-// which is the reference an operator should adopt to stop depending on a tag.
+// PinnedString renders the canonical form that selects digest exactly, which is
+// the reference an operator should adopt to stop depending on a tag.
 //
 // It is empty for an image layout. A layout reference selects by tag only, so
 // no reference names one of its manifests by digest.
@@ -208,12 +231,13 @@ func (r Reference) PinnedString(digest string) string {
 	if r.object != "" {
 		return objectPinnedString(r.object, digest)
 	}
-	return Scheme + r.repositoryName() + "@" + digest
+	return r.render("@" + digest)
 }
 
-// String returns the canonical oci:// form. A reference that named both a tag
-// and a digest renders both, so round-tripping through String preserves what
-// the author wrote rather than silently narrowing it to the digest.
+// String returns the canonical form, with the scheme the author wrote. A
+// reference that named both a tag and a digest renders both, so round-tripping
+// through String preserves what the author wrote rather than silently narrowing
+// it to the digest.
 func (r Reference) String() string {
 	if r.layout != "" {
 		return r.layout
@@ -222,12 +246,20 @@ func (r Reference) String() string {
 		return r.object
 	}
 	if !r.digest {
-		return Scheme + r.repositoryName() + ":" + r.selector
+		return r.render(":" + r.selector)
 	}
 	if r.tag == "" {
-		return Scheme + r.repositoryName() + "@" + r.selector
+		return r.render("@" + r.selector)
 	}
-	return Scheme + r.repositoryName() + ":" + r.tag + "@" + r.selector
+	return r.render(":" + r.tag + "@" + r.selector)
+}
+
+// render writes the repository with selector behind it.
+func (r Reference) render(selector string) string {
+	if r.ecr.Registry != "" {
+		return ecrref.Reference{SignIn: r.ecr, Path: r.repository + selector}.String()
+	}
+	return Scheme + r.repositoryName() + selector
 }
 
 func (r Reference) repositoryName() string {

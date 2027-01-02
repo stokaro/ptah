@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -82,6 +83,9 @@ var ErrPortNotRead = errors.New("read published port")
 // does not have, such as one that was removed.
 const ContainerGone = "the container is gone"
 
+// ErrNoContainer reports a container name the daemon does not know.
+var ErrNoContainer = errors.New("no such container")
+
 // ConfiguredRunner can pass entrypoint arguments and volume mounts at start.
 // A runtime without this capability must refuse a request for either.
 type ConfiguredRunner interface {
@@ -155,6 +159,16 @@ type Options struct {
 	// changes nothing for a docker:// URL, whose server is the run's own
 	// already.
 	DeclaredDisposable bool
+	// Name names the container. Empty draws a name no other run can choose, so
+	// only a caller whose container outlives the run states one. The Runner of
+	// such a caller must not remove a container of that name it did not start:
+	// [Provision] calls Remove after a start that failed, and the name being
+	// taken is one reason for that.
+	Name string
+	// BeforeBaseline judges the database before the scripts and the baseline of
+	// a docker block run on it, and its error fails the provisioning. Nil
+	// judges nothing.
+	BeforeBaseline func(ctx context.Context, rawURL string) error
 }
 
 func (o Options) releaseAttempts() int {
@@ -380,9 +394,11 @@ func Provision(ctx context.Context, rawURL string, opts Options) (*Instance, err
 	if opts.Ready == nil && spec.engine.Ready != nil {
 		opts.Ready = spec.engine.Ready
 	}
-	name, err := containerName()
-	if err != nil {
-		return nil, err
+	name := opts.Name
+	if name == "" {
+		if name, err = containerName(); err != nil {
+			return nil, err
+		}
 	}
 	var built string
 	if build := spec.declaration.Build; build != nil {
@@ -452,6 +468,11 @@ func Provision(ctx context.Context, rawURL string, opts Options) (*Instance, err
 }
 
 func (s Spec) initialize(ctx context.Context, opts Options, hostPort, password string) error {
+	if opts.BeforeBaseline != nil {
+		if err := opts.BeforeBaseline(ctx, s.BaselineURL(hostPort, password)); err != nil {
+			return err
+		}
+	}
 	for i, script := range s.declaration.Init {
 		if err := opts.runBaseline()(ctx, s.BaselineURL(hostPort, password), s.Dialect, script); err != nil {
 			return fmt.Errorf("run initialization script %d on dev database %s: %w", i+1, s.Image, err)
@@ -550,8 +571,8 @@ func refuseRemoteRuntime(ctx context.Context, runner Runner, spec Spec) error {
 		return nil
 	}
 	return fmt.Errorf("docker://%s starts %s, which takes every connection without a credential, and the "+
-		"container runtime runs on %s, where the database would be published on every interface for the life of "+
-		"the command; point DOCKER_HOST at a container runtime on this machine, or pass a directly connectable dev "+
+		"container runtime runs on %s, where the database would be published on every interface while its "+
+		"container runs; point DOCKER_HOST at a container runtime on this machine, or pass a directly connectable dev "+
 		"database URL", spec.Engine, spec.Image, host)
 }
 
@@ -759,7 +780,11 @@ func containerName() (string, error) {
 // The client is used rather than the Docker HTTP API so that this package adds
 // no module dependency and inherits the operator's existing DOCKER_HOST,
 // context and credential configuration without restating any of it.
-type DockerCLI struct{}
+type DockerCLI struct {
+	// Labels are the `key=value` labels of the containers it starts. Empty
+	// uses [RunLabel], which marks a container as one the run removes.
+	Labels []string
+}
 
 // RemoteHost names the host of a container runtime on another machine, and
 // answers "" for one on this machine; see [RemoteHoster].
@@ -832,7 +857,6 @@ func (d DockerCLI) StartConfigured(ctx context.Context, name, image, containerPo
 		// path removes the container already; see [releaseInstance].
 		"run", "--detach",
 		"--name", name,
-		"--label", RunLabel(),
 		// `<bind>::<container>` — the empty middle field is what asks the
 		// daemon to choose the host port. `<bind>:<container>` reads the bind
 		// address as the host port and is refused: `invalid hostPort: 0.0.0.0`.
@@ -841,6 +865,13 @@ func (d DockerCLI) StartConfigured(ctx context.Context, name, image, containerPo
 	environment, err := newContainerEnvironment(env)
 	if err != nil {
 		return "", err
+	}
+	labels := d.Labels
+	if len(labels) == 0 {
+		labels = []string{RunLabel()}
+	}
+	for _, label := range labels {
+		args = append(args, "--label", label)
 	}
 	for _, volume := range volumes {
 		args = append(args, "--volume", volume)
@@ -972,11 +1003,46 @@ func (DockerCLI) Build(ctx context.Context, image string, build Build) error {
 	return nil
 }
 
-// RemoveImage deletes the image tag and treats an absent one as success.
+// Container is what the daemon says about one container.
+type Container struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels"`
+}
+
+// containerFormat prints a [Container] as JSON.
+const containerFormat = `{"id":{{json .Id}},"name":{{json .Name}},"labels":{{json .Config.Labels}}}`
+
+// Inspect reads the container called name. The error is [ErrNoContainer] when
+// the daemon has none. The daemon also takes the first characters of an ID for a
+// name, and a container found by its ID is not the one called name.
+func (DockerCLI) Inspect(ctx context.Context, name string) (Container, error) {
+	// #nosec G204 -- docker is invoked with an argument list, never a shell.
+	out, err := exec.CommandContext(ctx, "docker", "container", "inspect", "--format", containerFormat, "--", name).CombinedOutput()
+	if err != nil {
+		if strings.Contains(strings.ToLower(string(out)), "no such container") {
+			return Container{}, ErrNoContainer
+		}
+		return Container{}, fmt.Errorf("inspect container %s: %s: %w", name, trimDockerOutput(out), err)
+	}
+	var container Container
+	if err := json.Unmarshal(out, &container); err != nil {
+		return Container{}, fmt.Errorf("read container %s: %w", name, err)
+	}
+	// The daemon writes the name as a path.
+	container.Name = strings.TrimPrefix(container.Name, "/")
+	if container.Name != name {
+		return Container{}, ErrNoContainer
+	}
+	return container, nil
+}
+
+// RemoveImage deletes the image tag and treats an absent one as success. A tag
+// that another container runs from stays with that container.
 func (DockerCLI) RemoveImage(ctx context.Context, image string) error {
 	// #nosec G204 -- docker is invoked with an argument list, never a shell.
 	out, err := exec.CommandContext(ctx, "docker", "image", "rm", image).CombinedOutput()
-	if err == nil || strings.Contains(string(out), "No such image") {
+	if err == nil || strings.Contains(string(out), "No such image") || strings.Contains(string(out), "conflict: ") {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", trimDockerOutput(out), err)

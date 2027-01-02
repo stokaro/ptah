@@ -1,21 +1,22 @@
 package compare_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 func TestViews_DetectsBodyChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "active_users", Body: "SELECT id FROM users WHERE deleted_at IS NULL"}},
 	}, &catalog.Database{
 		Views: []catalog.View{{Name: "active_users", Body: "SELECT id FROM users WHERE deleted_at IS NULL AND enabled = true"}},
@@ -29,7 +30,7 @@ func TestViews_IgnoresDatabaseOnlyQualification(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "active_users", Body: "SELECT id FROM users WHERE deleted_at IS NULL"}},
 	}, &catalog.Database{
 		Views: []catalog.View{{Name: "active_users", Body: "SELECT users.id FROM users WHERE users.deleted_at IS NULL"}},
@@ -42,7 +43,7 @@ func TestViews_MatchesGeneratedQualifiedNameToDatabaseSchema(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "tenant.active_users", Body: "SELECT id FROM tenant.users WHERE deleted_at IS NULL"}},
 	}, &catalog.Database{
 		Views: []catalog.View{{
@@ -59,7 +60,7 @@ func TestViews_PreservesLiteralDotAndQualifiedIdentities(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{
 			{Name: `"tenant.data"`, Body: "SELECT 'literal'"},
 			{Name: "tenant.data", Body: "SELECT 'qualified'"},
@@ -78,7 +79,7 @@ func TestViews_DetectsAmbiguousDatabaseSchemasForUnqualifiedGeneratedView(t *tes
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "active_users", Body: "SELECT id FROM users"}},
 	}, &catalog.Database{
 		Views: []catalog.View{
@@ -96,7 +97,7 @@ func TestViews_IgnoresMySQLCanonicalViewBody(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "live_products", Body: "SELECT id, name FROM products WHERE archived = false"}},
 	}, &catalog.Database{
 		Views: []catalog.View{{
@@ -114,7 +115,7 @@ func TestViews_DetectsMySQLCanonicalPredicateChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "live_products", Body: "SELECT id, name FROM products WHERE archived = false"}},
 	}, &catalog.Database{
 		Views: []catalog.View{{
@@ -132,7 +133,7 @@ func TestViews_DetectsExplicitQualifierChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Views(&schemamodel.Database{
+	on(c, platform.Postgres).views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{Name: "active_users", Body: "SELECT users.id FROM users JOIN posts ON posts.user_id = users.id"}},
 	}, &catalog.Database{
 		Views: []catalog.View{{Name: "active_users", Body: "SELECT posts.id FROM users JOIN posts ON posts.user_id = users.id"}},
@@ -146,7 +147,7 @@ func TestMaterializedViews_DetectsBodyChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "user_stats",
 			Body: "SELECT id, COUNT(*) FROM users GROUP BY id",
@@ -178,7 +179,7 @@ func TestMaterializedViews_ReportsNoDriftForAnUnchangedView(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "user_stats",
 			Body: "SELECT id, COUNT(*) FROM users GROUP BY id",
@@ -197,7 +198,7 @@ func TestMaterializedViews_IgnoresPostgreSQLDefaultAggregateAlias(t *testing.T) 
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViewsWithDialect(&schemamodel.Database{
+	on(c, "postgres").materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "user_stats",
 			Body: "SELECT id, COUNT(*) FROM users GROUP BY id",
@@ -207,7 +208,7 @@ func TestMaterializedViews_IgnoresPostgreSQLDefaultAggregateAlias(t *testing.T) 
 			Name: "user_stats",
 			Body: "SELECT id,\n    count(*) AS count\n   FROM users\n  GROUP BY id;",
 		}},
-	}, diff, "postgres")
+	}, diff)
 
 	c.Assert(diff.MaterializedViewsModified, qt.HasLen, 0)
 }
@@ -226,7 +227,7 @@ func TestMaterializedViews_IgnoresCatalogAddedSchemaQualifier(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "analytics.user_counts",
 			Body: "SELECT count(*) AS c FROM users",
@@ -262,7 +263,7 @@ func TestMaterializedViews_DetectsAuthoredSchemaQualifierChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "analytics.user_counts",
 			Body: "SELECT count(*) AS c FROM archive.users",
@@ -296,7 +297,7 @@ func TestMaterializedViews_IgnoresCatalogQualifierWhenTheBodyAliasesItsSource(t 
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "analytics.user_ids",
 			Body: "SELECT u.id AS id FROM users AS u",
@@ -330,7 +331,7 @@ func TestViews_IgnoresCatalogQualifierWhenTheBodyAliasesItsSource(t *testing.T) 
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.ViewsWithDialect(&schemamodel.Database{
+	on(c, "clickhouse").views(c, &schemamodel.Database{
 		Views: []schemamodel.View{{
 			Name: "analytics.user_ids_plain",
 			Body: "SELECT u.id AS id FROM users AS u",
@@ -341,7 +342,7 @@ func TestViews_IgnoresCatalogQualifierWhenTheBodyAliasesItsSource(t *testing.T) 
 			Schema: "analytics",
 			Body:   "SELECT u.id AS id FROM analytics.users AS u",
 		}},
-	}, diff, "clickhouse")
+	}, diff)
 
 	c.Assert(diff.ViewsModified, qt.HasLen, 0)
 	c.Assert(diff.ViewsAdded, qt.HasLen, 0)
@@ -359,7 +360,7 @@ func TestMaterializedViews_DetectsAColumnQualifierChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "analytics.joined_ids",
 			Body: "SELECT a.id AS id FROM users AS a, accounts AS b",
@@ -392,7 +393,7 @@ func TestMaterializedViews_IgnoresCatalogQualifierWhenTheAliasIsTheSchemaName(t 
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "analytics.user_ids",
 			Body: "SELECT analytics.id AS id FROM users AS analytics",
@@ -432,7 +433,7 @@ func TestMaterializedViews_MatchesUnqualifiedNameToTheOnlyDatabaseSchema(t *test
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.ClickHouse).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "user_stats",
 			Body: "SELECT count() AS c FROM users",
@@ -468,7 +469,7 @@ func TestMaterializedViews_DetectsAmbiguousDatabaseSchemasForUnqualifiedName(t *
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.MaterializedViews(&schemamodel.Database{
+	on(c, platform.Postgres).materializedViews(c, &schemamodel.Database{
 		MaterializedViews: []schemamodel.MaterializedView{{
 			Name: "user_stats",
 			Body: "SELECT count() AS c FROM users",
@@ -489,7 +490,7 @@ func TestTriggers_KeyedByTableAndDetectsBodyChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Triggers(&schemamodel.Database{
+	on(c, platform.Postgres).triggers(&schemamodel.Database{
 		Triggers: []schemamodel.Trigger{{
 			Name:    "set_updated_at",
 			Table:   "users",
@@ -518,7 +519,7 @@ func TestTriggers_DetectsNewOldQualifierChange(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Triggers(&schemamodel.Database{
+	on(c, platform.Postgres).triggers(&schemamodel.Database{
 		Triggers: []schemamodel.Trigger{{
 			Name:    "set_updated_at",
 			Table:   "users",
@@ -554,40 +555,17 @@ func TestTriggers_DetectsNewOldQualifierChange(t *testing.T) {
 // produce exactly one addition.
 func TestViewLikes_TwoDeclarationsOfOneNameAreOneObject(t *testing.T) {
 	tests := []struct {
-		name     string
-		compare  func(*schemamodel.Database, *difftypes.SchemaDiff)
-		bodies   func(*difftypes.SchemaDiff) []string
-		desired  *schemamodel.Database
-		wantBody string
+		name    string
+		desired *schemamodel.Database
 	}{
-		{
-			name: "view",
-			desired: &schemamodel.Database{Views: []schemamodel.View{
-				{Name: "active_users", Body: "SELECT 1"},
-				{Name: "active_users", Body: "SELECT 2"},
-			}},
-			compare: func(desired *schemamodel.Database, diff *difftypes.SchemaDiff) {
-				compare.Views(desired, &catalog.Database{}, diff)
-			},
-			bodies: func(diff *difftypes.SchemaDiff) []string {
-				return viewBodies(diff.ViewsAdded)
-			},
-			wantBody: "SELECT 2",
-		},
-		{
-			name: "materialized view",
-			desired: &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{
-				{Name: "user_counts", Body: "SELECT 1"},
-				{Name: "user_counts", Body: "SELECT 2"},
-			}},
-			compare: func(desired *schemamodel.Database, diff *difftypes.SchemaDiff) {
-				compare.MaterializedViews(desired, &catalog.Database{}, diff)
-			},
-			bodies: func(diff *difftypes.SchemaDiff) []string {
-				return matViewBodies(diff.MaterializedViewsAdded)
-			},
-			wantBody: "SELECT 2",
-		},
+		{name: "view", desired: &schemamodel.Database{Views: []schemamodel.View{
+			{Name: "active_users", Body: "SELECT 1"},
+			{Name: "active_users", Body: "SELECT 2"},
+		}}},
+		{name: "materialized view", desired: &schemamodel.Database{MaterializedViews: []schemamodel.MaterializedView{
+			{Name: "user_counts", Body: "SELECT 1"},
+			{Name: "user_counts", Body: "SELECT 2"},
+		}}},
 	}
 
 	for _, test := range tests {
@@ -595,9 +573,10 @@ func TestViewLikes_TwoDeclarationsOfOneNameAreOneObject(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			test.compare(test.desired, diff)
+			on(c, platform.Postgres).views(c, test.desired, &catalog.Database{}, diff)
+			on(c, platform.Postgres).materializedViews(c, test.desired, &catalog.Database{}, diff)
 
-			c.Assert(test.bodies(diff), qt.DeepEquals, []string{test.wantBody},
+			c.Assert(slices.Concat(viewBodies(diff.ViewsAdded), matViewBodies(diff.MaterializedViewsAdded)), qt.DeepEquals, []string{"SELECT 2"},
 				qt.Commentf("the last declaration of a name is the one that stands"))
 		})
 	}

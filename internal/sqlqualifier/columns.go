@@ -146,7 +146,7 @@ func scanTableSources(tokens []lexer.Token, body int, queryOnly bool) tableScan 
 		if scan.expectTable && (sqlreach.IsKeyword(tokens[i], "ONLY") || sqlreach.IsKeyword(tokens[i], "LATERAL")) {
 			continue
 		}
-		if scan.expectTable && sqlreach.IsKeyword(tokens[i], "ROWS") && keywordAt(tokens, i+1, "FROM") {
+		if scan.expectTable && sqlreach.IsKeyword(tokens[i], "ROWS") && lexer.KeywordsAt(tokens, i+1, "FROM") {
 			// ROWS FROM starts a list of set-returning functions.
 			i++
 			scan.expectTable = false
@@ -194,7 +194,7 @@ func (s *tableScan) noticeUnreadSource(i int) {
 		return
 	}
 	token := s.tokens[i]
-	if sqlreach.IsKeyword(token, "ROWS") && keywordAt(s.tokens, i+1, "FROM") {
+	if sqlreach.IsKeyword(token, "ROWS") && lexer.KeywordsAt(s.tokens, i+1, "FROM") {
 		if i+2 >= len(s.tokens) || !s.tokens[i+2].MatchOperatorValue("(") {
 			s.unread = i
 		}
@@ -284,35 +284,31 @@ func (s *tableScan) clause(i int) bool {
 }
 
 func queryAt(tokens []lexer.Token, position int) bool {
-	return keywordAt(tokens, position, "SELECT") || keywordAt(tokens, position, "WITH") ||
-		keywordAt(tokens, position, "TABLE") || keywordAt(tokens, position, "VALUES")
-}
-
-func keywordAt(tokens []lexer.Token, position int, name string) bool {
-	return position >= 0 && position < len(tokens) && sqlreach.IsKeyword(tokens[position], name)
+	return lexer.KeywordsAt(tokens, position, "SELECT") || lexer.KeywordsAt(tokens, position, "WITH") ||
+		lexer.KeywordsAt(tokens, position, "TABLE") || lexer.KeywordsAt(tokens, position, "VALUES")
 }
 
 func distinctComparison(tokens []lexer.Token, from int) bool {
-	return keywordAt(tokens, from-1, "DISTINCT") &&
-		(keywordAt(tokens, from-2, "IS") || keywordAt(tokens, from-2, "NOT") && keywordAt(tokens, from-3, "IS"))
+	return lexer.KeywordsAt(tokens, from-1, "DISTINCT") &&
+		(lexer.KeywordsAt(tokens, from-2, "IS") || lexer.KeywordsAt(tokens, from-2, "NOT") && lexer.KeywordsAt(tokens, from-3, "IS"))
 }
 
 func (s *tableScan) tableQuery(i int) bool {
-	if !keywordAt(s.tokens, i, "TABLE") {
+	if !lexer.KeywordsAt(s.tokens, i, "TABLE") {
 		return false
 	}
 	if i == s.body || s.tokens[i-1].MatchOperatorValue("(") || s.tokens[i-1].MatchOperatorValue(")") {
 		return true
 	}
-	if keywordAt(s.tokens, i-1, "AS") {
+	if lexer.KeywordsAt(s.tokens, i-1, "AS") {
 		body, trigger := bodyStart(s.tokens)
 		return i == body && !trigger
 	}
 	previous := i - 1
-	if keywordAt(s.tokens, previous, "ALL") || keywordAt(s.tokens, previous, "DISTINCT") {
+	if lexer.KeywordsAt(s.tokens, previous, "ALL") || lexer.KeywordsAt(s.tokens, previous, "DISTINCT") {
 		previous--
 	}
-	return keywordAt(s.tokens, previous, "UNION") || keywordAt(s.tokens, previous, "INTERSECT") || keywordAt(s.tokens, previous, "EXCEPT")
+	return lexer.KeywordsAt(s.tokens, previous, "UNION") || lexer.KeywordsAt(s.tokens, previous, "INTERSECT") || lexer.KeywordsAt(s.tokens, previous, "EXCEPT")
 }
 
 // markPath records every part of the dotted path starting at start as a

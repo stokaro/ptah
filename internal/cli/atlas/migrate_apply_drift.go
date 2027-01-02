@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -14,9 +15,11 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/driftgate"
 	"ptah.run/internal/enumrebuild"
+	"ptah.run/internal/migrationartifact"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/migration/migrator"
 )
@@ -44,27 +47,50 @@ import (
 // atlasApplyDriftDevURL is the dev database the declared drift check replays
 // the history on, or a refusal when the env declares a check and no dev
 // database. It reads the project only, so the refusal comes before the run
-// connects.
-func atlasApplyDriftDevURL(config projectconfig.Config) (string, error) {
+// connects. directory is what the run reads in place of a local directory, or
+// nil. One from a registry can bring stored schemas that need no dev database,
+// and only reading it answers that.
+func atlasApplyDriftDevURL(config projectconfig.Config, directory fs.FS) (string, error) {
 	drift := config.PreApplyDrift
 	if drift == nil {
 		return "", nil
 	}
 	devURL := strings.TrimSpace(config.DevURL)
-	if devURL == "" {
-		return "", fmt.Errorf("%s needs the env's dev database: the applied history is replayed on it", drift.Origin())
+	if _, published := directory.(migrationartifact.SchemaSource); devURL == "" && !published {
+		return "", missingApplyDriftDev(drift, "")
 	}
 	return devURL, nil
 }
 
+// closeWithStoredSchemas closes the directory the run captured and returns the
+// schemas it was published with. A directory whose capture failed gives none,
+// and its error is the one of the capture.
+func closeWithStoredSchemas(source *migrationsource.LocalDirectory, captureErr error) ([]byte, error) {
+	if captureErr != nil {
+		return nil, source.Close()
+	}
+	schemas, err := migrationartifact.StoredSchemas(source.FS())
+	return schemas, errors.Join(err, source.Close())
+}
+
+// missingApplyDriftDev refuses a declared check without a dev database. reason,
+// where it is not empty, says why no stored schema stands in for it.
+func missingApplyDriftDev(drift *projectconfig.PreApplyDrift, reason string) error {
+	if reason != "" {
+		reason = "; " + reason
+	}
+	return fmt.Errorf("%s needs the env's dev database: the applied history is replayed on it%s", drift.Origin(), reason)
+}
+
 // prepareAtlasApplyDrift is the drift check the env declares, for the target
 // conn and the plan that applies to it, or nil when the env declares none. The
-// dev database is provisioned here when its URL is a docker:// one, before the
-// migration lock is taken. The release function is always safe to call.
+// stored schemas of the directory, or the dev database, are chosen here, before
+// the migration lock is taken; see [dbcli.ResolveDriftBaseline]. The release function is always safe to call.
 func prepareAtlasApplyDrift(
 	cmd *cobra.Command,
 	config projectconfig.Config,
 	targetURL, devURL string,
+	storedSchemas []byte,
 	conn *dbschema.DatabaseConnection,
 	plan atlasmigrate.ApplyPlan,
 	migrationsEngine string,
@@ -90,7 +116,11 @@ func prepareAtlasApplyDrift(
 	if err != nil {
 		return nil, func() {}, err
 	}
-	shadowURL, release, err := dbcli.ResolveShadowDB(ctx, devURL)
+	baseline, release, err := dbcli.ResolveDriftBaseline(ctx, dbcli.DriftBaselineRequest{
+		StoredSchemas: storedSchemas, ShadowURL: devURL,
+		Missing: func(reason string) error { return missingApplyDriftDev(drift, reason) },
+		Runtime: runtime, History: plan, Conn: conn, Schemas: config.Schemas, Diagnostics: cmd.ErrOrStderr(),
+	})
 	if err != nil {
 		return nil, func() {}, err
 	}
@@ -100,7 +130,8 @@ func prepareAtlasApplyDrift(
 	}
 	revisionsSchema, revisions := plan.RevisionTable()
 	check, err := driftgate.New(driftgate.Options{
-		ShadowURL: shadowURL,
+		Stored:    baseline.Stored,
+		ShadowURL: baseline.ShadowURL,
 		Selection: atlasschema.LiveSelection{
 			Schemas: config.Schemas,
 			Include: include, IncludeSource: includeSource,
@@ -131,6 +162,7 @@ func reportAtlasApplyDrift(ctx context.Context, out io.Writer, drift *driftgate.
 	check := drift.Found()
 	if check != nil {
 		driftgate.WriteNotPlanned(out, *check)
+		driftgate.WriteNotCompared(out, *check)
 	}
 	switch {
 	case check == nil:
@@ -142,6 +174,11 @@ func reportAtlasApplyDrift(ctx context.Context, out io.Writer, drift *driftgate.
 		driftgate.WriteReport(out, *check, drift.OnDrift())
 	case drift.OnDrift() == driftgate.Continue:
 		driftgate.WriteUnavailable(out, *reporttext.DriftCheck(ctx, check))
+	}
+	// A replay is what the dev database of this command is for, so only the other
+	// source is worth a line here.
+	if check != nil && check.ExpectedSchema == migrator.ExpectedStored {
+		_, _ = fmt.Fprint(out, driftgate.ExpectedSchemaLine(*check))
 	}
 }
 

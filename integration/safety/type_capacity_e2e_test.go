@@ -305,7 +305,7 @@ func TestSchemaPlanE2E_OracleChangesACapacityAsTheServerAllows(t *testing.T) {
 		_, err := conn.ExecContext(c.Context(), fmt.Sprintf(oracleTypeTable, "BLOB"))
 		c.Assert(err, qt.IsNil)
 		schema := schemaFile(c, fmt.Sprintf(oracleTypeTable, "RAW(50)"))
-		for _, cmd := range [][]string{{"schema", "plan", "--dry-run", "--json"}, {"schema", "apply", "--auto-approve"}} {
+		for _, cmd := range [][]string{{"schema", "plan", "--dry-run", "--format=json"}, {"schema", "apply", "--auto-approve"}} {
 			refused := clirun.Run(c, clirun.Ptah, clirun.Options{}, append(cmd, "--db-url", address, "--schema-file", schema)...)
 			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
 			c.Assert(refused.Stderr, qt.Contains, "from BLOB to RAW in place (ORA-22859)")
@@ -406,7 +406,7 @@ func TestRatingE2E_ALowerCapacityReachesEveryReader(t *testing.T) {
 			widen := schemaFile(c, fmt.Sprintf(engine.engine.table, engine.widen))
 			c.Assert(planOf(c, address, widen).Plan.Destructive, qt.IsFalse)
 			report := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"migrations", "plan", "--db-url", address, "--schema-file", widen, "--report", "json", "--check-destructive")
+				"migrations", "plan", "--db-url", address, "--schema-file", widen, "--format", "json", "--check-destructive")
 			c.Assert(report.ExitCode, qt.Equals, 0, qt.Commentf("%s", report.Stderr))
 			c.Assert(report.Stdout, qt.Contains, `"destructive": false`)
 			drift := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},

@@ -48,6 +48,12 @@ func TestNewRegistry_URLs_FailurePath(t *testing.T) {
 			wantErr:  `invalid dialect descriptor: dialect "alpha": URL grammar "jdbc" is not one of .*`,
 		},
 		{
+			name:     "an OpenLineage scheme spelled in upper case",
+			dialects: []descriptor.Dialect{withURLs("alpha", descriptor.URLs{OpenLineageScheme: "MSSQL"})},
+			wantIs:   descriptor.ErrInvalidDescriptor,
+			wantErr:  `invalid dialect descriptor: dialect "alpha": OpenLineage scheme "MSSQL" is not spelled as a scheme`,
+		},
+		{
 			name:     "a compared-as dialect spelled in upper case",
 			dialects: []descriptor.Dialect{withURLs("alpha", descriptor.URLs{ComparedAs: "Beta"})},
 			wantIs:   descriptor.ErrInvalidDescriptor,

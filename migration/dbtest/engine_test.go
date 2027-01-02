@@ -128,6 +128,33 @@ func TestRunMigrationTest_FailureDetailAndShortCircuit(t *testing.T) {
 	c.Assert(text, qt.Contains, "1 cases, 0 passed, 1 failed, 0 skipped")
 }
 
+// A scalar and a match read one value the same way, so a query without one
+// fails both with the same words.
+func TestRunMigrationTest_SingleValue_FailurePath(t *testing.T) {
+	tests := []struct {
+		name   string
+		assert dbtest.Assertion
+		detail string
+	}{
+		{"scalar without a row", dbtest.Assertion{Query: "SELECT 1 WHERE 0", Scalar: new("1")},
+			"scalar query failed: query returned no rows"},
+		{"match without a row", dbtest.Assertion{Query: "SELECT 1 WHERE 0", Match: "1"},
+			"match query failed: query returned no rows"},
+		{"scalar with another value", dbtest.Assertion{Query: "SELECT 2, 3 UNION ALL SELECT 4, 5", Scalar: new("4")},
+			`expected scalar "4", got "2"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			report, err := dbtest.RunMigrationTest(c.Context(), dbtest.Options{Runtime: selectedRuntime(c),
+				Cases: []dbtest.Case{{Name: "value", Steps: []dbtest.Step{{Assert: &tt.assert}}}}})
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsTrue)
+			c.Assert(report.Cases[0].Steps[0].Detail, qt.Equals, tt.detail)
+		})
+	}
+}
+
 func TestRunMigrationTest_InvalidCasesError(t *testing.T) {
 	c := qt.New(t)
 	cases := []dbtest.Case{{

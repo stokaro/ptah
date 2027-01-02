@@ -31,17 +31,17 @@ var plainBodyStatements = []string{
 // plainBodyScript is plainBodyStatements as a script.
 var plainBodyScript = strings.Join(plainBodyStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_PlainBodies ends each statement at its own
+// TestSplitStatementsWithCommentsForDialect_PlainBodies ends each statement at its own
 // semicolon. Opened as a block at the column begin, a body takes every
 // statement after it (stokaro/ptah#7280). Read as an account word, the VIEW of
 // a DEFINER clause leaves the column function to open a routine's header, and
 // the view takes the statements after it too.
-func TestSplitSQLStatementsForDialect_PlainBodies(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_PlainBodies(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(plainBodyScript, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(plainBodyScript, dialect)
 
 			c.Assert(statements, qt.DeepEquals, plainBodyStatements)
 		})
@@ -66,9 +66,9 @@ func TestSplit_PlainBodies(t *testing.T) {
 	}
 }
 
-// TestSplitSQLStatementsForDialect_MariaDBForLoopFunction keeps a function
+// TestSplitStatementsWithCommentsForDialect_MariaDBForLoopFunction keeps a function
 // whose body is a FOR loop written without BEGIN whole.
-func TestSplitSQLStatementsForDialect_MariaDBForLoopFunction(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_MariaDBForLoopFunction(t *testing.T) {
 	c := qt.New(t)
 	want := []string{
 		"CREATE FUNCTION first3() RETURNS INT DETERMINISTIC FOR i IN 1 .. 3 DO RETURN i; END FOR",
@@ -76,16 +76,16 @@ func TestSplitSQLStatementsForDialect_MariaDBForLoopFunction(t *testing.T) {
 		"SELECT 2",
 	}
 
-	statements := sqlutil.SplitSQLStatementsForDialect(strings.Join(want, ";\n")+";", "mariadb")
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(strings.Join(want, ";\n")+";", "mariadb")
 
 	c.Assert(statements, qt.DeepEquals, want)
 }
 
-// TestSplitSQLStatementsForDialect_SQLiteTriggerBody keeps a SQLite trigger
+// TestSplitStatementsWithCommentsForDialect_SQLiteTriggerBody keeps a SQLite trigger
 // whole from its BEGIN. A SQLite trigger may leave out FOR EACH ROW and may
 // have a WHEN clause before its BEGIN, so its header does not say where the
 // body starts.
-func TestSplitSQLStatementsForDialect_SQLiteTriggerBody(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLiteTriggerBody(t *testing.T) {
 	c := qt.New(t)
 	want := []string{
 		"CREATE TRIGGER a AFTER INSERT ON t WHEN NEW.id > 0 BEGIN INSERT INTO log VALUES (1); INSERT INTO log VALUES (2); END",
@@ -93,7 +93,7 @@ func TestSplitSQLStatementsForDialect_SQLiteTriggerBody(t *testing.T) {
 		"SELECT 2",
 	}
 
-	statements := sqlutil.SplitSQLStatementsForDialect(strings.Join(want, ";\n")+";", "sqlite")
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(strings.Join(want, ";\n")+";", "sqlite")
 
 	c.Assert(statements, qt.DeepEquals, want)
 }

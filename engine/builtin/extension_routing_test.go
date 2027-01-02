@@ -37,11 +37,18 @@ var extensionOwners = map[schemaext.Kind][]string{
 	"ptah.run/clickhouse/row-policy-command":                  {"clickhouse/statement"},
 	"ptah.run/clickhouse/row-policy-operation":                {"clickhouse/statement"},
 	"ptah.run/clickhouse/workload-entity-operation":           {"clickhouse/statement"},
+	"ptah.run/chcollection/command":                           authoredOnly,
+	"ptah.run/chcollection/operation":                         {"clickhouse/statement"},
+	"ptah.run/chprofile/command":                              authoredOnly,
+	"ptah.run/chprofile/operation":                            {"clickhouse/statement"},
 	"ptah.run/cockroachdb/alter-row-ttl":                      {"cockroachdb/alter-table"},
 	"ptah.run/mssql/extended-property-operation":              {"sqlserver/statement"},
 	"ptah.run/mssql/security-policy-operation":                {"sqlserver/statement"},
 	"ptah.run/mysql/alter-partitioning":                       {"mariadb/alter-table", "mysql/alter-table"},
 	"ptah.run/mysql/replace-index":                            {"mariadb/alter-table", "mysql/alter-table"},
+	"ptah.run/mysql/set-secondary-engine":                     {"mysql/alter-table"},
+	"ptah.run/pgaggregate/command":                            authoredOnly,
+	"ptah.run/pgaggregate/operation":                          {"postgres/statement", "yugabytedb/statement"},
 	"ptah.run/pgdefaultprivilege/default-privilege-operation": postgresFamilyStatements,
 	"ptah.run/pgextension/extension-comment-operation":        postgresFamilyStatements,
 	"ptah.run/pgextension/extension-operation":                postgresFamilyStatements,
@@ -63,6 +70,10 @@ var extensionOwners = map[schemaext.Kind][]string{
 	"ptah.run/timescaledb/continuous-aggregate-operation":     postgresFamilyStatements,
 	"ptah.run/timescaledb/create-hypertable":                  postgresFamilyStatements,
 }
+
+// authoredOnly marks a statement Ptah reads in a migration file and never plans,
+// so every target refuses to render it.
+var authoredOnly []string
 
 // postgresFamilyStatements are the targets that compose the TimescaleDB and
 // row-security owners, each in the statement role.

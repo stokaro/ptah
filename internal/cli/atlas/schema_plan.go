@@ -16,6 +16,8 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/editor"
+	"ptah.run/internal/devdocker"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/safety"
 )
@@ -182,12 +184,20 @@ func runAtlasSchemaPlan(cmd *cobra.Command, opts atlasSchemaPlanOptions) (result
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	devServerDisposable, err := devdocker.DisposableServerDeclared()
+	if err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
+	if err := dbcli.TrustReplaySQLDeclared(cmd); err != nil {
+		return cmdutil.Fail(cmd, err)
+	}
 	transition, policy, err := resolveAtlasSchemaPlanTransitionConfig(
 		cmd, opts.verb, opts.atlasSchemaPlanTransitionFlags)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	policy = requests.applyTo(policy)
+	transition.devServerDisposable = devServerDisposable
 	opts.atlasSchemaPlanTransitionFlags = transition
 	if err := validateAtlasSchemaPlanOptions(cmd, opts); err != nil {
 		return cmdutil.Fail(cmd, err)
@@ -400,7 +410,7 @@ func writeAtlasSchemaPlanFormat(cmd *cobra.Command, format string, plan atlassch
 // an empty plan file would apply cleanly and change nothing, which reads as
 // success. Statement text, including comments, round-trips through the editor.
 func editAtlasSchemaPlan(ctx context.Context, runtime safety.Runtime, plan atlasschema.PlanFile) (atlasschema.PlanFile, error) {
-	edited, err := editAtlasSQL(ctx, "schema plan", plan.NamedSQL())
+	edited, err := editor.SQL(ctx, "schema plan", plan.NamedSQL())
 	if err != nil {
 		return atlasschema.PlanFile{}, err
 	}

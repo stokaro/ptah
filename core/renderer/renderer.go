@@ -33,10 +33,4 @@ type RenderVisitor interface {
 
 	// Render renders an AST node to SQL and returns the result.
 	Render(node ast.Node) (string, error)
-
-	// GetDialect returns the database dialect.
-	GetDialect() string
-
-	// GetOutput returns the current generated SQL output.
-	GetOutput() string
 }

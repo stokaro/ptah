@@ -1,5 +1,5 @@
 // Package flagvalue reads the value of a command-line flag that takes one of a
-// fixed set of words, such as --format or --report.
+// fixed set of words, such as --format or --fail-on.
 //
 // Every native command reads such a flag through [OneOf], so a value accepted by
 // one command in some letter case is accepted by all of them, and a refusal
@@ -24,8 +24,15 @@ func OneOf[T ~string](flag, value string, accepted ...T) (T, error) {
 			return word, nil
 		}
 	}
-	return "", fmt.Errorf("invalid --%s value %q: expected %s", flag, value, list(accepted))
+	return "", &Refusal{text: fmt.Sprintf("invalid --%s value %q: expected %s", flag, value, list(accepted))}
 }
+
+// Refusal is the error of [OneOf]. Its text already names the flag and the
+// value, which code that adds both to the error of a flag has to know.
+type Refusal struct{ text string }
+
+// Error returns the whole message.
+func (r *Refusal) Error() string { return r.text }
 
 // Optional is [OneOf] for a flag whose empty value selects unset.
 func Optional[T ~string](flag, value string, unset T, accepted ...T) (T, error) {

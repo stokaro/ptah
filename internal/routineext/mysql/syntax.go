@@ -190,19 +190,11 @@ func (p mysqlRoutineParser) parseRoutineParameters(openParenIdx int, routine *as
 }
 
 func (p mysqlRoutineParser) matchingParen(openParenIdx int) (int, error) {
-	depth := 0
-	for i := openParenIdx; i < len(p.tokens); i++ {
-		switch {
-		case p.tokens[i].MatchOperatorValue("("):
-			depth++
-		case p.tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i, nil
-			}
-		}
+	closing, closed := lexer.Closing(p.tokens, openParenIdx)
+	if !closed {
+		return -1, fmt.Errorf("unterminated MySQL routine parameter list")
 	}
-	return -1, fmt.Errorf("unterminated MySQL routine parameter list")
+	return closing, nil
 }
 
 // findRoutineBodyStart returns the index of the token that opens the routine's

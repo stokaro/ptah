@@ -9,6 +9,7 @@ goal: "Identify dependencies before dropping or renaming a database object."
 sourceOfTruth:
   - "internal/cli/schema"
   - "internal/schemalineage"
+  - "internal/openlineage"
 generated: false
 overlaps: []
 disposition: keep
@@ -34,7 +35,8 @@ Without `--db-url` the analysis reads a schema source and contacts no database, 
 it answers before a change is applied. What it cannot attribute it reports as undecided
 instead of dropping, which is the part of the output a reader has to look at.
 
-Ptah exports lineage as text, JSON, or a Graphviz digraph with `--format dot`.
+Ptah exports lineage as text, JSON, a Graphviz digraph with `--format dot`, or
+[OpenLineage events](#export-to-a-data-catalog) for a data catalog.
 The committed fixture produces two resolved view edges and one explicitly
 undecided view; download the <a href={lineageText} download>real text
 output</a>, <a href={lineageJSON} download>real JSON output</a>, or
@@ -142,6 +144,48 @@ Common reasons include the following shapes.
 | a function call in the select list with no alias | `a computed select entry has no alias, so its output column has no name here` |
 
 An undecided view does not change the exit code. The run above exits `0`.
+
+## Export to a data catalog
+
+`--format openlineage` writes [OpenLineage](https://openlineage.io) events, the
+format that catalogs such as Marquez and DataHub import. Each line of the output is
+one event, which describes one view or materialized view: the view is the output
+dataset with its column lineage, and the tables and views in its `FROM` clause are
+the inputs, also where the view reads no column of them, as `count(*)` does.
+
+```bash
+ptah schema lineage \
+  --schema-file schema.sql \
+  --format openlineage \
+  --namespace postgres://db.example:5432 > lineage.ndjson
+```
+
+`--namespace` names the server that the datasets are on. A schema file does not
+know it, so the flag is required there. With `--db-url` it defaults to the engine,
+host and port of the URL, by the
+[naming rules of OpenLineage](https://openlineage.io/docs/spec/naming): SQL Server is
+`mssql://db.example:1433`, and a URL without a port has the default port of its
+engine. Ptah refuses a namespace with a user name, a password, a query or connection
+settings.
+
+With `--db-url` a dataset is named by its path on the server, such as
+`app.public.users`, which is how OpenLineage names a table for other producers.
+From a schema file it has the name that the file gives it.
+
+An event has to carry a time, and a schema has none. Every event has
+`1970-01-01T00:00:00Z`, so that equal schemas give equal output. Pass the time of
+the export with `--event-time 2026-01-02T15:04:05Z` for a catalog that orders
+events by it.
+
+An event cannot say that a view is undecided. Such a view has no event, and
+standard error names it with the reason. OpenLineage describes datasets, so a
+routine has no event either and is named there too. A view that selects from a
+function has an event without that input, and a warning says so:
+
+```text
+warning: view customer_orders has no event, because its columns were not resolved: the FROM clause names more than one source, so an unqualified column cannot be attributed
+warning: the event of view numbers has no input for generate_series, because a function is no dataset
+```
 
 ## Trace what a routine reads
 

@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/lintartifact"
@@ -123,14 +124,14 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 		},
 	}
 
-	cmd.Flags().StringVar(&dir, "migrations-dir", "./migrations", "Local directory, or an oci://, s3://, gs:// or azureblob:// reference containing migration files")
+	cmd.Flags().StringVar(&dir, "migrations-dir", "./migrations", "Local directory, or an oci://, ecr://, s3://, gs:// or azureblob:// reference containing migration files")
 	cmd.Flags().StringVar(&dirFormat, "dir-format", string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
 	dbcli.RegisterRunnerFlag(cmd.Flags(), &runner)
 	cmd.Flags().StringVar(&revisionFormat, dbcli.RevisionTableFormatFlagName, string(migrator.RevisionTableFormatPtah),
 		"Revision table format a run records versions in: ptah or atlas. A run over ptah refuses an Atlas file whose version is not a number, such as R__<name>.sql")
 	cmd.Flags().StringVar(&dialect, "dialect", "", "Target dialect gating dialect-specific rules: "+lintdialect.Expected+" (empty runs every rule)")
 	serverversion.Register(cmd.Flags(), &serverVersion)
-	cmd.Flags().StringVar(&format, "format", formatText, "Output format: text, json, github-actions, sarif, gitlab")
+	outputformat.Register(cmd.Flags(), &format, formatText, "Output format: text, json, github-actions, sarif, gitlab")
 	dbcli.RegisterConfigFlag(cmd.Flags(), &configPath)
 	cmd.Flags().StringVar(&lintConfigPath, "lint-config", "", "Path to a lint policy file (default: <dir>/"+migrationlint.ConfigFileName+" when present)")
 	cmd.Flags().StringVar(&atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
@@ -362,7 +363,7 @@ func prepareReportOptions(
 	}
 	trimmedDir := strings.TrimSpace(effectiveDir)
 	isOCI := ociartifact.IsArtifactRef(trimmedDir)
-	if sourceOpts.attach && !strings.HasPrefix(trimmedDir, ociartifact.Scheme) {
+	if sourceOpts.attach && !ociartifact.IsRegistryRef(trimmedDir) {
 		if isOCI {
 			// Object storage keeps no referrers, so a report attached there
 			// could not be found from the artifact it describes.

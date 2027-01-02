@@ -34,7 +34,7 @@ var mysqlSchemaSelectionVerbs = []struct {
 	{name: "migrations plan", args: []string{"migrations", "plan", "--db-url", "<url>", "--schema-file", "<schema>"}},
 	{name: "migrations generate", args: []string{"migrations", "generate", "--db-url", "<url>", "--schema-file", "<schema>", "--migrations-dir", "<migrations>"}},
 	{name: "db read", args: []string{"db", "read", "--db-url", "<url>"}},
-	{name: "introspect", args: []string{"introspect", "--db-url", "<url>", "--out", "<models>"}},
+	{name: "introspect", args: []string{"introspect", "--db-url", "<url>", "--output", "<models>"}},
 	{name: "lineage", args: []string{"schema", "lineage", "--db-url", "<url>"}},
 	{name: "security", args: []string{"schema", "security", "--db-url", "<url>"}},
 	{name: "stats", args: []string{"schema", "stats", "--db-url", "<url>"}},

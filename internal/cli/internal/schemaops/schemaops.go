@@ -622,3 +622,20 @@ func filterSelfReferencingForeignKeys(
 	}
 	return out
 }
+
+// ConfirmApply asks a person to approve a schema apply, and reads the answer
+// from in. Anything but YES cancels the apply, and a stream that ends is an
+// error.
+func ConfirmApply(prompt io.Writer, in io.Reader) (bool, error) {
+	fmt.Fprint(prompt, "Apply these schema changes? Type 'YES' to confirm: ")
+	var confirmation string
+	if _, err := fmt.Fscan(in, &confirmation); err != nil {
+		return false, fmt.Errorf("read schema apply confirmation: %w", err)
+	}
+	if confirmation != "YES" {
+		fmt.Fprintln(prompt, "Schema apply canceled.")
+		return false, nil
+	}
+	fmt.Fprintln(prompt)
+	return true, nil
+}

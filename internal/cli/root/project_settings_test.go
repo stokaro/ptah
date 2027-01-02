@@ -106,6 +106,7 @@ func runProjectSetting(c *qt.C, path, setting string) (int, string) {
 // A new project command or another setting on an existing command needs
 // a working probe, including flags inherited from a compatibility namespace.
 var projectSettingsByVerb = map[string]string{
+	"db start":                    "env",
 	"migrations checkpoint":       "env connect-timeout migration-lock-timeout schemas",
 	"migrations down":             "env connect-timeout lock-timeout migration-lock-timeout statement-timeout",
 	"migrations drift":            "env connect-timeout migration-lock-timeout",
@@ -179,10 +180,12 @@ var projectSettingsByVerb = map[string]string{
 	"compat schema validate":      "env",
 	"compat script exec":          "env",
 	"compat script loop":          "env",
+	"compat script push":          "env",
 	"compat script query":         "env",
 	"compat script test":          "env",
 	"compat security":             "env",
 	"compat security scan":        "env",
+	"compat tool docker":          "env",
 }
 
 // Each flag has one project value. Both schema spellings select the same

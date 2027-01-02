@@ -41,7 +41,7 @@ func (Service) RereadScanned(query string, page connector.ScannedPage) *connecto
 	if len(positions) == 0 {
 		return nil
 	}
-	statements := sqlutil.SplitStatementsForDialect(platform.Oracle, query)
+	statements := sqlutil.SplitStatementsWithoutCommentsForDialect(query, platform.Oracle)
 	if len(statements) != 1 {
 		return nil
 	}

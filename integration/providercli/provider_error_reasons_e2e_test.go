@@ -32,7 +32,7 @@ func errorReasonsCLI(c *qt.C, environment ...string) providerCLI {
 // fixture.
 func checkedFeatures(c *qt.C, f providerCLI) []string {
 	c.Helper()
-	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	var report struct {
 		Provider struct {
@@ -43,7 +43,7 @@ func checkedFeatures(c *qt.C, f providerCLI) []string {
 	return report.Provider.Features
 }
 
-// planError returns the error message of a failed `schema plan --json`.
+// planError returns the error message of a failed `schema plan --format json`.
 func planError(c *qt.C, out string) string {
 	c.Helper()
 	var document struct {
@@ -66,7 +66,7 @@ func TestProviderErrorReasons_HappyPath(t *testing.T) {
 	c.Assert(checkedFeatures(c, f), qt.Contains, provider.ErrorReasonsFeature)
 
 	_, inspected, inspectCode := f.run(c, c.Context(), "inspect", "--format", "json")
-	out, planned, planCode := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	out, planned, planCode := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(inspectCode, qt.Equals, 2)
 	c.Assert(inspected, qt.Contains, "provider inspect failed (FailedPrecondition): "+fixtureReason)
@@ -85,7 +85,7 @@ func TestProviderErrorReasons_FailurePath(t *testing.T) {
 	c.Assert(checkedFeatures(c, f), qt.Not(qt.Contains), provider.ErrorReasonsFeature)
 
 	_, inspected, inspectCode := f.run(c, c.Context(), "inspect", "--format", "json")
-	out, planned, planCode := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	out, planned, planCode := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(inspectCode, qt.Equals, 2)
 	c.Assert(inspected, qt.Contains, "provider inspect failed (FailedPrecondition)")

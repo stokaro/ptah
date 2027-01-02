@@ -25,7 +25,23 @@ const (
 	EventCutover EventKind = "cutover"
 	// EventRollback is the active pointer moving back.
 	EventRollback EventKind = "rollback"
+	// EventAbandoned is an operator ending the run and keeping its vectors.
+	EventAbandoned EventKind = "abandoned"
+	// EventRetired is the run's generation being destroyed, which completes the
+	// run at whatever phase it had reached.
+	EventRetired EventKind = "retired"
 )
+
+// Transition is a run after an operation, with the phase the run held before it.
+type Transition struct {
+	// From is the phase before. It equals Run.Phase when the run did not move.
+	From Phase
+	// Run is the run as the operation left it.
+	Run Run
+}
+
+// Moved reports whether the operation changed the run's phase.
+func (t Transition) Moved() bool { return t.From != t.Run.Phase }
 
 // Event is one entry in a run's audit trail.
 //
@@ -41,6 +57,10 @@ const (
 type Event struct {
 	// RunID is the run this belongs to.
 	RunID string
+	// Sequence is the event's place in the run's trail, from 1. The store
+	// assigns it, so it is zero on an event that was not read back. The newest
+	// event's sequence is the length of the trail.
+	Sequence int64
 	// Kind is what happened.
 	Kind EventKind
 	// At is when.
@@ -65,7 +85,7 @@ type Event struct {
 	Counts Progress
 }
 
-// NewEvent records one transition against a run.
+// NewEvent records what happened to a run that stays at its phase.
 func NewEvent(run *Run, kind EventKind, actor, detail string) Event {
 	return Event{
 		RunID:        run.ID,
@@ -77,4 +97,13 @@ func NewEvent(run *Run, kind EventKind, actor, detail string) Event {
 		Detail:       detail,
 		Counts:       run.Progress,
 	}
+}
+
+// NewTransitionEvent records what moved a run from one phase to another.
+func NewTransitionEvent(change Transition, kind EventKind, actor, detail string) Event {
+	event := NewEvent(&change.Run, kind, actor, detail)
+	if change.Moved() {
+		event.FromPhase = change.From
+	}
+	return event
 }

@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/errorkind"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/migration/migrator"
@@ -77,7 +78,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 			"or an oci:// schema artifact that publishes them (required)")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	flags.StringVar(&opts.format, "format", formatText, "Output format: text or json")
+	outputformat.Register(flags, &opts.format, formatText, "Output format: text or json")
 }
 
 func runVerify(cmd *cobra.Command, opts *options) error {

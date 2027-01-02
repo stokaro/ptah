@@ -3,7 +3,6 @@ package atlashcl
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"maps"
 	"math/big"
 	"slices"
@@ -474,7 +473,7 @@ func (p *parser) objectRefTargetName(raw string) (string, bool) {
 	if name, err := strconv.Unquote(raw); err == nil {
 		return name, true
 	}
-	for _, kind := range []string{"view", "materialized", "table", "function", "schema"} {
+	for _, kind := range []string{"view", "materialized", "table", "function", "aggregate", "schema"} {
 		if name, ok := p.traversalObjectRefName(raw, kind); ok {
 			return name, true
 		}
@@ -1234,7 +1233,7 @@ func (p *parser) labeledDataBlockError(block *hclsyntax.Block) error {
 		return p.blockError(block,
 			"data %q is an atlas.hcl project-config data source, not a schema declaration; declare it in atlas.hcl, where Ptah supports it",
 			label)
-	case "composite_schema", "remote_dir", "hcl_schema":
+	case "blob_dir", "composite_schema", "remote_dir", "hcl_schema":
 		return p.blockError(block,
 			"data %q is an atlas.hcl project-config data source, not a schema declaration",
 			label)
@@ -1795,7 +1794,7 @@ type TableSetting struct {
 	Schema, Table string
 	Value         schemaext.Value
 	Block         string
-	Position      string
+	Position      hcl.Range
 	Dialect       string
 }
 
@@ -1865,7 +1864,7 @@ func matchSchemas(tables []schemamodel.Table, matches []int) []string {
 }
 
 func settingError(setting TableSetting, format string, args ...any) error {
-	return fmt.Errorf("parse HCL schema at %s: %w", setting.Position, fmt.Errorf(format, args...))
+	return refusalAt(setting.Position, format, args...)
 }
 
 // qualifyHypertableName folds the schema back into the table name for a

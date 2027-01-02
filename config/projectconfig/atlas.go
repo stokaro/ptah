@@ -40,7 +40,8 @@ import (
 
 // AtlasLoadOptions selects Atlas project config evaluation settings.
 type AtlasLoadOptions struct {
-	// IgnoreTests leaves test and script blocks inactive for community compatibility.
+	// IgnoreTests leaves the test, script and security blocks inactive for
+	// community compatibility.
 	IgnoreTests bool
 	// Context governs data-source connections, runtime-variable reads, and
 	// subprocesses. A nil context uses context.Background.
@@ -87,6 +88,10 @@ type AtlasLoadOptions struct {
 	// option for its strict policy. The zero value mints the token when a
 	// selected value reaches the block.
 	RejectAzureDBToken bool
+	// RejectBlobDir rejects every data "blob_dir" declaration, as Atlas
+	// Community Edition does for a data source it has no handler for. The zero
+	// value reads the bucket when a command opens the directory.
+	RejectBlobDir bool
 	// RejectBareTxMode refuses `tx_mode = none` without quotes in a migration
 	// block, as the community binary does. The zero value reads the bare words
 	// none, file and all like the quoted ones.
@@ -327,6 +332,7 @@ func ParseAtlasFSCollectionWithOptions(
 	p.rejectCompositeSchema = opts.RejectCompositeSchema
 	p.rejectExternalSchema = opts.RejectExternalSchema
 	p.rejectAzureDBToken = opts.RejectAzureDBToken
+	p.rejectBlobDir = opts.RejectBlobDir
 	p.rejectDatabricksLakebaseToken = opts.RejectDatabricksLakebaseToken
 	p.ignoreDockerBlocks = opts.IgnoreDockerBlocks
 	p.ignoreDialectDiffBlocks = opts.IgnoreDialectDiffBlocks
@@ -534,6 +540,8 @@ type atlasParser struct {
 	// rejectAzureDBToken is [AtlasLoadOptions.RejectAzureDBToken].
 	rejectAzureDBToken            bool
 	rejectDatabricksLakebaseToken bool
+	// rejectBlobDir is [AtlasLoadOptions.RejectBlobDir].
+	rejectBlobDir bool
 }
 
 // hclSchemaVarScope is one data "hcl_schema" block's contribution to the
@@ -594,6 +602,11 @@ type IgnoredAtlasConstruct struct {
 	// attribute different values where one of them is a boolean or a number,
 	// so no one Value stands for the env.
 	Disagrees bool
+	// UnmanagedObjects reports an attribute of a `mode "<engine>"` block that
+	// turns on a kind of object Ptah does not manage on that engine, such as
+	// `wasm_modules = true` for ClickHouse. A name that turns on what Ptah does
+	// anyway, and one of another block, report false.
+	UnmanagedObjects bool `json:",omitempty"`
 	// Filename and Line locate it. The position matters because the same name
 	// is tolerated in one place and fatal in another.
 	Filename string
@@ -766,10 +779,14 @@ func (p atlasParser) noEnvInstance(envName string, selected []atlasEnvBlock) err
 }
 
 func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks, base *Config) error {
-	var globalTests []*hclsyntax.Block
+	var globalTests, globalSecurity []*hclsyntax.Block
 	for _, block := range blocks.ignored {
 		if !p.ignoreTests && block.Type == "test" {
 			globalTests = append(globalTests, block)
+			continue
+		}
+		if !p.ignoreTests && block.Type == "security" {
+			globalSecurity = append(globalSecurity, block)
 			continue
 		}
 		if err := p.evaluateIgnoredBody(atlasTopLevelScope+"."+block.Type, block.Body); err != nil {
@@ -802,6 +819,9 @@ func (p atlasParser) parseAtlasBase(body *hclsyntax.Body, blocks atlasTopBlocks,
 		}
 	}
 	if err := p.parseSingleAtlasBlock(globalTests, base, p.parseTests); err != nil {
+		return err
+	}
+	if err := p.parseSingleAtlasBlock(globalSecurity, base, p.parseSecurity); err != nil {
 		return err
 	}
 	if err := p.parseSingleAtlasBlock(blocks.globalDiff, base, p.parseDiff); err != nil {
@@ -1369,14 +1389,17 @@ func (p atlasParser) parseEnvBlock(block *hclsyntax.Block, seen map[string]struc
 		return p.parseDataPolicy(block, cfg)
 	case "hook":
 		return p.transactionHook(block, cfg)
-	case "test", "script":
+	case "test", "script", "security":
 		if p.ignoreTests {
 			return p.tolerateUnknownBlock("env", block)
 		}
-		if block.Type == "test" {
+		switch block.Type {
+		case "test":
 			return p.parseTests(block, cfg)
+		case "security":
+			return p.parseSecurity(block, cfg)
 		}
-		return p.parseScriptSources(block, cfg)
+		return p.parseScript(block, cfg)
 	case "check":
 		return p.parseCheck(block, cfg)
 	case "diff":
@@ -1595,8 +1618,10 @@ func engineModeAttributes() []string {
 // when false: Ptah cannot leave tables out on one engine alone, and dropping
 // the setting would manage what the author asked to leave alone. Its true
 // value, and every other attribute, is tolerated and reported as ignored, as
-// an unknown name in the unlabeled block is. A label that names no engine Ptah
-// knows is refused.
+// an unknown name in the unlabeled block is. The report names the kinds of
+// objects the block turns on that Ptah does not manage on the engine, which are
+// the names the descriptor lists neither in Atlas.ModeExclusions nor in
+// Atlas.ModeManaged. A label that names no engine Ptah knows is refused.
 func (p atlasParser) parseEngineSchemaMode(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) != 1 {
 		return unsupportedBlock(block)
@@ -1642,11 +1667,27 @@ func (p atlasParser) parseEngineSchemaMode(block *hclsyntax.Block, cfg *Config) 
 		if err := p.tolerateUnknownAttr("env.schema.mode", attrName, attr); err != nil {
 			return err
 		}
+		if !slices.Contains(engineModeAttributes(), attrName) && !slices.Contains(described.Atlas.ModeManaged, attrName) {
+			p.noteUnmanagedObjects(attr.NameRange)
+		}
 	}
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
 	return nil
+}
+
+// noteUnmanagedObjects marks the construct recorded at rng as one that asks for
+// objects Ptah does not manage, where its value is true.
+func (p atlasParser) noteUnmanagedObjects(rng hcl.Range) {
+	if p.ignored == nil {
+		return
+	}
+	for i, construct := range *p.ignored {
+		if (*p.ignoredAt)[i] == rng.Start && construct.Filename == rng.Filename {
+			(*p.ignored)[i].UnmanagedObjects = construct.Value == "true"
+		}
+	}
 }
 
 // parseEnvInclude reads `env.include`, the default of --include. The pinned
@@ -4022,7 +4063,7 @@ func stringListValue(name string, attr *hclsyntax.Attribute, value cty.Value) ([
 // directory and a verb that never opens it is unaffected, as on that binary.
 func (p atlasParser) migrationDirValue(value string, storage atlasregistry.Storage) (string, error) {
 	trimmed := strings.TrimSpace(value)
-	artifact := atlasregistry.IsOCIReference(trimmed) || artifactstore.IsReference(trimmed)
+	artifact := atlasregistry.IsRegistryReference(trimmed) || artifactstore.IsReference(trimmed)
 	if !atlasregistry.IsReference(trimmed) && !artifact {
 		return normalizeAtlasMigrationDir(value), nil
 	}

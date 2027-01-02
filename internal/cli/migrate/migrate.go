@@ -31,6 +31,8 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -39,6 +41,7 @@ import (
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationstate"
+	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/planartifact"
 	"ptah.run/internal/providerurl"
@@ -54,6 +57,7 @@ import (
 	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/diffpolicy"
 	"ptah.run/migration/generator"
+	"ptah.run/migration/importer"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/safety"
@@ -68,7 +72,6 @@ const (
 	dbURLFlag            = "db-url"
 	checkDestructiveFlag = "check-destructive"
 	allowDestructiveFlag = "allow-destructive"
-	reportFormatFlag     = "report"
 	attachFlag           = "attach"
 	plainHTTPFlag        = "plain-http"
 	excludeFlag          = "exclude"
@@ -78,9 +81,6 @@ const (
 type options struct {
 	replay           bool
 	devURL           string
-	migrationsDir    string
-	dirFormat        string
-	atlasEnv         string
 	rootDirs         []string
 	schemaFiles      []string
 	schemaCmd        string
@@ -147,13 +147,13 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL to inspect unless --replay selects the migration directory")
 	flags.BoolVar(&opts.replay, generateReplayFlag, false, "Plan against the state built by replaying the migration directory on --dev-url")
 	flags.StringVar(&opts.devURL, generateDevURLFlag, "", "Disposable database for --replay. Ptah resets it after replay")
-	flags.StringVar(&opts.migrationsDir, generateMigrationsDirFlag, "", "Directory of migrations to read with --replay")
-	flags.StringVar(&opts.dirFormat, generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format for --replay (auto, ptah or atlas)")
-	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
+	flags.String(generateMigrationsDirFlag, "", "Directory of migrations to read with --replay")
+	flags.String(generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format for --replay (auto, ptah or atlas)")
+	flags.String(revisiontarget.AtlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
 	flags.BoolVar(&opts.checkDestructive, checkDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.BoolVar(&opts.allowDestructive, allowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
-	flags.StringVar(&opts.reportFormat, reportFormatFlag, "text", "Safety report format: text, html, or json")
+	outputformat.Register(flags, &opts.reportFormat, outputformat.Text, "Output format of the plan and its safety report: text, html, or json")
 	flags.BoolVar(&opts.attach, attachFlag, false, "Attach the migration plan to the exact OCI schema artifact digest")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
@@ -224,7 +224,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if !opts.replay && cmdflags.SetOnCommandLine(cmd.Flags(), generateMigrationsDirFlag) {
 		return fmt.Errorf("--migrations-dir requires --replay")
 	}
-	reportFormat, err := flagvalue.OneOf(reportFormatFlag, opts.reportFormat, "text", "html", "json")
+	reportFormat, err := flagvalue.OneOf(outputformat.FlagName, opts.reportFormat, "text", "html", "json")
 	if err != nil {
 		return err
 	}
@@ -283,13 +283,14 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		fmt.Fprintln(out)
 	}
 
-	bookkeeping, err := revisionTables(cmd, projectCfg)
+	bookkeeping, err := planRevisionTables(cmd, projectCfg)
 	if err != nil {
 		return err
 	}
 
 	request := migrationstate.Request{
 		Targets:              runtime,
+		ServerObjects:        runtime.Codecs().ServerObjectKinds(),
 		Selections:           runtime.Selections(),
 		Schemas:              requested,
 		RevisionTables:       bookkeeping.Names,
@@ -314,17 +315,32 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	}
 	// 1. Connect first: the server names the dialect a SQL schema file is read
 	// in, because a postgres:// URL reaches CockroachDB too (stokaro/ptah#3952).
-	connectCtx, cancelConnect := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	conn, err := dbschema.ConnectToDatabase(connectCtx, dbURL)
-	cancelConnect()
+	conn, err := revisiontarget.Connect(cmd.Context(), dbURL, connectTimeout)
 	if err != nil {
-		return fmt.Errorf("error connecting to database: %w", err)
+		return err
 	}
 	defer dbschema.CloseAndWarn(conn)
 
 	// 2. Resolve the desired schema from Go entities, schema files, and/or an
 	// external command into one composite schema, then read the database.
 	return preview(conn)
+}
+
+// planDirFormat is the format a plan replays a directory in. A project can name
+// the format of another tool. A plan writes no file, so it can read a directory of
+// golang-migrate, whose files hold one direction each and are told apart by their
+// names. The files of the other tools hold both directions, or names that Ptah does
+// not read, so a replay would build the wrong state.
+func planDirFormat(format string, flag bool) (migrationfile.DirFormat, error) {
+	tool, err := importer.ParserByName(format)
+	switch {
+	case flag || err != nil:
+		return migrationfile.ParseDirFormat(format)
+	case tool.Name() == "golang-migrate":
+		return migrationfile.DirFormatAuto, nil
+	}
+	return "", fmt.Errorf("--replay does not read the %s directory of the project: convert it with ptah migrations import, "+
+		"and give the new directory with --migrations-dir and --dir-format ptah", tool.Name())
 }
 
 func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Config, devURL string) (generateReplayOptions, func(), error) {
@@ -336,22 +352,24 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 	if err = variables.replay.RequireDatabase(generateDevURLFlag, devURL); err != nil {
 		return replay, nil, err
 	}
-	dir, err := dbcli.EffectiveMigrationDir(cmd, generateMigrationsDirFlag, opts.migrationsDir, cfg)
-	if err != nil {
+	// The directory and its format come from the same place as for `generate`, so
+	// a plan reads the directory that the generated migration joins.
+	target := revisiontarget.Read(cmd.Flags())
+	if err := target.ApplyProject(cmd, cfg); err != nil {
 		return replay, nil, err
 	}
-	if strings.HasPrefix(dir, "oci://") {
+	if ociartifact.IsArtifactRef(target.MigrationsDir) {
 		return replay, nil, fmt.Errorf("--migrations-dir requires a local directory for --replay")
 	}
-	replay.migrationsDir, err = resolveGenerateOutputDir(dir, cfg)
+	replay.migrationsDir, err = resolveGenerateOutputDir(target.MigrationsDir, cfg)
 	if err != nil {
 		return replay, nil, err
 	}
-	replay.dirFormat, err = migrationfile.ParseDirFormat(opts.dirFormat)
+	replay.dirFormat, err = planDirFormat(target.DirFormat, cmd.Flags().Changed(generateDirFormatFlag))
 	if err != nil {
 		return replay, nil, err
 	}
-	replay.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", opts.atlasEnv, cfg.StringValue(projectconfig.StringEnvName))
+	replay.atlasEnv = target.AtlasEnv
 	replay.policy = variables.integrity
 	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, "", variables.devServerDisposable)
 	if err != nil {
@@ -579,7 +597,7 @@ func newPlanSelection(
 }
 
 func countRenderedStatements(sql string) int {
-	statements := sqlutil.SplitSQLStatements(sql)
+	statements := sqlutil.SplitStatementsWithComments(sql)
 	count := 0
 	for _, statement := range statements {
 		if strings.TrimSpace(sqlutil.StripComments(statement)) != "" {

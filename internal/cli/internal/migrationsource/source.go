@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
@@ -56,6 +55,9 @@ type Source struct {
 	Display    string
 	DirFormat  migrationfile.DirFormat
 	OCI        *OCI
+	// Schemas is the file of stored schemas the directory was published with,
+	// or nil; see [migrationartifact.Artifact.Schemas].
+	Schemas []byte
 }
 
 // LocalOptions controls rooted local migration-directory capture.
@@ -187,6 +189,14 @@ func WithSourceCheck(ctx context.Context, check func(fs.FS) error) context.Conte
 	return context.WithValue(ctx, sourceCheckContextKey{}, check)
 }
 
+// MayStoreSchemas reports whether the directory raw names can come with stored
+// schemas, which only reading it answers: a published directory, or one a
+// project file bound to ctx.
+func MayStoreSchemas(ctx context.Context, raw string) bool {
+	_, virtual := virtualFromContext(ctx, raw)
+	return virtual || ociartifact.IsRegistryRef(raw) || artifactstore.IsReference(raw)
+}
+
 // Resolve loads raw as a local directory or an oci:// artifact, then runs the
 // check [WithSourceCheck] attached to ctx, if any, over it.
 func Resolve(ctx context.Context, raw string, opts Options) (Source, error) {
@@ -206,7 +216,7 @@ func resolve(ctx context.Context, raw string, opts Options) (Source, error) {
 	if virtual, ok := virtualFromContext(ctx, raw); ok {
 		return resolveVirtual(virtual, opts)
 	}
-	if strings.HasPrefix(raw, ociartifact.Scheme) {
+	if ociartifact.IsRegistryRef(raw) {
 		return resolveOCI(ctx, raw, opts)
 	}
 	if artifactstore.IsReference(raw) {
@@ -232,10 +242,15 @@ func resolveVirtual(virtual virtualContextSource, opts Options) (Source, error) 
 	if err != nil {
 		return Source{}, err
 	}
+	schemas, err := migrationartifact.StoredSchemas(virtual.fsys)
+	if err != nil {
+		return Source{}, err
+	}
 	return Source{
 		FileSystem: local.FileSystem,
 		Display:    local.Display,
 		DirFormat:  format,
+		Schemas:    schemas,
 	}, nil
 }
 
@@ -362,6 +377,7 @@ func resolveOCI(ctx context.Context, raw string, opts Options) (Source, error) {
 		FileSystem: artifact.FileSystem,
 		Display:    ref.String(),
 		DirFormat:  artifact.DirFormat,
+		Schemas:    artifact.Schemas,
 		OCI: &OCI{
 			Client:          client,
 			Reference:       ref.String(),
@@ -402,6 +418,7 @@ func resolveObject(ctx context.Context, raw string, opts Options) (Source, error
 		FileSystem: artifact.FileSystem,
 		Display:    ref.String(),
 		DirFormat:  artifact.DirFormat,
+		Schemas:    artifact.Schemas,
 		OCI: &OCI{
 			Client:          client,
 			Reference:       ref.String(),

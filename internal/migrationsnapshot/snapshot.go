@@ -52,6 +52,13 @@ func Capture(fsys fs.FS) (fsnapshot.Snapshot, error) {
 	return snapshot, nil
 }
 
+// MayBeMigration reports whether a file of this name can hold a migration: SQL,
+// or a file of a native format. The other files that [Covers] names say how the
+// directory is read.
+func MayBeMigration(name string) bool {
+	return strings.EqualFold(path.Ext(name), ".sql") || migrationfile.IsMigrationCandidate(name)
+}
+
 // Covers reports whether a file name is part of what [Capture] reads.
 //
 // It is exported because the publication path builds the snapshot it expects to
@@ -78,7 +85,7 @@ func Capture(fsys fs.FS) (fsnapshot.Snapshot, error) {
 // Both sums are computed from the files discovery selects, so a covered file
 // it leaves out changes neither, and the Atlas sum hashes .sql files alone.
 func Covers(name string) bool {
-	if strings.EqualFold(path.Ext(name), ".sql") || migrationfile.IsMigrationCandidate(name) {
+	if MayBeMigration(name) {
 		return true
 	}
 	_, ok := canonicalMetadataName(path.Base(name))

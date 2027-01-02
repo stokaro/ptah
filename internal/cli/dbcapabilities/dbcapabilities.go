@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/capabilitysource"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/jsonreport"
 	"ptah.run/internal/providerhost"
@@ -74,7 +75,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	flags.StringVar(&opts.format, "format", formatText, "Output format: text or json")
+	outputformat.Register(flags, &opts.format, formatText, "Output format: text or json")
 }
 
 func runCapabilities(cmd *cobra.Command, opts *options) error {

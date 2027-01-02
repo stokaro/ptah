@@ -405,9 +405,9 @@ application.
 When the database already matches the desired schema, the command prints
 `Schema is synced, no changes to be made.` and writes no file at all. A script
 around this workflow has to treat a missing plan file as a normal outcome.
-With `--json` the command says so in a document rather than a sentence:
+With `--format json` the command says so in a document rather than a sentence:
 `outcome` is `no-changes`. The same document carries the plan, its digest and
-a typed refusal code when planning refuses, and `ptah schema apply --json`
+a typed refusal code when planning refuses, and `ptah schema apply --format json`
 reports the apply the same way; see
 [Read the result in a script](../apply/#read-the-result-in-a-script). The
 document carries the plan's content, not the file's bytes, so the file is what
@@ -608,7 +608,7 @@ type keeps, or ask for the change with --allow-value-rounding
 A value the declared type cannot hold at all, such as `99.999` under `DECIMAL(3,1)`,
 is refused the same way, with the server's error in place of the count. An empty
 table, and a table whose values already fit, such as `1.500` under `DECIMAL(8,1)`,
-plan as usual. Under `--json` the refusal code is
+plan as usual. Under `--format json` the refusal code is
 [`rounded-values`](../apply/#refusal-codes).
 
 A PostgreSQL or YugabyteDB domain is read as its base type, through a domain over a
@@ -971,6 +971,10 @@ changed:
 ```text
 error: pre-planned migration is stale: the target database schema does not match the plan's source fingerprint (plan sha256:b522c397..., database sha256:6b0f19aa...); the database changed since the plan was computed, or the plan was computed as a role other than "migrator" and the fingerprint covers the memberships of the role that runs it, so re-run `schema plan` as "migrator" against the current database and review the fresh plan
 ```
+
+ClickHouse settings profiles, named collections, resources and workloads belong to
+the server. A plan covers such a kind only when one of its statements writes it, so
+a collection another team creates does not make the plan of a table stale.
 
 ### The key file is missing or unreadable
 

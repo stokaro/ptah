@@ -3,15 +3,18 @@ package mysqlrender
 import (
 	"fmt"
 	"maps"
+	"slices"
 
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/internal/mysqlpartition"
 )
 
 // ValidateTableFacets checks the table values the MySQL-family renderer
-// consumes: a table's declared options and its partitioning. An empty
+// consumes: a table's declared options, its partitioning and its secondary
+// engine, whose server support [SecondaryEngineOption] checks. An empty
 // collection is valid. Any other active kind wraps
 // ptaherr.ErrUnsupportedFeature, and an invalid declaration wraps
 // schemaext.ErrInvalidValue.
@@ -19,14 +22,17 @@ func ValidateTableFacets(facets schemaext.Facets) error {
 	if _, err := TableOptions(facets); err != nil {
 		return err
 	}
-	_, err := PartitionClause(facets)
+	if _, err := PartitionClause(facets); err != nil {
+		return err
+	}
+	_, _, err := mysqlsecondary.Engine(facets)
 	return err
 }
 
 // PartitionClause returns the `PARTITION BY ...` clause of the partitioning a
-// table declares, or "" for a table that declares none. Any active kind
-// other than the owner's table options and partitioning is refused, and so is
-// an invalid declaration.
+// table declares, or "" for a table that declares none. Any active kind that
+// is not one of the owner's table models is refused, and so is an invalid
+// declaration.
 func PartitionClause(facets schemaext.Facets) (string, error) {
 	if err := ownedTableKinds(facets); err != nil {
 		return "", err
@@ -41,9 +47,14 @@ func PartitionClause(facets schemaext.Facets) (string, error) {
 	return "PARTITION BY " + mysqlpartition.Clause(mysqlschema.Partitioning(*value)), nil
 }
 
+// tableKinds are the table models the MySQL family's renderer writes.
+func tableKinds() []schemaext.Kind {
+	return []schemaext.Kind{mysqlschema.TableKind, mysqlschema.PartitionKind, mysqlsecondary.EngineKind}
+}
+
 func ownedTableKinds(facets schemaext.Facets) error {
 	for _, kind := range facets.Kinds() {
-		if kind != mysqlschema.TableKind && kind != mysqlschema.PartitionKind {
+		if !slices.Contains(tableKinds(), kind) {
 			return fmt.Errorf("%w: MySQL table facet %q is not supported", ptaherr.ErrUnsupportedFeature, kind)
 		}
 	}
@@ -51,13 +62,11 @@ func ownedTableKinds(facets schemaext.Facets) error {
 }
 
 // TableOptions returns the options a table declares, or nil for a table that
-// declares none. Any active kind other than the owner's table options and
-// partitioning is refused.
+// declares none. Any active kind that is not one of the owner's table models
+// is refused.
 func TableOptions(facets schemaext.Facets) (*mysqlschema.DesiredTable, error) {
-	for _, kind := range facets.Kinds() {
-		if kind != mysqlschema.TableKind && kind != mysqlschema.PartitionKind {
-			return nil, fmt.Errorf("%w: MySQL table facet %q is not supported", ptaherr.ErrUnsupportedFeature, kind)
-		}
+	if err := ownedTableKinds(facets); err != nil {
+		return nil, err
 	}
 	value, _, err := schemaext.FacetAs[*mysqlschema.DesiredTable](facets, mysqlschema.TableKind)
 	if err != nil || value == nil {

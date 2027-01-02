@@ -62,7 +62,7 @@ func TestMigrateStatusJSONNamesAnUnreachableTarget(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runStatusSplit("--db-url", "mysql://ptah:secret@"+testutils.RefusedAddress(c)+"/app",
-		"--migrations-dir", statusMigrations(c), "--json")
+		"--migrations-dir", statusMigrations(c), "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(decodeOnly[errorkind.Failure](c, stdout), qt.DeepEquals, errorkind.Failure{
@@ -80,7 +80,7 @@ func TestMigrateStatusJSONGivesAnUnreachableRegistryNoKind(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, _, err := runStatusSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "app.db"),
-		"--migrations-dir", "oci://"+testutils.RefusedAddress(c)+"/migrations/app:v1", "--plain-http", "--json")
+		"--migrations-dir", "oci://"+testutils.RefusedAddress(c)+"/migrations/app:v1", "--plain-http", "--format=json")
 
 	c.Assert(err, qt.ErrorAs, new(*net.OpError))
 	document := decodeOnly[errorkind.Failure](c, stdout)
@@ -93,7 +93,7 @@ func TestMigrateStatusJSONNamesItsCommand(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runStatusSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "app.db"),
-		"--migrations-dir", statusMigrations(c), "--json", "--exit-code")
+		"--migrations-dir", statusMigrations(c), "--format=json", "--exit-code")
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("a pending migration fails --exit-code"))
 	status := decodeOnly[migrator.MigrationStatus](c, stdout)
@@ -110,7 +110,7 @@ func TestMigrateStatusJSONNamesTheServerDialect(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runStatusSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "app.db"),
-		"--migrations-dir", statusMigrations(c), "--json")
+		"--migrations-dir", statusMigrations(c), "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	c.Assert(decodeOnly[migrator.MigrationStatus](c, stdout).Dialect, qt.Equals, "sqlite")
@@ -129,7 +129,7 @@ func TestMigrateStatusJSONFailureNamesTheServerItReached(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(db.Close(), qt.IsNil)
 
-	stdout, _, err := runStatusSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", statusMigrations(c), "--json")
+	stdout, _, err := runStatusSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", statusMigrations(c), "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(decodeOnly[errorkind.Failure](c, stdout), qt.DeepEquals, errorkind.Failure{

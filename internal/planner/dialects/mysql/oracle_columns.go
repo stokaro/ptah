@@ -7,8 +7,43 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
+	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/tablelookup"
 )
+
+// grantKeysFirst plans, before the foreign keys, the grants one of them needs
+// ([tablelookup.IsKeyGrant]), and returns diff without them. Oracle asks the
+// owner of the referencing table for REFERENCES on a table of another account,
+// and answers ORA-00942 to the key without it, measured on 23.26. Each
+// statement before the key has committed by then. A privilege the plan also
+// revokes stays where the revoke and the grant are ordered
+// ([Planner.planColumnRevokes]).
+func (p *Planner) grantKeysFirst(result []ast.Node, diff *difftypes.SchemaDiff) ([]ast.Node, *difftypes.SchemaDiff) {
+	if p.targetDialect() != platform.Oracle || !p.capabilities().Has(capability.RoleManagement) {
+		return result, diff
+	}
+	names := newColumnSpellings(diff, p.targetDialect())
+	scope := tablelookup.SessionScopeOf(p.targetDialect(), diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	revoked := make(map[revokedPrivilege]bool, len(diff.GrantsRemoved))
+	for _, grant := range diff.GrantsRemoved {
+		revoked[names.revokedPrivilege(grant)] = true
+	}
+	var ahead, later []difftypes.GrantRef
+	for _, grant := range diff.GrantsAdded {
+		if tablelookup.IsKeyGrant(diff.DeclaredTables, grant.Privilege, grant.ObjectName, scope) && !revoked[names.revokedPrivilege(grant)] {
+			ahead = append(ahead, grant)
+			continue
+		}
+		later = append(later, grant)
+	}
+	if len(ahead) == 0 {
+		return result, diff
+	}
+	remaining := *diff
+	remaining.GrantsAdded = later
+	return p.grantPrivileges(result, diff, ahead), &remaining
+}
 
 // Oracle revokes a privilege from the whole table, including every column.
 // Revoke once and restore the retained rows before adding new grants. Keep

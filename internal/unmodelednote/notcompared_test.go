@@ -9,6 +9,7 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chcollection"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/internal/unmodelednote"
 )
@@ -63,4 +64,25 @@ func TestNotCompared_HappyPath(t *testing.T) {
 			c.Assert(current.UnmodeledObjects, qt.DeepEquals, []catalog.UnmodeledObject{event})
 		})
 	}
+}
+
+// A named collection pairs by its name and its keys. What neither side states of
+// it, and only that, is named beside the objects nothing compares: a value the
+// declaration states is compared, and a key the database lacks is a change.
+func TestNotCompared_NamesTheValuesADeclarationLeavesToAVariable(t *testing.T) {
+	c := qt.New(t)
+	declared := must.Must(chcollection.DesiredObject("source", &chcollection.Desired{Items: []chcollection.Item{
+		{Key: "host", Variable: "PTAH_SECRET_HOST"}, chcollection.NewItem("port", "1"), {Key: "token"}, {Key: "added"},
+	}}))
+	held := must.Must(chcollection.ObservedObject("source", &chcollection.Observed{Items: []chcollection.Held{{Key: "host"}, {Key: "port"}, {Key: "token"}}}))
+	other := must.Must(chcollection.ObservedObject("other", &chcollection.Observed{Items: []chcollection.Held{{Key: "host"}}}))
+	reason := "the schema names an environment variable in place of the value, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration"
+
+	got := unmodelednote.NotCompared(&schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(declared))},
+		&catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(held, other))})
+
+	c.Assert(got, qt.DeepEquals, []catalog.UnmodeledObject{
+		{Kind: "named collection value", Name: "source.host", Reason: reason}, {Kind: "named collection value", Name: "source.token", Reason: reason},
+	})
+	c.Assert(unmodelednote.Summary(got), qt.Equals, "2 named collection values were not compared")
 }

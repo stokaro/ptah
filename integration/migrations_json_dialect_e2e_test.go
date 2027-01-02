@@ -26,7 +26,7 @@ var migrationsJSONDialects = []struct {
 }
 
 // TestMigrationsJSONNamesTheServerDialectE2E applies, reads and rolls back one
-// migration with --json and reads the dialect each document names: the
+// migration with --format json and reads the dialect each document names: the
 // dialect the connection reported once it reached the server, which a caller
 // compares with the engine it expected.
 func TestMigrationsJSONNamesTheServerDialectE2E(t *testing.T) {
@@ -64,7 +64,7 @@ func assertMigrationsJSONNameDialect(c *qt.C, url, dialect string, flags ...stri
 
 	read := func(verb string, extra ...string) migrationsJSONDocument {
 		c.Helper()
-		args := []string{"migrations", verb, "--db-url", url, "--migrations-dir", dir, "--json"}
+		args := []string{"migrations", verb, "--db-url", url, "--migrations-dir", dir, "--format=json"}
 		return readMigrationsJSON(c, append(append(args, flags...), extra...)...)
 	}
 	up := read("up")

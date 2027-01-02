@@ -9,11 +9,14 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/astbuilder"
+	"ptah.run/core/goschema"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/renderer"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/feature/pgextension"
 	"ptah.run/internal/builtintest"
 )
 
@@ -38,6 +41,45 @@ func ExampleRenderSQL() {
 	// CREATE TABLE "products" (
 	//   "id" SERIAL PRIMARY KEY NOT NULL,
 	//   "name" VARCHAR(255) NOT NULL
+	// );
+}
+
+// ExampleSelect assembles a runtime with one feature owner, PostgreSQL
+// extensions. Its Go annotations reach the schema and the SQL because the
+// owner comes with its readers, its codecs and its services; a runtime without
+// it would ignore the directive.
+func ExampleSelect() {
+	runtime, err := builtin.Select([]string{pgextension.Owner})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	schema, err := goschema.ParseSource(runtime.Annotations(), "models.go", `package models
+
+//ptah:schema:extension name="pg_trgm"
+//ptah:schema:table name="documents"
+type Document struct {
+	//ptah:schema:field name="body" type="TEXT"
+	Body string
+}
+`)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	rendered, err := runtime.RenderSchema(context.Background(), renderer.SchemaRequest{Target: "postgres", Schema: &schema})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, statement := range rendered.Statements {
+		fmt.Print(statement)
+	}
+
+	// Output:
+	// CREATE EXTENSION "pg_trgm";
+	// CREATE TABLE "documents" (
+	//   "body" TEXT
 	// );
 }
 

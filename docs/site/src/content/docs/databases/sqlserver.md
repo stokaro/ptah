@@ -214,7 +214,10 @@ names every missing column the run reads: `seed_path`, `checksum` and
   `ptah-compat` reads a SQL schema file in SQL Server's own types instead; see
   [Type names in a SQL schema file](#type-names-in-a-sql-schema-file). A change to a column's identity
   is refused by name, because `ALTER COLUMN` has no `IDENTITY`; create the
-  column again instead.
+  column again instead. A declared seed or increment that differs from the one
+  the column holds is refused for the same reason: SQL Server keeps both as the
+  column was created, and `DBCC CHECKIDENT` moves the counter alone. A schema
+  that states neither takes the column as it is.
   `SERIAL`, `BIGSERIAL` and `SMALLSERIAL` are written as `INT`, `BIGINT` and
   `SMALLINT` with `IDENTITY(1,1)`, unless the field gives its own SQL Server
   type. A table takes one identity column (`Msg 2744`), so a serial column
@@ -223,7 +226,15 @@ names every missing column the run reads: `seed_path`, `checksum` and
   them. An identity column is `NOT NULL` whether or not the file says so, and
   `NULL` on one is refused, as the server refuses it (`Msg 8147`).
 - Core table DDL: primary keys, unique constraints, foreign keys, `CHECK`
-  constraints, and indexes with ascending or descending key columns.
+  constraints, and indexes with ascending or descending key columns. The
+  direction of a primary key's columns is read back and compared; no plan
+  changes it, so a schema that declares another one is refused with the key the
+  database holds. A table key in an SQL file and a `primary_key` block in an HCL
+  file state a direction, ascending where they write none. A Go annotation, a YAML
+  file and a `PRIMARY KEY` written on its column cannot state one, so the key is
+  kept as it is, and a warning names it. An index over an expression is refused by name, because SQL
+  Server indexes columns alone (`Msg 16216`): declare a computed column and
+  index that.
 - [Column collations](#column-collations) in table creation, inspection, and
   migration plans.
 - Filtered indexes (see below).
@@ -2013,6 +2024,7 @@ warning and left out.
 `OWNED BY` has no T-SQL form. `schema render` writes a comment and a warning for
 it, and `ptah schema validate --no-skipped` reports it, as it reports a
 `GRANT USAGE`, which T-SQL has no permission for.
+`OWNED BY NONE` declares no owner, so nothing is reported for it.
 
 ## Temporal tables
 

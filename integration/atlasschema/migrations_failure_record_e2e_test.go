@@ -18,7 +18,7 @@ import (
 	"ptah.run/migration/migrator"
 )
 
-// These tests hold the same record on `ptah migrations up --json`, on the paths a
+// These tests hold the same record on `ptah migrations up --format json`, on the paths a
 // migration can fail at. A commit, a failure to record the failure and a
 // connection that cannot put the session back all build the error another way
 // than a refused statement does.
@@ -43,11 +43,11 @@ func writeMigrations(c *qt.C, bodies ...string) string {
 	return dir
 }
 
-// runMigrationsUp runs `ptah migrations up --json` and decodes the document.
+// runMigrationsUp runs `ptah migrations up --format json` and decodes the document.
 func runMigrationsUp(c *qt.C, address, dir string, args ...string) (clirun.Result, migrationDocument) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		append([]string{"migrations", "up", "--db-url", address, "--migrations-dir", dir, "--json"}, args...)...)
+		append([]string{"migrations", "up", "--db-url", address, "--migrations-dir", dir, "--format=json"}, args...)...)
 	var document migrationDocument
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
 	return result, document

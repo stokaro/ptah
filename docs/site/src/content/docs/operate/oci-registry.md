@@ -34,7 +34,7 @@ owns:
 ---
 
 Ptah can store migration directories and desired schemas as OCI 1.1 artifacts
-in GHCR, ECR, GAR, Harbor, Docker Hub, a local `registry:2`, another
+in GHCR, [ECR](../amazon-ecr/), GAR, Harbor, Docker Hub, a local `registry:2`, another
 OCI-compliant registry, or [object storage](../object-storage/). A registry
 credential comes from the environment, from `ptah oci login` or from the Docker
 credential store. There is no Ptah account.
@@ -178,7 +178,7 @@ for the JSON form. Use that exact artifact in every later step:
 ptah migrations status \
   --db-url "$DATABASE_URL" \
   --migrations-dir "$MIGRATIONS" \
-  --json
+  --format json
 
 ptah migrations up \
   --db-url "$DATABASE_URL" \
@@ -234,12 +234,16 @@ It does not replace `--verify-sum` on the consuming verbs: a separate call
 resolves the tag in its own process, so a movable tag can select different bytes
 before `up` or `down` resolves it again.
 
+`--store-schemas` on the push adds the schema of each version, so a
+[drift check](../../versioned/stored-schemas/) of the published directory needs no
+shadow database.
+
 ## Reconstruct a migration directory
 
 ```bash
 ptah migrations pull \
   "$MIGRATIONS" \
-  --out ./pulled-migrations
+  --output ./pulled-migrations
 ```
 
 The destination path must be absent. Ptah stages the captured files and
@@ -253,44 +257,15 @@ rejected without being overwritten, including one that appears during the pull.
 
 `--skip-validation` is for a step that holds registry credentials and must not
 report what an artifact says. A file the format does not read is then reported
-by the next command that reads the directory, such as `migrations status --json`. Every check of the artifact
-itself still runs, and an artifact with no migration file is still refused. `--json`
+by the next command that reads the directory, such as `migrations status --format json`. Every check of the artifact
+itself still runs, and an artifact with no migration file is still refused. `--format json`
 adds `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
 
 ## Understand deployment reporting
 
-After an OCI-backed `migrations up` applies migrations, Ptah tries to attach a
-`deployment.json` referrer to the exact manifest digest it pulled.
-
-The report records:
-
-- a generated deployment ID;
-- the migration artifact digest;
-- the database dialect;
-- before and after versions;
-- versions added to committed revision state, by key where files run under
-  their positions;
-- UTC start and finish timestamps;
-- a `succeeded` outcome.
-
-The report schema has no fields for database URLs, hostnames, environment
-values, local paths, SQL text, or credentials.
-
-No report is attempted for a local migration directory, a dry run, a no-op run,
-a failed migration, or a failed final status check. Report attachment is
-best-effort: a registry failure prints a warning but does not turn a successful
-migration into a failed command.
-
-Use `--skip-report` when the registry is read-only or another system owns the
-deployment record:
-
-```bash
-ptah migrations up \
-  --db-url "$DATABASE_URL" \
-  --migrations-dir "$MIGRATIONS" \
-  --verify-sum \
-  --skip-report
-```
+After an OCI-backed `migrations up` applies migrations, Ptah attaches a
+`deployment.json` report to the manifest digest it pulled. See
+[Record deployments in the registry](../deployment-reports/).
 
 ## Attach lint and plan reports
 
@@ -327,7 +302,7 @@ SCHEMA=oci://ghcr.io/acme/app-schema@sha256:0123456789abcdef0123456789abcdef0123
 ptah migrations plan \
   --schema-file "$SCHEMA" \
   --db-url "$DATABASE_URL" \
-  --report json \
+  --format json \
   --attach
 ```
 
@@ -625,7 +600,7 @@ Pulling validates the artifact and creates a new canonical HCL file:
 ```bash
 ptah schema pull \
   oci://ghcr.io/acme/app-schema:stable \
-  --out ./schema.hcl
+  --output ./schema.hcl
 ```
 
 The output file must not already exist. A second pull to the same path refuses
@@ -634,7 +609,7 @@ registry does not hold refuses with
 `error: pull ...: fetch OCI manifest: ...: not found`.
 
 An artifact that declares reference rows is written as two files: the canonical
-HCL at `--out`, and `managed-data.json` beside it. Both paths are printed. The
+HCL at `--output`, and `managed-data.json` beside it. Both paths are printed. The
 HCL names `managed-data.json` for inline declarations and retains the
 original file name for YAML declarations. Keep the pair together.
 `--schema-file` reads every table's rows from the layer beside the HCL,
@@ -643,7 +618,7 @@ when the other cannot be: an HCL without its row layer reads like an artifact
 that declares no rows.
 
 Release checks stay in the artifact. The receipt then prints a `Not written`
-line with the `ptah db verify --checks` reference that runs them, and `--json`
+line with the `ptah db verify --checks` reference that runs them, and `--format json`
 lists `checks.sql` under `unwritten`.
 
 ### Pull without reading the schema
@@ -656,7 +631,7 @@ It skips the HCL parse and the check of the row layer against the `data` blocks.
 Every other check still runs, so the pull still refuses a layer media type this
 build does not know.
 
-`--out` has to end in `.hcl`. `managed-data.json` is always written beside it,
+`--output` has to end in `.hcl`. `managed-data.json` is always written beside it,
 as an empty layer for an artifact with no rows, so the next command refuses a
 published `data` block rather than opening the file it names.
 
@@ -664,7 +639,7 @@ published `data` block rather than opening the file it names.
 
 Both verbs exit `0` on success and `2` on every refusal: a usage error, an
 authentication or transport failure, a lossy schema, a write-once tag collision,
-an `--out` path that exists, or a reference that does not resolve. Neither uses
+an `--output` path that exists, or a reference that does not resolve. Neither uses
 `1`. See [Exit codes](../../reference/exit-codes/).
 
 :::caution

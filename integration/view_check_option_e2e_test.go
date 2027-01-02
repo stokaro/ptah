@@ -191,7 +191,7 @@ func TestSchemaInspectKeepsTheViewCheckOptionLevelE2E(t *testing.T) {
 				c.Assert(sqlErr, qt.IsNil, qt.Commentf("%s", sqlNotes))
 				c.Assert(os.WriteFile(hclPath, []byte(hcl), 0o600), qt.IsNil)       // #nosec G703 -- the path is c.TempDir() plus a constant name
 				c.Assert(os.WriteFile(sqlPath, []byte(described), 0o600), qt.IsNil) // #nosec G703 -- the path is c.TempDir() plus a constant name
-				runPtahNative(c, "introspect", "--db-url", target, "--out", models)
+				runPtahNative(c, "introspect", "--db-url", target, "--output", models)
 				goSource, err := os.ReadFile(filepath.Join(models, "schema_objects.go")) // #nosec G304 -- the path is c.TempDir() plus a constant name
 				c.Assert(err, qt.IsNil)
 				hclPlan := runPtahNative(c, "schema", "apply", "--db-url", target, "--schema-file", hclPath, "--dry-run")

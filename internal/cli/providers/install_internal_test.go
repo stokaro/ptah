@@ -51,7 +51,7 @@ func TestInstallCommandReportsInstallThenNoOp(t *testing.T) {
 		command := newInstallCommand(base)
 		var out bytes.Buffer
 		command.SetOut(&out)
-		command.SetArgs(append(args, "--json"))
+		command.SetArgs(append(args, "--format=json"))
 		c.Assert(command.ExecuteContext(c.Context()), qt.IsNil)
 		var report installReport
 		c.Assert(json.Unmarshal(out.Bytes(), &report), qt.IsNil)
@@ -90,7 +90,7 @@ func TestInstallCommandRefusesAVersionTheHostCannotMeet(t *testing.T) {
 	var out, stderr bytes.Buffer
 	command.SetOut(&out)
 	command.SetErr(&stderr)
-	command.SetArgs([]string{"ydb", "--version", "1.1.0", "--download-base-url", srv.MirrorURL(), "--json"})
+	command.SetArgs([]string{"ydb", "--version", "1.1.0", "--download-base-url", srv.MirrorURL(), "--format=json"})
 	c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 	var report struct {
 		Status     string

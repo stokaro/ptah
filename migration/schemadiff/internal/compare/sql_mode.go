@@ -1,10 +1,10 @@
 package compare
 
 import (
-	"fmt"
 	"strings"
 
 	"ptah.run/catalog"
+	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/mysqlroutine"
@@ -20,7 +20,7 @@ func sqlModeChange(declared, held *string) (string, bool) {
 	if declared == nil || held == nil || sqlmode.Same(*declared, *held) {
 		return "", false
 	}
-	return fmt.Sprintf("%s -> %s", describeSQLMode(*held), describeSQLMode(*declared)), true
+	return difftypes.ChangeText(describeSQLMode(*held), describeSQLMode(*declared)), true
 }
 
 // describeSQLMode spells a mode for a change message, with a word for the
@@ -90,7 +90,7 @@ func compareMySQLRoutineState(changes map[string]string, declared schemamodel.Fu
 	written, _ := mysqlroutine.WrittenDataAccess(declared.Kind, declared.Volatility, declared.DataAccess, caps)
 	heldAccess := mysqlroutine.KeptDataAccess(held.Volatility, held.DataAccess)
 	if declaredAccess != "" && heldAccess != written && heldAccess != declaredAccess {
-		changes["data_access"] = fmt.Sprintf("%s -> %s", heldAccess, written)
+		changes["data_access"] = difftypes.ChangeText(heldAccess, written)
 	}
 	if change, differs := sqlModeChange(declared.SQLMode, held.SQLMode); differs {
 		changes["sql_mode"] = change

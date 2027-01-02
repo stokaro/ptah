@@ -179,14 +179,7 @@ const operators = "()<>=!+-*/%&|^~:@{},."
 
 // rawTokens returns the tokens of text, without whitespace and comments.
 func rawTokens(text string) []lexer.Token {
-	var tokens []lexer.Token
-	lex := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
-	for tok := lex.NextToken(); tok.Type != lexer.TokenEOF; tok = lex.NextToken() {
-		if tok.Type != lexer.TokenWhitespace && tok.Type != lexer.TokenComment {
-			tokens = append(tokens, tok)
-		}
-	}
-	return tokens
+	return lexer.Significant(text, dialectlexer.Options(platform.SQLServer))
 }
 
 // numberEnd reports whether a numeric constant starts at tok, and the offset

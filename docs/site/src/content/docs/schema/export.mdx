@@ -75,20 +75,20 @@ removes the annotations from the Go files it reads.
 
 ```bash
 # OpenAPI 3.0 — components.schemas keyed by table name
-ptah schema export --to openapi-v3 --schema-file schema.yaml --out openapi.yaml
+ptah schema export --to openapi-v3 --schema-file schema.yaml --output openapi.yaml
 
 # GraphQL SDL — one object type per table, and no operations
-ptah schema export --to graphql --schema-file schema.yaml --out schema.graphql
+ptah schema export --to graphql --schema-file schema.yaml --output schema.graphql
 
 # Add operation shapes by name
 ptah schema export --to graphql --schema-file schema.yaml \
-  --graphql-operations list,by-id,create-input --out schema.graphql
+  --graphql-operations list,by-id,create-input --output schema.graphql
 
-# Omit --out to write the schema to stdout (for piping into a validator)
+# Omit --output to write the schema to stdout (for piping into a validator)
 ptah schema export --to graphql --schema-file schema.yaml > schema.graphql
 
 # Go annotations use --root-dir instead
-ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
+ptah schema export --to openapi-v3 --root-dir ./models --output openapi.yaml
 ```
 
 | Flag | Applies to | Meaning |
@@ -97,7 +97,7 @@ ptah schema export --to openapi-v3 --root-dir ./models --out openapi.yaml
 | `--from` | all | Format of the `--schema-file` value: `go` (default), `yaml`, `hcl`, `sql`, or `dbml`. |
 | `--root-dir` | all | Directory scanned for Go annotations. |
 | `--schema-file` | every target except `hcl` | YAML, HCL, SQL, or DBML schema file to export instead of Go annotations. Repeatable. |
-| `--out` | all | Output file. Optional for `openapi-v3`, `graphql`, `markdown`, `html`, and `dbml` (stdout when omitted); required for `hcl` and for [`protobuf`](../protobuf/), where it is also the compatibility state read back on the next run. |
+| `--output` | all | Output file. Optional for `openapi-v3`, `graphql`, `markdown`, `html`, and `dbml` (stdout when omitted); required for `hcl` and for [`protobuf`](../protobuf/), where it is also the compatibility state read back on the next run. |
 | `--include-tables` | every target except `hcl` | Comma-separated allowlist of tables. |
 | `--exclude-tables` | every target except `hcl` | Comma-separated denylist, applied after the allowlist. |
 | `--title` | `openapi-v3`, `markdown`, `html` | Value for `info.title` (default `Ptah Exported Schema`), or the heading of a [Markdown or HTML document](../document/) (default `Schema reference`). |
@@ -115,7 +115,7 @@ error: --api-field-policy is only supported with --to openapi-v3, graphql, or pr
 `--title` and `--open` say nothing about what the file holds. A target that does
 not use one of them ignores it with a warning.
 
-With `--out`, the command prints how many tables, fields and enums the written
+With `--output`, the command prints how many tables, fields and enums the written
 file holds. Tables and columns that a filter or the field policy left out are not
 in these numbers.
 

@@ -52,7 +52,7 @@ func TestClassification_AgreesWithTheFlagsEachVerbRegisters(t *testing.T) {
 			// The MCP server and the model pass it to separately classified
 			// tools. The context preview only describes those tools.
 			delegated := leaf.Name == "mcp" || leaf.Name == "assist explain" || leaf.Name == "assist context"
-			pointable := (len(leaf.TargetFlags) > 0 && !delegated) || agentsurface.TargetFromProject(leaf.Name)
+			pointable := (len(leaf.TargetFlags) > 0 && !delegated) || agentsurface.TargetWithoutFlag(leaf.Name)
 			c.Check(verb.Target != agentsurface.TargetNone, qt.Equals, pointable,
 				qt.Commentf("target flags %v against target class %q", leaf.TargetFlags, verb.Target))
 			c.Check(verb.Scratch != agentsurface.ScratchNone, qt.Equals, len(leaf.ScratchFlags) > 0,
@@ -98,6 +98,7 @@ func TestDatabaseSafe_ExcludesWhatCanDestroySomething(t *testing.T) {
 		{name: "schema test", want: false},
 		{name: "migrations validate", want: false},
 		{name: "db drop-all", want: false},
+		{name: "db stop", want: false},
 	}
 
 	for _, test := range tests {

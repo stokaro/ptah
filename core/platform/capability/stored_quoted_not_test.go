@@ -27,6 +27,7 @@ func TestStoredQuotedNot_PresetValues(t *testing.T) {
 		"MySQL8029":      true,
 		"MySQL82":        true,
 		"MySQL84":        true,
+		"TiDB75":         true,
 		"MariaDBLegacy":  true,
 		"MariaDB102":     true,
 		"MariaDB103":     true,

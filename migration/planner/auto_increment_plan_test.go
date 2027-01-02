@@ -100,3 +100,21 @@ func TestGenerateSchemaDiffSQLStatements_SQLServerIdentityChange_FailurePath(t *
 		})
 	}
 }
+
+// SQL Server keeps the seed and the increment an identity column was created
+// with, and the plan names both rather than skip the change.
+func TestGenerateSchemaDiffSQLStatements_SQLServerIdentitySeed_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	const change = "START WITH 1 INCREMENT BY 1 -> START WITH 10 INCREMENT BY 5"
+
+	got, err := planner.GenerateSchemaDiffSQLStatements(
+		context.Background(), builtintest.Runtime(),
+		oneModifiedColumn(schemamodel.Field{Name: "id", Type: "INT", StructName: "Flag", Primary: true, AutoInc: true},
+			map[string]string{"identity_options": change}), platform.SQLServer,
+	)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `(?s).*SQL Server keeps the seed and the increment an identity column was created with: `+
+		`flags\.id changes `+regexp.QuoteMeta(change)+`; .*`)
+	c.Assert(got, qt.IsNil)
+}

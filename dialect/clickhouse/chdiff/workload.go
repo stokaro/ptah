@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // WorkloadEntityKind identifies a change to one ClickHouse workload entity.
@@ -92,9 +93,6 @@ func ValidateWorkloadEntity(v *WorkloadEntity) error {
 	return nil
 }
 
-var workloadChangeShape = schemaext.ObjectShape{Name: "ClickHouse workload entity change",
-	Allowed: []string{"before", "after"}, Required: []string{"before", "after"}, Nullable: []string{"before", "after"}}
-
 // WorkloadEntityCodecs returns the versioned workload entity change codec.
 // Each operand takes the strict wire form of its representation, checked by
 // that model's codec, and null where the entity is absent. Every refusal is
@@ -106,25 +104,7 @@ func WorkloadEntityCodecs() []schemaext.Codec {
 			`"before":"observed workload entity, or null for an entity that does not exist yet",`+
 			`"after":"desired workload entity, or null for an entity the change drops",`+
 			`"constraint":"at least one side is non-null, and both sides are of one form"}`, chschema.WorkloadEntityWireDefinition())),
-		Shape: func(data json.RawMessage) error {
-			fields, err := schemaext.DecodeObject(data, workloadChangeShape)
-			if err != nil {
-				return err
-			}
-			for _, codec := range chschema.WorkloadEntityCodecs() {
-				key := "after"
-				if codec.Representation == schemaext.Observed {
-					key = "before"
-				}
-				if string(fields[key]) == "null" {
-					continue
-				}
-				if _, err := codec.Decode(fields[key]); err != nil {
-					return err
-				}
-			}
-			return nil
-		},
+		Shape:    wireshape.Change(optionalSides("ClickHouse workload entity change"), chschema.WorkloadEntityCodecs()),
 		Validate: ValidateWorkloadEntity,
 		Clone:    (*WorkloadEntity).Copy,
 	}.Codec()}

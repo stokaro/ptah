@@ -13,6 +13,8 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/docrefusal"
 	"ptah.run/internal/hcldiag"
 	"ptah.run/internal/pgtypename"
 )
@@ -66,8 +68,11 @@ func (n *SchemaNames) Merge(other SchemaNames) error {
 func (n *SchemaNames) add(label string, block SchemaBlock) error {
 	declared, found := n.blocks[label]
 	if found && declared.Name != block.Name {
-		return fmt.Errorf("schema blocks labeled %q declare two names: %q at %s:%d and %q at %s:%d",
-			label, declared.Name, declared.Filename, declared.Line, block.Name, block.Filename, block.Line)
+		return docrefusal.At(ptaherr.ParseError{
+			File: block.Filename, Line: block.Line,
+			Err: fmt.Errorf("the schema blocks labeled %q declare two names: %q and %q", label, declared.Name, block.Name),
+		}, fmt.Sprintf("schema blocks labeled %q declare two names: %q at %s:%d and %q at %s:%d",
+			label, declared.Name, declared.Filename, declared.Line, block.Name, block.Filename, block.Line))
 	}
 	if found {
 		return nil
@@ -260,7 +265,7 @@ func parseDocumentBody(data []byte, filename string) (*hclsyntax.Body, error) {
 	}
 	file, diags := hclsyntax.ParseConfig(data, filename, hcl.Pos{Line: 1, Column: 1})
 	if diags.HasErrors() {
-		return nil, fmt.Errorf("parse HCL schema: %s", hcldiag.Stable(diags).Error())
+		return nil, diagnosed("parse HCL schema: ", "", diags)
 	}
 	body, ok := file.Body.(*hclsyntax.Body)
 	if !ok {
@@ -272,7 +277,8 @@ func parseDocumentBody(data []byte, filename string) (*hclsyntax.Body, error) {
 }
 
 // ReadDocumentNames collects the shared declarations before resolving any
-// schema names. Each body keeps its own source bytes and file positions.
+// schema names. Each body keeps its own source bytes and file positions, and a
+// refusal is typed as one of [ParseWithOptions] is.
 func ReadDocumentNames(ctx context.Context, files []string, opts Options) (SchemaNames, error) {
 	type part struct {
 		body *hclsyntax.Body
@@ -300,9 +306,19 @@ func ReadDocumentNames(ctx context.Context, files []string, opts Options) (Schem
 	if len(parts) == 0 {
 		return SchemaNames{}, nil
 	}
+	refused := func(err error) error {
+		if at, placed := docrefusal.Position(err); placed {
+			for _, item := range parts {
+				if item.file == at.File {
+					countCharacters(at, item.src)
+				}
+			}
+		}
+		return docrefusal.Of("", err)
+	}
 	eval, err := newEvalContext(&combined, opts, func(string) {})
 	if err != nil {
-		return SchemaNames{}, err
+		return SchemaNames{}, refused(err)
 	}
 	names := SchemaNames{bindings: eval.Variables}
 	for _, item := range parts {
@@ -311,7 +327,7 @@ func ReadDocumentNames(ctx context.Context, files []string, opts Options) (Schem
 			continue
 		}
 		if err := names.Merge(p.schemaNames); err != nil {
-			return SchemaNames{}, err
+			return SchemaNames{}, refused(err)
 		}
 	}
 	return names, nil

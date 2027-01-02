@@ -31,7 +31,7 @@ That row count is the number of texts that will be sent. If it says
 `for a number of rows nobody counted`, the plan could not measure the source —
 usually because the table is not there yet — and you are sizing blind.
 
-## The two flags
+## The request flags
 
 ```bash
 ptah inference backfill --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
@@ -45,6 +45,11 @@ ptah inference backfill --spec spec.yaml --db-url "$DB" --run-id "$RUN" \
   longer wait before anything commits. Under `truncate: chunk`, the chunks of one
   source row can span several requests. They commit together after the last of
   them, so a row is stored whole or not at all.
+- **`--batch-bytes`** is the largest total size of those texts, in bytes. Set it
+  when your provider limits the size of a request as well as the number of texts.
+  Ptah then starts a new request before one grows past the limit. A single text
+  above the limit stops the run, and the message names its row. The default is no
+  limit.
 - **`--batch-rows`** is how many source rows are read in one query. It bounds how
   long a cancellation waits, because a batch in flight finishes before the run
   stops.

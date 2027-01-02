@@ -11,6 +11,8 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // TestOCIRegistryMigrationsValidateHashedArtifactE2E is the live acceptance for
@@ -240,8 +242,7 @@ func TestOCIRegistryMigrationsValidateWithoutPlainHTTPE2E(t *testing.T) {
 // ociValidateBinary builds ptah into a directory of its own and returns the
 // path, asserting only that the build succeeded.
 func ociValidateBinary(c *qt.C, ctx context.Context, repoRoot string) string {
-	binaryPath := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, repoRoot, binaryPath)
+	binaryPath := clirun.Build(c, clirun.Ptah)
 	return binaryPath
 }
 

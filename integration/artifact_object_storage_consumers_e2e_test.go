@@ -32,7 +32,7 @@ func TestObjectStorageMigrationsUpE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	reference := s3TestRoot(c, endpoint) + "/app:prod" + s3Query(endpoint)
 	work := c.TempDir()
 
@@ -54,7 +54,7 @@ func TestObjectStorageSchemaFileE2E(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	reference := canonicalObjectReference(c, s3TestRoot(c, endpoint)+"/schema:v1"+s3Query(endpoint))
 	work := c.TempDir()
 	schemaFile := filepath.Join(work, "schema.sql")
@@ -98,7 +98,7 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 	defer cancel()
 	registry := requiredOCIRegistry(t)
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	proxy := startTCPProxy(c, registry)
 	repository := uniqueBucketName(c) + "/schema"
 	primary := "oci://" + strings.TrimPrefix(proxy.URL(), "http://") + "/" + repository + ":v1"
@@ -114,7 +114,7 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 
 	pull := func(c *qt.C, name string, extra ...string) (string, error) {
 		args := append([]string{
-			"schema", "pull", primary, "--out", filepath.Join(c.TempDir(), name),
+			"schema", "pull", primary, "--output", filepath.Join(c.TempDir(), name),
 			"--plain-http", "--backup", backup,
 		}, extra...)
 		return runInDir(ctx, work, binaries.ptah, nil, args...)
@@ -139,8 +139,8 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 		c.Assert(out, qt.Contains, "was read from the backup "+served+", because the primary did not serve it: ")
 
 		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
-			"schema", "pull", primary, "--out", filepath.Join(c.TempDir(), "backup-json.hcl"),
-			"--plain-http", "--backup", backup, "--json")
+			"schema", "pull", primary, "--output", filepath.Join(c.TempDir(), "backup-json.hcl"),
+			"--plain-http", "--backup", backup, "--format=json")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
 		c.Assert(json.Unmarshal([]byte(document), &receipt), qt.IsNil, qt.Commentf("%s", document))
@@ -171,7 +171,7 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 	defer cancel()
 	registry := requiredOCIRegistry(t)
 	endpoint := requiredTestService(t, s3EndpointEnv)
-	binaries := buildObjectStorageBinaries(c, ctx, e2eRepoRoot(t))
+	binaries := buildObjectStorageBinaries(c)
 	proxy := startTCPProxy(c, registry)
 	namespace := "oci://" + strings.TrimPrefix(proxy.URL(), "http://") + "/" + uniqueBucketName(c)
 	backupRoot := s3TestRoot(c, endpoint) + s3Query(endpoint)
@@ -199,14 +199,14 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 		c := qt.New(t)
 		served := canonicalObjectReference(c, strings.Replace(backupRepository, "/app?", "/app:prod?", 1))
 		out, err := runInDir(ctx, work, binaries.ptah, nil,
-			"migrations", "pull", namespace+"/app:prod", "--out", filepath.Join(c.TempDir(), "text"),
+			"migrations", "pull", namespace+"/app:prod", "--output", filepath.Join(c.TempDir(), "text"),
 			"--plain-http", "--backup", backupRepository)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(out, qt.Contains, "Served by: backup "+served+" (the primary was unavailable)\n")
 
 		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
-			"migrations", "pull", namespace+"/app:prod", "--out", filepath.Join(c.TempDir(), "json"),
-			"--plain-http", "--backup", backupRepository, "--json")
+			"migrations", "pull", namespace+"/app:prod", "--output", filepath.Join(c.TempDir(), "json"),
+			"--plain-http", "--backup", backupRepository, "--format=json")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
 		c.Assert(json.Unmarshal([]byte(document), &receipt), qt.IsNil, qt.Commentf("%s", document))

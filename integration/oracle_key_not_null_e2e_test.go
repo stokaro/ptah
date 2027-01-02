@@ -4,11 +4,12 @@ package integration_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/clirun"
 )
 
 // A primary key makes its columns NOT NULL on Oracle by itself, and a NOT NULL
@@ -96,8 +97,7 @@ func TestOracleKeyNotNullE2E_TheKeyHoldsTheNotNull(t *testing.T) {
 	c := qt.New(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	binary := filepath.Join(c.TempDir(), "ptah")
-	buildPtah(c, ctx, e2eRepoRoot(t), binary)
+	binary := clirun.Build(c, clirun.Ptah)
 
 	for _, test := range oracleKeyNotNullCases {
 		t.Run(test.name, func(t *testing.T) {

@@ -45,8 +45,8 @@ func TestRender_SplitterRoundTrip(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			// Each script is a single UPDATE; re-splitting must not free the
 			// embedded "; DROP TABLE ..." into its own statement.
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(up, tt.dialect), qt.HasLen, 1)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(down, tt.dialect), qt.HasLen, 1)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(up, tt.dialect), qt.HasLen, 1)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(down, tt.dialect), qt.HasLen, 1)
 		})
 	}
 }

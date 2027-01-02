@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/jsonreport"
@@ -144,7 +145,7 @@ nothing else. It also reads only what Ptah models, so a clean report means
 		"Comma-separated schemas to analyze: PostgreSQL-family schemas, or YDB directories relative to the "+
 			"database root. Empty uses the connection default, and on YDB every directory. "+dbcli.SchemasURLLimit+dbcli.SchemasQuoting)
 	dbcli.RefuseEmptySchemasEnv(flags, securitySchemaFlag, dbcli.ConnectionDefaultSchemas)
-	flags.StringVar(&opts.format, securityFormatFlag, "table", "Output format: table or json")
+	outputformat.Register(flags, &opts.format, "table", "Output format: table or json")
 	flags.StringVar(&opts.failOn, securityFailOnFlag, securityFailOnError,
 		"Failure threshold controlling the exit code: error, any or none")
 	flags.StringVar(&opts.roleUsage, securityRoleUsageFlag, "",

@@ -173,7 +173,7 @@ func TestSchemaLineageRefusesAnUnknownFormat(t *testing.T) {
 	out, err := runSchema("", "lineage", "--schema-file", path, "--format", "yaml")
 
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(out+err.Error(), qt.Contains, "expected table, json, or dot")
+	c.Assert(out+err.Error(), qt.Contains, "expected table, json, dot, or openlineage")
 }
 
 // jsonPortion trims the loader's progress lines, which precede the document on

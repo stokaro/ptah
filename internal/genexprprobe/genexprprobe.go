@@ -99,10 +99,11 @@ func For(ctx context.Context, service renderer.Service, dialect string, caps cap
 
 // rewritesStoredExpressions reports that the target stores a rewrite of a
 // generated column's expression rather than the text it was given, which is the
-// only case a probe is worth its round trip. It is the same fact the comparison
-// consults, asked from the side that builds the probes (stokaro/ptah#1915).
+// only case a probe is worth its round trip. It reads the descriptor field the
+// comparison reads, so an engine that sets it gets its probes as well.
 func rewritesStoredExpressions(dialect string) bool {
-	return platform.NormalizeDialect(dialect) == platform.Oracle
+	described, _ := platform.Lookup(dialect)
+	return described.Comparison.RewritesGeneratedExpressions
 }
 
 func fieldsForTable(declared *schemamodel.Database, table schemamodel.Table) []schemamodel.Field {

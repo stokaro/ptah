@@ -353,7 +353,8 @@ func (p *parser) checkDroppedBody(body *hclsyntax.Body) error {
 }
 
 func misplacedRenameAttribute(attr *hclsyntax.Attribute) error {
-	return fmt.Errorf("%s: %s is only supported on table and column declarations", attr.NameRange.String(), attr.Name)
+	reason := fmt.Errorf("%s is only supported on table and column declarations", attr.Name)
+	return refusalReading(attr.NameRange, reason, fmt.Sprintf("%s: %v", attr.NameRange, reason))
 }
 
 // checkDroppedExpr evaluates one expression under a dropped name and reports
@@ -404,7 +405,7 @@ func (p *parser) checkDroppedExpr(expr hclsyntax.Expression) error {
 // reference, not the range of the construct that contains it, so the position
 // lines up with the community binary's own diagnostic.
 func (p *parser) unknownVariableError(name string, rng hcl.Range) error {
-	return fmt.Errorf("parse HCL schema at %s: unknown variable %q", rng.String(), name)
+	return refusalAt(rng, "unknown variable %q", name)
 }
 
 // evaluationFailed reports the first evaluation diagnostic in the style of the
@@ -416,15 +417,14 @@ func (p *parser) evaluationFailed(diags hcl.Diagnostics) error {
 		if diag.Severity != hcl.DiagError {
 			continue
 		}
-		where := "schema.hcl"
-		if diag.Subject != nil {
-			where = diag.Subject.String()
+		reason := strings.ToLower(diag.Summary)
+		if diag.Detail != "" {
+			reason += ": " + diag.Detail
 		}
-		summary := strings.ToLower(diag.Summary)
-		if diag.Detail == "" {
-			return fmt.Errorf("parse HCL schema at %s: %s", where, summary)
+		if diag.Subject == nil {
+			return fmt.Errorf("parse HCL schema at %s: %s", unnamedDocument, reason)
 		}
-		return fmt.Errorf("parse HCL schema at %s: %s: %s", where, summary, diag.Detail)
+		return refusalAt(*diag.Subject, "%s", reason)
 	}
 	return fmt.Errorf("parse HCL schema: %s", diags.Error())
 }

@@ -191,6 +191,15 @@ func bindInspectionScope(request *protocol.InspectRequest, snapshot *protocol.Sc
 			snapshot.Tables[0].NormalizedIdentity.Schema = "outside"
 		case "scope-foreign-database":
 			snapshot.ScopeBindings[0].Namespaces[0].Database = &protocol.NamespaceComponent{Source: "other", Normalized: "other"}
+		case "scope-foreign-read":
+			// A read of another database that holds nothing agrees with
+			// itself, so the server passes it on.
+			snapshot.Tables, snapshot.NativeObjects, snapshot.Coverage.Subjects, snapshot.Coverage.Kinds[0].Regions = nil, nil, nil, nil
+			for _, binding := range snapshot.ScopeBindings {
+				for _, namespace := range binding.Namespaces {
+					namespace.Database = &protocol.NamespaceComponent{Source: "other", Normalized: "other"}
+				}
+			}
 		case "scope-parent-unknown":
 			snapshot.Coverage.Kinds[0].Regions = append(snapshot.Coverage.Kinds[0].Regions, &protocol.ModelNamespaceKnowledge{Scope: &protocol.ModelNamespace{
 				Database:   &protocol.NamespaceComponent{Source: table.Identity.Database, Normalized: table.Identity.Database},

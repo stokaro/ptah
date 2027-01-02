@@ -21,7 +21,7 @@ func TestNativeJSONFailure(t *testing.T) {
 	for _, args := range [][]string{
 		{"sql", "lint", "--format", "json", "--dialect", "postgres", missing},
 		{"migrations", "lint", "--format", "json", "--migrations-dir", missing},
-		{"migrations", "log", "--json", "--db-url", bad},
+		{"migrations", "log", "--format=json", "--db-url", bad},
 		{"db", "capabilities", "--format", "json", "--db-url", bad},
 		{"db", "verify", "--format", "json", "--db-url", bad},
 		{"schema", "inspect", "--format", "json", "--db-url", bad},

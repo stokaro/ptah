@@ -51,7 +51,8 @@ makes before it applies, reported on its own.
 Give the database, the migration directory and a shadow database. The shadow
 database must be empty and must not be the target under another name; the
 report empties it again when it ends. A `docker://` URL starts a disposable
-container for the run, and a project's `dev_url` is the default.
+container for the run, and a project's `dev_url` is the default. A directory that
+was [pushed with its schemas](../stored-schemas/) needs no shadow database.
 
 ```console
 ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --shadow-db "$SHADOW_URL"
@@ -64,6 +65,7 @@ status 0:
 Dialect: postgres
 Revision table: "public"."schema_migrations"
 Current version: 1
+Expected schema: replayed on the shadow database
 Pending migrations: 1
   - 2
 
@@ -78,6 +80,7 @@ the statements that would bring it back to its history, and exits with status
 Dialect: postgres
 Revision table: "public"."schema_migrations"
 Current version: 1
+Expected schema: replayed on the shadow database
 Pending migrations: 1
   - 2
 
@@ -118,17 +121,24 @@ selectors that matched nothing on that target.
 
 ## Read the JSON report
 
-`--json` prints one document on standard output. Its fields:
+`--format json` prints one document on standard output. Its fields:
 
 | Field | What it holds |
 | --- | --- |
-| `check` | The result, in the shape the run document of `migrations up --check-drift` carries in `drift_check`: `outcome` is `clean`, `drifted` or `unable`, `replayed` lists the versions replayed, `findings` lists the differences, and `unmatched_exclude` the exclude selectors that matched nothing. |
+| `check` | The result, in the shape the run document of `migrations up --check-drift` carries in `drift_check`: `outcome` is `clean`, `drifted` or `unable`, `expected_schema` says where the schema came from, `replayed` lists its versions, `findings` lists the differences, and `unmatched_exclude` the exclude selectors that matched nothing. |
 | `revision_table` | The table the history was read from, quoted and qualified as the engine names it. |
 | `current_version`, `pending` | Where the database stands. |
 | `diff`, `statements` | The change that brings the database back, and the statements that make it. Present only on drift. |
 | `plan_error` | Replaces `statements` when the change could not be planned; the drift still stands. |
 | `undecided` | The objects the comparison could not decide on, each with the reason. Present only when there are some. |
 | `warnings` | What to know before acting on the report; see [below](#a-history-the-report-cannot-find). Present only when there are some. |
+
+`expected_schema` is `replayed`, or `stored` when the directory was
+[pushed with its schemas](../stored-schemas/).
+
+`check.not_compared` lists what Ptah does not read from a server, such as the values of a
+[ClickHouse named collection](../../databases/clickhouse/#changes-and-hidden-values).
+Nothing shows whether the database holds another value, so it is no drift.
 
 A change the plan leaves out is a warning on standard error, as
 `ptah schema compare` reports it. The `diff` below is shortened to the part
@@ -144,6 +154,7 @@ that changed:
   "pending": ["2"],
   "check": {
     "outcome": "drifted",
+    "expected_schema": "replayed",
     "replayed": [1],
     "replayed_keys": ["1"],
     "findings": [
@@ -303,7 +314,7 @@ the target's heading, as in
 `Instance 2 of env "tenants": postgres://db2.example/app: Warning: ...`, so it
 names the database it is about.
 
-With `--json` the run prints one document with the `env` it selected and a
+With `--format json` the run prints one document with the `env` it selected and a
 `targets` list. Each entry holds:
 
 - `instance`: the target's position, from 1, in the `for_each` expansion;
@@ -408,7 +419,7 @@ jobs:
           status=0
           docker run --rm --network host -v "$PWD/migrations:/migrations:ro" \
             -e PTAH_DB_URL -e PTAH_SHADOW_DB ghcr.io/stokaro/ptah:<version> \
-            migrations drift --migrations-dir /migrations --json > report.json || status=$?
+            migrations drift --migrations-dir /migrations --format json > report.json || status=$?
           case "$status" in
             0) exit 0 ;;
             1) title="The production schema changed outside its migrations" ;;
@@ -459,7 +470,7 @@ spec:
               args:
                 - |
                   status=0
-                  ptah migrations drift --json > report.json || status=$?
+                  ptah migrations drift --format json > report.json || status=$?
                   [ "$status" -eq 0 ] && exit 0
                   [ -s report.json ] || echo "{\"error\":{\"message\":\"status $status and no report\"}}" > report.json
                   wget -q -O /dev/null --header 'Content-Type: application/json' \
@@ -607,7 +618,7 @@ every target. This surface forwards the `migration` block's `format`,
 same on every target or be given as a flag. `--url` or `PTAH_URL` over such an
 env is refused, because it would point every target at one database; leave both
 unset to report each target. The variables of the native flags, such as
-`PTAH_DB_URL`, `PTAH_SHADOW_DB` and `PTAH_JSON`, are not read here.
+`PTAH_DB_URL` and `PTAH_SHADOW_DB`, are not read here.
 
 With text output the exit codes match `ptah migrations drift`. The status is
 0 when every database matches its history, 1 when one differs and every

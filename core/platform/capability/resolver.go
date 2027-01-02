@@ -214,6 +214,14 @@ func (r *Resolver) BannerPlatform(version string) string {
 	return ""
 }
 
+// CompatibleServer returns the product a version string names among those that
+// speak dialect without a dialect of their own, as [CompatibleServer] does,
+// from this resolver's registry.
+func (r *Resolver) CompatibleServer(dialect, version string) string {
+	server, _, _ := r.lookup(dialect).compatibleWith(version)
+	return server.name
+}
+
 func (r *Resolver) banner(version string) *dialectRules {
 	lower := strings.ToLower(version)
 	for _, rules := range r.banners {
@@ -268,6 +276,9 @@ func (r *Resolver) orderBanners() *Resolver {
 // head would plan the member with the head's preset, including the keys that
 // stop Ptah emitting DDL the member refuses.
 //
+// A string naming another product that speaks the declared dialect, as TiDB
+// does for MySQL, climbs that product's ladder by the version after its name.
+//
 // A string naming no product climbs the declared dialect's ladder. A string
 // with no number in it at all receives the declared dialect's default preset,
 // and is not recognized.
@@ -280,6 +291,11 @@ func (r *Resolver) ResolveServerVersion(dialect, version string) VersionResoluti
 	}
 
 	normalized := r.registry.Normalize(dialect)
+	if server, own, found := declared.compatibleWith(version); found {
+		resolution := server.ladder.resolve(own)
+		resolution.ResolvedDialect, resolution.CompatibleServer = normalized, server.name
+		return resolution
+	}
 	var preset Capabilities
 	if declared != nil {
 		preset = declared.preset
@@ -311,7 +327,31 @@ type dialectRules struct {
 	banner    []string
 	// ladder is nil for a dialect with no version ladder.
 	ladder *versionLadder
-	limit  IdentifierLimit
+	// compatible are the other products that speak the dialect.
+	compatible []compatibleServer
+	limit      IdentifierLimit
+}
+
+// compatibleServer is a product that speaks a dialect under its own version.
+type compatibleServer struct {
+	name   string
+	token  string
+	ladder *versionLadder
+}
+
+// compatibleWith returns the product a version string names among those that
+// speak the dialect, and the part of the string that holds its own version.
+func (d *dialectRules) compatibleWith(version string) (server compatibleServer, own string, found bool) {
+	if d == nil {
+		return compatibleServer{}, "", false
+	}
+	lower := strings.ToLower(version)
+	for _, candidate := range d.compatible {
+		if at := strings.Index(lower, candidate.token); at >= 0 {
+			return candidate, version[at+len(candidate.token):], true
+		}
+	}
+	return compatibleServer{}, "", false
 }
 
 // member reports whether the dialect belongs to another dialect's family.
@@ -482,6 +522,20 @@ func readRules(described descriptor.Dialect) (*dialectRules, error) {
 		return nil, invalid("a version ladder needs a default preset")
 	}
 	rules.ladder = ladder
+
+	for _, server := range stated.Compatible {
+		if server.Name == "" || server.BannerToken == "" || server.BannerToken != strings.ToLower(server.BannerToken) {
+			return nil, invalid("compatible server %q needs a name and a lowercase banner token, and has the token %q", server.Name, server.BannerToken)
+		}
+		own, err := readLadder(server.Versions, presets, rules.preset)
+		if err != nil {
+			return nil, invalid("compatible server %q: versions: %v", server.Name, err)
+		}
+		if own == nil {
+			return nil, invalid("compatible server %q has no version ladder", server.Name)
+		}
+		rules.compatible = append(rules.compatible, compatibleServer{name: server.Name, token: server.BannerToken, ladder: own})
+	}
 
 	limit, err := readIdentifierLimit(described.IdentifierLimit)
 	if err != nil {

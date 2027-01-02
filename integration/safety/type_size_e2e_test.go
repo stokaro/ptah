@@ -412,7 +412,7 @@ func narrowingReachesEveryReader(c *qt.C, address, declaration string) {
 	planFlags := func(more ...string) []string {
 		return append([]string{"migrations", "plan", "--db-url", address, "--schema-file", narrow}, more...)
 	}
-	report := ptah(planFlags("--report", "json")...)
+	report := ptah(planFlags("--format", "json")...)
 	c.Assert(report.ExitCode, qt.Equals, 0, qt.Commentf("%s", report.Stderr))
 	c.Assert(report.Stdout, qt.Contains, `"destructive": true`)
 	c.Assert(report.Stdout, qt.Contains, narrowsReasonPrefix)

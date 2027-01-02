@@ -274,6 +274,7 @@ func TestParseReadsMultiColumnForeignKeySchemaOffTheReferencedBlock(t *testing.T
 		want    string
 	}{
 		{name: "the session's schema reads a bare name", dialect: "postgres", want: "app.accounts"},
+		{name: "the connected user's schema reads a bare name", dialect: "oracle", want: "app.accounts"},
 		{name: "no dialect", dialect: "", want: "app.accounts"},
 		{name: "the table's schema reads a bare name", dialect: "sqlite", want: "accounts"},
 	}

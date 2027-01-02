@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/flagvalue"
 )
 
 const (
@@ -270,14 +272,47 @@ func asCancellation(ctx context.Context, err error) error {
 // The cause stays reachable through errors.Is and errors.As, because a caller
 // asking whether this was a provider failure has to be able to find out; it is
 // only the SENTENCE that drops it, and the sentence is the part an operator
-// reads.
+// reads. What the canceled work left behind stays in the sentence, because only
+// the operator can remove it; see [leftover].
 type cancellation struct {
 	cause error
 }
 
-func (c cancellation) Error() string { return ErrCanceled.Error() }
+func (c cancellation) Error() string {
+	lines := []string{ErrCanceled.Error()}
+	for _, left := range leftovers(c.cause) {
+		lines = append(lines, left.Error())
+	}
+	return strings.Join(lines, "\n")
+}
 
 func (c cancellation) Unwrap() []error { return []error{ErrCanceled, c.cause} }
+
+// leftover is an error that names something canceled work left on a server, such
+// as a database it could not drop or a statement it could not end.
+// ptah.run/migration/dbtest returns them for the cases of a test run.
+type leftover interface {
+	error
+	LeftOnServer() bool
+}
+
+// leftovers lists them in the order err holds them.
+func leftovers(err error) []leftover {
+	if left, ok := err.(leftover); ok && left.LeftOnServer() {
+		return []leftover{left}
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() error }:
+		return leftovers(wrapped.Unwrap())
+	case interface{ Unwrap() []error }:
+		var found []leftover
+		for _, part := range wrapped.Unwrap() {
+			found = append(found, leftovers(part)...)
+		}
+		return found
+	}
+	return nil
+}
 
 // Fail prints err to the command's stderr and returns it as an exit-2 usage
 // error. Commands that set SilenceErrors must route their usage failures
@@ -290,7 +325,14 @@ func Fail(cmd *cobra.Command, err error) error {
 // FlagErrorFunc reports a cobra flag-parse error (unknown flag, bad value)
 // with a printed message and exit code 2, matching every other usage error.
 // Install it with cmd.SetFlagErrorFunc.
+//
+// A flag that reads its word as it is parsed refuses in the words of
+// [flagvalue.OneOf], without the text the parser puts in front, so the refusal
+// reads as it does for a flag the command checks later.
 func FlagErrorFunc(cmd *cobra.Command, err error) error {
+	if refusal, ok := errors.AsType[*flagvalue.Refusal](err); ok {
+		err = refusal
+	}
 	return Fail(cmd, err)
 }
 

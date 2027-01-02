@@ -48,7 +48,7 @@ applied` when nothing changed and repairs supported drift otherwise.
 
 `apply_schema` owns only objects declared by the desired schema. It does not
 drop unrelated objects created by migration steps. For example, it keeps
-ClickHouse row policies, SQL Server storage objects, security policies and extended properties,
+ClickHouse row policies, settings profiles and named collections, SQL Server storage objects, security policies and extended properties,
 and TimescaleDB continuous aggregates that the schema leaves out.
 Planning uses the live
 server's dialect capabilities and identifier semantics. Roles and grants are
@@ -273,7 +273,7 @@ skipped case stays skipped either way.
 ### When a `cleanup` runs
 
 A `cleanup` block leaves the case body and joins the case's teardown, wherever
-it is written among the steps. Four rules decide its behavior, and each is a
+it is written among the steps. These rules decide its behavior, and each is a
 promise rather than an implementation detail:
 
 - **It runs in reverse written order.** A cleanup written beside the setup it
@@ -283,6 +283,10 @@ promise rather than an implementation detail:
   a `catch` handles an expected failure, and after the run is canceled. A
   teardown that only ran on success would release nothing on exactly the runs
   that left something behind.
+- **Its SQL runs on the session of the case and on no other.** A cancellation
+  usually ends that session. The steps then do not run, and the error names
+  them: on another session they would act without the search path, role and
+  temporary tables the case had set.
 - **It does not stop at its own first failure.** A cleanup exists to release
   something, and stopping would leave everything after the failure held.
 - **It runs against the case's own database**, the one the body used.
@@ -453,10 +457,10 @@ ptah migrations test \
   --dir ./tests \
   --migrations-dir ./migrations \
   --root-dir ./models \
-  --seed-dir ./seeds \
+  --seeds-dir ./seeds \
   --dir-format ptah \
   --run '^users' \
-  --report text
+  --format text
 ```
 
 | Flag | Default | Purpose |
@@ -465,17 +469,17 @@ ptah migrations test \
 | `--migrations-dir` | `./migrations` | Migration directory used by `migrate_to`. |
 | `--migrations-schema` | Empty | Schema of the migration tracking table. |
 | `--root-dir` | `./models` | Go annotation root used by `apply_schema`. |
-| `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
+| `--seeds-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--dir-format` | `ptah` | Migration format: `auto`, `ptah`, or `atlas`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for `.test.hcl` variables. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
-| `--report` | `text` | Report format: `text`, `json`, or `html`. |
+| `--format` | `text` | Report format: `text`, `json`, or `html`. |
 | `--profile`, `--profile-*` | Off | Measure the marked steps and set limits on them. See [the profiling flags](site/src/content/docs/reference/test-cases.md#profiling-flags). |
 
 `--migrations-dir` is required only when a case uses `migrate_to`.
 `--root-dir` is required only when a case uses `apply_schema`. A seed step must
-set `dir` unless `--seed-dir` supplies the run-level default.
+set `dir` unless `--seeds-dir` supplies the run-level default.
 
 The migration test command captures `--migrations-dir` once, verifies its
 integrity file when present, and supplies that immutable filesystem to every
@@ -494,9 +498,9 @@ reads it.
 ptah schema test \
   --dir ./tests \
   --root-dir ./models \
-  --seed-dir ./seeds \
+  --seeds-dir ./seeds \
   --run '^users' \
-  --report json
+  --format json
 ```
 
 | Flag | Default | Purpose |
@@ -507,11 +511,11 @@ ptah schema test \
 | `--source-db-url` | Empty | Database whose live schema is applied before test steps. |
 | `--schema` | All schemas | Keep only the objects of these schemas. Repeatable. |
 | `--plain-http` | Off | Allow an unencrypted connection to a trusted local OCI registry. |
-| `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
+| `--seeds-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for an HCL desired-schema file. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
-| `--report` | `text` | Report format: `text`, `json`, or `html`. |
+| `--format` | `text` | Report format: `text`, `json`, or `html`. |
 | `--profile`, `--profile-*` | Off | Measure the marked steps and set limits on them. See [the profiling flags](site/src/content/docs/reference/test-cases.md#profiling-flags). |
 
 A `migrate_to` step fails in a schema test because that surface has no migration
@@ -561,7 +565,7 @@ Import `ptah.run/migration/dbtest` and construct `Case`, `Step`,
 and `Assertion` values directly, or load YAML with `ParseCases` / `LoadCases`.
 Use `FilterCases` for the same regular-expression selection as `--run`. Call
 `RunMigrationTest` or `RunSchemaTest`; `Options.SeedDir` and
-`SchemaOptions.SeedDir` provide the same run-level seed default as `--seed-dir`.
+`SchemaOptions.SeedDir` provide the same run-level seed default as `--seeds-dir`.
 `dbtest.Options.MigrationsFS` lets an embedder pass an immutable, already
 authorized history for every `migrate_to` step; when it is nil, the engine opens
 `Options.MigrationsDir` for compatibility with existing callers.

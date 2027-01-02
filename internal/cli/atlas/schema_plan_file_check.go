@@ -57,15 +57,11 @@ type verifiedAtlasSchemaPlan struct {
 // transition. It reads transition.fromURLs[0] directly, because "exactly one
 // --from database URL" is that validator's answer and re-deriving it here would
 // be a second sentence with the same job.
-//
-// devServerDisposable is the operator's declaration that the dev server is the
-// run's own, which the verb resolves before its first early return.
 func verifyAtlasSchemaPlanFile(
 	cmd *cobra.Command,
 	verb,
 	file string,
 	transition atlasSchemaPlanTransitionFlags,
-	devServerDisposable bool,
 	policy atlasschema.DiffPolicy,
 ) (result verifiedAtlasSchemaPlan, resultErr error) {
 	runtime, err := atlasRuntime(cmd.Context(), append(slices.Clone(transition.fromURLs), transition.toURLs...), transition.devURL)
@@ -125,7 +121,7 @@ func verifyAtlasSchemaPlanFile(
 		return verifiedAtlasSchemaPlan{}, err
 	}
 	if scratch != nil {
-		if err := scratch.Verify(plan, desired, runtime, policy); err != nil {
+		if err := scratch.Verify(plan, desired, runtime, policy, cmd.ErrOrStderr()); err != nil {
 			return verifiedAtlasSchemaPlan{}, err
 		}
 		return verifiedAtlasSchemaPlan{plan: plan, dialect: conn.Info().Dialect, runtime: runtime}, nil
@@ -167,7 +163,7 @@ func verifyAtlasSchemaPlanFile(
 		// is why there is no mutation for it — nothing could kill one.
 		targetURL:           transition.fromURLs[0],
 		desiredURLs:         transition.toURLs,
-		devServerDisposable: devServerDisposable,
+		devServerDisposable: transition.devServerDisposable,
 	}); err != nil {
 		return verifiedAtlasSchemaPlan{}, err
 	}

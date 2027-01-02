@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devlock"
 	"ptah.run/internal/migrationsnapshot"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sourcestatement"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -202,7 +203,9 @@ func ReplaySnapshotOnConnection(
 // the database held before the replay, which every reset keeps. A consumer
 // that compares the replayed state with another side leaves that environment
 // out of the comparison with [devclean.Baseline.WithoutEnvironment], so a
-// migration planned from the comparison does not remove it.
+// migration planned from the comparison does not remove it. A consumer reads the
+// database under [devclean.Baseline.ReadContext], so the read describes none of
+// the objects the dev server holds beside the ones the history writes.
 type Consumer func(conn *dbschema.DatabaseConnection, baseline devclean.Baseline) error
 
 // SnapshotOption adjusts how [WithReplayedSnapshot] and
@@ -485,6 +488,9 @@ func replayMigrations(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := refuseUnsetCollectionValues(ctx, conn, migrations); err != nil {
+		return err
+	}
 	baseline, err := devclean.Claim(ctx, conn)
 	if err != nil {
 		return err
@@ -529,11 +535,35 @@ func replayMigrations(
 		return err
 	}
 	if hooks.consume != nil {
-		if err := hooks.consume(conn, baseline); err != nil {
+		history := make([]string, 0, len(migrations))
+		for _, migration := range migrations {
+			history = append(history, migration.UpSQL)
+		}
+		if err := hooks.consume(conn, baseline.WithRun(serverwide.Of(conn.Info().Dialect, history))); err != nil {
 			return err
 		}
 	}
 	replaySucceeded = true
+	return nil
+}
+
+// refuseUnsetCollectionValues refuses a replay that reads a value of a named
+// collection from an environment variable that is not set. The statement would be
+// refused when it runs, after the cleanup and the migrations before it: a
+// collection belongs to the server, and one they created could stay there with
+// its values.
+func refuseUnsetCollectionValues(ctx context.Context, conn *dbschema.DatabaseConnection, migrations []*migrator.Migration) error {
+	checker, ok := conn.Writer().(interface {
+		CheckStatement(ctx context.Context, statement string) error
+	})
+	if !ok {
+		return nil
+	}
+	for _, migration := range migrations {
+		if err := checker.CheckStatement(ctx, migration.UpSQL); err != nil {
+			return newMigrationError(migration, conn.Info().Dialect, err)
+		}
+	}
 	return nil
 }
 
