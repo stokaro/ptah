@@ -34,7 +34,7 @@ const (
 	TagFlag                  = "tag"
 	CommitFlag               = "commit"
 	KnownHostsFlag           = "known-hosts-file"
-	FormatFlag               = "format"
+	ArchiveFormatFlag        = "archive-format"
 	ExpectDownloadDigestFlag = "expect-download-digest"
 )
 
@@ -63,7 +63,7 @@ const (
 
 // Register adds the Git and HTTPS flags of a pull that selects kind.
 func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
-	path := "Git: the schema file in the commit's tree; HTTPS: the file's name with --format file, or the schema file in the archive (required for Git and HTTPS)"
+	path := "Git: the schema file in the commit's tree; HTTPS: the file's name with --archive-format file, or the schema file in the archive (required for Git and HTTPS)"
 	if kind == Directory {
 		path = `Git: the migration directory in the commit's tree; HTTPS: the migration directory in the archive; "." for the root (required for Git and HTTPS)`
 	}
@@ -79,8 +79,7 @@ func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
 	if kind == Directory {
 		format = "HTTPS: the archive the migration directory comes in: tar.gz or zip (required for HTTPS)"
 	}
-	flags.StringVar(&f.Format, FormatFlag, "", format)
-	envbinding.BindAs(flags.Lookup(FormatFlag), "archive-format")
+	flags.StringVar(&f.Format, ArchiveFormatFlag, "", format)
 	flags.StringVar(&f.ExpectDownloadDigest, ExpectDownloadDigestFlag, "", "HTTPS: the sha256:... of the exact bytes the URL serves (required for HTTPS)")
 }
 
@@ -111,7 +110,7 @@ func SourceOf(reference string) Source {
 var (
 	sharedFlags = []string{PathFlag, ExpectDigestFlag, CAFileFlag}
 	gitFlags    = []string{BranchFlag, TagFlag, CommitFlag, KnownHostsFlag}
-	httpsFlags  = []string{FormatFlag, ExpectDownloadDigestFlag}
+	httpsFlags  = []string{ArchiveFormatFlag, ExpectDownloadDigestFlag}
 )
 
 // Names are every Git and HTTPS flag name.

@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testpaths"
@@ -34,7 +35,6 @@ import (
 	"ptah.run/internal/clisurface"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/devdocker"
-	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/providerurl"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemaload"
@@ -52,16 +52,10 @@ const (
 	testSourceDBURLFlag = "source-db-url"
 	testSeedsDirFlag    = "seeds-dir"
 	testDBURLFlag       = "db-url"
-	testReportFlag      = "report"
 	testRunFlag         = "run"
 	testSchemaFlag      = "schema"
 	testVarFlag         = "var"
-
-	testReportFormatText = "text"
 )
-
-// testReportFormats are the report formats the command accepts.
-var testReportFormats = []string{"text", "json", "html"}
 
 type testOptions struct {
 	shape       planext.StatementShape
@@ -273,7 +267,7 @@ The command exits non-zero if any case fails.`,
 	// Nothing is lost by requiring the flag: a throwaway target is a decision,
 	// not a default.
 	_ = cmdflags.DisableEnvBinding(flags, testDBURLFlag)
-	flags.StringVar(&opts.report, testReportFlag, testReportFormatText, "Report format: text, json, or html")
+	outputformat.Register(flags, &opts.report, outputformat.Text, "Output format of the report: text, json, or html")
 	flags.StringVar(&opts.run, testRunFlag, "", "Run only case names matching this Go regular expression")
 	flags.StringArrayVar(&opts.schemas, testSchemaFlag, nil, "Restrict the desired schema to these schema names")
 	dbcli.RefuseEmptySchemasEnv(flags, testSchemaFlag, "keep every schema of the desired schema")
@@ -291,7 +285,7 @@ The command exits non-zero if any case fails.`,
 }
 
 // runSchemaTest writes the rendered report to out and every diagnostic to diag.
-// The two must stay separate: --report json and --report html are consumed by
+// The two must stay separate: --format json and --format html are consumed by
 // machines, and a note interleaved with them makes a passing run unparseable
 // while still exiting 0.
 //
@@ -305,7 +299,7 @@ func runSchemaTest(ctx context.Context, out, diag io.Writer, opts testOptions) (
 	if err := validateTestSources(opts); err != nil {
 		return err
 	}
-	if opts.report, err = flagvalue.Optional(testReportFlag, opts.report, testReportFormatText, testReportFormats...); err != nil {
+	if opts.report, err = outputformat.TestReport(outputformat.FlagName, opts.report); err != nil {
 		return err
 	}
 
@@ -734,8 +728,8 @@ func ensureTestDevDialect(ctx context.Context, set atlassource.Set, dbURL, sourc
 // the opposite defect -- an author who did write grants would get a green test
 // that never applied them -- so the omission is reported, never silent.
 //
-// It is reported on diag, never on the report stream. --report json and
-// --report html are consumed by machines, and a note printed alongside them
+// It is reported on diag, never on the report stream. --format json and
+// --format html are consumed by machines, and a note printed alongside them
 // leaves a passing run unparseable while still exiting 0.
 func dropClusterScopedTestState(diag io.Writer, schema *schemamodel.Database) error {
 	roles, grants := len(schema.Roles), len(schema.Grants)+len(schema.RevokedGrants)+len(schema.DeniedGrants)

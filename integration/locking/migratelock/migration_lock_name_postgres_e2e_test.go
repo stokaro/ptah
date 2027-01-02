@@ -514,7 +514,7 @@ func TestStatusDuringAtlasTransactionE2E(t *testing.T) {
 	got := runPtah(c, cleanEnv(), args("status")...)
 	c.Assert(got.Stdout, qt.Contains, "is running", described(got))
 	c.Assert(got.Stdout, qt.Not(qt.Contains), "repair")
-	got = runPtah(c, cleanEnv(), append(args("status"), "--json")...)
+	got = runPtah(c, cleanEnv(), append(args("status"), "--format=json")...)
 	var doc struct {
 		Running    *struct{ Applied, Total int } `json:"running_revision"`
 		Dirty      json.RawMessage               `json:"dirty_revision"`

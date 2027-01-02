@@ -53,7 +53,7 @@ func databaseTables(c *qt.C, path string, names ...string) []string {
 	return found
 }
 
-// applyReport decodes the document `schema apply --json` printed.
+// applyReport decodes the document `schema apply --format json` printed.
 func applyReport(c *qt.C, out string) atlasschema.ApplyReport {
 	c.Helper()
 	var report atlasschema.ApplyReport
@@ -74,22 +74,22 @@ func refusalCode(report atlasschema.ApplyReport) atlasschema.RefusalCode {
 // schema and read from the plan saved earlier: the command takes two paths to
 // the statements, and each marks the dispatch on its own.
 func computedArgs(f providerCLI, args ...string) []string {
-	return append([]string{"--schema-file", f.schemaPath, "--auto-approve", "--json"}, args...)
+	return append([]string{"--schema-file", f.schemaPath, "--auto-approve", "--format=json"}, args...)
 }
 
 func savedArgs(f providerCLI, args ...string) []string {
-	return append([]string{"--plan", f.planPath, "--auto-approve", "--json"}, args...)
+	return append([]string{"--plan", f.planPath, "--auto-approve", "--format=json"}, args...)
 }
 
 // computedUnapprovedArgs and savedUnapprovedArgs leave approval to a prompt whose
 // standard input is empty. A refusal that comes after the prompt reads as a
 // canceled run, so these rows hold that the refusal comes first.
 func computedUnapprovedArgs(f providerCLI, args ...string) []string {
-	return append([]string{"--schema-file", f.schemaPath, "--json"}, args...)
+	return append([]string{"--schema-file", f.schemaPath, "--format=json"}, args...)
 }
 
 func savedUnapprovedArgs(f providerCLI, args ...string) []string {
-	return append([]string{"--plan", f.planPath, "--json"}, args...)
+	return append([]string{"--plan", f.planPath, "--format=json"}, args...)
 }
 
 // TestProviderSchemaApply_ReportsWhereTheRunStopped reads the document against
@@ -425,7 +425,7 @@ func TestShippedBinaryRefusesATransactionTheMinimalProviderCannotOpen(t *testing
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 
 	for _, source := range [][]string{{"--schema-file", schema}, {"--plan", plan}} {
-		out, diagnostics, code := run(append(append(append([]string{"schema", "apply"}, connection...), source...), "--auto-approve", "--json")...)
+		out, diagnostics, code := run(append(append(append([]string{"schema", "apply"}, connection...), source...), "--auto-approve", "--format=json")...)
 		c.Assert(code, qt.Equals, 2, qt.Commentf("%s", diagnostics))
 		report := applyReport(c, out)
 		c.Assert(report.Outcome, qt.Equals, atlasschema.ApplyOutcomeRefused)
@@ -434,7 +434,7 @@ func TestShippedBinaryRefusesATransactionTheMinimalProviderCannotOpen(t *testing
 		c.Assert(columnAdded(), qt.Equals, 0)
 	}
 
-	out, diagnostics, code := run(append(append([]string{"schema", "apply"}, connection...), "--plan", plan, "--tx-mode", "none", "--auto-approve", "--json")...)
+	out, diagnostics, code := run(append(append([]string{"schema", "apply"}, connection...), "--plan", plan, "--tx-mode", "none", "--auto-approve", "--format=json")...)
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	c.Assert(applyReport(c, out).Outcome, qt.Equals, atlasschema.ApplyOutcomeApplied)
 	c.Assert(columnAdded(), qt.Equals, 1)

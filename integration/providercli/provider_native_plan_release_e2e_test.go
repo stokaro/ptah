@@ -30,7 +30,7 @@ func TestProviderNativePlanFileBindsTheProviderRelease(t *testing.T) {
 		c.Assert(plan.Provider.Version, qt.Equals, "0.0.1")
 		c.Assert(plan.Statements[0].Native, qt.IsNotNil)
 		f.selectProvider(c, rebuilt)
-		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		var report atlasschema.ApplyReport
 		c.Assert(json.Unmarshal([]byte(applied), &report), qt.IsNil)
 		c.Assert(report.Outcome, qt.Equals, atlasschema.ApplyOutcomeApplied)
@@ -42,7 +42,7 @@ func TestProviderNativePlanFileBindsTheProviderRelease(t *testing.T) {
 		f := nativeCommandFixtureFor(c, planned)
 		savedNativePlan(c, f)
 		f.selectProvider(c, upgraded)
-		out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(diagnostics, qt.Contains, `plan was computed with provider "example.org/fixture" version "0.0.1", `+
 			`but the selected provider is version "0.0.2"; create and approve a new plan with the selected provider`)

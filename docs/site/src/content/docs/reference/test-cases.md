@@ -43,7 +43,7 @@ return a non-zero status when a case fails.
 | `--schema` | No | Repeatable desired-schema allow-list; an unqualified object belongs to the schema the URL names, as described under [Isolation](#isolation); database-wide extensions remain regardless of installation placement | All schemas |
 | `--var` | Repeatable `name=value` input to `.test.hcl` variables | Repeatable `name=value` value for a `variable` block of an HCL desired-schema file or a `.test.hcl` document | No overrides |
 | `--run` | Go regular expression matched against case names | Go regular expression matched against case names | All cases |
-| `--report` | `text`, `json`, or `html` | `text`, `json`, or `html` | `text` |
+| `--format` | `text`, `json`, or `html` | `text`, `json`, or `html` | `text` |
 
 ### Profiling flags
 
@@ -575,7 +575,7 @@ that was not measured is never reported as zero: in the JSON report its counts,
 byte totals and lists are absent. A measured metric that found nothing writes
 an empty list. `--profile-require` and every
 limit turn a metric that is not `measured` into a case failure. A case that
-exceeds a limit fails with its whole profile in the report, in every `--report`
+exceeds a limit fails with its whole profile in the report, in every `--format`
 format. Without `--profile`, a run and its report are byte for byte the same
 whether or not a step is marked.
 

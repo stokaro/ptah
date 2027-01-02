@@ -875,7 +875,7 @@ SQL:
   without `--plan` there. The `--dev-url` rehearsal refuses a plan that holds a
   backslash when the dev session and the target session disagree on
   `NO_BACKSLASH_ESCAPES`; give the dev database the target's `sql_mode`. A plan
-  without a backslash runs on either session. With `--json`, both refusals end
+  without a backslash runs on either session. With `--format json`, both refusals end
   the run as `refused` with the code `backslash-mode`.
 - `ptah-compat` writes these literals the same way, so on a
   `NO_BACKSLASH_ESCAPES` session it stores the declared value. The community
@@ -2029,7 +2029,7 @@ change. Declare `DEFINER` to change it, and the plan runs as usual. Keeping the
 mode in silence would ignore an author who removed it on purpose. `schema drift`
 plans nothing, so it reports the difference under `views_modified` and does not
 refuse, and a rollback migration that restores the earlier mode is not refused
-either. Under `--json`, `schema plan` and `schema apply` report the refusal as
+either. Under `--format json`, `schema plan` and `schema apply` report the refusal as
 `outcome: refused` with the code `view-security-option`, and `view_options`
 names the view with the option `sql_security`. The rule matches the one for
 [PostgreSQL view options](../postgresql/#a-security-option-the-declaration-leaves-out).
@@ -2051,7 +2051,7 @@ A read that did not record the definer or the connected account is refused
 too, since nothing says the account stays the same. A view held as `INVOKER`
 runs with its caller's privileges until the change, and a view declared
 `INVOKER` runs with them after it, so the plan replaces either one and the
-connected account becomes the definer. Under `--json` the refusal is `outcome:
+connected account becomes the definer. Under `--format json` the refusal is `outcome:
 refused` with the code `view-definer`, and `view_definers` names each `view`
 with its `definer` and the `account` the plan would make its definer.
 `schema drift` reports the difference and does not refuse.
@@ -2125,7 +2125,7 @@ GRANT SET_USER_ID ON *.* TO 'deploy'@'%';
 GRANT SET USER ON *.* TO 'deploy'@'%';
 ```
 
-`SUPER` covers both on MySQL. Under `--json` the refusal is `outcome:
+`SUPER` covers both on MySQL. Under `--format json` the refusal is `outcome:
 refused` with the code `definer-privilege`, and `definer_privileges` names
 each `object` with its `definer`, the `account` and the `privilege`. A
 statement that names the connected account or `CURRENT_USER` needs no
@@ -3666,7 +3666,7 @@ Project-supplied `online_ddl.args` require `--allow-config-exec`.
 
 Comments between the keywords or around the table name do not change routing.
 With an explicit tool directive, an unreadable target or missing clause stops the
-migration. With `--json`, tool output goes to standard error. With `--log-format json`,
+migration. With `--format json`, tool output goes to standard error. With `--log-format json`,
 each line becomes a log record.
 
 Ptah refuses an `ALTER TABLE` routed to gh-ost if it adds a primary or unique

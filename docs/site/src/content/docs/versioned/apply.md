@@ -106,7 +106,7 @@ password of the database address keeps its name. Only the values of a statement
 Both `--log-level` and `--log-format` apply to it: `--log-level warn` drops the
 narration and leaves only the stdout report, and `--log-format json` moves every
 record — report lines included — onto stdout as one JSON object per line, which
-keeps `ptah migrations up ... | jq` parseable. With `--json`, `up`, `down`
+keeps `ptah migrations up ... | jq` parseable. With `--format json`, `up`, `down`
 and `status` reserve stdout for the report document. Their log records go
 to stderr even with `--log-format json`. See
 [Execution controls](#execution-controls).
@@ -392,7 +392,7 @@ Expected output on standard error:
 error: error running migrations: the migrations selected under the migration lock are [], and the approved sequence is [1785255952]: the history moved after the sequence was approved, so nothing was run
 ```
 
-With `--json`, the document records the refusal as a `failed` run with nothing
+With `--format json`, the document records the refusal as a `failed` run with nothing
 applied.
 
 ## Check the schema against its history
@@ -493,7 +493,7 @@ warns on standard error, naming where the selector was written, and goes on:
 Warning: the --drift-exclude selection matched no objects: "audit_log".
 ```
 
-With `--json`, `drift_check.unmatched_exclude` lists the same selectors, as
+With `--format json`, `drift_check.unmatched_exclude` lists the same selectors, as
 written and in the order the warning names them. The outcome and the exit
 status do not change.
 
@@ -503,7 +503,7 @@ the check. The check never repairs
 drift. `--dry-run` runs the check against the shadow database too, without the
 lock, since a dry run takes none, and changes nothing on the target.
 
-With `--json`, the run document carries the result in `drift_check`. Its
+With `--format json`, the run document carries the result in `drift_check`. Its
 `outcome` is `clean`, `drifted` or `unable`; `replayed` lists the versions the
 check replayed, `replayed_repeatables` the identities of the repeatable
 migrations it replayed after them, `findings` the differences,
@@ -584,10 +584,10 @@ Status only reads. Against a database with no tracking table it reports every
 migration pending and creates nothing, so an account that may only read the
 database can run it.
 
-For scripts, `--json` prints the same state as one object:
+For scripts, `--format json` prints the same state as one object:
 
 ```console
-ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations --json
+ptah migrations status --db-url "sqlite://app.db" --migrations-dir ./migrations --format json
 ```
 
 ```json
@@ -756,10 +756,10 @@ read from.
 
 ## The evidence a run leaves
 
-`ptah migrations up --json` prints one document describing the run, on the
+`ptah migrations up --format json` prints one document describing the run, on the
 successful path and on the failing one. Under this flag the document is standard
 output and everything written for a person goes to standard error, so a caller
-parses one stream and reads the other. `ptah migrations down --json` prints the
+parses one stream and reads the other. `ptah migrations down --format json` prints the
 same document for a rollback, which
 [Rollback](../rollback/#the-document-a-rollback-leaves) describes.
 
@@ -864,7 +864,7 @@ everything from its first value to its last:
 ALTER ROLE "api_user" WITH PASSWORD ***
 ```
 
-This covers the statements a dry run logs, the error line, the `--json`
+This covers the statements a dry run logs, the error line, the `--format json`
 document, the server details, the revision row and the
 [migration log](../migration-log/). A server that refuses a statement quotes a
 part of it, so the values are taken out of its answer too. The names in front of
@@ -922,7 +922,7 @@ server details (may contain application data):
   constraint: orders_customer_fkey
 ```
 
-With `--json` the document carries the same details as `server_details`, next
+With `--format json` the document carries the same details as `server_details`, next
 to `failure`, which stays as it is:
 
 ```json
@@ -1278,7 +1278,7 @@ and pipelines share a directory:
   leave the other flag to decide. A flag typed beside the other's variable wins,
   and the variable is withdrawn.
 
-  The bound narrows what `--dry-run` reports and what `--json` names under
+  The bound narrows what `--dry-run` reports and what `--format json` names under
   `planned`, because both read the plan the migrator selected while holding the
   migration lock rather than the pending list read before it.
 - **Execution order for pending migrations** (`--exec-order` on `up` only): `linear` (default) fails when a merge

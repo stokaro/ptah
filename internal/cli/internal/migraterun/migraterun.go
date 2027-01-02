@@ -1,5 +1,5 @@
-// Package migraterun writes the run document `ptah migrations up --json` and
-// `ptah migrations down --json` print: one JSON document per run, on success
+// Package migraterun writes the run document `ptah migrations up --format json` and
+// `ptah migrations down --format json` print: one JSON document per run, on success
 // and on failure, built from the migrator's own evidence by
 // [migrator.NewRunResult]. Both commands share it so the two directions write
 // one contract.
@@ -37,7 +37,7 @@ const ServerDetailsFlag = "server-details"
 func RegisterServerDetailsFlag(flags *pflag.FlagSet, target *bool) {
 	flags.BoolVar(target, ServerDetailsFlag, false,
 		"When a statement or its commit fails, also show what the server said beyond its code (PostgreSQL protocol only: "+
-			"DETAIL, HINT, error position and object names), after the error line and as server_details under --json; "+
+			"DETAIL, HINT, error position and object names), after the error line and as server_details under --format json; "+
 			"server details may contain application data, such as the row values a constraint refused")
 }
 
@@ -113,7 +113,7 @@ type document struct {
 	ServerDetails *migrationfailure.Details `json:"server_details,omitempty"`
 }
 
-// Document is the one document a --json run prints on standard output. It is
+// Document is the one document a --format json run prints on standard output. It is
 // written at most once, so a failure that follows the run's document adds no
 // second one. The zero value of Enabled writes nothing.
 type Document struct {
@@ -143,7 +143,7 @@ type Document struct {
 }
 
 // Write writes the run's evidence as its document, and does nothing without
-// --json or once a document was written. The command, the dialect and the
+// --format json or once a document was written. The command, the dialect and the
 // direction are the document's own. Its error texts, and the statement a dirty
 // revision recorded, have the secrets of the addresses opened under ctx taken
 // out, as the command's error line has.

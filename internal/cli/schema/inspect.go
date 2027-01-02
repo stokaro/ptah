@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/ociartifact"
@@ -115,7 +116,7 @@ inspected output never references an object it omitted.`,
 	dbcli.RegisterURLScopedSchemasFlag(flags, &opts.schemas)
 	flags.StringArrayVar(&opts.include, inspectIncludeFlag, nil, "Schema objects to include in inspection (Atlas-style selectors)")
 	flags.StringArrayVar(&opts.exclude, inspectExcludeFlag, nil, "Schema objects to exclude from inspection (Atlas-style selectors)")
-	flags.StringVar(&opts.format, inspectFormatFlag, "hcl", "Output format: hcl, sql, json, or dbml")
+	outputformat.Register(flags, &opts.format, "hcl", "Output format: hcl, sql, json, or dbml")
 	flags.StringVar(&opts.outDir, inspectOutputFlag, "", "Directory the inspected schema is exported into as files (hcl and sql formats only)")
 	flags.StringVar(&opts.split, inspectSplitFlag, "", "File grouping for --output: object (default), schema, or type")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)

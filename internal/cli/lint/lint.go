@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/lintartifact"
@@ -130,7 +131,7 @@ Rules can be disabled by name or category via --disable or .ptah-lint.yaml.`,
 		"Revision table format a run records versions in: ptah or atlas. A run over ptah refuses an Atlas file whose version is not a number, such as R__<name>.sql")
 	cmd.Flags().StringVar(&dialect, "dialect", "", "Target dialect gating dialect-specific rules: "+lintdialect.Expected+" (empty runs every rule)")
 	serverversion.Register(cmd.Flags(), &serverVersion)
-	cmd.Flags().StringVar(&format, "format", formatText, "Output format: text, json, github-actions, sarif, gitlab")
+	outputformat.Register(cmd.Flags(), &format, formatText, "Output format: text, json, github-actions, sarif, gitlab")
 	dbcli.RegisterConfigFlag(cmd.Flags(), &configPath)
 	cmd.Flags().StringVar(&lintConfigPath, "lint-config", "", "Path to a lint policy file (default: <dir>/"+migrationlint.ConfigFileName+" when present)")
 	cmd.Flags().StringVar(&atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")

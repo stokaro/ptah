@@ -189,7 +189,7 @@ Point a manifest at a build downloaded from the release, on a machine that
 did not build it, and check it:
 
 ```bash
-ptah providers check --provider-config providers.json --provider-engine tutorial --json
+ptah providers check --provider-config providers.json --provider-engine tutorial --format json
 ```
 
 The report says `"status": "compatible"`, names the version, and lists the

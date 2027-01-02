@@ -1,7 +1,7 @@
 //go:build integration
 
-// Package planreport_test holds what the documents of `schema plan --json` and
-// `schema apply --json` report for a plan the planner refuses over what a real
+// Package planreport_test holds what the documents of `schema plan --format json` and
+// `schema apply --format json` report for a plan the planner refuses over what a real
 // server holds. The answers come from the shipped binary, and the server is read
 // back to show that the refusal came before anything reached it.
 package planreport_test
@@ -120,7 +120,7 @@ func run(c *qt.C, command verb, url, schema string) (clirun.Result, document, st
 	path := filepath.Join(dir, "schema.sql")
 	c.Assert(os.WriteFile(path, []byte(schema), 0o600), qt.IsNil)
 	output := filepath.Join(dir, "saved.plan.json")
-	args := append(command.args(output), "--db-url", url, "--schema-file", path, "--json")
+	args := append(command.args(output), "--db-url", url, "--schema-file", path, "--format=json")
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir}, args...)
 	var got document
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &got), qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))

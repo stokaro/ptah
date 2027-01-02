@@ -57,6 +57,17 @@ if [[ "$*" == "migrations lint --help" ]]; then
 	esac
 	exit 0
 fi
+if [[ "$*" == "migrations plan --help" ]]; then
+	echo "$*" >>"$PTAH_ACTION_RUN_LOG.help"
+	echo "      --schema-format string   Format of --schema-cmd, for --format or --report"
+	case "${PLAN_HELP:-current}" in
+		current) echo "      --format string      Output format" ;;
+		released) echo "      --report string          Report format" ;;
+		unknown) echo "      --formats string     Output formats" ;;
+		error) echo "      --format string      Output format"; exit 1 ;;
+	esac
+	exit 0
+fi
 (IFS=$'\t'; printf '%s\n' "$*") >>"$PTAH_ACTION_RUN_LOG"
 pwd -P >>"$PTAH_ACTION_RUN_LOG.cwd"
 if [[ "$2" == generate && -n "${GENERATE_FILE:-}" ]]; then
@@ -122,7 +133,7 @@ expect() {
 }
 
 # run_refused runs the script with the inputs given, and requires it to exit 2
-# before it runs any operation. A lint help probe is allowed.
+# before it runs any operation. A help probe is allowed.
 run_refused() {
 	local name="$1"
 	shift
@@ -142,7 +153,7 @@ run_case "released CLI" LINT_HELP=released
 run_case no-lint INPUT_LINT=false LINT_HELP=unknown
 run_refused unknown-lint LINT_HELP=unknown
 run_refused failed-help LINT_HELP=error
-expect "disabled lint skips the help probe" no "$(test -f "$work/no-lint.log.help" && echo yes || echo no)"
+expect "disabled lint skips the help probe" no "$(grep -q '^migrations lint' "$work/no-lint.log.help" && echo yes || echo no)"
 expect "disabled lint skips lint" 0 "$(count_runs "$work/no-lint.log" "migrations lint")"
 check_lint_dir() {
 	local name="$1" flag="$2"
@@ -162,6 +173,23 @@ check_lint_dir() {
 }
 check_lint_dir default --migrations-dir
 check_lint_dir "released CLI" --dir
+
+# The plans ask for their output with the flag the installed CLI has: one plan
+# for text, and one for the JSON document the safety verdict is read from.
+run_case released-plan PLAN_HELP=released
+run_refused unknown-plan PLAN_HELP=unknown
+run_refused failed-plan-help PLAN_HELP=error
+check_plan_format() {
+	local name="$1" flag="$2" other="$3"
+	expect "$name: the plans ask for text and for json" json,text "$(
+		awk -F '\t' -v flag="$flag" '
+			$1 == "migrations" && $2 == "plan" { for (i = 3; i < NF; i++) if ($i == flag) print $(i+1) }
+		' "$work/$name.log" | LC_ALL=C sort | paste -sd , -
+	)"
+	expect "$name: no plan gets $other" 0 "$(count_with "$work/$name.log" "migrations plan" "$other")"
+}
+check_plan_format default --format --report
+check_plan_format released-plan --report --format
 run_case schemas INPUT_SCHEMAS=app,audit
 run_case unset-schemas "INPUT_SCHEMAS=<from-url>"
 
@@ -241,7 +269,7 @@ touch "$checkout/services/api/migrations/ptah.sum"
 validate_dir="$work/validate-help"
 cat >"$validate_dir" <<FAKE
 #!/usr/bin/env bash
-if [[ "\$3" == --help && "\$2" != lint ]]; then
+if [[ "\$3" == --help && "\$2" != lint && "\$2" != plan ]]; then
 	echo "      --migrations-dir string      Migration directory"
 	exit 0
 fi

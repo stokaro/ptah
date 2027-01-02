@@ -18,8 +18,8 @@ import (
 	"ptah.run/provider-sdk/provider"
 )
 
-// installReport is the part of a `providers install --json` or `providers
-// check --json` report these tests read.
+// installReport is the part of a `providers install --format json` or `providers
+// check --format json` report these tests read.
 type installReport struct {
 	Status      string                   `json:"status"`
 	Version     string                   `json:"version"`
@@ -37,7 +37,7 @@ type installReport struct {
 
 func runJSON(c *qt.C, args ...string) (installReport, int, string) {
 	c.Helper()
-	out, diagnostics, code := executeProviderCLI(c.Context(), append(args, "--json"))
+	out, diagnostics, code := executeProviderCLI(c.Context(), append(args, "--format=json"))
 	var report installReport
 	c.Assert(json.Unmarshal([]byte(out), &report), qt.IsNil, qt.Commentf("stdout %q, stderr %q", out, diagnostics))
 	return report, code, diagnostics

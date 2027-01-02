@@ -64,7 +64,7 @@ Plan the same schema again:
 
 ```bash
 ptah schema plan --provider-config providers.json \
-  --db-url "$DATABASE_URL" --schema-file schema.yaml --dry-run --json
+  --db-url "$DATABASE_URL" --schema-file schema.yaml --dry-run --format json
 ```
 
 The report says `"outcome": "no-changes"`. Run the module's own tests, which

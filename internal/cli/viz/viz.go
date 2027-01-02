@@ -17,8 +17,8 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/serverversion"
-	"ptah.run/internal/envbinding"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/schemaload"
 	"ptah.run/internal/schemasecurity"
@@ -87,8 +87,7 @@ sending the reader to a separate report:
 		"Directory to scan for annotated Go entities (repeatable; defaults to ./ when no source is given)")
 	flags.StringArrayVar(&opts.schemaFiles, schemaFileFlag, nil,
 		"SQL, YAML, HCL, DBML, or OCI desired-schema source (repeatable; combines with --root-dir)")
-	flags.StringVar(&opts.format, formatFlag, schemaviz.FormatMermaid, "Output format: dot, mermaid, or svg, which needs the Graphviz dot program")
-	envbinding.BindAs(flags.Lookup(formatFlag), "visualization-format")
+	outputformat.Register(flags, &opts.format, schemaviz.FormatMermaid, "Output format: dot, mermaid, or svg, which needs the Graphviz dot program")
 	flags.BoolVar(&opts.includeColumns, includeColumnsFlag, false, "Include table columns in the diagram")
 	flags.StringVar(&opts.excludeTables, excludeTablesFlag, "", "Comma-separated table names to omit from the diagram")
 	flags.StringVar(&opts.theme, themeFlag, schemaviz.ThemeLight, "Diagram theme: light or dark")
@@ -107,9 +106,9 @@ sending the reader to a separate report:
 func run(cmd *cobra.Command, opts options) error {
 	// Checked here because the renderer knows only the text formats: it draws an
 	// SVG from DOT, and its own refusal leaves svg out.
-	format, err := flagvalue.OneOf(formatFlag, opts.format, schemaviz.FormatDOT, schemaviz.FormatMermaid, formatSVG)
+	format, err := flagvalue.OneOf(outputformat.FlagName, opts.format, schemaviz.FormatDOT, schemaviz.FormatMermaid, formatSVG)
 	if err != nil {
-		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, formatFlag))
+		return cmdutil.Fail(cmd, err)
 	}
 	opts.theme, err = flagvalue.Optional(themeFlag, opts.theme, schemaviz.ThemeLight, schemaviz.ThemeLight, schemaviz.ThemeDark)
 	if err != nil {
@@ -157,7 +156,7 @@ func run(cmd *cobra.Command, opts options) error {
 		Unattached:     unattached,
 	})
 	if err != nil {
-		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, formatFlag))
+		return cmdutil.Fail(cmd, err)
 	}
 	if format == formatSVG {
 		rendered, err = renderDOTToSVG(cmd.Context(), rendered, defaultGraphvizBudget)

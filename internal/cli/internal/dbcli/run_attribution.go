@@ -31,7 +31,7 @@ func RegisterActorOriginFlag(flags *pflag.FlagSet, target *string, log string) {
 func RegisterRunReferenceFlag(flags *pflag.FlagSet, target *string, log string) {
 	flags.StringVar(target, RunReferenceFlagName, "",
 		"Caller's identifier for this run, stored on every entry it writes to the "+log+
-			" and reported in --json: up to 255 visible ASCII characters, such as sha256:<64 hex digits>")
+			" and reported in --format json: up to 255 visible ASCII characters, such as sha256:<64 hex digits>")
 }
 
 // CheckRunAttribution refuses what a run would record about itself and could

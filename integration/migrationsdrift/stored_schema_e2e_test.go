@@ -107,7 +107,7 @@ func (r driftRun) up(c *qt.C, reference, version string, extra ...string) clirun
 // a replay, which the exit status of both agrees with.
 func (r driftRun) compared(c *qt.C, reference string, exitCode int) (stored, replayed map[string]any) {
 	c.Helper()
-	base := []string{"migrations", "drift", "--db-url", r.target, "--migrations-dir", reference, "--plain-http", "--json"}
+	base := []string{"migrations", "drift", "--db-url", r.target, "--migrations-dir", reference, "--plain-http", "--format=json"}
 	replay := []string{"--shadow-db", r.shadow, "--trust-replay-sql"}
 	reports := make([]map[string]any, 2)
 	for i, args := range [][]string{base, append(base[:len(base):len(base)], replay...)} {

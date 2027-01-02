@@ -82,7 +82,7 @@ separate ptah-compat binary.`,
 	cmd.AddCommand(migrationCommand(migratehash.NewMigrateHashCommand(), "Write or update migration directory integrity"))
 	cmd.AddCommand(providerMigrationCommand(migratevalidate.NewMigrateValidateCommand(), "Validate migration directory integrity"))
 	// Lint reports a provider that did not start in its own error report,
-	// which carries --format and --fail-on rather than --json.
+	// which has more formats than text and json and honors --fail-on.
 	cmd.AddCommand(providercommand.Configure(
 		migrationCommand(lint.NewLintCommand(), "Lint migration files"),
 		lint.ReportSetupFailure,

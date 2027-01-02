@@ -104,7 +104,7 @@ Read the columns as follows.
 | `--database-name` | `string` | — | `PTAH_DATABASE_NAME` | — |
 | `--database-url` | `string` | — | `PTAH_DATABASE_URL` | — |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--model` | `string` | — | `PTAH_MODEL` | — |
 | `--provider-profile` | `string` | — | `PTAH_PROVIDER_PROFILE` | — |
@@ -133,7 +133,7 @@ Read the columns as follows.
 | `--database-url` | `string` | — | `PTAH_DATABASE_URL` | — |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
 | `--ephemeral` | `bool` | `false` | `PTAH_EPHEMERAL` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--max-tool-calls` | `int` | `40` | `PTAH_MAX_TOOL_CALLS` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--model` | `string` | — | `PTAH_MODEL` | — |
@@ -155,7 +155,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 
 </div>
 
@@ -165,7 +165,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--model` | `string` | — | `PTAH_MODEL` | — |
 | `--provider-profile` | `string` | — | `PTAH_PROVIDER_PROFILE` | — |
 
@@ -177,7 +177,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--workspace` | `string` | — | `PTAH_WORKSPACE` | — |
 
 </div>
@@ -188,7 +188,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--workspace` | `string` | — | `PTAH_WORKSPACE` | — |
 
 </div>
@@ -199,7 +199,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--older-than` | `duration` | `720h0m0s` | `PTAH_OLDER_THAN` | — |
 | `--workspace` | `string` | — | `PTAH_WORKSPACE` | — |
 
@@ -211,7 +211,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--workspace` | `string` | — | `PTAH_WORKSPACE` | — |
 
 </div>
@@ -264,7 +264,7 @@ Read the columns as follows.
 | --- | --- | --- | --- | --- |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
@@ -339,7 +339,7 @@ Read the columns as follows.
 | `--checks` | `string` | — | `PTAH_CHECKS` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -360,7 +360,7 @@ Read the columns as follows.
 | `--deployment` | `string` | `self-managed` | `PTAH_DEPLOYMENT` | — |
 | `--fail-on` | `string` | `both` | `PTAH_FAIL_ON` | — |
 | `--fail-severity` | `string` | `none` | `PTAH_FAIL_SEVERITY` | — |
-| `--format` | `string` | `table` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `table` | — | — |
 | `--ignore` | `stringArray` | `[]` | `PTAH_IGNORE` | — |
 | `--min-severity` | `string` | `none` | `PTAH_MIN_SEVERITY` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -460,7 +460,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -575,7 +575,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-timeout` | `duration` | `30s` | `PTAH_PROVIDER_TIMEOUT` | — |
 | `--release` | `string` | — | `PTAH_RELEASE` | — |
@@ -656,7 +656,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -861,7 +861,7 @@ Read the columns as follows.
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
-| `--json` | `bool` | `false` | — | — |
+| `--format` | `string` | `text` | — | — |
 | `--limit` | `uint64` | `0` | `PTAH_LIMIT` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--log-format` | `string` | `text` | `PTAH_LOG_FORMAT` | — |
@@ -912,7 +912,7 @@ Read the columns as follows.
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--migration-lock-name` | `string` | — | `PTAH_MIGRATION_LOCK_NAME` | — |
 | `--migration-lock-timeout` | `string` | — | `PTAH_MIGRATION_LOCK_TIMEOUT` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
@@ -980,6 +980,7 @@ Read the columns as follows.
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--format` | `string` | — | — | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--migration-format` | `string` | — | `PTAH_MIGRATION_FORMAT` | — |
@@ -995,7 +996,6 @@ Read the columns as follows.
 | `--qualifier` | `string` | — | `PTAH_QUALIFIER` | — |
 | `--recreate-moved-tables` | `bool` | `false` | — | — |
 | `--replay` | `bool` | `false` | `PTAH_REPLAY` | — |
-| `--report` | `string` | — | `PTAH_REPORT` | — |
 | `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
@@ -1064,7 +1064,7 @@ Read the columns as follows.
 | `--disable` | `stringArray` | `[]` | `PTAH_DISABLE` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--fail-on` | `string` | `error` | `PTAH_FAIL_ON` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--git-base` | `string` | — | `PTAH_GIT_BASE` | — |
 | `--git-dir` | `string` | `.` | `PTAH_GIT_DIR` | — |
 | `--latest` | `uint` | `0` | `PTAH_LATEST` | — |
@@ -1093,7 +1093,7 @@ Read the columns as follows.
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--limit` | `int` | `50` | `PTAH_LOG_LIMIT` | — |
 | `--migrations-engine` | `string` | — | `PTAH_MIGRATIONS_ENGINE` | — |
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
@@ -1141,6 +1141,7 @@ Read the columns as follows.
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--format` | `string` | `text` | — | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
@@ -1152,7 +1153,6 @@ Read the columns as follows.
 | `--provider-exchanges` | `string` | — | — | — |
 | `--recreate-moved-tables` | `bool` | `false` | — | — |
 | `--replay` | `bool` | `false` | `PTAH_REPLAY` | — |
-| `--report` | `string` | `text` | `PTAH_REPORT` | — |
 | `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
 | `--revision-format` | `string` | `ptah` | `PTAH_REVISION_FORMAT` | — |
 | `--root-dir` | `stringArray` | `[]` | `PTAH_ROOT_DIR` | — |
@@ -1174,14 +1174,14 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--archive-format` | `string` | — | `PTAH_ARCHIVE_FORMAT` | — |
 | `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--branch` | `string` | — | `PTAH_BRANCH` | — |
 | `--ca-file` | `string` | — | `PTAH_CA_FILE` | — |
 | `--commit` | `string` | — | `PTAH_COMMIT` | — |
 | `--expect-digest` | `string` | — | `PTAH_EXPECT_DIGEST` | — |
 | `--expect-download-digest` | `string` | — | `PTAH_EXPECT_DOWNLOAD_DIGEST` | — |
-| `--format` | `string` | — | `PTAH_ARCHIVE_FORMAT` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--known-hosts-file` | `string` | — | `PTAH_KNOWN_HOSTS_FILE` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--path` | `string` | — | `PTAH_PATH` | — |
@@ -1201,7 +1201,7 @@ Read the columns as follows.
 | `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--generated-version` | `bool` | `false` | `PTAH_GENERATED_VERSION` | — |
 | `--latest` | `bool` | `false` | — | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
@@ -1307,7 +1307,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--definition` | `string` | — | `PTAH_DEFINITION` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 
 </div>
 
@@ -1318,7 +1318,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--definition` | `string` | — | `PTAH_DEFINITION` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--retry-failed` | `bool` | `false` | — | — |
@@ -1333,7 +1333,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--definition` | `string` | — | `PTAH_DEFINITION` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--state-file` | `string` | — | `PTAH_STATE_FILE` | — |
@@ -1396,7 +1396,7 @@ Read the columns as follows.
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exit-code` | `bool` | `false` | `PTAH_EXIT_CODE` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--log-format` | `string` | `text` | `PTAH_LOG_FORMAT` | — |
 | `--log-level` | `string` | `info` | `PTAH_LOG_LEVEL` | — |
 | `--metrics-addr` | `string` | — | `PTAH_METRICS_ADDR` | — |
@@ -1451,6 +1451,7 @@ Read the columns as follows.
 | `--dir` | `string` | `./tests` | `PTAH_DIR` | — |
 | `--dir-format` | `string` | `ptah` | `PTAH_DIR_FORMAT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
+| `--format` | `string` | `text` | — | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--migrations-schema` | `string` | — | `PTAH_MIGRATIONS_SCHEMA` | — |
 | `--profile` | `bool` | `false` | — | — |
@@ -1464,7 +1465,6 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
-| `--report` | `string` | `text` | `PTAH_REPORT` | — |
 | `--root-dir` | `string` | `./models` | `PTAH_ROOT_DIR` | — |
 | `--run` | `string` | — | `PTAH_RUN` | — |
 | `--seeds-dir` | `string` | — | `PTAH_SEEDS_DIR` | — |
@@ -1495,7 +1495,7 @@ Read the columns as follows.
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exec-order` | `string` | `linear` | `PTAH_EXEC_ORDER` | — |
 | `--expect-sequence` | `string` | — | `PTAH_EXPECT_SEQUENCE` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--limit` | `uint64` | `0` | `PTAH_LIMIT` | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--log-format` | `string` | `text` | `PTAH_LOG_FORMAT` | — |
@@ -1563,7 +1563,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 
 </div>
@@ -1600,7 +1600,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--no-referrers` | `bool` | `false` | `PTAH_NO_REFERRERS` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 
@@ -1624,7 +1624,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--type` | `string` | `all` | `PTAH_TYPE` | — |
 
@@ -1636,7 +1636,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 
 </div>
@@ -1647,7 +1647,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 
 </div>
@@ -1668,7 +1668,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 
 </div>
@@ -1679,7 +1679,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--policy` | `string` | — | `PTAH_POLICY` | — |
 
@@ -1695,7 +1695,7 @@ Read the columns as follows.
 | `--check` | `bool` | `false` | `PTAH_CHECK` | — |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--preflight` | `bool` | `false` | `PTAH_PREFLIGHT` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -1713,7 +1713,7 @@ Read the columns as follows.
 | `--atlas-config` | `string` | — | `PTAH_ATLAS_CONFIG` | — |
 | `--config` | `string` | — | `PTAH_CONFIG` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
@@ -1724,7 +1724,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--json` | `bool` | `false` | — | — |
+| `--format` | `string` | `text` | — | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 
@@ -1737,7 +1737,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--download-base-url` | `string` | — | `PTAH_DOWNLOAD_BASE_URL` | — |
-| `--json` | `bool` | `false` | — | — |
+| `--format` | `string` | `text` | — | — |
 | `--version` | `string` | — | — | — |
 
 </div>
@@ -1748,7 +1748,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--json` | `bool` | `false` | — | — |
+| `--format` | `string` | `text` | — | — |
 | `--provider-config` | `string` | — | — | — |
 
 </div>
@@ -1759,7 +1759,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
-| `--format` | `string` | `json-schema` | `PTAH_ANNOTATION_FORMAT` | — |
+| `--format` | `string` | `json-schema` | — | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |
 
 </div>
@@ -1784,9 +1784,9 @@ Read the columns as follows.
 | `--edit` | `bool` | `false` | `PTAH_EDIT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--format` | `string` | `text` | — | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
-| `--json` | `bool` | `false` | — | — |
 | `--lock-timeout` | `string` | — | `PTAH_LOCK_TIMEOUT` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--plan` | `string` | — | `PTAH_PLAN` | — |
@@ -1868,7 +1868,7 @@ Read the columns as follows.
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
-| `--format` | `string` | `sql` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `sql` | — | — |
 | `--from` | `stringArray` | `[]` | `PTAH_FROM` | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
@@ -1900,7 +1900,7 @@ Read the columns as follows.
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--exit-code` | `bool` | `true` | `PTAH_EXIT_CODE` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--ignore` | `stringArray` | `[]` | `PTAH_IGNORE` | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
@@ -1978,7 +1978,7 @@ Read the columns as follows.
 | `--dev-url` | `string` | — | `PTAH_DEV_URL` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
-| `--format` | `string` | `hcl` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `hcl` | — | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |
@@ -2007,7 +2007,7 @@ Read the columns as follows.
 | `--dialect` | `string` | `postgres` | `PTAH_DIALECT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--event-time` | `string` | — | `PTAH_EVENT_TIME` | — |
-| `--format` | `string` | `table` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `table` | — | — |
 | `--namespace` | `string` | — | `PTAH_NAMESPACE` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -2062,10 +2062,10 @@ Read the columns as follows.
 | `--dry-run` | `bool` | `false` | `PTAH_DRY_RUN` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
+| `--format` | `string` | `text` | — | — |
 | `--from` | `string` | — | `PTAH_FROM` | — |
 | `--ignore-extension` | `stringArray` | `[]` | `PTAH_IGNORE_EXTENSION` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
-| `--json` | `bool` | `false` | — | — |
 | `--name` | `string` | — | `PTAH_NAME` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
@@ -2093,14 +2093,14 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--archive-format` | `string` | — | `PTAH_ARCHIVE_FORMAT` | — |
 | `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--branch` | `string` | — | `PTAH_BRANCH` | — |
 | `--ca-file` | `string` | — | `PTAH_CA_FILE` | — |
 | `--commit` | `string` | — | `PTAH_COMMIT` | — |
 | `--expect-digest` | `string` | — | `PTAH_EXPECT_DIGEST` | — |
 | `--expect-download-digest` | `string` | — | `PTAH_EXPECT_DOWNLOAD_DIGEST` | — |
-| `--format` | `string` | — | `PTAH_ARCHIVE_FORMAT` | — |
-| `--json` | `bool` | `false` | `PTAH_JSON` | — |
+| `--format` | `string` | `text` | — | — |
 | `--known-hosts-file` | `string` | — | `PTAH_KNOWN_HOSTS_FILE` | — |
 | `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--path` | `string` | — | `PTAH_PATH` | — |
@@ -2122,7 +2122,7 @@ Read the columns as follows.
 | `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
 | `--checks` | `string` | — | `PTAH_CHECKS` | — |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--generated-version` | `bool` | `false` | `PTAH_GENERATED_VERSION` | — |
 | `--latest` | `bool` | `false` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
@@ -2170,7 +2170,7 @@ Read the columns as follows.
 | `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--fail-on` | `string` | `error` | `PTAH_FAIL_ON` | — |
-| `--format` | `string` | `table` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `table` | — | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
@@ -2224,6 +2224,7 @@ Read the columns as follows.
 | --- | --- | --- | --- | --- |
 | `--db-url` | `string` | — | — | — |
 | `--dir` | `string` | `./tests` | `PTAH_DIR` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--profile` | `bool` | `false` | — | — |
 | `--profile-baseline` | `string` | — | — | — |
@@ -2236,7 +2237,6 @@ Read the columns as follows.
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
 | `--provider-exchanges` | `string` | — | — | — |
-| `--report` | `string` | `text` | `PTAH_REPORT` | — |
 | `--root-dir` | `string` | `./models` | `PTAH_ROOT_DIR` | — |
 | `--run` | `string` | — | `PTAH_RUN` | — |
 | `--schema` | `stringArray` | `[]` | `PTAH_SCHEMA` | — |
@@ -2323,7 +2323,7 @@ Read the columns as follows.
 | --- | --- | --- | --- | --- |
 | `--dialect` | `string` | — | `PTAH_DIALECT` | — |
 | `--disable` | `stringArray` | `[]` | `PTAH_DISABLE` | — |
-| `--format` | `string` | `text` | `PTAH_FORMAT` | — |
+| `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -2346,7 +2346,7 @@ Read the columns as follows.
 | `--dialect` | `string` | `postgres` | `PTAH_DIALECT` | — |
 | `--env` | `string` | — | `PTAH_ENV` | — |
 | `--exclude-tables` | `string` | — | `PTAH_EXCLUDE_TABLES` | — |
-| `--format` | `string` | `mermaid` | `PTAH_VISUALIZATION_FORMAT` | — |
+| `--format` | `string` | `mermaid` | — | — |
 | `--include-columns` | `bool` | `false` | `PTAH_INCLUDE_COLUMNS` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |

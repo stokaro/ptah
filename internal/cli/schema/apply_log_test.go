@@ -78,7 +78,7 @@ func TestSchemaApplyRecordsAComputedPlanInTheTarget_HappyPath(t *testing.T) {
 	f := newPlanFixture(c)
 
 	stdout, stderr, err := runSchemaStreams(append([]string{"apply",
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--auto-approve", "--json"}, attribution...)...)
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--auto-approve", "--format=json"}, attribution...)...)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -103,7 +103,7 @@ func TestSchemaApplyRecordsWhichPlanFileItApplied_HappyPath(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	stdout, stderr, err := runSchemaStreams(append([]string{"apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json"}, attribution...)...)
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json"}, attribution...)...)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -131,7 +131,7 @@ func TestSchemaApplyRecordsWhereAFailedApplyStopped_FailurePath(t *testing.T) {
 	c.Assert(os.WriteFile(planPath, document, 0o600), qt.IsNil)
 
 	stdout, stderr, err := runSchemaStreams(append([]string{"apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json"}, attribution...)...)
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json"}, attribution...)...)
 
 	c.Assert(err, qt.ErrorMatches, "(?s)apply schema changes: .*", qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -162,11 +162,11 @@ func TestSchemaApplyAppliesAPlanSavedBeforeTheLogExisted_HappyPath(t *testing.T)
 	c.Assert(err, qt.IsNil)
 	failingPath := filepath.Join(f.dir, "failing.plan.json")
 	c.Assert(os.WriteFile(failingPath, document, 0o600), qt.IsNil)
-	_, stderr, err := runSchemaStreams("apply", "--db-url", f.dbURL, "--plan", failingPath, "--auto-approve", "--json")
+	_, stderr, err := runSchemaStreams("apply", "--db-url", f.dbURL, "--plan", failingPath, "--auto-approve", "--format=json")
 	c.Assert(err, qt.ErrorMatches, "(?s)apply schema changes: .*", qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(listSQLiteTables(c, f.dbPath), qt.DeepEquals, []string{"ptah_schema_apply_log", "users"})
 
-	stdout, stderr, err := runSchemaStreams("apply", "--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json")
+	stdout, stderr, err := runSchemaStreams("apply", "--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -191,7 +191,7 @@ func TestSchemaApplyRecordsNothingOfARunThatSentNothing_HappyPath(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			f := newPlanFixture(c)
-			args := append([]string{"apply", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--json"}, attribution...)
+			args := append([]string{"apply", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--format=json"}, attribution...)
 
 			stdout, stderr, _ := runSchemaStreamsWithInput(test.stdin, append(args, test.args...)...)
 
@@ -212,7 +212,7 @@ func TestSchemaApplyRecordsNothingOfARefusedPlan_HappyPath(t *testing.T) {
 	seedSQLite(c, f.dbPath, "CREATE TABLE drifted (id INTEGER PRIMARY KEY);")
 
 	stdout, _, err := runSchemaStreams(append([]string{"apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json"}, attribution...)...)
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json"}, attribution...)...)
 
 	c.Assert(err, qt.ErrorMatches, "pre-planned migration is stale: .*")
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -229,7 +229,7 @@ func TestSchemaApplyRecordsNothingWhereTheProjectTurnedTheLogOff_HappyPath(t *te
 	config := writeSchemaSQLFile(c, f.dir, "ptah.yaml", "schema_apply:\n  log: false\n")
 
 	stdout, stderr, err := runSchemaStreams(append([]string{"apply", "--config", config,
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--auto-approve", "--json"}, attribution...)...)
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--auto-approve", "--format=json"}, attribution...)...)
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -269,7 +269,7 @@ func TestSchemaApplyRefusesARunAttributionTheLogCannotStore_FailurePath(t *testi
 			dbPath := filepath.Join(dir, "never.db")
 			schemaPath := writeSchemaSQLFile(c, dir, "schema.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
 			args := append([]string{"apply", "--db-url", "sqlite://" + dbPath, "--schema-file", schemaPath,
-				"--auto-approve", "--json"}, test.args...)
+				"--auto-approve", "--format=json"}, test.args...)
 
 			stdout, _, err := runSchemaStreams(args...)
 

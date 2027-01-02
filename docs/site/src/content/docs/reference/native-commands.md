@@ -35,7 +35,7 @@ which keeps a namespace's verbs together; which verb to reach for first is
 [Choose a workflow](../../start/choose-a-workflow/). Use `ptah <command> --help`
 for the exact flag set in an installed binary.
 
-A flag that takes one of a fixed set of words, such as `--format` or `--report`,
+A flag that takes one of a fixed set of words, such as `--format` or `--fail-on`,
 ignores letter case and the space around the value. A word outside the set is
 refused with exit code `2`, and the message names the flag, the value and the
 accepted words.
@@ -459,9 +459,9 @@ column holds the table's rows.
 A program that reads JSON output finds the exclude selectors that matched
 nothing in the document rather than on standard error. `unmatched_exclude`
 lists them as written, in the order the warning names them, in the documents of
-`schema drift --format json` and `schema plan --json`. The run document of
-`migrations up --check-drift --json` lists them in
-`drift_check.unmatched_exclude`, and `migrations drift --json` in
+`schema drift --format json` and `schema plan --format json`. The run document of
+`migrations up --check-drift --format json` lists them in
+`drift_check.unmatched_exclude`, and `migrations drift --format json` in
 `check.unmatched_exclude`. The field is absent when every selector matched.
 `schema compare` prints no JSON document.
 
@@ -644,7 +644,7 @@ these commands:
 
 Exit 1 keeps the result. `ptah schema drift --format json`
 writes its report to stdout and exits 1 when there is drift,
-`ptah migrations status --json --exit-code` writes its report to stdout and
+`ptah migrations status --format json --exit-code` writes its report to stdout and
 exits 1 when migrations are pending, and `ptah migrations lint` and
 `ptah sql lint` write their reports to stdout and exit 1 when a finding reaches
 the failure threshold.
@@ -828,7 +828,7 @@ databases a rollout definition lists, in stages:
 | Verb | What it does |
 | --- | --- |
 | `plan` | Validates the definition and prints its stages, contacting nothing. |
-| `run` | Binds the release, writes a new state file, and runs `ptah migrations up --json` for each target in a process of its own. |
+| `run` | Binds the release, writes a new state file, and runs `ptah migrations up --format json` for each target in a process of its own. |
 | `resume` | Reads every started target back from its revision table and continues the recorded run. |
 
 `run` and `resume` exit `0` when every stage succeeded and `1` when a stage

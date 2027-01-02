@@ -16,7 +16,7 @@ import (
 // when the document takes a new shape; a new field a reader may ignore is not
 // a new version.
 //
-// Version 2 is the version in which `ptah migrations status --json` also
+// Version 2 is the version in which `ptah migrations status --format json` also
 // prints a document when it fails: the version, the command and an error
 // object, and none of the status fields. A version 1 reader would read that
 // document as a database with nothing applied.

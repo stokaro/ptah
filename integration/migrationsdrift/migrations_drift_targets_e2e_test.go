@@ -51,7 +51,7 @@ func targetsRunWith(c *qt.C, dir, shadow string, urls []string, extra ...string)
 		"  dev      = "+strconv.Quote(shadow)+"\n"+
 		"}\n"), 0o600), qt.IsNil)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: 2 * time.Minute}, append([]string{
-		"migrations", "drift", "--json", "--config", project, "--env", "tenants", "--migrations-dir", dir,
+		"migrations", "drift", "--format=json", "--config", project, "--env", "tenants", "--migrations-dir", dir,
 	}, extra...)...)
 	var got migrationsdrift.TargetsDocument
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &got), qt.IsNil,

@@ -271,7 +271,7 @@ func TestSchemaApplyLostConnectionE2E(t *testing.T) {
 			c.Assert(os.WriteFile(schema, []byte("tables:\n  orders:\n    columns:\n      id: {type: INTEGER, not_null: true}\n"), 0o600), qt.IsNil)
 
 			out, diagnostics, code := runSchemaCommand(c, "apply", "--db-url", address, "--schema-file", schema,
-				"--tx-mode", test.mode, "--auto-approve", "--json")
+				"--tx-mode", test.mode, "--auto-approve", "--format=json")
 
 			c.Assert(code, qt.Equals, 2, qt.Commentf("%s", diagnostics))
 			c.Assert(breaker.broken.Load(), qt.IsTrue)
@@ -313,7 +313,7 @@ func TestSchemaApplyUnsetRolePasswordE2E(t *testing.T) {
 				c.Assert(direct.QueryRowContext(c.Context(), `SELECT count(*) FROM pg_roles WHERE rolname = $1`, role).Scan(&count), qt.IsNil)
 				return count == 1
 			}
-			apply := []string{"--db-url", address, "--plan", plan, "--tx-mode", mode, "--auto-approve", "--json"}
+			apply := []string{"--db-url", address, "--plan", plan, "--tx-mode", mode, "--auto-approve", "--format=json"}
 
 			out, diagnostics, code := runSchemaCommand(c, "apply", apply...)
 

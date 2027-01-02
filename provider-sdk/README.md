@@ -4784,7 +4784,7 @@ it cannot serve, a provider fails `Open`.
 
 The host reads the lines in these commands:
 
-- `ptah providers check --json` prints every line under `release_lines`, without
+- `ptah providers check --format json` prints every line under `release_lines`, without
   its `capabilities` (`TestProviderCheckListsReleaseLines`).
 - `ptah db capabilities` certifies a server against the line its version names:
   `label` names the preset, and `support` and `note` give the certification

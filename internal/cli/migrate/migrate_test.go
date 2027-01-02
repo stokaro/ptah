@@ -80,7 +80,7 @@ func TestMigratePlanJSONReportEmitsStructuredSafetyOnStdout(t *testing.T) {
 	cmd.SetArgs([]string{
 		"--schema-file", schemaFile,
 		"--db-url", "sqlite:///" + filepath.Join(dir, "ptah.db"),
-		"--report", "json",
+		"--format", "json",
 	})
 
 	err := cmd.Execute()

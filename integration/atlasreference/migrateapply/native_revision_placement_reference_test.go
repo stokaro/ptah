@@ -112,7 +112,7 @@ func TestNativeReadsAReferenceAtlasHistoryOnPostgres(t *testing.T) {
 	apply := runCommand(c, reference, "migrate", "apply", "--dir", "file://"+dir, "--url", dbURL)
 	c.Assert(apply.code, qt.Equals, 0, qt.Commentf("reference apply output: %s", apply.output))
 
-	status := runCommand(c, native, append(nativeAtlasArgs("status", dir, dbURL), "--json")...)
+	status := runCommand(c, native, append(nativeAtlasArgs("status", dir, dbURL), "--format=json")...)
 	c.Assert(status.code, qt.Equals, 0, qt.Commentf("native status output: %s", status.output))
 	c.Assert(status.output, qt.Contains, `"current_version": 20260101000001`)
 	c.Assert(status.output, qt.Contains, `"pending_migrations": []`)

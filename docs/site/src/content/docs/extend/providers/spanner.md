@@ -68,7 +68,7 @@ covers how a release is chosen, the checks, and where the file is stored.
 List the catalog without executing providers:
 
 ```console
-ptah providers list --json
+ptah providers list --format json
 ```
 
 The Spanner entry reports its provider ID, repository and setup link. An empty
@@ -88,7 +88,7 @@ Set `provider_id` to `github.com/stokaro/ptah-spanner-plugin` and declare the ca
 Check the copy that `ptah providers install spanner` stored. It needs no manifest:
 
 ```console
-ptah providers check --provider-engine spanner --json
+ptah providers check --provider-engine spanner --format json
 ```
 
 It checks the executable against the SHA-256 in the install record, starts
@@ -100,7 +100,7 @@ To check a manifest entry instead, given the reviewed manifest at
 
 ```console
 ptah providers check --provider-config providers.json \
-  --provider-engine spanner --json
+  --provider-engine spanner --format json
 ```
 
 A successful check reports `"status": "compatible"`. Read the

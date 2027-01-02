@@ -51,6 +51,7 @@ var nonBooleanPtahVars = []string{
 	// Two spellings, because the rename in stokaro/ptah#1887 honors the old one
 	// so a checkout configured before it keeps working -- and both have to be
 	// classified, or this guard reports the compatibility as an oversight.
+	"PTAH_ANNOTATION_FORMAT",                 // no command reads it; a run names it as without effect
 	"PTAH_ASSIST_CONFIG",                     // path to the operator's Ptah Assist provider profiles
 	"PTAH_ASSIST_MODEL",                      // model identifier for a profile that states none
 	"PTAH_ASSIST_PROFILE",                    // provider profile to use when nothing else selects one
@@ -66,13 +67,14 @@ var nonBooleanPtahVars = []string{
 	"PTAH_FIXTURE_OMITTED",                   // test-provider features left out of its description, comma-separated
 	"PTAH_FIXTURE_PID_FILE",                  // test-provider process identity output path
 	"PTAH_FIXTURE_STARTUP_DELAY",             // test-provider delay before its handshake, a duration
-	"PTAH_FORMAT",                            // Go template
+	"PTAH_FORMAT",                            // Go template of ptah-compat; a native run names it as without effect
 	"PTAH_GIT_PASSWORD",                      // Git password or token for a git+https pull, used with PTAH_GIT_USERNAME
 	"PTAH_GIT_SSH_KEY_FILE",                  // file of the unencrypted key a git+ssh pull authenticates with
 	"PTAH_GIT_USERNAME",                      // Git username for a git+https pull
 	"PTAH_HTTPS_PASSWORD",                    // password for an https:// pull, used with PTAH_HTTPS_USERNAME
 	"PTAH_HTTPS_TOKEN",                       // Bearer token for an https:// pull
 	"PTAH_HTTPS_USERNAME",                    // username for an https:// pull
+	"PTAH_JSON",                              // no command reads it; a native run names it as without effect
 	"PTAH_LOG_FORMAT",                        // log format name
 	"PTAH_LOG_LEVEL",                         // log level name
 	"PTAH_MIGRATIONS_DIR",                    // native migration directory path
@@ -100,6 +102,7 @@ var nonBooleanPtahVars = []string{
 	"PTAH_PROVIDER_",            // reserved bootstrap namespace checked against explicit environment entries
 	"PTAH_PROVIDER_BOOTSTRAP",   // experimental protocol bootstrap cookie
 	"PTAH_PROVIDER_PARENT_PID",  // parent process identity for provider lifetime monitoring
+	"PTAH_REPORT",               // report format of the ptah-compat test verbs; a native run names it as without effect
 	"PTAH_RUNNER",               // runner name, the twin of --runner
 	"PTAH_SQLSERVER_TEST_URL",   // SQL Server address for the live test contour
 	"PTAH_TARGET_VERSION",       // migration version, passed to preflight hooks
@@ -107,6 +110,7 @@ var nonBooleanPtahVars = []string{
 	"PTAH_TO_TAG",               // tag name, an Atlas capability Ptah refuses
 	"PTAH_URL",                  // database URL, the twin of the compatibility surface's --url
 	"PTAH_VAR",                  // repeatable name=value assignment
+	"PTAH_VISUALIZATION_FORMAT", // no command reads it; a native run names it as without effect
 
 	// The reference tests' realm-scoped PostgreSQL dev database, an engine
 	// internal/dbtarget declares, so its name is in a file the scan reads.

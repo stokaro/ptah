@@ -17,6 +17,7 @@ import (
 	"ptah.run/internal/atlasregistry"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/flagvalue"
 )
 
@@ -138,7 +139,7 @@ than converted.`,
 	flags.StringVar(&opts.atlasPath, "atlas-config", "", "Path to atlas.hcl (default: ./atlas.hcl when present)")
 	flags.StringVar(&opts.ptahPath, "config", "", "Path to ptah.yaml (default: ./ptah.yaml when present)")
 	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	flags.StringVar(&opts.format, "format", inspectFormatText, "Output format: text or json")
+	outputformat.Register(flags, &opts.format, inspectFormatText, "Output format: text or json")
 	flags.BoolVar(&opts.check, "check", false,
 		"Report the analysis without changing anything")
 	flags.BoolVar(&opts.preflight, "preflight", false,

@@ -100,17 +100,17 @@ func failureKindCommands(c *qt.C, dialect string) []failureKindCommand {
 		{name: "schema drift", command: "schema drift", before: []string{"schema", "drift"},
 			after: []string{"--schema-file", schemaFile, "--format", "json"}},
 		{name: "schema plan", command: "schema plan", before: []string{"schema", "plan"},
-			after: []string{"--schema-file", schemaFile, "--output", filepath.Join(dir, "new.plan.json"), "--json"}},
+			after: []string{"--schema-file", schemaFile, "--output", filepath.Join(dir, "new.plan.json"), "--format=json"}},
 		{name: "schema apply", command: "schema apply", before: []string{"schema", "apply"},
-			after: []string{"--plan", planFile, "--auto-approve", "--json"}},
+			after: []string{"--plan", planFile, "--auto-approve", "--format=json"}},
 		{name: "schema apply --dry-run", command: "schema apply", before: []string{"schema", "apply"},
-			after: []string{"--plan", planFile, "--dry-run", "--json"}},
+			after: []string{"--plan", planFile, "--dry-run", "--format=json"}},
 		{name: "migrations status", command: "migrations status", before: []string{"migrations", "status"},
-			after: []string{"--migrations-dir", migrations, "--json"}},
+			after: []string{"--migrations-dir", migrations, "--format=json"}},
 		{name: "migrations down", command: "migrations down", before: []string{"migrations", "down"},
-			after: []string{"--migrations-dir", migrations, "--target", "0", "--confirm", "--json"}},
+			after: []string{"--migrations-dir", migrations, "--target", "0", "--confirm", "--format=json"}},
 		{name: "migrations up", command: "migrations up", before: []string{"migrations", "up"},
-			after: []string{"--migrations-dir", migrations, "--json"}},
+			after: []string{"--migrations-dir", migrations, "--format=json"}},
 	}
 }
 

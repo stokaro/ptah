@@ -54,7 +54,7 @@ func TestProviderPlanningPolicy_HappyPath(t *testing.T) {
 	f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve")
 
 	c.Assert(f.columns(c), qt.DeepEquals, []string{"id", "note", "flag"})
-	c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json"), qt.Contains, `"outcome": "no-changes"`)
+	c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json"), qt.Contains, `"outcome": "no-changes"`)
 }
 
 // TestProviderPlanningPolicy_FailurePath refuses the change when the operator

@@ -80,7 +80,7 @@ func statusDocument(c *qt.C, work, migrations, dbURL string) migrator.MigrationS
 	c.Helper()
 
 	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: work},
-		"migrations", "status", "--migrations-dir", migrations, "--db-url", dbURL, "--json")
+		"migrations", "status", "--migrations-dir", migrations, "--db-url", dbURL, "--format=json")
 	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", run.Stderr))
 
 	var status migrator.MigrationStatus

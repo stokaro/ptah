@@ -62,7 +62,7 @@ declare their minimum Ptah contract.
 List the catalog without executing providers:
 
 ```console
-ptah providers list --json
+ptah providers list --format json
 ```
 
 The MongoDB entry reports its provider ID, repository and setup link. An empty
@@ -81,7 +81,7 @@ Set `provider_id` to `github.com/stokaro/ptah-mongodb-plugin` and declare the ca
 Check the copy that `ptah providers install mongodb` stored. It needs no manifest:
 
 ```console
-ptah providers check --provider-engine mongodb --json
+ptah providers check --provider-engine mongodb --format json
 ```
 
 It checks the executable against the SHA-256 in the install record, starts
@@ -93,7 +93,7 @@ To check a manifest entry instead, given the reviewed manifest at
 
 ```console
 ptah providers check --provider-config providers.json \
-  --provider-engine mongodb --json
+  --provider-engine mongodb --format json
 ```
 
 A successful check reports `"status": "compatible"`. Read the

@@ -51,7 +51,7 @@ func TestSchemaPlanJSONNamesAnUnreachableTarget(t *testing.T) {
 	schemaPath := writeSchemaSQLFile(c, c.TempDir(), "schema.sql", "CREATE TABLE orders (id integer);\n")
 
 	stdout, stderr, err := runSchemaStreams("plan", "--db-url", refusedPostgresURL(c),
-		"--schema-file", schemaPath, "--output", filepath.Join(c.TempDir(), "p.plan.json"), "--json")
+		"--schema-file", schemaPath, "--output", filepath.Join(c.TempDir(), "p.plan.json"), "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
@@ -75,7 +75,7 @@ func TestSchemaPlanJSONGivesAnUnreachableRegistryNoKind(t *testing.T) {
 	c.Assert(listener.Close(), qt.IsNil)
 
 	stdout, _, err := runSchemaStreams("plan", "--db-url", refusedPostgresURL(c),
-		"--schema-file", "oci://"+registry+"/schemas/app:v1", "--plain-http", "--dry-run", "--json")
+		"--schema-file", "oci://"+registry+"/schemas/app:v1", "--plain-http", "--dry-run", "--format=json")
 
 	c.Assert(err, qt.ErrorAs, new(*net.OpError))
 	report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
@@ -105,7 +105,7 @@ func TestSchemaApplyJSONNamesAnUnreachableTarget(t *testing.T) {
 				"plan":   {"--plan", postgresPlanFile(c)},
 				"schema": {"--schema-file", writeSchemaSQLFile(c, c.TempDir(), "schema.sql", "CREATE TABLE orders (id integer);\n")},
 			}
-			args := append([]string{"apply", "--db-url", refusedPostgresURL(c), "--json"}, sources[test.source]...)
+			args := append([]string{"apply", "--db-url", refusedPostgresURL(c), "--format=json"}, sources[test.source]...)
 			args = append(args, test.extra...)
 
 			stdout, stderr, err := runSchemaStreams(args...)

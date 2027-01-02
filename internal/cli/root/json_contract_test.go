@@ -19,16 +19,16 @@ import (
 var versionedJSON = map[string][]string{
 	"db capabilities":    {"--db-url", "sqlite://t.db", "--format", "json"},
 	"db vulnerabilities": {"--db-url", "sqlite://t.db", "--advisory-source", "bundled", "--format", "json"},
-	"migrations down":    {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--target", "0", "--dry-run", "--json"},
-	"migrations drift":   {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--shadow-db", "sqlite://shadow.db", "--json"},
+	"migrations down":    {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--target", "0", "--dry-run", "--format=json"},
+	"migrations drift":   {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--shadow-db", "sqlite://shadow.db", "--format=json"},
 	"migrations lint":    {"--format", "json"},
-	"migrations log":     {"--db-url", "sqlite://t.db", "--json"},
-	"migrations status":  {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--json"},
-	"migrations up":      {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--dry-run", "--json"},
-	"schema apply":       {"--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--dry-run", "--json"},
+	"migrations log":     {"--db-url", "sqlite://t.db", "--format=json"},
+	"migrations status":  {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--format=json"},
+	"migrations up":      {"--db-url", "sqlite://t.db", "--migrations-dir", "migrations", "--dry-run", "--format=json"},
+	"schema apply":       {"--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--dry-run", "--format=json"},
 	"schema drift":       {"--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--format", "json"},
 	"schema lineage":     {"--schema-file", "s.sql", "--dialect", "sqlite", "--format", "json"},
-	"schema plan":        {"--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--output", "plan.json", "--json"},
+	"schema plan":        {"--db-url", "sqlite://t.db", "--schema-file", "s.sql", "--output", "plan.json", "--format=json"},
 	"schema security":    {"--db-url", "sqlite://t.db", "--format", "json"},
 	"sql lint":           {"s.sql", "--format", "json"},
 }
@@ -88,11 +88,8 @@ var unversionedJSON = map[string]string{
 
 // printsJSON reports whether a command has a flag that selects a JSON document.
 func printsJSON(cmd *cobra.Command) bool {
-	flags := cmd.Flags()
-	return flags.Lookup("json") != nil || slices.ContainsFunc([]string{"format", "report"}, func(name string) bool {
-		flag := flags.Lookup(name)
-		return flag != nil && strings.Contains(flag.Usage, "json")
-	})
+	flag := cmd.Flags().Lookup("format")
+	return flag != nil && strings.Contains(flag.Usage, "json")
 }
 
 // jsonCommands lists every command of the native tree that prints JSON.

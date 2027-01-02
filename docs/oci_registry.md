@@ -629,7 +629,7 @@ MIGRATIONS=oci://ghcr.io/acme/app-migrations@sha256:0123456789abcdef0123456789ab
 ptah migrations status \
   --db-url "$DATABASE_URL" \
   --migrations-dir "$MIGRATIONS" \
-  --json
+  --format json
 
 ptah migrations up \
   --db-url "$DATABASE_URL" \
@@ -685,7 +685,7 @@ media types, sizes, digests, file names and paths are still checked, every entry
 has to be a regular file, and an artifact with no migration file, in SQL or in
 an engine's own format, is still refused, because an empty directory would read
 as a history with nothing to apply. Standard
-output adds a line saying the directory was not validated, `--json` adds
+output adds a line saying the directory was not validated, `--format json` adds
 `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
 
 ## Deployment Reports
@@ -778,7 +778,7 @@ SCHEMA=oci://ghcr.io/acme/app-schema@sha256:0123456789abcdef0123456789abcdef0123
 ptah migrations plan \
   --schema-file "$SCHEMA" \
   --db-url "$DATABASE_URL" \
-  --report json \
+  --format json \
   --attach
 ```
 
@@ -973,7 +973,7 @@ holding it.
 Release checks published with `--checks` are not written. The directory is
 itself a schema source, and a `checks.sql` in it would make that source
 ambiguous. The receipt says that the artifact carries checks and prints the
-`ptah db verify --checks` argument that runs them, and `--json` names
+`ptah db verify --checks` argument that runs them, and `--format json` names
 `checks.sql` under `unwritten`. Both hold with `--skip-parse`.
 
 `--skip-parse` leaves out the HCL syntax check and the comparison of the row layer
@@ -981,7 +981,7 @@ with the `data` blocks, for a step that holds registry credentials and must not
 report what an artifact says. The artifact type, format annotation, layer media
 types, sizes, digests and file names are still checked, so a layer media type
 this build does not know is still refused by the pull. Standard output adds a
-line saying the schema was not parsed, `--json` adds `"unparsed": true`, and a
+line saying the schema was not parsed, `--format json` adds `"unparsed": true`, and a
 Git reference refuses the flag, because a Git pull parses nothing.
 
 `--output` has to end in `.hcl`, because the extension selects the parser that reads

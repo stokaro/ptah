@@ -22,7 +22,7 @@ func TestProviderStartupTimeout_FailurePath(t *testing.T) {
 	spec := fixtureSpec(c, "provider", "PTAH_FIXTURE_STARTUP_DELAY=45s")
 	f := newProviderCLI(c, spec)
 
-	out, diagnostics, code := executeProviderCLI(providerhost.WithStartupTimeout(c.Context(), 2*time.Second), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+	out, diagnostics, code := executeProviderCLI(providerhost.WithStartupTimeout(c.Context(), 2*time.Second), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 
 	c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", diagnostics))
 	var report struct {
@@ -48,7 +48,7 @@ func TestProviderStartupWithinTheTimeout_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	f := newProviderCLI(c, fixtureSpec(c, "provider", "PTAH_FIXTURE_STARTUP_DELAY=1s"))
 
-	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+	out, diagnostics, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	c.Assert(out, qt.Contains, `"status": "compatible"`)

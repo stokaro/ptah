@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/dburldisplay"
@@ -53,7 +54,7 @@ import (
 
 const (
 	// ContractVersion is the version of the document `migrations drift
-	// --json` prints. It rises when a field changes meaning or leaves; a new
+	// --format json` prints. It rises when a field changes meaning or leaves; a new
 	// field a reader may ignore is not a new version.
 	ContractVersion = 1
 	// Command is the command the document names.
@@ -67,7 +68,6 @@ const (
 	atlasEnvFlag             = "atlas-env"
 	shadowDBFlag             = "shadow-db"
 	excludeFlag              = "exclude"
-	jsonFlag                 = "json"
 	plainHTTPFlag            = "plain-http"
 	migrationLockTimeoutFlag = migratelock.TimeoutFlag
 	// envPrefix is the prefix of the variables the root binds to the flags.
@@ -120,6 +120,7 @@ type HistoryAdvice struct {
 	// DevFlag names the disposable database on the calling surface.
 	DevFlag string
 	// Prepare validates a caller's output format before any database is opened.
+	// A caller that sets it registers the --format flag of its surface.
 	Prepare func(*cobra.Command, projectconfig.Config) (RenderTarget, error)
 	// OtherFormat precedes the name of the detected revision format.
 	OtherFormat string
@@ -156,7 +157,7 @@ It is the comparison 'ptah migrations up --check-drift' makes before it applies.
 An atlas.hcl env with for_each names several targets. The report runs over
 each in the order the env expands, names each before its report, goes on past
 a target that drifted or failed, and exits with the most serious status of any
-target; --json prints one document that lists them. Each target is the
+target; --format json prints one document that lists them. Each target is the
 database its instance's url names, so --db-url, which would replace every one
 of them, is refused over such an env.
 
@@ -191,8 +192,10 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
 	flags.StringArrayVar(&opts.exclude, excludeFlag, nil,
 		"Schema objects the comparison leaves out, written as schema diff --exclude takes them (repeatable)")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false,
-		"Print the report as one JSON document, or the failure when no report could be made")
+	if opts.advice.Prepare == nil {
+		outputformat.RegisterDocument(flags, &opts.jsonOutput,
+			"the report, or the failure when no report could be made")
+	}
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.StringVar(&opts.migrationLockTimeout, migrationLockTimeoutFlag, "",
 		"Timeout for acquiring the session-level migration advisory lock, such as 10s or 2m; "+
@@ -610,7 +613,7 @@ func exitStatus(check migrator.DriftCheck, checkErr error) error {
 	return exitcode.New(2, &UndecidedError{Check: check, Err: checkErr})
 }
 
-// TargetsDocument is what `migrations drift --json` prints for an env that
+// TargetsDocument is what `migrations drift --format json` prints for an env that
 // expands to targets, such as an atlas.hcl env with for_each: one entry per
 // target, in the order the env expands. A for_each env that selected one
 // target prints this shape too.
@@ -788,7 +791,7 @@ func (e *UndecidedError) Error() string {
 
 func (e *UndecidedError) Unwrap() error { return e.Err }
 
-// Document is what `migrations drift --json` prints when it made a
+// Document is what `migrations drift --format json` prints when it made a
 // comparison, whatever the comparison found.
 type Document struct {
 	ContractVersion int    `json:"contract_version"`
@@ -905,7 +908,7 @@ func emptyHistoryWarning(revisionTable string, other *otherHistory, advice Histo
 		"holds objects: %s; %s", revisionTable, advice.Missing, dropsEverything)
 }
 
-// NewFailureDocument is what `migrations drift --json` prints when it fails
+// NewFailureDocument is what `migrations drift --format json` prints when it fails
 // with err before it made a comparison: the contract version, the command and
 // the error. A document carrying error is never a report.
 func NewFailureDocument(err error) errorkind.Failure {

@@ -74,8 +74,8 @@ The action sets up Go by default, downloads the selected Ptah release unless
 `binary-path` is provided, and then runs:
 
 ```bash
-ptah migrations plan --report text
-ptah migrations plan --report json --check-destructive
+ptah migrations plan --format text
+ptah migrations plan --format json --check-destructive
 ptah migrations lint --format json
 ```
 

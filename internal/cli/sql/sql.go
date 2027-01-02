@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/internal/serverversion"
 	"ptah.run/internal/flagvalue"
@@ -107,7 +108,7 @@ migration directory specific.`,
 	flags := cmd.Flags()
 	flags.StringVar(&dialect, "dialect", "", "Target dialect: "+sqlLintDialects)
 	serverversion.Register(flags, &version)
-	flags.StringVar(&format, "format", formatText, "Output format: text or json")
+	outputformat.Register(flags, &format, formatText, "Output format: text or json")
 	flags.BoolVar(&stdin, "stdin", false, "Read SQL from stdin")
 	flags.StringArrayVar(&disabled, "disable", nil, "Disable rules by Ptah rule name or category, for example design/no-primary-key or naming (repeatable)")
 	flags.StringArrayVar(&schema.files, "schema-file", nil,

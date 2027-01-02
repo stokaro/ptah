@@ -90,7 +90,7 @@ func TestSchemaApplyPlanRefusesAProtectedTable(t *testing.T) {
 			t.Setenv("PTAH_PROTECTED_TABLE", tc.environment)
 
 			stdout, stderr, err := runApplyThroughRoot(append([]string{
-				"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json",
+				"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json",
 			}, tc.args...)...)
 
 			c.Assert(err, qt.ErrorMatches,
@@ -136,7 +136,7 @@ func TestSchemaApplyWithoutAPlanRefusesAProtectedTable(t *testing.T) {
 			t.Setenv("PTAH_PROTECTED_TABLE", tc.environment)
 
 			stdout, stderr, err := runApplyThroughRoot(append([]string{
-				"--db-url", f.dbURL, "--root-dir", f.entities, "--auto-approve", "--json",
+				"--db-url", f.dbURL, "--root-dir", f.entities, "--auto-approve", "--format=json",
 			}, tc.args...)...)
 
 			c.Assert(err, qt.ErrorMatches, `refusing to change protected table\(s\) regions: .*`,
@@ -180,7 +180,7 @@ func TestSchemaUnmatchedProtectedTable(t *testing.T) {
 			c := qt.New(t)
 			f := newRowsFixture(c)
 			t.Setenv("PTAH_PROTECTED_TABLE", "region")
-			stdout, stderr, err := runProtectedTableCommand(verb, "--db-url", f.dbURL, "--root-dir", f.entities, "--dry-run", "--json")
+			stdout, stderr, err := runProtectedTableCommand(verb, "--db-url", f.dbURL, "--root-dir", f.entities, "--dry-run", "--format=json")
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 			c.Assert(stderr, qt.Contains, `--protected-table "region" matched no declared row set`)
 			report := decodeOneDocument[map[string]any](c, stdout)

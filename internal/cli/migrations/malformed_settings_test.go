@@ -62,7 +62,7 @@ func TestHistoryCommands_NameAnUnreachableDatabase(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
-			code, stdout, _ := runMigrations(c, append(args, "--db-url", "postgres://app@127.0.0.1:1/app?sslmode=disable", "--migrations-dir", dir, "--json")...)
+			code, stdout, _ := runMigrations(c, append(args, "--db-url", "postgres://app@127.0.0.1:1/app?sslmode=disable", "--migrations-dir", dir, "--format=json")...)
 			c.Assert(code, qt.Equals, 2)
 			var document struct {
 				Error struct {

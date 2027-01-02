@@ -26,7 +26,7 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 	t.Run("listing verifies bytes without executing", func(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
-		out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "list", "--provider-config", f.manifestPath, "--json"})
+		out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "list", "--provider-config", f.manifestPath, "--format=json"})
 		c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 		c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 		c.Assert(out, qt.Contains, `"status": "integrity_verified"`)
@@ -37,7 +37,7 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 	t.Run("check negotiates and closes without database", func(t *testing.T) {
 		c := qt.New(t)
 		f := newProviderCLI(c, spec)
-		out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+		out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 		c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 		c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 		c.Assert(out, qt.Contains, `"status": "compatible"`)
@@ -65,7 +65,7 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 			c.Assert(out, qt.Contains, test.text)
 			c.Assert(strings.Count(stderr, "starting unpinned provider"), qt.Equals, test.warnings)
-			out, stderr, code = executeProviderCLI(c.Context(), append(args, "--json"))
+			out, stderr, code = executeProviderCLI(c.Context(), append(args, "--format=json"))
 			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 			c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 			c.Assert(out, qt.Contains, `"status": "`+test.status+`"`)
@@ -73,14 +73,14 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 			c.Assert(strings.Count(stderr, "starting unpinned provider"), qt.Equals, test.warnings)
 		}
 
-		out, stderr, code := executeProviderCLI(c.Context(), f.arguments("plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json"))
+		out, stderr, code := executeProviderCLI(c.Context(), f.arguments("plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json"))
 
 		c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 		c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 		c.Assert(strings.Count(stderr, "starting unpinned provider"), qt.Equals, 1)
 
 		c.Assert(out, qt.Contains, `"outcome": "changes"`)
-		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+		applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 		c.Assert(applied, qt.Contains, `"outcome": "applied"`)
 	})
 	t.Run("failed unpinned check reports pin status", func(t *testing.T) {
@@ -95,7 +95,7 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(stderr, qt.Contains, "The configured provider is unpinned.")
 		c.Assert(stderr, qt.Not(qt.Contains), "starting unpinned provider")
-		out, stderr, code := executeProviderCLI(c.Context(), append(args, "--json"))
+		out, stderr, code := executeProviderCLI(c.Context(), append(args, "--format=json"))
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(out, qt.Contains, `"status": "failed"`)
 		c.Assert(out, qt.Contains, `"pin_status": "unpinned"`)
@@ -121,7 +121,7 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 			config.Providers[0].Executable = path
 			config.Providers[0].SHA256 = hex.EncodeToString(digest[:])
 		})
-		out, _, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+		out, _, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 		c.Assert(out, qt.Contains, `"code": "provider_start_failed"`)
@@ -153,7 +153,7 @@ func providerSelectionCases(t *testing.T, spec providerhost.Spec) {
 			c := qt.New(t)
 			f := newProviderCLI(c, spec)
 			changeManifest(c, f, test.change)
-			out, _, code := executeProviderCLI(c.Context(), f.arguments("plan", "--schema-file", f.schemaPath, "--json"))
+			out, _, code := executeProviderCLI(c.Context(), f.arguments("plan", "--schema-file", f.schemaPath, "--format=json"))
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(json.Valid([]byte(out)), qt.IsTrue)
 			c.Assert(out, qt.Contains, `"code": "`+test.code+`"`)
@@ -192,7 +192,7 @@ func TestMissingOfficialProviderDiagnosticsAcrossNativeCommands(t *testing.T) {
 			verb string
 			args []string
 		}{
-			{"plan", []string{"--json"}}, {"apply", []string{"--json"}}, {"inspect", []string{"--format", "json"}},
+			{"plan", []string{"--format=json"}}, {"apply", []string{"--format=json"}}, {"inspect", []string{"--format", "json"}},
 		} {
 			t.Run(entry.EngineID+"/"+command.verb, func(t *testing.T) {
 				c := qt.New(t)
@@ -238,6 +238,6 @@ func TestProviderSetupLinksMatchPublishedDocumentation(t *testing.T) {
 		c.Assert(err, qt.IsNil)
 		c.Assert(string(content), qt.Contains, entry.ProviderID)
 		c.Assert(string(content), qt.Contains, "`ptah providers install "+entry.EngineID+"`")
-		c.Assert(string(content), qt.Contains, "```console\nptah providers check --provider-engine "+entry.EngineID+" --json\n```")
+		c.Assert(string(content), qt.Contains, "```console\nptah providers check --provider-engine "+entry.EngineID+" --format json\n```")
 	}
 }

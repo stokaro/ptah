@@ -72,7 +72,7 @@ func TestMigrationsPullSkipValidationMovesAnUnreadableDirectoryToTheNextCommandE
 
 	// The default still reads the directory, and writes nothing.
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--output", "default", "--plain-http", "--json")
+		"migrations", "pull", reference, "--output", "default", "--plain-http", "--format=json")
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, "validate migration artifact: migration file the Ptah format does not read: seed.sql")
 	entries, err := os.ReadDir(dir)
@@ -87,7 +87,7 @@ func TestMigrationsPullSkipValidationMovesAnUnreadableDirectoryToTheNextCommandE
 
 	// The flag writes the published bytes and says it did not read them.
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--skip-validation", "--json")
+		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--skip-validation", "--format=json")
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	var report struct {
 		Digest      string `json:"digest"`
@@ -104,7 +104,7 @@ func TestMigrationsPullSkipValidationMovesAnUnreadableDirectoryToTheNextCommandE
 
 	// The next command is the one that says why it cannot read the directory.
 	status := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "status", "--migrations-dir", "migrations", "--dir-format", "ptah", "--json",
+		"migrations", "status", "--migrations-dir", "migrations", "--dir-format", "ptah", "--format=json",
 		"--db-url", atlasurl.SQLiteURLFromPath(filepath.Join(dir, "target.db")))
 	c.Assert(status.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", status.Stdout, status.Stderr))
 	var statusReport struct {
@@ -188,7 +188,7 @@ func TestMigrationsPullDefaultReportOmitsUnvalidatedE2E(t *testing.T) {
 	dir := c.TempDir()
 
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--json")
+		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--format=json")
 
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	var report map[string]any

@@ -17,7 +17,7 @@ import (
 
 func savedNativePlan(c *qt.C, f providerCLI) atlasschema.PlanFile {
 	c.Helper()
-	saved := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	saved := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 	var report atlasschema.PlanReport
 	c.Assert(json.Unmarshal([]byte(saved), &report), qt.IsNil)
 	c.Assert(report.Outcome, qt.Equals, atlasschema.PlanOutcomeChanges)
@@ -45,21 +45,21 @@ func TestProviderNativePlanFileApplies(t *testing.T) {
 	c := qt.New(t)
 	f := nativeCommandFixture(c)
 	savedNativePlan(c, f)
-	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 	var report atlasschema.ApplyReport
 	c.Assert(json.Unmarshal([]byte(applied), &report), qt.IsNil)
 	c.Assert(report.Outcome, qt.Equals, atlasschema.ApplyOutcomeApplied)
 	c.Assert(report.Units, qt.HasLen, 1)
 	c.Assert(report.Units[0].Native, qt.IsNotNil)
 	c.Assert(f.success(c, "inspect", "--format", "json"), qt.Contains, `"Name": "added"`)
-	c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json"), qt.Contains, `"outcome": "no-changes"`)
+	c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json"), qt.Contains, `"outcome": "no-changes"`)
 }
 
 func TestProviderNativePlanFileDryRunWritesNothing(t *testing.T) {
 	c := qt.New(t)
 	f := nativeCommandFixture(c)
 	savedNativePlan(c, f)
-	previewed := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--dry-run", "--json")
+	previewed := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--dry-run", "--format=json")
 	var report atlasschema.ApplyReport
 	c.Assert(json.Unmarshal([]byte(previewed), &report), qt.IsNil)
 	c.Assert(report.Outcome, qt.Equals, atlasschema.ApplyOutcomeDryRun)
@@ -88,7 +88,7 @@ func TestProviderNativePlanFileRefusesBeforeWriting(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			args := append([]string{"--plan", test.plan, "--auto-approve", "--json"}, test.args...)
+			args := append([]string{"--plan", test.plan, "--auto-approve", "--format=json"}, test.args...)
 			_, diagnostics, code := f.run(c, c.Context(), "apply", args...)
 			c.Assert(code, qt.Not(qt.Equals), 0)
 			c.Assert(diagnostics, qt.Contains, test.want)

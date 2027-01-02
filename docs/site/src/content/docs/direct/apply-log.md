@@ -45,7 +45,7 @@ statement leaves, and the outcome once the apply has returned.
 | `plan_name`, `plan_digest` | A saved plan's name, and the `sha256:` digest of the file the run read. Both are empty for a plan computed in the run |
 | `statement_count` | How many statements the plan holds |
 | `error_position`, `error_stmt` | The 1-based position and the whole text of the statement the run stopped at |
-| `error` | The error the run reported, as `error.message` of the `--json` document says it |
+| `error` | The error the run reported, as `error.message` of the `--format json` document says it |
 | `logged_at` | When the entry was written, in UTC |
 
 The outcome is the one [the apply document](../apply/#the-apply-document)
@@ -114,7 +114,7 @@ table. A log that exists keeps the engine it was created with.
 ## When an entry cannot be written
 
 A failed write never fails the apply, and it changes neither the outcome nor
-the exit status. `--json` reports what the writes came to under `apply_log`:
+the exit status. `--format json` reports what the writes came to under `apply_log`:
 
 | `apply_log` | Meaning |
 | --- | --- |
@@ -137,7 +137,7 @@ none or nothing was written.
   has no store for it yet.
 - A MySQL or MariaDB URL that names no database, a whole-server apply, keeps
   none: its session selects no database for the table to live in. The run
-  says so once on stderr, and `apply_log` in `--json` names both entries as
+  says so once on stderr, and `apply_log` in `--format json` names both entries as
   `lost` with that reason. Apply through a URL that names a database to keep
   the log.
 

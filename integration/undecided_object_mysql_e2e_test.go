@@ -293,7 +293,7 @@ func TestJSONDocumentsCarryAnUndecidedObjectE2E(t *testing.T) {
 	}{
 		{
 			name: "schema plan",
-			args: []string{"schema", "plan", "--dry-run", "--json"},
+			args: []string{"schema", "plan", "--dry-run", "--format=json"},
 			want: undecidedDocument{
 				ContractVersion: atlasschema.PlanReportContractVersion, Command: atlasschema.PlanReportCommand,
 				Outcome: "no-changes", Undecided: schemadiff.Diagnostics{Common: []coverage.Object{withheld}},
@@ -301,7 +301,7 @@ func TestJSONDocumentsCarryAnUndecidedObjectE2E(t *testing.T) {
 		},
 		{
 			name: "schema apply",
-			args: []string{"schema", "apply", "--auto-approve", "--json"},
+			args: []string{"schema", "apply", "--auto-approve", "--format=json"},
 			want: undecidedDocument{
 				ContractVersion: atlasschema.ApplyReportContractVersion, Command: atlasschema.ApplyReportCommand,
 				Outcome: "no-changes", Undecided: schemadiff.Diagnostics{Common: []coverage.Object{withheld}},

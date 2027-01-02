@@ -405,9 +405,9 @@ application.
 When the database already matches the desired schema, the command prints
 `Schema is synced, no changes to be made.` and writes no file at all. A script
 around this workflow has to treat a missing plan file as a normal outcome.
-With `--json` the command says so in a document rather than a sentence:
+With `--format json` the command says so in a document rather than a sentence:
 `outcome` is `no-changes`. The same document carries the plan, its digest and
-a typed refusal code when planning refuses, and `ptah schema apply --json`
+a typed refusal code when planning refuses, and `ptah schema apply --format json`
 reports the apply the same way; see
 [Read the result in a script](../apply/#read-the-result-in-a-script). The
 document carries the plan's content, not the file's bytes, so the file is what
@@ -608,7 +608,7 @@ type keeps, or ask for the change with --allow-value-rounding
 A value the declared type cannot hold at all, such as `99.999` under `DECIMAL(3,1)`,
 is refused the same way, with the server's error in place of the count. An empty
 table, and a table whose values already fit, such as `1.500` under `DECIMAL(8,1)`,
-plan as usual. Under `--json` the refusal code is
+plan as usual. Under `--format json` the refusal code is
 [`rounded-values`](../apply/#refusal-codes).
 
 A PostgreSQL or YugabyteDB domain is read as its base type, through a domain over a

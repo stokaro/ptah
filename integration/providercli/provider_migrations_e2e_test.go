@@ -64,22 +64,22 @@ func providerMigrationsLifecycle(t *testing.T, spec providerhost.Spec) {
 			c := qt.New(t)
 			f := newProviderCLI(c, spec)
 			dir := migrationDirectory(c)
-			out := runProviderMigration(c, f, "up", "--migrations-dir", dir, "--tx-mode", mode, "--migration-lock-timeout", "1s", "--json")
+			out := runProviderMigration(c, f, "up", "--migrations-dir", dir, "--tx-mode", mode, "--migration-lock-timeout", "1s", "--format=json")
 			var result migrator.RunResult
 			c.Assert(json.Unmarshal([]byte(out), &result), qt.IsNil)
 			c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeApplied)
 			c.Assert(result.Applied, qt.DeepEquals, []int64{1})
 			c.Assert(result.Status.CurrentVersion, qt.Equals, int64(1))
-			status := runProviderMigration(c, f, "status", "--migrations-dir", dir, "--json")
+			status := runProviderMigration(c, f, "status", "--migrations-dir", dir, "--format=json")
 			c.Assert(json.Valid([]byte(status)), qt.IsTrue)
-			log := runProviderMigration(c, f, "log", "--json")
+			log := runProviderMigration(c, f, "log", "--format=json")
 			c.Assert(json.Valid([]byte(log)), qt.IsTrue)
 			c.Assert(log, qt.Contains, `"outcome": "applied"`)
 			runProviderMigration(c, f, "tag", "empty", "--version", "0")
 			runProviderMigration(c, f, "tag", "release")
 			c.Assert(runProviderMigration(c, f, "tag"), qt.Contains, "release")
 			runProviderMigration(c, f, "down", "--migrations-dir", dir, "--to-tag", "empty", "--migration-lock-timeout", "1s", "--confirm")
-			c.Assert(runProviderMigration(c, f, "log", "--json"), qt.Contains, `"outcome": "rolled_back"`)
+			c.Assert(runProviderMigration(c, f, "log", "--format=json"), qt.Contains, `"outcome": "rolled_back"`)
 			runProviderMigration(c, f, "tag", "release", "--delete")
 			c.Assert(runProviderMigration(c, f, "tag"), qt.Not(qt.Contains), "release")
 			sql, err := dbschema.ConnectToDatabase(c.Context(), atlasurl.SQLiteURLFromPath(f.databasePath))
@@ -98,7 +98,7 @@ func TestProviderMigrationsMetadataCommands(t *testing.T) {
 	runProviderMigration(c, f, "baseline", "--migrations-dir", dir, "--force")
 	runProviderMigration(c, f, "set", "--migrations-dir", dir, "--version", "0")
 	runProviderMigration(c, f, "repair", "--migrations-dir", dir, "--version", "1", "--force")
-	out := runProviderMigration(c, f, "up", "--migrations-dir", dir, "--json")
+	out := runProviderMigration(c, f, "up", "--migrations-dir", dir, "--format=json")
 	var result migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(out), &result), qt.IsNil)
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeUpToDate)
@@ -138,7 +138,7 @@ func TestProviderMigrationsKeepDataSafetyGate(t *testing.T) {
 	c.Cleanup(func() { c.Check(sql.Close(), qt.IsNil) })
 	c.Assert(sql.SchemaWriter().ExecuteSQL(c.Context(), `CREATE TABLE "records" ("id" INTEGER);`), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_records.up.sql"), []byte(`DROP TABLE "records";`), 0o600), qt.IsNil)
-	out, diagnostics, code := executeProviderCLI(c.Context(), migrationArguments(f, "up", "--migrations-dir", dir, "--json"))
+	out, diagnostics, code := executeProviderCLI(c.Context(), migrationArguments(f, "up", "--migrations-dir", dir, "--format=json"))
 	c.Assert(code, qt.Equals, 2)
 	f.assertStopped(c)
 	c.Assert(diagnostics, qt.Contains, "destructive/drop-table")
@@ -157,10 +157,10 @@ func TestProviderMigrationsReadWithoutCreatingMetadata(t *testing.T) {
 	f := newProviderCLI(c, spec)
 	dir := migrationDirectory(c)
 	var status migrator.MigrationStatus
-	c.Assert(json.Unmarshal([]byte(runProviderMigration(c, f, "status", "--migrations-dir", dir, "--json")), &status), qt.IsNil)
+	c.Assert(json.Unmarshal([]byte(runProviderMigration(c, f, "status", "--migrations-dir", dir, "--format=json")), &status), qt.IsNil)
 	c.Assert(status.CurrentVersion, qt.Equals, int64(0))
 	c.Assert(status.PendingMigrations, qt.DeepEquals, []int64{1})
-	c.Assert(runProviderMigration(c, f, "log", "--json"), qt.JSONEquals, map[string]any{
+	c.Assert(runProviderMigration(c, f, "log", "--format=json"), qt.JSONEquals, map[string]any{
 		"contract_version": 1,
 		"command":          "migrations log",
 		"attempts":         make([]any, 0),

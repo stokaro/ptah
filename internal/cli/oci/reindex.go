@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/ocireferrers"
 )
@@ -56,7 +57,7 @@ own index, so there is nothing to repair in one.`,
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&opts.format, formatFlag, ocireferrers.FormatText, "Output format: text or json")
+	outputformat.Register(flags, &opts.format, ocireferrers.FormatText, "Output format: text or json")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
 	return cmd

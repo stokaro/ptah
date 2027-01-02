@@ -306,7 +306,7 @@ FAIL  case "order token on a million orders"
 
 The index rebuild holds its locks for close to 100 ms on this data, so some
 runs also report those spans under `max blocking`, one `LIMIT` line each. Add
-`--report json` to write the same profile as JSON for an artifact.
+`--format json` to write the same profile as JSON for an artifact.
 
 Against the split migration it exits `0`. Each limit catches something
 different:
@@ -334,7 +334,7 @@ fails the case for that reason rather than passing it with no rewrites seen.
 
 ## Compare a change with a baseline
 
-Save the first run with `--profile --report json`. Run the revised case
+Save the first run with `--profile --format json`. Run the revised case
 with `--profile --profile-baseline baseline.json`. The current report carries
 both elapsed times and differences for the metrics measured in both runs.
 Keep the case name, profiled step names, prepared data, server settings and

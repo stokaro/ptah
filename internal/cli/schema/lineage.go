@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/jsonreport"
@@ -109,7 +110,7 @@ password.`,
 	flags.StringVar(&opts.dbURL, lineageDBURLFlag, "",
 		"Trace the schema of a live database instead of a schema source")
 	dbcli.RegisterSchemasFlag(flags, &opts.schemas)
-	flags.StringVar(&opts.format, lineageFormatFlag, "table",
+	outputformat.Register(flags, &opts.format, "table",
 		"Output format: table, json, dot for a Graphviz digraph, or openlineage for OpenLineage events")
 	flags.StringVar(&opts.namespace, lineageNamespaceFlag, "",
 		"OpenLineage namespace of the datasets, such as postgres://db.example:5432; "+

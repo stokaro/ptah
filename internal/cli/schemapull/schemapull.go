@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/sourcepull"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -84,7 +85,7 @@ Bearer token from PTAH_HTTPS_TOKEN.
 
 An artifact can also carry the release checks that schema push --checks
 published. A pull writes the schema and the reference rows and leaves the checks
-in the artifact: the receipt says so, and --json names checks.sql under
+in the artifact: the receipt says so, and --format json names checks.sql under
 unwritten. ptah db verify --checks runs them from the pinned oci:// reference.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return run(cmd, args[0], opts)
@@ -94,7 +95,7 @@ unwritten. ptah db verify --checks runs them from the pinned oci:// reference.`,
 
 	flags := cmd.Flags()
 	flags.StringVar(&opts.output, "output", "", "Output file to create (required)")
-	flags.BoolVar(&opts.json, "json", false, "Print what was pulled as one JSON document")
+	outputformat.RegisterDocument(flags, &opts.json, "what was pulled")
 	flags.BoolVar(&opts.skipParse, skipParseFlag, false,
 		"OCI: write the artifact without reading its schema; the next command that reads the file reports what it cannot read")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
@@ -235,7 +236,7 @@ func runChecksHint(pulled pulledArtifact) string {
 		pulled.reference.PinnedString(pulled.descriptor.Digest.String())
 }
 
-// ociReport is the --json document of an OCI pull. Unparsed is present only on
+// ociReport is the --format json document of an OCI pull. Unparsed is present only on
 // a pull that did not read the schema.
 type ociReport struct {
 	Source    string   `json:"source"`

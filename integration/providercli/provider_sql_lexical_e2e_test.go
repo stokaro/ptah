@@ -44,8 +44,8 @@ func TestNativeCLIReadsAProviderEnginesTextByItsLexicalRules(t *testing.T) {
 	dir := filepath.Dir(f.schemaPath)
 	writeSQLSchema(c, dir, map[string]string{"schema.sql": lexicalSchema})
 
-	planned := f.success(c, "plan", "--schema-file", filepath.Join(dir, "schema.sql"), "--output", f.planPath, "--json")
-	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	planned := f.success(c, "plan", "--schema-file", filepath.Join(dir, "schema.sql"), "--output", f.planPath, "--format=json")
+	applied := f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 
 	c.Assert(planned, qt.Contains, `"outcome": "changes"`)
 	c.Assert(applied, qt.Contains, `"outcome": "applied"`)
@@ -62,7 +62,7 @@ func TestNativeCLIReadsAProviderEnginesTextByTheStandard_FailurePath(t *testing.
 	dir := filepath.Dir(f.schemaPath)
 	writeSQLSchema(c, dir, map[string]string{"schema.sql": lexicalSchema})
 
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", filepath.Join(dir, "schema.sql"), "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", filepath.Join(dir, "schema.sql"), "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Contains, "schema.sql:1:26: expected ON after COMMENT")

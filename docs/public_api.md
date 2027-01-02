@@ -5512,7 +5512,7 @@ the provider resolves the two addresses to different contexts.
 
 `migration/safety.RenderJSON` writes a `safety.Report` containing the highest
 risk, destructive verdict, and rendered statement assessments. The native
-`ptah migrations plan --report json` command writes that document to standard
+`ptah migrations plan --format json` command writes that document to standard
 output. `GenerateMigrationOptions.ReportFormat: "json"` instead publishes one
 `.safety.json` file beside each generated migration pair.
 

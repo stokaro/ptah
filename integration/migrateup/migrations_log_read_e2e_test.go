@@ -72,7 +72,7 @@ func driverParsesTime(c *qt.C, address string) bool {
 	return config.ParseTime
 }
 
-// logAttempt is the part of `ptah migrations log --json` these tests read, in the
+// logAttempt is the part of `ptah migrations log --format json` these tests read, in the
 // shape it is published.
 type logAttempt struct {
 	StartedAt  *string `json:"started_at"`
@@ -82,10 +82,10 @@ type logAttempt struct {
 	StartLost  bool    `json:"start_lost"`
 }
 
-// readLogDocument runs `ptah migrations log --json`.
+// readLogDocument runs `ptah migrations log --format json`.
 func readLogDocument(c *qt.C, args ...string) []logAttempt {
 	c.Helper()
-	stdout := ptah(c, slices.Concat([]string{"migrations", "log", "--json"}, args)...)
+	stdout := ptah(c, slices.Concat([]string{"migrations", "log", "--format=json"}, args)...)
 	var document struct {
 		Attempts []logAttempt `json:"attempts"`
 	}
@@ -143,9 +143,9 @@ func TestMetadataTimesReadTheSameWithoutParseTimeE2E(t *testing.T) {
 				// Every reader, byte for byte, in the table and in the document.
 				for _, verb := range [][]string{
 					{"migrations", "log", "--migrations-table", run.table},
-					{"migrations", "log", "--json", "--migrations-table", run.table},
+					{"migrations", "log", "--format=json", "--migrations-table", run.table},
 					{"migrations", "tag", "--migrations-table", run.table},
-					{"migrations", "status", "--json", "--migrations-table", run.table, "--migrations-dir", run.dir},
+					{"migrations", "status", "--format=json", "--migrations-table", run.table, "--migrations-dir", run.dir},
 				} {
 					got := ptah(c, slices.Concat(verb, []string{"--db-url", without})...)
 					control := ptah(c, slices.Concat(verb, []string{"--db-url", with})...)
@@ -174,7 +174,7 @@ func TestMetadataTimesReadTheSameWithoutParseTimeE2E(t *testing.T) {
 						AppliedAt time.Time `json:"applied_at"`
 					} `json:"migrations"`
 				}
-				document := ptah(c, "migrations", "status", "--json", "--db-url", without,
+				document := ptah(c, "migrations", "status", "--format=json", "--db-url", without,
 					"--migrations-table", run.table, "--migrations-dir", run.dir)
 				c.Assert(json.Unmarshal([]byte(document), &status), qt.IsNil, qt.Commentf("%s", document))
 				c.Assert(status.Migrations, qt.HasLen, 2)

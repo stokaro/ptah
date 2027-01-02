@@ -13,6 +13,7 @@ import (
 	"ptah.run/internal/cli/internal/agentflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 )
 
 // Flags this command adds to the shared agent ones.
@@ -80,7 +81,7 @@ provider test.`,
 		"Provider profile to use; the default profile when omitted")
 	flags.StringVar(&opts.model, modelFlag, "",
 		"Model identifier, overriding the profile's")
-	flags.StringVar(&opts.format, formatFlag, formatText,
+	outputformat.Register(flags, &opts.format, formatText,
 		"Output format: text, json, or jsonl for the record stream as it happens")
 	flags.BoolVar(&opts.trace, traceFlag, false,
 		"Print every tool call and what Ptah answered")

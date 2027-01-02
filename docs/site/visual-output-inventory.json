@@ -94,7 +94,7 @@
     },
     {
       "id": "migration-safety-report",
-      "command": "ptah migrations generate --report html",
+      "command": "ptah migrations generate --format html",
       "route": "/versioned/generate/",
       "proofType": "product-output",
       "fixture": "docs/site/fixtures/product-output",
@@ -112,7 +112,7 @@
     },
     {
       "id": "migration-test-report",
-      "command": "ptah migrations test --report html",
+      "command": "ptah migrations test --format html",
       "route": "/testing/migrations-and-schema/",
       "proofType": "product-output",
       "fixture": "docs/site/fixtures/product-output",
@@ -130,7 +130,7 @@
     },
     {
       "id": "schema-test-report",
-      "command": "ptah schema test --report html",
+      "command": "ptah schema test --format html",
       "route": "/testing/migrations-and-schema/",
       "proofType": "product-output",
       "fixture": "docs/site/fixtures/product-output",

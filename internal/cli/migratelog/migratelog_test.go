@@ -33,7 +33,7 @@ func lostStartFixture(c *qt.C) (*dbschema.DatabaseConnection, string) {
 	return conn, url
 }
 
-// decodeAttempts reads the attempts of a --json document.
+// decodeAttempts reads the attempts of a --format json document.
 func decodeAttempts(c *qt.C, stdout string) []map[string]any {
 	c.Helper()
 	var document struct {
@@ -105,7 +105,7 @@ func TestLogJSON_NamesAnAttemptWhoseStartWasLost(t *testing.T) {
 	c := qt.New(t)
 	_, url := lostStartFixture(c)
 
-	stdout := runLog(c, "--db-url", url, "--json")
+	stdout := runLog(c, "--db-url", url, "--format=json")
 
 	records := decodeAttempts(c, stdout)
 	c.Assert(records, qt.HasLen, 2)
@@ -145,7 +145,7 @@ func TestLogJSON_CarriesTheRunReference_HappyPath(t *testing.T) {
 	c.Assert(migrator.NewMigrator(conn, provider).WithActor("alice@example.com").WithActorOrigin("admission").
 		WithRunReference("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").MigrateUp(ctx), qt.IsNil)
 
-	stdout := runLog(c, "--db-url", url, "--json")
+	stdout := runLog(c, "--db-url", url, "--format=json")
 
 	records := decodeAttempts(c, stdout)
 	c.Assert(records, qt.HasLen, 2)

@@ -89,7 +89,7 @@ func TestRunDrift_UsesDatabaseDialectForExternalSQL(t *testing.T) {
 // stream in exactly the case a reader runs this for: `--format json` piped to a
 // parser produced an empty stdout on a drifted database, and the parser saw "no
 // output" rather than "drift". The sibling verb settles which is right --
-// `migrations status --json --exit-code` writes its document to stdout and
+// `migrations status --format json --exit-code` writes its document to stdout and
 // exits 1, and both verbs are the same contract (stokaro/ptah#852).
 //
 // Both rows are asserted because a fix that moved the document to stdout and

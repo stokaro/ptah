@@ -58,7 +58,6 @@ a different value on another command.
 | `--limit` | `migrations up` and `migrations down` read `PTAH_LIMIT`. `migrations log` reads `PTAH_LOG_LIMIT` for the number of attempts. |
 | `--version` | `PTAH_VERSION` selects migration versions. `schema push` and `migrations push` read `PTAH_PUSH_VERSION` for the write-once tag. |
 | `--tag` | A registry tag uses `PTAH_TAG`. Both pull commands read `PTAH_GIT_TAG` for a Git tag. |
-| `--format` | Reports use `PTAH_FORMAT`. Both pull commands read `PTAH_ARCHIVE_FORMAT` for HTTPS. `viz` reads `PTAH_VISUALIZATION_FORMAT` and `schema annotations` reads `PTAH_ANNOTATION_FORMAT`. |
 | `--plan` | A saved plan uses `PTAH_PLAN`. `migrations down` reads `PTAH_ROLLBACK_PLAN` to derive a rollback. |
 | `--from` and `--to` | Schema comparisons read `PTAH_FROM` and `PTAH_TO`. `schema export` reads `PTAH_EXPORT_SOURCE` and `PTAH_EXPORT_TARGET` for the formats. `inference rollback` reads `PTAH_ROLLBACK_GENERATION`. |
 | `--from` on import | `ptah migrations import` reads the tool from `PTAH_IMPORT_SOURCE`. `ptah-compat migrate import` reads the source and destination directories from `PTAH_IMPORT_DIRECTORY` and `PTAH_IMPORT_DESTINATION`. |
@@ -67,7 +66,8 @@ a different value on another command.
 
 Some flags do **not** bind to a `PTAH_*` variable. They have to be typed, or
 written into a command line somebody wrote. Setting a variable for one has no
-effect and prints no message:
+effect. Only the variables of an output format get a message, as
+[Output formats](#output-formats) describes:
 
 | Decision | Flags without a variable |
 | --- | --- |
@@ -76,7 +76,7 @@ effect and prints no message:
 | Give a model access to a database | `--allow-database-inspect`, `--allow-delete` |
 | Trust an executable provider | `--provider-config`, `--provider-engine`, `--provider-exchanges` |
 | Name a disposable database | `--db-url` on `schema test` and `migrations test` |
-| Choose what standard output holds | `--json` on `schema plan`, `schema apply`, `migrations down` and the `providers` commands |
+| Choose what standard output holds | `--format` on every command that has it |
 | Measure a test run | `--profile` and the `--profile-*` flags |
 | Move a registry tag, or select files and versions to install | `--latest` on the push commands, `--exclude` on `migrations checkpoint`, `--version` on `providers install`, the flags of `skill install` |
 
@@ -106,11 +106,24 @@ approve every later run in that shell.
 A Kubernetes Job passes it in `args:` rather than `env:`, which is the same
 distinction: what the workload *is* versus what it is *configured with*.
 
-`--json` on the two schema verbs decides what standard output is. `PTAH_JSON`
-is the variable the versioned commands read, and bound here, a value exported
-for `ptah migrations up --json` would turn every plan preview and apply
-transcript in that environment into a JSON document. A caller that parses the
-document types the flag.
+### Output formats
+
+`--format` is the one flag that chooses the form of a native command's output,
+and `--format json` asks for the JSON document on every command that has one.
+It reads no variable. An exported value reaches every command of a job, so
+`PTAH_FORMAT=json`, meant for `ptah migrations lint`, would turn the HCL of
+`ptah schema inspect` into JSON. A caller that parses a document passes the flag.
+
+A command that has `--format` and finds `PTAH_FORMAT`, `PTAH_JSON`, `PTAH_REPORT`,
+`PTAH_VISUALIZATION_FORMAT` or `PTAH_ANNOTATION_FORMAT` set says so once on
+standard error, and its output stays as it is:
+
+```text
+note: ignored PTAH_JSON: no environment variable chooses an output format; use --format.
+```
+
+`ptah-compat` reads `PTAH_FORMAT` for the Go template of a report, and
+`PTAH_REPORT` for the `--report` flag of its test commands.
 
 A registry credential, the TLS files and the provenance of a push have variables
 and no flag at all. [OCI registry variables](../oci-variables/) lists them.

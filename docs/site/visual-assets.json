@@ -830,7 +830,7 @@
       "route": "/versioned/generate/",
       "primaryVisualId": "migration-safety-report",
       "selector": "[data-visual-id=\"migration-safety-report\"]",
-      "expectedCaption": "A real `migrations generate --report html` artifact for a destructive SQLite table rebuild.",
+      "expectedCaption": "A real `migrations generate --format html` artifact for a destructive SQLite table rebuild.",
       "expectedArtifact": "docs/site/src/assets/migration-safety-report.png",
       "headingText": "Review the HTML safety report",
       "maxVisibleWordsBeforeVisual": 100,

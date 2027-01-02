@@ -82,14 +82,14 @@ func (f dataCLI) command(c *qt.C, args ...string) (stdout, stderr string, code i
 
 func (f dataCLI) planRows(c *qt.C) string {
 	c.Helper()
-	out, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--json")
+	out, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--format=json")
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
 	return out
 }
 
 func (f dataCLI) applyPlan(c *qt.C) (stdout, stderr string, code int) {
 	c.Helper()
-	return f.command(c, "schema", "apply", "--plan", f.planPath, "--auto-approve", "--json")
+	return f.command(c, "schema", "apply", "--plan", f.planPath, "--auto-approve", "--format=json")
 }
 
 // stored reads the regions table back, code to name and rank.
@@ -274,7 +274,7 @@ func TestProviderWithoutDataServicesRefusesRowsAndSeeds(t *testing.T) {
 	c := qt.New(t)
 	f := newDataCLI(c, fixtureSpec(c, "provider"))
 	f.declare(c, "- code: NO\n  name: Norway\n")
-	_, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--format=json")
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Matches, `(?s).*the fixture provider does not offer data\.type-rows.*`)
 	_, err := os.Stat(f.planPath)
@@ -316,7 +316,7 @@ func TestProviderRefusesNativeRowWrites(t *testing.T) {
 	spec.Environment = append(spec.Environment, "FIXTURE_ROW_WRITES=native")
 	f := newDataCLI(c, spec)
 	f.declare(c, "- code: NO\n  name: Norway\n")
-	_, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.command(c, "schema", "plan", "--root-dir", f.entities, "--output", f.planPath, "--format=json")
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Contains, "the fixture provider renders a row write as a native operation, and rows are written as statement text")
 }

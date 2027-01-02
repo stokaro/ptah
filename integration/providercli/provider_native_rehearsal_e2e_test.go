@@ -52,7 +52,7 @@ func TestProviderNativeRehearsalRunsThePlanOnTheDevDatabase_HappyPath(t *testing
 	f := newRehearsalCLI(c)
 
 	applied := f.success(c, "apply", "--schema-file", f.schemaPath, "--tx-mode", "none", "--dev-url", fixtureAddress("", f.devPath),
-		"--auto-approve", "--json")
+		"--auto-approve", "--format=json")
 
 	var report atlasschema.ApplyReport
 	c.Assert(json.Unmarshal([]byte(applied), &report), qt.IsNil)

@@ -1155,7 +1155,7 @@ function selftest() {
     '  notice="The command is rendered as code."',
     '/>',
     '<ProductPreview',
-    '  reproduce={`ptah migrations generate --report html',
+    '  reproduce={`ptah migrations generate --format html',
     'ptah migrations validate --migrations-dir ./migrations`}',
     '/>',
     '',

@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/jsonreport"
@@ -84,7 +85,7 @@ source does not wait 5 seconds to find that out.`,
 		"Where reviewed advisory snapshots come from: repository, the files at "+advisorysource.DefaultLocation+
 			", fetched over HTTPS by engine file name only; the https URL of a mirror serving the same files; or bundled, for the snapshots built into this binary")
 	flags.StringVar(&opts.suppressions, "suppressions", "", "Local JSON file of scoped advisory suppressions")
-	flags.StringVar(&opts.format, "format", "table", "Output format: table or json")
+	outputformat.Register(flags, &opts.format, "table", "Output format: table or json")
 	flags.StringVar(&opts.failOn, "fail-on", "both", "CI policy: findings, incomplete, both, or none")
 	flags.StringVar(&opts.deployment, "deployment", "self-managed", "Server patch responsibility: self-managed or managed")
 	flags.StringVar(&opts.minSeverity, "min-severity", "none", "Leave out advisories rated below this severity: "+severities)

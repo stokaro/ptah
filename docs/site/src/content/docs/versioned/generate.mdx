@@ -254,10 +254,10 @@ nothing to compare on either side.
 
 ### Send the plan verdict to CI
 
-Use `--report json` when automation needs the safety verdict:
+Use `--format json` when automation needs the safety verdict:
 
 ```console
-ptah migrations plan --schema-file ./schema.sql --db-url "sqlite://app.db" --report json
+ptah migrations plan --schema-file ./schema.sql --db-url "sqlite://app.db" --format json
 ```
 
 This form writes one `safety.Report` JSON document to standard output. Its
@@ -387,10 +387,10 @@ with the same name in another schema stays in scope. The
 [schema commands](../../direct/apply/#migration-history-tables) read these
 settings from `ptah.yaml` alone.
 
-Pass `--report json` to publish a machine-readable safety artifact with each
+Pass `--format json` to publish a machine-readable safety artifact with each
 generated pair. `generate` writes
 `<version>_<name>.safety.json` beside the up and down files and prints its path
-as `REPORT: ...`; unlike `plan --report json`, it does not write the JSON to
+as `REPORT: ...`; unlike `plan --format json`, it does not write the JSON to
 standard output. HTML reports follow the same rule with a `.safety.html`
 suffix.
 
@@ -436,7 +436,7 @@ stops the run, because a rollback refuses such a down file as one nobody
 wrote.
 
 Such a file holds only what the provider writes, so `--check-destructive`,
-`--report`, `--shadow-db` and `--qualifier` are refused with it: each one
+`--format`, `--shadow-db` and `--qualifier` are refused with it: each one
 reads or rewrites SQL statements.
 
 ### Review the HTML safety report
@@ -453,13 +453,13 @@ and it follows the reader's light or dark preference.
   id="migration-safety-report"
   src={migrationSafetyReport}
   alt="A Ptah migration safety HTML report showing a destructive SQLite table rebuild, its affected statement, and the reason for the classification."
-  caption="A real `migrations generate --report html` artifact for a destructive SQLite table rebuild."
+  caption="A real `migrations generate --format html` artifact for a destructive SQLite table rebuild."
   notice="The severity counts sit above the table, and the affected statement and reason are visible beside each verdict, so a reviewer does not need to infer risk from generated SQL alone."
   fullSizeHref={migrationSafetySample}
   downloadHref={migrationSafetySample}
   sourceHref={migrationSafetySample}
   reproduce={`ptah schema apply --schema-file docs/site/fixtures/product-output/current.sql --db-url sqlite://current.db --auto-approve
-ptah migrations generate --schema-file docs/site/fixtures/product-output/schema.sql --db-url sqlite://current.db --migrations-dir ./generated --name remove_legacy_inventory --report html`}
+ptah migrations generate --schema-file docs/site/fixtures/product-output/schema.sql --db-url sqlite://current.db --migrations-dir ./generated --name remove_legacy_inventory --format html`}
 />
 
 The full-size action opens the versioned HTML artifact inside the documentation.

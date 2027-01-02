@@ -89,20 +89,20 @@ func (r *repeatableE2ETarget) ptah(c *qt.C, args ...string) clirun.Result {
 	return clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 }
 
-// up runs `migrations up --json` and reads the run document.
+// up runs `migrations up --format json` and reads the run document.
 func (r *repeatableE2ETarget) up(c *qt.C, extra ...string) (clirun.Result, migrator.RunResult) {
 	c.Helper()
-	result := r.ptah(c, append([]string{"migrations", "up", "--db-url", r.url, "--migrations-dir", r.dir, "--json"}, extra...)...)
+	result := r.ptah(c, append([]string{"migrations", "up", "--db-url", r.url, "--migrations-dir", r.dir, "--format=json"}, extra...)...)
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	return result, document
 }
 
-// status runs `migrations status --json` and reads the document.
+// status runs `migrations status --format json` and reads the document.
 func (r *repeatableE2ETarget) status(c *qt.C) migrator.MigrationStatus {
 	c.Helper()
-	result := r.ptah(c, "migrations", "status", "--db-url", r.url, "--migrations-dir", r.dir, "--json")
+	result := r.ptah(c, "migrations", "status", "--db-url", r.url, "--migrations-dir", r.dir, "--format=json")
 	var status migrator.MigrationStatus
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &status), qt.IsNil,
 		qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))

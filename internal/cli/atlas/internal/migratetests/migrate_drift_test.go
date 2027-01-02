@@ -853,14 +853,14 @@ func TestCompatMigrateDrift_FailurePathRefusesWhatItDoesNotImplement(t *testing.
 		c.Assert(err, qt.ErrorMatches, `invalid argument "maybe" for "--no-cache" flag: .*`)
 		c.Assert(stdout, qt.Equals, "")
 	})
-	t.Run("the native json flag", func(t *testing.T) {
+	t.Run("a flag of the native command", func(t *testing.T) {
 		c := qt.New(t)
 		c.Setenv(driftVariable, "1")
 		config := enterDriftProject(c)
 
-		stdout, _, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", config, "--env", "local", "--json")
+		stdout, _, err := atlastest.RunCompatStreams(c, "migrate", "drift", "-c", config, "--env", "local", "--shadow-db=sqlite://shadow.db")
 
-		c.Assert(err, qt.ErrorMatches, `atlas migrate drift does not accept native Ptah flag --json`)
+		c.Assert(err, qt.ErrorMatches, `atlas migrate drift does not accept native Ptah flag --shadow-db`)
 		c.Assert(stdout, qt.Equals, "")
 	})
 }

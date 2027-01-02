@@ -103,7 +103,7 @@ func TestProviderCommonObjects_HappyPath(t *testing.T) {
 		map[string]any{"kind": "table", "name": "notes", "text": "the notes"},
 		map[string]any{"kind": "column", "table": "notes", "name": "id", "text": "the note key"},
 	})
-	c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json"), qt.Contains, `"outcome": "no-changes"`)
+	c.Assert(f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json"), qt.Contains, `"outcome": "no-changes"`)
 }
 
 // TestProviderCommonObjects_FailurePath refuses, before anything is written,
@@ -151,6 +151,6 @@ func TestProviderSequenceInAnotherSchemaKeepsItsOwner(t *testing.T) {
 //ptah:schema:sequence name="items_seq" as="bigint" owned_by="app.items.id"
 type Sequences struct{}
 `), 0o600), qt.IsNil)
-	plan := f.success(c, "plan", "--root-dir", dir, "--output", f.planPath, "--json")
+	plan := f.success(c, "plan", "--root-dir", dir, "--output", f.planPath, "--format=json")
 	c.Assert(plan, qt.Contains, `"outcome": "no-changes"`)
 }

@@ -456,7 +456,7 @@ ptah migrations test \
   --seeds-dir ./seeds \
   --dir-format ptah \
   --run '^users' \
-  --report text
+  --format text
 ```
 
 | Flag | Default | Purpose |
@@ -470,7 +470,7 @@ ptah migrations test \
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for `.test.hcl` variables. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
-| `--report` | `text` | Report format: `text`, `json`, or `html`. |
+| `--format` | `text` | Report format: `text`, `json`, or `html`. |
 | `--profile`, `--profile-*` | Off | Measure the marked steps and set limits on them. See [the profiling flags](site/src/content/docs/reference/test-cases.md#profiling-flags). |
 
 `--migrations-dir` is required only when a case uses `migrate_to`.
@@ -496,7 +496,7 @@ ptah schema test \
   --root-dir ./models \
   --seeds-dir ./seeds \
   --run '^users' \
-  --report json
+  --format json
 ```
 
 | Flag | Default | Purpose |
@@ -511,7 +511,7 @@ ptah schema test \
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for an HCL desired-schema file. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
-| `--report` | `text` | Report format: `text`, `json`, or `html`. |
+| `--format` | `text` | Report format: `text`, `json`, or `html`. |
 | `--profile`, `--profile-*` | Off | Measure the marked steps and set limits on them. See [the profiling flags](site/src/content/docs/reference/test-cases.md#profiling-flags). |
 
 A `migrate_to` step fails in a schema test because that surface has no migration

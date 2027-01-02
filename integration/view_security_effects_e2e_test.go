@@ -44,8 +44,8 @@ type effectsUnit struct {
 	} `json:"effects"`
 }
 
-// effectsDocument is the part of a `schema plan --json` or `schema apply
-// --json` document, or of a saved plan, that carries effects.
+// effectsDocument is the part of a `schema plan --format json` or `schema apply
+// --format json` document, or of a saved plan, that carries effects.
 type effectsDocument struct {
 	Outcome    string        `json:"outcome"`
 	Statements []effectsUnit `json:"statements"`
@@ -158,11 +158,11 @@ func TestViewSecurityEffectsMatchTheServerE2E(t *testing.T) {
 				want := path.effects[engine.name]
 				held := target.held(c)
 
-				planned := runPtahIn(c, "schema", "plan", "--db-url", target.url, "--schema-file", schema, "--output", planPath, "--json")
+				planned := runPtahIn(c, "schema", "plan", "--db-url", target.url, "--schema-file", schema, "--output", planPath, "--format=json")
 				saved, err := os.ReadFile(planPath)
 				c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-				dryRun := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--schema-file", schema, "--dry-run", "--json")
-				applied := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--plan", planPath, "--auto-approve", "--json")
+				dryRun := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--schema-file", schema, "--dry-run", "--format=json")
+				applied := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--plan", planPath, "--auto-approve", "--format=json")
 
 				assertRunExited(c, planned, 0)
 				assertRunExited(c, dryRun, 0)

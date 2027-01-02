@@ -55,7 +55,7 @@ func temporalScratch(c *qt.C, engine temporalEngine) (*dbschema.DatabaseConnecti
 	return conn, address
 }
 
-// plannedStatement and planOutcome are what `schema plan --json` says about a plan.
+// plannedStatement and planOutcome are what `schema plan --format json` says about a plan.
 type plannedStatement struct {
 	SQL      string `json:"sql"`
 	Severity string `json:"severity"`
@@ -87,7 +87,7 @@ func schemaFile(c *qt.C, statement string) string {
 func planOf(c *qt.C, address, schema string) planOutcome {
 	c.Helper()
 	run := clirun.Run(c, clirun.Ptah, clirun.Options{},
-		"schema", "plan", "--db-url", address, "--schema-file", schema, "--dry-run", "--json", "--allow-value-rounding",
+		"schema", "plan", "--db-url", address, "--schema-file", schema, "--dry-run", "--format=json", "--allow-value-rounding",
 	)
 	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
 	var outcome planOutcome
@@ -375,7 +375,7 @@ func TestRatingE2E_ANarrowingReachesEveryReader(t *testing.T) {
 			}
 
 			// The safety report, and the --check-destructive gate that reads it.
-			narrowReport := ptah(planFlags(narrow, "--report", "json")...)
+			narrowReport := ptah(planFlags(narrow, "--format", "json")...)
 			c.Assert(narrowReport.ExitCode, qt.Equals, 0, qt.Commentf("%s", narrowReport.Stderr))
 			c.Assert(narrowReport.Stdout, qt.Contains, `"destructive": true`)
 			c.Assert(narrowReport.Stdout, qt.Contains, narrowsReasonPrefix)
@@ -384,7 +384,7 @@ func TestRatingE2E_ANarrowingReachesEveryReader(t *testing.T) {
 			c.Assert(refused.Stderr, qt.Contains, checkDestructiveRefusal)
 			c.Assert(refused.Stderr, qt.Contains, "("+narrowsReasonPrefix)
 			c.Assert(ptah(planFlags(narrow, "--check-destructive", "--allow-destructive")...).ExitCode, qt.Equals, 0)
-			widenReport := ptah(planFlags(widen, "--report", "json", "--check-destructive")...)
+			widenReport := ptah(planFlags(widen, "--format", "json", "--check-destructive")...)
 			c.Assert(widenReport.ExitCode, qt.Equals, 0, qt.Commentf("%s", widenReport.Stderr))
 			c.Assert(widenReport.Stdout, qt.Contains, `"destructive": false`)
 

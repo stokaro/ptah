@@ -94,7 +94,7 @@ func TestProviderEnumColumns_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			f := enumFixture(c, test.form)
 
-			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(diagnostics, qt.Matches, test.want)

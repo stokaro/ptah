@@ -110,7 +110,7 @@ ptah migrations pull git+https://git.example.com/acme/app.git \
 
 ## Read the report as JSON
 
-`--json` prints one document instead of the text:
+`--format json` prints one document instead of the text:
 
 ```json
 {
@@ -126,7 +126,7 @@ ptah migrations pull git+https://git.example.com/acme/app.git \
 }
 ```
 
-`files` lists every file read, sorted by path. An OCI pull with `--json`
+`files` lists every file read, sorted by path. An OCI pull with `--format json`
 reports `source`, `reference`, `digest` and `written` instead.
 
 ## Authenticate and pin the server

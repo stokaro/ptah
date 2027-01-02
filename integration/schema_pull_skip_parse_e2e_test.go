@@ -129,7 +129,7 @@ func TestSchemaPullSkipParseMovesAnUnreadableSchemaToTheNextCommandE2E(t *testin
 
 	// The flag writes the published bytes and reports the published digest.
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http", "--skip-parse", "--json")
+		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http", "--skip-parse", "--format=json")
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	var report struct {
 		Digest   string   `json:"digest"`

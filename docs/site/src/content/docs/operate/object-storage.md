@@ -97,7 +97,7 @@ ptah migrations pull "s3://acme-migrations/team/app:prod?region=eu-west-1" \
 ```
 
 `ptah schema push` and `ptah schema pull` take the same references for a
-desired schema. With `--json`, both pull commands report the store in
+desired schema. With `--format json`, both pull commands report the store in
 `source`. Its value is `s3`, `gs` or `azureblob` for a bucket and `oci` for
 a registry or an image layout.
 
@@ -166,7 +166,7 @@ Served by: primary
 Served by: backup gs://acme-migrations-backup/team/app:prod (the primary was unavailable)
 ```
 
-`--json` carries the same as `served_by` (`primary` or `backup`) and `backup`,
+`--format json` carries the same as `served_by` (`primary` or `backup`) and `backup`,
 the reference that was read, and `source` names the kind of store the primary
 is: `s3`, `gs`, `azureblob`, or `oci` for a registry. A store found unavailable is not asked again
 during the pull, so every read after the fallback came from the store the

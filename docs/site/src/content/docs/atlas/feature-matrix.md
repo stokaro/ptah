@@ -298,7 +298,7 @@ seven of them as open capabilities regardless.
 | Script execution and tests | ✅ | ❌ | ✅ | Outside strict mode, ptah-compat runs one matching script, tests it on a dev database and publishes scripts to a registry or bucket. HTTP, mask groups and transaction mode overrides are refused. |
 | Server version vulnerability scan | 🟡 | ❌ | ✅ | `ptah db vulnerabilities` matches server versions to reviewed advisories from Ptah's repository or the binary and sends no inventory; `ptah-compat security scan` runs it with the Atlas levels. |
 | Standalone SQL file linting (`ptah sql lint`) | ✅ | ❌ | ❌ | Lints arbitrary SQL files or stdin against per-dialect capability presets (9 dialects incl. sqlserver), refined by a `--server-version` server string; text/json output, rule disable. |
-| Statement safety classification report | ✅ | ➖ | ➖ | plan `--report` text\|html\|json and generate `--report` html\|json emit highest severity, a destructive flag, and per-statement assessments. |
+| Statement safety classification report | ✅ | ➖ | ➖ | plan `--format` text\|html\|json and generate `--format` html\|json emit highest severity, a destructive flag, and per-statement assessments. |
 | Transaction SQL hooks | ✅ | ❌ | ✅ | Native migration.transaction and Atlas SQL hooks run after BEGIN and before COMMIT. Files without a transaction skip them. |
 | Version history checks against a Git base | ✅ | ❔ | ❔ | Native lint and default compatibility lint warn about out-of-order, edited and deleted versions. The default adapter reads `non_linear` policy. |
 

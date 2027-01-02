@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
@@ -72,7 +73,6 @@ const (
 	generateShadowDBFlag         = "shadow-db"
 	generateCheckDestructiveFlag = "check-destructive"
 	generateAllowDestructiveFlag = "allow-destructive"
-	generateReportFormatFlag     = "report"
 	generateReplayFlag           = "replay"
 	generateDevURLFlag           = "dev-url"
 	generateDirFormatFlag        = "dir-format"
@@ -132,7 +132,7 @@ commands of a document database, has its files written by the provider in
 that format, byte for byte: NNNNNNNNNN_name.up.<format> and
 NNNNNNNNNN_name.down.<format>. --migration-format names the format when the
 engine declares several. Such a file holds only what the provider writes, so
---check-destructive, --report, --shadow-db and --qualifier are refused with it,
+--check-destructive, --format, --shadow-db and --qualifier are refused with it,
 and a unit the provider cannot write stops the run with its reason.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return destructiveRefusal(migrateGenerateCommand(cmd, args))
@@ -158,7 +158,7 @@ and a unit the provider cannot write stops the run with its reason.`,
 			"Empty writes the engine's one format, or SQL for an engine that declares none")
 	flags.Bool(generateCheckDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.Bool(generateAllowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
-	flags.String(generateReportFormatFlag, "", `Safety report format next to the migration files: "", html, or json`)
+	outputformat.Register(flags, new(string), "", "Format of the safety report written next to the migration files: html or json. Without it no report is written")
 	dbcli.RegisterPlainHTTPFlagValue(flags)
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
 	flags.String(dbcli.ConnectTimeoutFlagName, dbcli.DefaultConnectTimeout.String(), "Initial database connection timeout")
@@ -1117,11 +1117,11 @@ type generationSafety struct {
 }
 
 func generateSafetyFlags(cmd *cobra.Command) (generationSafety, error) {
-	reportFormat, err := cmd.Flags().GetString(generateReportFormatFlag)
+	reportFormat, err := cmd.Flags().GetString(outputformat.FlagName)
 	if err != nil {
 		return generationSafety{}, err
 	}
-	if reportFormat, err = flagvalue.Optional(generateReportFormatFlag, reportFormat, "", "html", "json"); err != nil {
+	if reportFormat, err = flagvalue.Optional(outputformat.FlagName, reportFormat, "", "html", "json"); err != nil {
 		return generationSafety{}, err
 	}
 	checkDestructive, err := cmd.Flags().GetBool(generateCheckDestructiveFlag)

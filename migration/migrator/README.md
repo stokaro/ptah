@@ -360,7 +360,7 @@ go run ./cmd/ptah migrations status --db-url postgres://user:pass@localhost/db -
 
 JSON output:
 ```bash
-go run ./cmd/ptah migrations status --db-url postgres://user:pass@localhost/db --migrations-dir /path/to/migrations --json
+go run ./cmd/ptah migrations status --db-url postgres://user:pass@localhost/db --migrations-dir /path/to/migrations --format json
 ```
 
 With a custom migration state table:

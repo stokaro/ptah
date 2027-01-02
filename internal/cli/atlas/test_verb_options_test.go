@@ -246,9 +246,14 @@ func TestCompatCommand_TestVerbsForwardReportFormat(t *testing.T) {
 			c.Assert(report.Passed, qt.Equals, 1)
 			c.Assert(report.Failed, qt.Equals, 0)
 
-			// The value is forwarded verbatim, so the native runner stays the
-			// single place that decides which formats exist. A mapper that
-			// swallowed unknown values would run the default text report here
+			// The variable of this surface selects the format too.
+			c.Setenv("PTAH_REPORT", "json")
+			fromEnv, err := atlastest.RunCompatArgs(slices.Clone(base))
+			c.Assert(err, qt.IsNil, qt.Commentf("%s", fromEnv))
+			c.Assert(json.Unmarshal([]byte(fromEnv), &report), qt.IsNil, qt.Commentf("%s", fromEnv))
+
+			// A value neither surface has is refused in the words of this one. A
+			// mapper that swallowed it would run the default text report here
 			// and exit 0.
 			badOut, badErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--report", "nosuch"))
 			c.Assert(badErr, qt.ErrorMatches, `invalid --report value "nosuch": expected text, json, or html`,

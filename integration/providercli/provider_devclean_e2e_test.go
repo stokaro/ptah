@@ -59,7 +59,7 @@ func fixtureAddress(host, path string) string {
 
 func (f devCLI) applyWithDev(c *qt.C, devURL string) (string, int) {
 	c.Helper()
-	_, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--dev-url", devURL, "--auto-approve", "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--dev-url", devURL, "--auto-approve", "--format=json")
 	return diagnostics, code
 }
 
@@ -241,7 +241,7 @@ func TestProviderStopsAMigrationStatementAtItsTimeout(t *testing.T) {
 			dir := migrationDirectory(c)
 			f.address += "?fault=slow-unit"
 			out, diagnostics, code := executeProviderCLI(c.Context(), migrationArguments(f.providerCLI, "up", "--migrations-dir", dir,
-				"--tx-mode", mode, "--statement-timeout", "300ms", "--json"))
+				"--tx-mode", mode, "--statement-timeout", "300ms", "--format=json"))
 			f.assertStopped(c)
 			c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", out))
 			c.Assert(diagnostics+out, qt.Contains, "NOT_APPLIED at the statement timeout")
@@ -249,7 +249,7 @@ func TestProviderStopsAMigrationStatementAtItsTimeout(t *testing.T) {
 
 			// The control: the same timeout on a unit that ends in time.
 			fresh := newDevCLI(c)
-			runProviderMigration(c, fresh.providerCLI, "up", "--migrations-dir", dir, "--tx-mode", mode, "--statement-timeout", "30s", "--json")
+			runProviderMigration(c, fresh.providerCLI, "up", "--migrations-dir", dir, "--tx-mode", mode, "--statement-timeout", "30s", "--format=json")
 			c.Assert(tables(c, fresh.databasePath), qt.Contains, "records")
 		})
 	}

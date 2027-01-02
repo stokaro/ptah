@@ -71,6 +71,15 @@ run_mutation "lint always uses the current directory flag" \
 run_mutation "lint always uses the released directory flag" \
 	'echo --migrations-dir' \
 	'echo --dir'
+run_mutation "the plans always use the current format flag" \
+	'echo --report' \
+	'echo --format'
+run_mutation "the plans always use the released format flag" \
+	'echo --format' \
+	'echo --report'
+run_mutation "the safety plan prints text" \
+	'"$format_flag" json --check-destructive' \
+	'"$format_flag" text --check-destructive'
 run_mutation "allow-value-rounding no longer reaches the plans" \
 	'	common_args+=(--allow-value-rounding)' \
 	'	:'

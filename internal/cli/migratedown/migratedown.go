@@ -33,6 +33,7 @@ import (
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migraterun"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/clisurface"
@@ -66,7 +67,6 @@ const (
 	dryRunFlag               = "dry-run"
 	verboseFlag              = "verbose"
 	confirmFlag              = "confirm"
-	jsonFlag                 = "json"
 	migrationLockTimeoutFlag = "migration-lock-timeout"
 	lockTimeoutFlag          = "lock-timeout"
 	statementTimeoutFlag     = "statement-timeout"
@@ -206,15 +206,10 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Show what migrations would be rolled back without actually running them")
 	flags.BoolVar(&opts.verbose, verboseFlag, false, "Enable verbose output")
 	flags.BoolVar(&opts.skipConfirm, confirmFlag, false, "Skip confirmation prompt (use with caution!)")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the run's evidence as one JSON document, on success and on failure; needs --confirm or --dry-run")
-	// --json decides what standard output is, so it belongs to the invocation:
-	// an environment that exported PTAH_JSON for another verb's document would
-	// otherwise turn every rollback there into a JSON run.
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the run's evidence, on success and on failure; json needs --confirm or --dry-run")
 	// A shell profile cannot grant permission to roll back a database.
-	for _, name := range []string{confirmFlag, jsonFlag} {
-		if err := cmdflags.DisableEnvBinding(flags, name); err != nil {
-			panic(err)
-		}
+	if err := cmdflags.DisableEnvBinding(flags, confirmFlag); err != nil {
+		panic(err)
 	}
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
@@ -436,8 +431,8 @@ func typedCommand(cmd *cobra.Command) string {
 // errJSONNeedsConfirmation refuses a document run that would stop to ask a
 // person: the caller reading the document cannot answer the prompt, and a run
 // that ends at a declined prompt has no outcome the document can name.
-var errJSONNeedsConfirmation = fmt.Errorf("--%s needs --%s or --%s: a run that prints a document for a program cannot stop to ask for confirmation",
-	jsonFlag, confirmFlag, dryRunFlag)
+var errJSONNeedsConfirmation = fmt.Errorf("%s needs --%s or --%s: a run that prints a document for a program cannot stop to ask for confirmation",
+	outputformat.JSONSpelling, confirmFlag, dryRunFlag)
 
 //nolint:gocognit,gocyclo // Rollback selection and execution share one connection and error report.
 func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.Document) error {
@@ -477,7 +472,7 @@ func migrateDownCommand(cmd *cobra.Command, opts *options, document *migraterun.
 		return err
 	}
 	defer runtime.Stop()
-	// Under --json the document is the output, so everything written for a
+	// Under --format json the document is the output, so everything written for a
 	// person goes to standard error.
 	emit := cliobs.NewEmitter(humanOutput(cmd, opts), runtime)
 
@@ -870,7 +865,7 @@ type rollbackRun struct {
 }
 
 // downReport reports a run of migrations down once the migration lock it ran
-// under is released: in the document under --json, and in the closing lines.
+// under is released: in the document under --format json, and in the closing lines.
 // runErr is the outcome of the run and of the lock together, because a lock
 // lost or not released fails a run whose statements all committed, and a report
 // written while the lock was held could not say so.
@@ -945,7 +940,7 @@ func (rr *rollbackReport) finish(ctx context.Context, runErr error) error {
 	r := rr.run
 	opts, emit := r.opts, r.emit
 	// Last on every path from here, so it follows any line that says success.
-	// Under --json the document carries the same report.
+	// Under --format json the document carries the same report.
 	if !opts.jsonOutput {
 		defer emitLostLogEntries(emit, r.migrator)
 	}
@@ -1044,7 +1039,7 @@ func typedTargetVersion(flags *pflag.FlagSet, mig *migrator.Migrator, target str
 }
 
 // refuseFlagCombinations refuses, before anything is read or connected, the
-// flag combinations the command cannot run with: --json without --confirm or
+// flag combinations the command cannot run with: --format json without --confirm or
 // --dry-run, see [errJSONNeedsConfirmation], and --limit beside a flag that
 // names where the rollback stops, see [limitBesideStop].
 func refuseFlagCombinations(flags *pflag.FlagSet, opts *options) error {
@@ -1143,7 +1138,7 @@ func emitMigrateDownSummary(
 }
 
 // emitLostLogEntries tells a person that the migration log did not get
-// everything the rollback tried to write. Without --json this and the warnings
+// everything the rollback tried to write. Without --format json this and the warnings
 // above it are the whole report.
 func emitLostLogEntries(emit cliobs.Emitter, mig *migrator.Migrator) {
 	if notice := dbcli.LostLogEntriesNotice(mig.MigrationLogReport()); notice != "" {

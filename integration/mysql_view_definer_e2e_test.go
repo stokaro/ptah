@@ -131,7 +131,7 @@ func TestMySQLViewDefinerRefusedE2E(t *testing.T) {
 				definition := target.definition(c)
 
 				got := runPtahIn(c, "schema", "apply", "--db-url", target.url,
-					"--schema-file", target.schemaFile(c, test.clause, sqlSecurityPositive), "--auto-approve", "--json")
+					"--schema-file", target.schemaFile(c, test.clause, sqlSecurityPositive), "--auto-approve", "--format=json")
 
 				assertRunExited(c, got, 2)
 				var document viewDefinerRefusal
@@ -182,7 +182,7 @@ func TestMySQLViewDefinerReplacedE2E(t *testing.T) {
 				definition := target.definition(c)
 
 				got := runPtahIn(c, "schema", "apply", "--db-url", target.url,
-					"--schema-file", target.schemaFile(c, test.clause, sqlSecurityPositive), "--auto-approve", "--json")
+					"--schema-file", target.schemaFile(c, test.clause, sqlSecurityPositive), "--auto-approve", "--format=json")
 
 				assertRunExited(c, got, 0)
 				var document sqlSecurityDocument

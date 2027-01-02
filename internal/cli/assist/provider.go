@@ -11,6 +11,7 @@ import (
 	"ptah.run/internal/assistconfig"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/flagvalue"
 )
@@ -59,7 +60,7 @@ profile without writing configuration at all.`,
 
 // registerFormat adds the output selector every provider command carries.
 func registerFormat(cmd *cobra.Command, opts *providerOptions) {
-	cmd.Flags().StringVar(&opts.format, formatFlag, formatText,
+	outputformat.Register(cmd.Flags(), &opts.format, formatText,
 		"Output format: text or json")
 }
 

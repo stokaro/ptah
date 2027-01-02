@@ -180,7 +180,7 @@ Both commands load every `*.yaml`/`*.yml` file under `--dir`, run the cases, pri
 a report, and exit non-zero if any case fails — so they slot straight into a CI
 gate. `--run` accepts a Go regular expression and selects matching case names.
 `--seeds-dir` is the default directory for seed steps that omit their own `dir`.
-`--report` selects the output format: `text` (default), `json` (for CI tooling),
+`--format` selects the output format: `text` (default), `json` (for CI tooling),
 or `html`. A `migrate_to` step is rejected in a schema test (there are no
 migrations), and reported as a failed step rather than silently skipped.
 
@@ -214,7 +214,7 @@ the selected assertion changes.
   fullSizeHref={`${reportSamples}migration-test-pass.html`}
   downloadHref={`${reportSamples}migration-test-pass.html`}
   sourceHref={`${reportSamples}migration-test-pass.html`}
-  reproduce="ptah migrations test --dir docs/site/fixtures/product-output/migration-tests --migrations-dir docs/site/fixtures/product-output/migrations --run '^products accept a row$' --report html > migration-test-pass.html"
+  reproduce="ptah migrations test --dir docs/site/fixtures/product-output/migration-tests --migrations-dir docs/site/fixtures/product-output/migrations --run '^products accept a row$' --format html > migration-test-pass.html"
   variants={[
     {
       id: 'failing',
@@ -242,7 +242,7 @@ the case instead of applying a migration directory.
   fullSizeHref={`${reportSamples}schema-test-pass.html`}
   downloadHref={`${reportSamples}schema-test-pass.html`}
   sourceHref={`${reportSamples}schema-test-pass.html`}
-  reproduce="ptah schema test --dir docs/site/fixtures/product-output/schema-tests --schema-file docs/site/fixtures/product-output/schema.sql --run '^product schema accepts a row$' --report html > schema-test-pass.html"
+  reproduce="ptah schema test --dir docs/site/fixtures/product-output/schema-tests --schema-file docs/site/fixtures/product-output/schema.sql --run '^product schema accepts a row$' --format html > schema-test-pass.html"
   variants={[
     {
       id: 'failing',

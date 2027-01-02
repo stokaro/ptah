@@ -127,8 +127,8 @@ func TestNativeAtlasPositionsRunDocumentE2E(t *testing.T) {
 	dir := c.TempDir()
 	writePositionFiles(c, dir, positionFiles[:3])
 
-	up := nativePtah(c, dir, "migrations", "up", "--json")
-	status := nativePtah(c, dir, "migrations", "status", "--json")
+	up := nativePtah(c, dir, "migrations", "up", "--format=json")
+	status := nativePtah(c, dir, "migrations", "status", "--format=json")
 
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", up.Stderr))
 	run := documentMembers(c, up.Stdout)
@@ -161,7 +161,7 @@ func TestNumberedRunDocumentKeepsItsVersionsE2E(t *testing.T) {
 	dir := c.TempDir()
 	writePositionFiles(c, dir, []string{"1_x.sql", "2_x.sql"})
 
-	up := nativePtah(c, dir, "migrations", "up", "--json")
+	up := nativePtah(c, dir, "migrations", "up", "--format=json")
 
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", up.Stderr))
 	run := documentMembers(c, up.Stdout)

@@ -255,9 +255,9 @@ func TestMigrationsTestCommand_CleanupUsesTheRootAndSeedDirectories(t *testing.T
 
 func TestMigrationsTestCommand_RejectsUnsupportedReport(t *testing.T) {
 	c := qt.New(t)
-	_, err := runTestCommand("--dir", t.TempDir(), "--report", "xml")
+	_, err := runTestCommand("--dir", t.TempDir(), "--format", "xml")
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, `invalid --report value`)
+	c.Assert(err.Error(), qt.Contains, `invalid --format value`)
 }
 
 func TestMigrationsTestCommand_RunPattern(t *testing.T) {

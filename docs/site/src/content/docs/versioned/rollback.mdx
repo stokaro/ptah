@@ -466,7 +466,7 @@ fails or the entire transaction rolls back.
 
 ### The document a rollback leaves
 
-`ptah migrations down --json` writes the
+`ptah migrations down --format json` writes the
 [apply report](../apply/#the-evidence-a-run-leaves) to standard output
 with `"command": "migrations down"` and `"direction": "down"`. Messages
 and pre-flight hook output go to standard error. Pass `--confirm` or

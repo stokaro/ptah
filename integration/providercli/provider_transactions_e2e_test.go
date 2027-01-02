@@ -157,7 +157,7 @@ func TestProviderTransactionsThroughNativeCLI(t *testing.T) {
 		fixture := newProviderCLI(c, spec)
 		fixture.plan(c)
 		fixture.address += "?fault=lost-commit"
-		output, diagnostics, code := fixture.run(c, c.Context(), "apply", "--plan", fixture.planPath, "--tx-mode", "all", "--auto-approve", "--json")
+		output, diagnostics, code := fixture.run(c, c.Context(), "apply", "--plan", fixture.planPath, "--tx-mode", "all", "--auto-approve", "--format=json")
 		c.Assert(code, qt.Equals, 2)
 		c.Assert(output, qt.Contains, `"outcome": "unknown"`)
 		c.Assert(diagnostics, qt.Contains, "UNKNOWN")
@@ -169,7 +169,7 @@ func TestProviderTransactionsThroughNativeCLI(t *testing.T) {
 			c := qt.New(t)
 			fixture := newProviderCLI(c, spec)
 			fixture.plan(c)
-			applied := fixture.success(c, "apply", "--plan", fixture.planPath, "--tx-mode", mode, "--auto-approve", "--json")
+			applied := fixture.success(c, "apply", "--plan", fixture.planPath, "--tx-mode", mode, "--auto-approve", "--format=json")
 			c.Assert(applied, qt.Contains, `"outcome": "applied"`)
 			observed := fixture.success(c, "inspect", "--format", "json")
 			c.Assert(observed, qt.Contains, `"Name": "items"`)

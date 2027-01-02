@@ -157,9 +157,9 @@ func TestSchemaTestCommand_NoCasesFound(t *testing.T) {
 
 func TestSchemaTestCommand_RejectsUnsupportedReport(t *testing.T) {
 	c := qt.New(t)
-	_, err := runSchemaTestCommand("--dir", t.TempDir(), "--report", "xml")
+	_, err := runSchemaTestCommand("--dir", t.TempDir(), "--format", "xml")
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(err.Error(), qt.Contains, `invalid --report value`)
+	c.Assert(err.Error(), qt.Contains, `invalid --format value`)
 }
 
 func TestSchemaTestCommand_RunPattern(t *testing.T) {

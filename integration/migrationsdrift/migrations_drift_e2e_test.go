@@ -176,7 +176,7 @@ type document struct {
 func (r driftRun) report(c *qt.C, extra ...string) (document, clirun.Result) {
 	c.Helper()
 	args := append([]string{
-		"migrations", "drift", "--db-url", r.target, "--migrations-dir", r.dir, "--shadow-db", r.shadow, "--json",
+		"migrations", "drift", "--db-url", r.target, "--migrations-dir", r.dir, "--shadow-db", r.shadow, "--format=json",
 	}, extra...)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute}, args...)
 	var got document

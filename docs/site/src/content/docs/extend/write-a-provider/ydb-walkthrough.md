@@ -367,7 +367,7 @@ Several version numbers describe one installation, and none implies another.
 A contract feature reaches users only when a released host and a released
 provider both list it. `models.current-context`, for example, is contract
 25.40; a run uses it only where the host and the provider negotiate it.
-`ptah providers check --provider-engine ydb --json` reports the provider's
+`ptah providers check --provider-engine ydb --format json` reports the provider's
 version and features, and `ptah version` the host's.
 
 ## Further reading

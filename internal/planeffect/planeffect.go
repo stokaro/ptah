@@ -2,8 +2,8 @@
 // object: the object it changes, the kind of statement that changes it, and the
 // value each property it reports holds before the statement runs and after.
 //
-// A saved plan, and the documents `ptah schema plan --json` and `ptah schema
-// apply --json` print, record the description beside each statement it covers.
+// A saved plan, and the documents `ptah schema plan --format json` and `ptah schema
+// apply --format json` print, record the description beside each statement it covers.
 // A reviewer then reads what a statement changes, where reading the SQL cannot
 // tell a changed value from a restated one: CREATE OR REPLACE VIEW has to state
 // every option the view keeps, so a body change that keeps security_invoker

@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
@@ -62,7 +63,6 @@ const (
 	applyProtectedTableFlag  = "protected-table"
 	applyPlanFlag            = "plan"
 	applyRequireApprovalFlag = "require-approval"
-	applyJSONFlag            = "json"
 )
 
 type schemaApplyOptions struct {
@@ -231,7 +231,7 @@ and the caller's --run-reference. An apply that sent nothing writes nothing,
 and a write the database refuses never fails the apply. Set schema_apply.log
 to false in ptah.yaml to keep no such table.
 
---json prints one versioned JSON document on standard output once the run
+--format json prints one versioned JSON document on standard output once the run
 starts, on success and on failure: the outcome, the statements the run listed,
 the plan file's name and digest with --plan, a typed refusal code when the
 apply refused before anything reached the database, the position and the
@@ -240,7 +240,7 @@ the schema apply log came to, with the run reference they carry. Everything
 written for a person, including the confirmation prompt, goes to standard
 error. A command line refused before the run starts -- an unknown flag, a flag
 value that does not parse, flags that cannot be combined, a positional
-argument -- prints no document. --json reads no environment variable and
+argument -- prints no document. --format json reads no environment variable and
 cannot be combined with --edit.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -287,8 +287,8 @@ cannot be combined with --edit.`,
 		"OpenSSH allowed_signers file listing approvers (default: ./.ptah/allowed_signers)")
 	flags.StringVar(&opts.approvalSigner, approvalSignerFlag, "",
 		"Require the approval to belong to this principal")
-	flags.BoolVar(&opts.jsonOutput, applyJSONFlag, false,
-		"Print the run's result as one versioned JSON document, on success and on failure")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput,
+		"the run's result, on success and on failure")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
@@ -307,7 +307,6 @@ cannot be combined with --edit.`,
 	if err := cmdflags.DisableEnvBinding(flags, applyAutoApproveFlag); err != nil {
 		panic(err)
 	}
-	disableJSONEnvBinding(flags, applyJSONFlag)
 	cmd.MarkFlagsMutuallyExclusive(applyToFlag, applyRootDirFlag)
 	cmd.MarkFlagsMutuallyExclusive(applyToFlag, applySchemaFileFlag)
 	tablerebuild.Register(cmd)
@@ -403,7 +402,7 @@ func runSchemaApplyWithLockSession(
 // applyLogName is what the flags call the log `schema apply` writes.
 const applyLogName = "schema apply log"
 
-// applyRun is where one apply writes for a person, the evidence its --json
+// applyRun is where one apply writes for a person, the evidence its --format json
 // document reports, and the log it keeps in the target.
 type applyRun struct {
 	human    io.Writer
@@ -483,7 +482,7 @@ func applyLogOutcome(report atlasschema.ApplyReport) migrator.SchemaApplyLogOutc
 	return entry
 }
 
-// refuseEditWithJSON refuses --edit under --json. The document is for a
+// refuseEditWithJSON refuses --edit under --format json. The document is for a
 // program, and the editor waits for a person on the terminal. Whatever the
 // editor writes shares standard output with the document, and a caller with no
 // terminal has nobody to finish the edit.
@@ -499,8 +498,8 @@ func refuseEditWithJSON(cmd *cobra.Command, opts schemaApplyOptions) error {
 		spelling = envName
 	}
 	return fmt.Errorf(
-		"%s cannot be combined with --%s: the JSON document is read by a program, and --%s waits for a person in an editor",
-		spelling, applyJSONFlag, applyEditFlag)
+		"%s cannot be combined with %s: the JSON document is read by a program, and --%s waits for a person in an editor",
+		spelling, outputformat.JSONSpelling, applyEditFlag)
 }
 
 // applySchema runs one apply and says how it ended. The outcome is empty when

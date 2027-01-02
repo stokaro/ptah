@@ -53,7 +53,7 @@ type dryRunStatement struct {
 // names to the schema file in dir holds.
 func dryRunPlan(c *qt.C, dir, url, file string) []dryRunStatement {
 	c.Helper()
-	planned := outlivedRun(c, dir, "schema", "plan", "--schema-file", file, "--db-url", url, "--dry-run", "--json")
+	planned := outlivedRun(c, dir, "schema", "plan", "--schema-file", file, "--db-url", url, "--dry-run", "--format=json")
 	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
 	var document struct {
 		Plan struct {

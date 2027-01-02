@@ -468,7 +468,7 @@ func newPolicyDriftRun(c *qt.C) policyDriftRun {
 func (r policyDriftRun) check(c *qt.C, exclude string) (migrator.RunResult, clirun.Result) {
 	c.Helper()
 	got := runPtahIn(c, "migrations", "up", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
-		"--check-drift", "--shadow-db", r.shadow, "--drift-exclude", exclude, "--json")
+		"--check-drift", "--shadow-db", r.shadow, "--drift-exclude", exclude, "--format=json")
 	var result migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(got.Stdout), &result), qt.IsNil, historyComment(got))
 	return result, got

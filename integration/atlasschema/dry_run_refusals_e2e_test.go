@@ -22,12 +22,12 @@ import (
 // answers on a server. The dry run comes first, so the plan a real run refuses is
 // still the plan it was asked about, and the database is read back after both.
 
-// runApply runs `ptah schema apply --json` with no approval flag and no input, so a
+// runApply runs `ptah schema apply --format json` with no approval flag and no input, so a
 // refusal that came after the prompt could not pass for one that came ahead of it.
 func runApply(c *qt.C, f *failureTarget, args ...string) (clirun.Result, failureDocument) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		append([]string{"schema", "apply", "--db-url", f.url, "--json"}, args...)...)
+		append([]string{"schema", "apply", "--db-url", f.url, "--format=json"}, args...)...)
 	var document failureDocument
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
 	return result, document
@@ -183,7 +183,7 @@ func TestSchemaApplyDryRunOfADeclaredPasswordReferenceE2E(t *testing.T) {
 	c.Assert(f.roleExists(c, role), qt.IsFalse)
 
 	passing := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Env: append(os.Environ(), variable+"=a-password")},
-		"schema", "apply", "--db-url", f.url, "--schema-file", schema, "--dry-run", "--json")
+		"schema", "apply", "--db-url", f.url, "--schema-file", schema, "--dry-run", "--format=json")
 
 	c.Assert(passing.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", passing.Stdout, passing.Stderr))
 	c.Assert(passing.Stdout, qt.Contains, `"outcome": "dry-run"`)

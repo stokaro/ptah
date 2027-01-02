@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
@@ -70,7 +71,6 @@ const (
 	dbURLFlag            = "db-url"
 	checkDestructiveFlag = "check-destructive"
 	allowDestructiveFlag = "allow-destructive"
-	reportFormatFlag     = "report"
 	attachFlag           = "attach"
 	plainHTTPFlag        = "plain-http"
 	excludeFlag          = "exclude"
@@ -155,7 +155,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
 	flags.BoolVar(&opts.checkDestructive, checkDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.BoolVar(&opts.allowDestructive, allowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
-	flags.StringVar(&opts.reportFormat, reportFormatFlag, "text", "Safety report format: text, html, or json")
+	outputformat.Register(flags, &opts.reportFormat, outputformat.Text, "Output format of the plan and its safety report: text, html, or json")
 	flags.BoolVar(&opts.attach, attachFlag, false, "Attach the migration plan to the exact OCI schema artifact digest")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	flags.String(dbcli.ConfigFlagName, "", dbcli.ConfigFlagUsage())
@@ -226,7 +226,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	if !opts.replay && cmdflags.SetOnCommandLine(cmd.Flags(), generateMigrationsDirFlag) {
 		return fmt.Errorf("--migrations-dir requires --replay")
 	}
-	reportFormat, err := flagvalue.OneOf(reportFormatFlag, opts.reportFormat, "text", "html", "json")
+	reportFormat, err := flagvalue.OneOf(outputformat.FlagName, opts.reportFormat, "text", "html", "json")
 	if err != nil {
 		return err
 	}

@@ -840,7 +840,7 @@ provider is responsible for testing that version. A best-effort line may state
 why the provider does not test it in `unprobed`. The host requires an image or
 linked engine for a line that claims testing. It cannot verify that tests run.
 
-`ptah providers check --json` lists the lines a provider declares; the text
+`ptah providers check --format json` lists the lines a provider declares; the text
 output reports the provider's status. `ptah db capabilities` reports the line
 that matches a server's version. Its label names the preset, its support level
 names the provider's claim, and its facts are the baseline compared with the
@@ -946,7 +946,7 @@ cannot prove who published the archive. To verify the publisher, check the
 artifact independently, for example with a GitHub attestation. Select the
 verified executable by absolute path and digest.
 
-Add `--json` for a
+Add `--format json` for a
 machine-readable report.
 
 ## Which provider serves an engine
@@ -1235,7 +1235,7 @@ provider. See [Strict CE mode](../../atlas/strict-ce-mode/).
 List catalog records and configured installations without starting a process:
 
 ```console
-ptah providers list --provider-config providers.json --json
+ptah providers list --provider-config providers.json --format json
 ```
 
 The catalog lists official identities and setup links. It does not prove an
@@ -1254,7 +1254,7 @@ Check one trusted executable without opening a database:
 
 ```console
 ptah providers check --provider-config providers.json \
-  --provider-engine fixture --json
+  --provider-engine fixture --format json
 ```
 
 Success reports `"status": "compatible"`, the executable path and any `args`
@@ -1355,7 +1355,7 @@ A provider can support `--tx-mode file` and `--tx-mode all` by advertising
 transaction sessions for the selected engine and establishing transactional DDL
 on the opened session. Otherwise these modes are refused before rehearsal,
 approval or execution, under `--dry-run` too, with the refusal code
-`transaction-unavailable` under `--json`.
+`transaction-unavailable` under `--format json`.
 
 A provider whose session establishes `ddl_inside_transaction` as false states
 that its server refuses a schema statement inside an explicit transaction. The
@@ -1380,7 +1380,7 @@ ptah schema inspect --provider-config providers.json \
   --db-url "$DATABASE_URL" --format json
 ptah schema plan --provider-config providers.json \
   --db-url "$DATABASE_URL" --schema-file schema.yaml \
-  --output verify.plan.json --json
+  --output verify.plan.json --format json
 ```
 
 Inspection reports `items`. The second command reports `"outcome": "no-changes"`.
@@ -1435,11 +1435,11 @@ Given a reviewed migration directory, apply it and read its recorded state:
 
 ```bash
 ptah migrations up --provider-config providers.json \
-  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --json
+  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --format json
 ptah migrations status --provider-config providers.json \
-  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --json
+  --db-url "$DATABASE_URL" --migrations-dir "$MIGRATIONS_DIR" --format json
 ptah migrations log --provider-config providers.json \
-  --db-url "$DATABASE_URL" --json
+  --db-url "$DATABASE_URL" --format json
 ```
 
 `up` returns a run result, including when the database is already up to date.
@@ -1760,7 +1760,7 @@ conflicting dependencies and unordered writes.
 
 A provider call that fails names the call and its gRPC code:
 `provider inspect failed (FailedPrecondition)`. When the provider lists
-`errors.reasons`, as `providers check --json` shows in `provider.features`, the
+`errors.reasons`, as `providers check --format json` shows in `provider.features`, the
 line ends with the reason the provider wrote:
 
 ```text

@@ -1048,7 +1048,7 @@ pairs and published paths, in apply order.
 `migration/safety.RenderJSON` writes a `safety.Report` with the highest risk,
 the destructive verdict, and every rendered statement assessment. Use this
 API when an embedder needs the same machine-readable contract as
-`ptah migrations plan --report json`. Setting
+`ptah migrations plan --format json`. Setting
 `generator.GenerateMigrationOptions.ReportFormat` to `json` instead publishes
 one `.safety.json` artifact beside each generated migration pair.
 

@@ -45,7 +45,7 @@ declare their minimum Ptah contract.
 List the catalog without executing providers:
 
 ```console
-ptah providers list --json
+ptah providers list --format json
 ```
 
 The DuckDB entry reports its provider ID, repository and setup link. An empty
@@ -66,7 +66,7 @@ Set `provider_id` to `github.com/stokaro/ptah-duckdb-plugin` and declare the can
 Check the copy that `ptah providers install duckdb` stored. It needs no manifest:
 
 ```console
-ptah providers check --provider-engine duckdb --json
+ptah providers check --provider-engine duckdb --format json
 ```
 
 It checks the executable against the SHA-256 in the install record, starts
@@ -78,7 +78,7 @@ To check a manifest entry instead, given the reviewed manifest at
 
 ```console
 ptah providers check --provider-config providers.json \
-  --provider-engine duckdb --json
+  --provider-engine duckdb --format json
 ```
 
 A successful check reports `"status": "compatible"`. Read the

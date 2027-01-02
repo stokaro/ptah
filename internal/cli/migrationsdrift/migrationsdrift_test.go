@@ -150,7 +150,7 @@ type document struct {
 
 func (tgt target) document(c *qt.C, extra ...string) (document, string, int) {
 	c.Helper()
-	stdout, stderr, code := tgt.drift(c, append([]string{"--json"}, extra...)...)
+	stdout, stderr, code := tgt.drift(c, append([]string{"--format=json"}, extra...)...)
 	var got document
 	c.Assert(json.Unmarshal([]byte(stdout), &got), qt.IsNil, qt.Commentf("stdout: %s\nstderr: %s", stdout, stderr))
 	return got, stderr, code
@@ -411,7 +411,7 @@ func TestMigrationsDrift_HappyPathReadsTheProject(t *testing.T) {
 				"  check \"migrate_apply\" {\n    drift {\n"+test.drift+"    }\n  }\n"+
 				"}\n")
 
-			stdout, stderr, code := run(c, "migrations", "drift", "--json", "--db-url", tgt.url,
+			stdout, stderr, code := run(c, "migrations", "drift", "--format=json", "--db-url", tgt.url,
 				"--migrations-dir", tgt.dir, "--config", path, "--env", "local")
 
 			c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
@@ -433,7 +433,7 @@ func TestMigrationsDrift_FailurePathADriftBlockExcludeReplacesTheEnvs(t *testing
 		"  check \"migrate_apply\" {\n    drift {\n      exclude = [\"orders_archive\"]\n    }\n  }\n"+
 		"}\n")
 
-	stdout, stderr, code := run(c, "migrations", "drift", "--json", "--db-url", tgt.url,
+	stdout, stderr, code := run(c, "migrations", "drift", "--format=json", "--db-url", tgt.url,
 		"--migrations-dir", tgt.dir, "--config", path, "--env", "local")
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
@@ -594,7 +594,7 @@ func TestMigrationsDrift_FailurePathRefusesBeforeConnecting(t *testing.T) {
 			dir := c.TempDir()
 			c.Chdir(dir)
 
-			stdout, stderr, code := run(c, append([]string{"migrations", "drift", "--json"}, test.args...)...)
+			stdout, stderr, code := run(c, append([]string{"migrations", "drift", "--format=json"}, test.args...)...)
 
 			c.Assert(code, qt.Equals, 2)
 			var failure struct {

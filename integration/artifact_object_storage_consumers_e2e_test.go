@@ -140,7 +140,7 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 
 		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
 			"schema", "pull", primary, "--output", filepath.Join(c.TempDir(), "backup-json.hcl"),
-			"--plain-http", "--backup", backup, "--json")
+			"--plain-http", "--backup", backup, "--format=json")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
 		c.Assert(json.Unmarshal([]byte(document), &receipt), qt.IsNil, qt.Commentf("%s", document))
@@ -206,7 +206,7 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 
 		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
 			"migrations", "pull", namespace+"/app:prod", "--output", filepath.Join(c.TempDir(), "json"),
-			"--plain-http", "--backup", backupRepository, "--json")
+			"--plain-http", "--backup", backupRepository, "--format=json")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
 		c.Assert(json.Unmarshal([]byte(document), &receipt), qt.IsNil, qt.Commentf("%s", document))

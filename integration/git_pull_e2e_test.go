@@ -17,7 +17,7 @@ import (
 	"ptah.run/internal/sourcecontent"
 )
 
-// gitPullReport is the part of a Git pull's --json document a consumer, such
+// gitPullReport is the part of a Git pull's --format json document a consumer, such
 // as Ptah Operator's fetch, reads.
 type gitPullReport struct {
 	Source        string `json:"source"`
@@ -62,7 +62,7 @@ func TestGitPullCommandsE2E_HappyPath(t *testing.T) {
 	schemaOut := filepath.Join(dir, "schema.hcl")
 	var schema gitPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "schema", "pull", server.Reference("app.git"),
-		"--branch", "main", "--path", "db/schema.hcl", "--ca-file", server.CAFile, "--output", schemaOut, "--json"), &schema), qt.IsNil)
+		"--branch", "main", "--path", "db/schema.hcl", "--ca-file", server.CAFile, "--output", schemaOut, "--format=json"), &schema), qt.IsNil)
 
 	c.Assert(schema.Source, qt.Equals, "git")
 	c.Assert(schema.Commit, qt.Equals, commit)
@@ -74,7 +74,7 @@ func TestGitPullCommandsE2E_HappyPath(t *testing.T) {
 	migrationsOut := filepath.Join(dir, "migrations")
 	var migrations gitPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "migrations", "pull", server.Reference("app.git"),
-		"--branch", "main", "--path", "db/migrations", "--ca-file", server.CAFile, "--output", migrationsOut, "--json"), &migrations), qt.IsNil)
+		"--branch", "main", "--path", "db/migrations", "--ca-file", server.CAFile, "--output", migrationsOut, "--format=json"), &migrations), qt.IsNil)
 
 	c.Assert(migrations.Commit, qt.Equals, commit)
 	c.Assert(migrations.Files, qt.HasLen, 2)
@@ -93,7 +93,7 @@ func TestGitPullCommandsE2E_HappyPath(t *testing.T) {
 	var again gitPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "migrations", "pull", server.Reference("app.git"),
 		"--branch", "main", "--commit", commit, "--expect-digest", digest, "--path", "db/migrations",
-		"--ca-file", server.CAFile, "--output", filepath.Join(dir, "again"), "--json"), &again), qt.IsNil)
+		"--ca-file", server.CAFile, "--output", filepath.Join(dir, "again"), "--format=json"), &again), qt.IsNil)
 	c.Assert(again.ContentDigest, qt.Equals, digest)
 }
 

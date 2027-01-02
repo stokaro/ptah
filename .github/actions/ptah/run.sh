@@ -147,6 +147,20 @@ directory_flag() {
 	fi
 }
 
+# The plan takes the form of its output with --format, or with --report in an
+# older CLI.
+plan_format_flag() {
+	read_help plan
+	if grep -Eq '^[[:space:]]*--format[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
+		echo --format
+	elif grep -Eq '^[[:space:]]*--report[[:space:]]+string([[:space:]]|$)' <<<"$help"; then
+		echo --report
+	else
+		echo "ptah migrations plan requires a CLI with --format or --report" >&2
+		exit 2
+	fi
+}
+
 # An older CLI reads --config of lint as a lint policy file, and a project file
 # there ends the lint with a parse error. Its help says which file it takes.
 reads_project_file() {
@@ -172,12 +186,13 @@ if [[ "${INPUT_GENERATE:-false}" == "true" && ( -e "$migration_dir/ptah.sum" || 
 	validate_dir_flag="$(directory_flag validate)"
 	hash_dir_flag="$(directory_flag hash)"
 fi
+format_flag="$(plan_format_flag)"
 
 set +e
-"$ptah_bin" "${common_args[@]}" --report text >"$plan_path" 2>&1
+"$ptah_bin" "${common_args[@]}" "$format_flag" text >"$plan_path" 2>&1
 plan_status="$?"
 
-safety_args=("${common_args[@]}" --report json --check-destructive)
+safety_args=("${common_args[@]}" "$format_flag" json --check-destructive)
 if [[ "${INPUT_ALLOW_DESTRUCTIVE:-false}" == "true" ]]; then
 	safety_args+=(--allow-destructive)
 fi

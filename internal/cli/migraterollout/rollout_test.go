@@ -85,7 +85,7 @@ func TestPlan_JSONDocument(t *testing.T) {
 	c := qt.New(t)
 	ws := newWorkspace(c)
 
-	stdout, _, err := execute("plan", "--definition", ws.definition, "--json")
+	stdout, _, err := execute("plan", "--definition", ws.definition, "--format=json")
 
 	c.Assert(err, qt.IsNil)
 	var document migrationrollout.PlanDocument
@@ -106,7 +106,7 @@ stages:
   - {name: y, targets: [ghost], depends_on: [x]}
 `), 0o600), qt.IsNil)
 
-	stdout, _, err := execute("plan", "--definition", ws.definition, "--json")
+	stdout, _, err := execute("plan", "--definition", ws.definition, "--format=json")
 
 	c.Assert(err, qt.ErrorIs, migrationrollout.ErrInvalidDefinition)
 	c.Assert(err, qt.ErrorMatches, `(?s).*rollout\.yaml: invalid rollout definition:\n`+
@@ -241,7 +241,7 @@ func TestResume_RefusesAChangedRelease(t *testing.T) {
 	}
 	c.Assert(migrationrollout.CreateState(ws.state, migrationrollout.NewState(plan, recorded, ws.definition, time.Now())), qt.IsNil)
 
-	stdout, _, err := execute("resume", "--definition", ws.definition, "--migrations-dir", ws.migrations, "--state-file", ws.state, "--json")
+	stdout, _, err := execute("resume", "--definition", ws.definition, "--migrations-dir", ws.migrations, "--state-file", ws.state, "--format=json")
 
 	c.Assert(err, qt.ErrorIs, migrationrollout.ErrReleaseChanged)
 	var failure errorkind.Failure

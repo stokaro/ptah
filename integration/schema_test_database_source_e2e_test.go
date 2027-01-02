@@ -87,7 +87,7 @@ func runSchemaTestAgainstADatabaseSource(c *qt.C, report string) (stdout, stderr
 		"--dir", writeSchemaTestDatabaseSourceCases(c),
 		"--source-db-url", sourceURL,
 		"--db-url", devURL,
-		"--report", report,
+		"--format", report,
 	})
 	c.Assert(runErr, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 	return stdout, stderr

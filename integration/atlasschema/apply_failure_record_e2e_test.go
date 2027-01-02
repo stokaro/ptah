@@ -25,7 +25,7 @@ import (
 	"ptah.run/internal/revisiontable"
 )
 
-// These tests hold what a caller of `ptah schema apply --json` learns when a
+// These tests hold what a caller of `ptah schema apply --format json` learns when a
 // statement or a commit fails on a real server. They run the shipped binary,
 // because the record is read out of the chain a driver's error travels up, and
 // only a live server produces that error. They read the database back, because
@@ -224,11 +224,11 @@ func (f *failureTarget) savedPlan(c *qt.C, desired string, statements ...string)
 	return path
 }
 
-// apply runs `ptah schema apply --json` and decodes the document.
+// apply runs `ptah schema apply --format json` and decodes the document.
 func (f *failureTarget) apply(c *qt.C, args ...string) (clirun.Result, failureDocument) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		append([]string{"schema", "apply", "--db-url", f.url, "--auto-approve", "--json"}, args...)...)
+		append([]string{"schema", "apply", "--db-url", f.url, "--auto-approve", "--format=json"}, args...)...)
 	var document failureDocument
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
 	return result, document

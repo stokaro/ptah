@@ -83,7 +83,7 @@ type targetSummary struct {
 func targetsReport(c *qt.C, path string, extra ...string) (migrationsdrift.TargetsDocument, []targetSummary, int) {
 	c.Helper()
 	stdout, stderr, code := run(c, append([]string{
-		"migrations", "drift", "--json", "--config", path, "--env", "tenants",
+		"migrations", "drift", "--format=json", "--config", path, "--env", "tenants",
 	}, extra...)...)
 	c.Assert(stderr, qt.Equals, "")
 	var got migrationsdrift.TargetsDocument
@@ -284,7 +284,7 @@ func TestMigrationsDrift_HappyPathReadsATemplateDirectory(t *testing.T) {
 	_, stderr, code := run(c, "migrations", "up", "--config", path, "--env", "local", "--to-version", "1")
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 
-	stdout, stderr, code := run(c, "migrations", "drift", "--json", "--config", path, "--env", "local")
+	stdout, stderr, code := run(c, "migrations", "drift", "--format=json", "--config", path, "--env", "local")
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
 	var got document
@@ -320,7 +320,7 @@ func TestMigrationsDrift_HappyPathWarnsOnceOfAnIgnoredName(t *testing.T) {
 	first, second := newTarget(c, "1"), newTarget(c, "1")
 	path := projectWith(c, "unknown_setting = 1\n", forEachEnv(first.shadowURL, "", first.url, second.url))
 
-	_, stderr, code := run(c, "migrations", "drift", "--json", "--config", path, "--env", "tenants",
+	_, stderr, code := run(c, "migrations", "drift", "--format=json", "--config", path, "--env", "tenants",
 		"--migrations-dir", first.dir)
 
 	c.Assert(code, qt.Equals, 0)
@@ -342,7 +342,7 @@ func TestMigrationsDrift_FailurePathStopsWhenTheRunIsCanceled(t *testing.T) {
 	cmd.SetOut(&out)
 	cmd.SetErr(&diagnostics)
 
-	code := root.RunContext(ctx, cmd, "migrations", "drift", "--json", "--config", path, "--env", "tenants",
+	code := root.RunContext(ctx, cmd, "migrations", "drift", "--format=json", "--config", path, "--env", "tenants",
 		"--migrations-dir", first.dir)
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", out.String(), diagnostics.String()))
@@ -413,14 +413,14 @@ func TestMigrationsDrift_FailurePathRefusesADatabaseURLFlagOverTargets(t *testin
 }
 
 // PTAH_DB_URL sets --db-url as the flag does, and is refused the same way,
-// with --json too.
+// with --format json too.
 func TestMigrationsDrift_FailurePathRefusesADatabaseURLVariableOverTargets(t *testing.T) {
 	c := qt.New(t)
 	clean, drifted := newTarget(c, "2"), newTarget(c, "2", "ALTER TABLE users ADD COLUMN nickname TEXT")
 	path := forEachProject(c, clean.shadowURL, clean.url, drifted.url)
 	c.Setenv("PTAH_DB_URL", clean.url)
 
-	stdout, _, code := run(c, "migrations", "drift", "--json", "--config", path, "--env", "tenants",
+	stdout, _, code := run(c, "migrations", "drift", "--format=json", "--config", path, "--env", "tenants",
 		"--migrations-dir", clean.dir)
 
 	c.Assert(code, qt.Equals, 2)
@@ -479,7 +479,7 @@ func TestMigrationsDrift_HappyPathTakesADatabaseURLForOneEnv(t *testing.T) {
 		"  dev = "+strconv.Quote(clean.shadowURL)+"\n"+
 		"}\n")
 
-	stdout, stderr, code := run(c, "migrations", "drift", "--json", "--config", path, "--env", "local",
+	stdout, stderr, code := run(c, "migrations", "drift", "--format=json", "--config", path, "--env", "local",
 		"--migrations-dir", clean.dir, "--db-url", clean.url)
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))

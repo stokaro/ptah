@@ -634,7 +634,7 @@ example.com/ptah-tutorial-provider 0.0.0-dev: compatible protocol revision 26 (/
 ```
 
 With the pin in place, Ptah verified the digest, started the process, negotiated the contract and
-compared the provider ID and the engine with the manifest entry. Add `--json`
+compared the provider ID and the engine with the manifest entry. Add `--format json`
 to see the features the two sides agreed on.
 
 ## 7. Apply a schema
@@ -713,7 +713,7 @@ Plan the same schema again to verify that the database matches it:
 
 ```bash
 ptah schema plan --provider-config providers.json \
-  --db-url "$DATABASE_URL" --schema-file schema.yaml --dry-run --json
+  --db-url "$DATABASE_URL" --schema-file schema.yaml --dry-run --format json
 ```
 
 Expected output on standard output:

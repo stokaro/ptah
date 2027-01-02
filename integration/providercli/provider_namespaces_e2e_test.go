@@ -285,7 +285,7 @@ func TestProviderNamespacesWithoutTheFeature_FailurePath(t *testing.T) {
 	f := namespacesFixture(c, "off")
 	f.declare(c, schemaDocumentWithoutEmpty)
 
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Contains, uncarriedAppSchema)
@@ -328,7 +328,7 @@ func TestProviderDeclaredSchemaWithoutNamespaces_FailurePath(t *testing.T) {
 			dir := c.TempDir()
 			c.Assert(os.WriteFile(filepath.Join(dir, document.file), []byte(document.text), 0o600), qt.IsNil)
 
-			out, diagnostics, code := f.run(c, c.Context(), "plan", document.flag, filepath.Join(dir, document.argument), "--output", f.planPath, "--json")
+			out, diagnostics, code := f.run(c, c.Context(), "plan", document.flag, filepath.Join(dir, document.argument), "--output", f.planPath, "--format=json")
 
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(out, qt.Contains, `"outcome": "failed"`)

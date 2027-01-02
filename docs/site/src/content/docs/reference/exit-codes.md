@@ -48,7 +48,7 @@ Atlas CE uses `1` for both.
 
 ## Why a command failed
 
-When a native verb runs with `--json`, `--format json` or `--report json`,
+When a native verb runs with `--format json`,
 read one JSON document from standard output. Exit `1` keeps the result, such
 as lint findings. On exit `2`, Ptah writes an `error:` diagnostic to standard
 error. It keeps a report the command has already produced. For example,
@@ -104,8 +104,8 @@ code is `2` for every kind. Each command's document is described with the comman
 
 ## Where a run stopped
 
-`ptah schema apply --json`, `ptah migrations up --json` and
-`ptah migrations down --json` carry a `failure`
+`ptah schema apply --format json`, `ptah migrations up --format json` and
+`ptah migrations down --format json` carry a `failure`
 object when a statement reached the database and failed, or the commit that ends
 the statements did. `error.message` can quote a row of data and ends with the
 statement, so a caller that must not publish data reads this object instead. It
@@ -315,7 +315,7 @@ root-level command spellings are removed instead of preserved.
 | `ptah migrations data` | Data migration written, dry-run output printed, or no row has drifted. | Not used. | Usage error, connection failure, unreadable annotations or row files, a refused update, delete or protected table, or write error. |
 | `ptah migrations import` | Migrations converted and written, or dry-run output printed. | Not used. | Usage error, a source tool that is unknown or not detected, a source that cannot be converted, or write error. |
 | `ptah migrations baseline` | Existing migrations recorded as applied, or dry-run output printed. | Not used. | Usage error, connection failure, migration directory error, verification failure (including a declared object the verification could not check, unless `--force` is set), or write error. |
-| `ptah migrations up` | Pending migrations applied, or dry-run output printed, including when the migration log lost an entry, which `--json` reports. | The drift check, asked for by `--check-drift` or an `atlas.hcl` `check "migrate_apply"` block, found that the database schema differs from the schema its applied migrations produce; nothing was applied. | Usage error, connection failure, migration directory error, integrity verification failure, a drift check that could not compare the database with its history, lint/safety gate failure, pre-migration check failure, pre-flight hook failure, lock failure, or migration execution failure. |
+| `ptah migrations up` | Pending migrations applied, or dry-run output printed, including when the migration log lost an entry, which `--format json` reports. | The drift check, asked for by `--check-drift` or an `atlas.hcl` `check "migrate_apply"` block, found that the database schema differs from the schema its applied migrations produce; nothing was applied. | Usage error, connection failure, migration directory error, integrity verification failure, a drift check that could not compare the database with its history, lint/safety gate failure, pre-migration check failure, pre-flight hook failure, lock failure, or migration execution failure. |
 | `ptah migrations rollout plan` | The definition is valid, and its stages are printed. | Not used. | Usage error, or an unreadable or invalid definition. |
 | `ptah migrations rollout run` | Every stage succeeded. | The rollout ran, and a stage failed or was blocked; the state file says which target did what. | Usage error, invalid definition, a refused `PTAH_*` variable, an existing state file, a held state lock, or a release that cannot be bound. |
 | `ptah migrations rollout resume` | Every stage succeeded. | The rollout ran, and a stage failed or was blocked; the state file says which target did what. | Usage error, invalid definition, a refused `PTAH_*` variable, a missing or unreadable state file, a held state lock, or a plan or release that does not match the state. |

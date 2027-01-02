@@ -43,7 +43,7 @@ func TestMigrateUpJSONReportsALostLogEntryAgainstItsFile(t *testing.T) {
 	c := qt.New(t)
 	dir := writeMigrationsThatLoseTheSecondFile(c)
 
-	out, human, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "lost.db"), "--migrations-dir", dir, "--json")
+	out, human, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "lost.db"), "--migrations-dir", dir, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	result := decodeRunResult(c, out)
@@ -72,7 +72,7 @@ func TestMigrateUpJSONReportsALostLogEntryOfAFailedRun(t *testing.T) {
 	dir := writeMigrationsThatLoseTheSecondFile(c)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000002_orders.up.sql"), []byte("NOT SQL;\n"), 0o600), qt.IsNil)
 
-	out, human, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "lost.db"), "--migrations-dir", dir, "--json")
+	out, human, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(c.TempDir(), "lost.db"), "--migrations-dir", dir, "--format=json")
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", human))
 	result := decodeRunResult(c, out)
@@ -93,9 +93,9 @@ func TestMigrateUpJSONSaysTheLogGotEverything(t *testing.T) {
 	dir := writeUpMigrations(t)
 	dbPath := filepath.Join(c.TempDir(), "clean.db")
 
-	first, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--json")
+	first, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
-	second, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--json")
+	second, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 
 	c.Assert(decodeRunResult(c, first).MigrationLog, qt.DeepEquals, &migrator.MigrationLogReport{Written: 4})
@@ -119,7 +119,7 @@ func TestMigrateUpJSONOmitsTheLogWhereNoneIsKept(t *testing.T) {
 			args := append([]string{
 				"--db-url", "sqlite://" + filepath.Join(c.TempDir(), "off.db"),
 				"--migrations-dir", writeUpMigrations(t),
-				"--json",
+				"--format=json",
 			}, test.args...)
 
 			out, human, err := runUpSplit(args...)
@@ -139,7 +139,7 @@ func TestMigrateUpJSONOmitsTheLogTheProjectTurnedOff(t *testing.T) {
 	config := filepath.Join(c.TempDir(), "ptah.yaml")
 	c.Assert(os.WriteFile(config, []byte("migration:\n  log: false\n"), 0o600), qt.IsNil)
 
-	out, human, err := runUpSplit("--config", config, "--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--json")
+	out, human, err := runUpSplit("--config", config, "--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	c.Assert(decodeRunResult(c, out).MigrationLog, qt.IsNil)
@@ -151,14 +151,14 @@ func TestMigrateUpJSONOmitsTheLogFromARunThatNeverStarted(t *testing.T) {
 	c := qt.New(t)
 	dir := writeUpMigrations(t)
 	dbPath := filepath.Join(c.TempDir(), "out-of-order.db")
-	_, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--json")
+	_, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", human))
 	// Below the applied versions, which the default linear order refuses before
 	// the migrator selects anything.
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000000_early.up.sql"), []byte("CREATE TABLE early (id INTEGER PRIMARY KEY);\n"), 0o600), qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000000_early.down.sql"), []byte("DROP TABLE early;\n"), 0o600), qt.IsNil)
 
-	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--json")
+	out, human, err := runUpSplit("--db-url", "sqlite://"+dbPath, "--migrations-dir", dir, "--format=json")
 
 	c.Assert(err, qt.IsNotNil, qt.Commentf("%s", human))
 	result := decodeRunResult(c, out)

@@ -1310,7 +1310,7 @@
     "ptah": "yes",
     "atlas_oss": "na",
     "atlas_pro": "na",
-    "note": "plan `--report` text|html|json and generate `--report` html|json emit highest severity, a destructive flag, and per-statement assessments.",
+    "note": "plan `--format` text|html|json and generate `--format` html|json emit highest severity, a destructive flag, and per-statement assessments.",
     "evidence": "`ptah migrations plan --help` registers `--report string  Safety report format: text, html, or json (default \"text\")`; `ptah migrations generate --help` registers `--report string  Safety report format next to the migration files: \"\", html, or json`."
   },
   {

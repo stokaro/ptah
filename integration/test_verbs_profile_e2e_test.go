@@ -52,7 +52,7 @@ func runProfiledMigrationsTest(c *qt.C, change string, extra ...string) (map[str
 	cmd.SetOut(&out)
 	cmd.SetErr(&diag)
 	cmd.SetArgs(append([]string{"migrations", "test", "--dir", tests, "--migrations-dir", migrations,
-		"--db-url", dbtarget.URL(c, dbtarget.PostgreSQL), "--report", "json", "--profile"}, extra...))
+		"--db-url", dbtarget.URL(c, dbtarget.PostgreSQL), "--format", "json", "--profile"}, extra...))
 	err := cmd.Execute()
 	var report map[string]any
 	c.Assert(json.Unmarshal(out.Bytes(), &report), qt.IsNil, qt.Commentf("stdout: %s\nstderr: %s", out.String(), diag.String()))

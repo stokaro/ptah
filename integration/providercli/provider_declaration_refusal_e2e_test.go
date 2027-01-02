@@ -49,14 +49,14 @@ func TestProviderRefusedDeclarationNamesTheTable_FailurePath(t *testing.T) {
 	}
 }
 
-// The --json report of the same apply is a refusal of the declaration, and
+// The --format json report of the same apply is a refusal of the declaration, and
 // its error message names the table.
 func TestProviderRefusedDeclarationReport_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	f := newProviderCLI(c, fixtureSpec(c, "schema-validation"))
 	f.declare(c, refusedTableSchema)
 
-	out, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--auto-approve", "--tx-mode", "none", "--json")
+	out, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--auto-approve", "--tx-mode", "none", "--format=json")
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("%s", diagnostics))
 	report := applyReport(c, out)

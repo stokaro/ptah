@@ -39,11 +39,11 @@ never replaces an existing destination.
 
 ```sh
 ptah schema pull https://artifacts.example.com/inventory/1.4.0/schema \
-  --format file --path schema.hcl \
+  --archive-format file --path schema.hcl \
   --expect-download-digest sha256:5f3c... --output schema.hcl
 ```
 
-With `--format file` the download is the schema file, and `--path` is the one
+With `--archive-format file` the download is the schema file, and `--path` is the one
 name it is given: the name in the manifest, whose extension tells the schema's
 format. The bytes are written as served, so give `--output` the same extension.
 
@@ -53,14 +53,14 @@ Download digest: sha256:5f3c...
 Content digest: sha256:dd0b...
 ```
 
-A schema file can come in an archive too: `--format tar.gz` or `--format zip`,
+A schema file can come in an archive too: `--archive-format tar.gz` or `--archive-format zip`,
 with `--path` the member to read, such as `db/schema.hcl`.
 
 ## Pull a migration directory
 
 ```sh
 ptah migrations pull https://artifacts.example.com/orders/orders-1.4.0.tar.gz \
-  --format tar.gz --path orders-1.4.0/db/migrations \
+  --archive-format tar.gz --path orders-1.4.0/db/migrations \
   --expect-download-digest sha256:9b71... --output migrations
 ```
 
@@ -96,7 +96,7 @@ download digest changes.
 
 ## Read the report as JSON
 
-`--json` prints one document instead of the text:
+`--format json` prints one document instead of the text:
 
 ```json
 {
@@ -180,7 +180,7 @@ Inside the selection:
   match;
 - more than 1,000 files or more than 64 MiB of selected content;
 - a selected path that is not there, a directory where a schema selects a file,
-  and `--format file` for a migration directory.
+  and `--archive-format file` for a migration directory.
 
 Entries outside the selection are skipped: a zip entry there is not inflated.
 

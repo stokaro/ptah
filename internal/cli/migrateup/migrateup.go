@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migraterun"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/valuerounding"
 	"ptah.run/internal/dburldisplay"
@@ -73,7 +74,6 @@ const (
 	plainHTTPFlag            = "plain-http"
 	skipReportFlag           = "skip-report"
 	deploymentLabelFlag      = "deployment-label"
-	jsonFlag                 = "json"
 	expectSequenceFlag       = "expect-sequence"
 )
 
@@ -340,7 +340,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.deploymentLabel, deploymentLabelFlag, "",
 		"Name for where the migrations run, such as prod, recorded in the deployment report and as an annotation of it: "+
 			"a lowercase letter and up to 31 lowercase letters, digits, hyphens or underscores")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Print the run's evidence as one JSON document, on success and on failure")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the run's evidence, on success and on failure")
 	migraterun.RegisterServerDetailsFlag(flags, &opts.serverDetails)
 	flags.StringVar(&opts.logFormat, cliobs.LogFormatFlagName, "text", "Log format: text or json")
 	flags.StringVar(&opts.logLevel, cliobs.LogLevelFlagName, "info", "Log level: debug, info, warn, or error")
@@ -582,7 +582,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 	}
 	defer runtime.Stop()
 	runtime.ShareWithRun(cmd.Context())
-	// Under --json the document is the output, so everything written for a
+	// Under --format json the document is the output, so everything written for a
 	// person goes to standard error. A `=== MIGRATE UP ===` banner in front of
 	// it would reach the caller as a parse error rather than as a help.
 	emit := cliobs.NewEmitter(humanOutput(cmd, opts), runtime)
@@ -826,7 +826,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 }
 
 // emitLostLogEntries tells a person that the migration log did not get
-// everything the run tried to write. Under --json the document says it.
+// everything the run tried to write. Under --format json the document says it.
 func emitLostLogEntries(emit cliobs.Emitter, opts *options, mig *migrator.Migrator) {
 	if notice := dbcli.LostLogEntriesNotice(mig.MigrationLogReport()); notice != "" && !opts.jsonOutput {
 		emit.Println(notice)
@@ -1086,7 +1086,7 @@ func applyPendingMigrations(
 const Command = "migrations up"
 
 // preflightOutput is where a pre-flight hook's output goes. It is written for
-// a person, so under --json it joins the rest of that output on standard
+// a person, so under --format json it joins the rest of that output on standard
 // error, out of the document.
 // upPreflightOptions are the pre-flight hooks resolved configures for a run of
 // mig against conn.

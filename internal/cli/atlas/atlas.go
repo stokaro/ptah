@@ -30,6 +30,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/licensetext"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -989,13 +990,14 @@ func atlasTestDevURLFlag() atlasargs.Flag {
 }
 
 // atlasTestReportFlag registers the report format both test verbs forward to
-// their native runner. The runners have written text, JSON and HTML reports
-// since they were built; the Atlas-shaped verbs exposed no way to ask for one,
-// so a machine-readable report was unreachable from this surface. The value is
-// forwarded verbatim, which keeps the native runner the single place that
-// decides which formats exist.
+// the --format flag of their native runner. [outputformat.TestReport] is the
+// one place that decides which formats exist, and it refuses another one here,
+// where the refusal can name the flag of this surface.
 func atlasTestReportFlag() atlasargs.Flag {
-	return atlasargs.String("report", "", "Report format: text, json, or html")
+	const name = "report"
+	flag := atlasargs.NativeString(name, "", "Report format: text, json, or html", outputformat.FlagName)
+	flag.MapValue = func(value string) (string, error) { return outputformat.TestReport(name, value) }
+	return flag
 }
 
 // atlasTestSeedDirFlag registers the run-level seed directory both test verbs

@@ -92,7 +92,7 @@ func runDatasetMigrationsTest(c *qt.C, engine dbtarget.Engine, format string) (s
 	cmd.SetOut(&out)
 	cmd.SetErr(&diag)
 	cmd.SetArgs([]string{"migrations", "test", "--dir", tests, "--migrations-dir", migrations,
-		"--db-url", dbtarget.URL(c, engine), "--report", format, "--profile"})
+		"--db-url", dbtarget.URL(c, engine), "--format", format, "--profile"})
 	err = cmd.Execute()
 	return out.String(), diag.String(), manifest, err
 }

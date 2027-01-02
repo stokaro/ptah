@@ -72,7 +72,7 @@ func TestMigrationsDrift_FailurePathPrintsTheTargetsItFinishedWhenCanceled(t *te
 	c.Cleanup(cancel)
 	path := forEachProject(c, first.shadowURL, first.url, stallingTarget(c, cancel), last.url)
 
-	stdout, stderr, code := runCanceled(c, ctx, "migrations", "drift", "--json", "--config", path, "--env", "tenants",
+	stdout, stderr, code := runCanceled(c, ctx, "migrations", "drift", "--format=json", "--config", path, "--env", "tenants",
 		"--migrations-dir", first.dir)
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))
@@ -99,7 +99,7 @@ func TestMigrationsDrift_HappyPathNamesTheTargetOfEachDiagnostic(t *testing.T) {
 	first.write(c, "0000000002_users_email.up.sql", "-- the index\n"+driftMigrations["0000000002_users_email.up.sql"])
 	path := forEachProject(c, first.shadowURL, first.url, second.url)
 
-	stdout, stderr, code := run(c, "migrations", "drift", "--json", "--config", path, "--env", "tenants",
+	stdout, stderr, code := run(c, "migrations", "drift", "--format=json", "--config", path, "--env", "tenants",
 		"--migrations-dir", first.dir)
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", stdout, stderr))

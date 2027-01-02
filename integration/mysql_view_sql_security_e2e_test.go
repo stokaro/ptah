@@ -183,8 +183,8 @@ func TestMySQLViewSQLSecurityE2E(t *testing.T) {
 				planned := runPtahIn(c, "schema", "plan", "--db-url", target.url, "--schema-file", schema, "--output", planPath)
 				saved, err := os.ReadFile(planPath)
 				c.Assert(err, qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", planned.Stdout, planned.Stderr))
-				applied := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--plan", planPath, "--auto-approve", "--json")
-				again := runPtahIn(c, "schema", "plan", "--db-url", target.url, "--schema-file", schema, "--dry-run", "--json")
+				applied := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--plan", planPath, "--auto-approve", "--format=json")
+				again := runPtahIn(c, "schema", "plan", "--db-url", target.url, "--schema-file", schema, "--dry-run", "--format=json")
 
 				assertRunExited(c, planned, 0)
 				assertRunExited(c, applied, 0)
@@ -243,7 +243,7 @@ func TestMySQLViewSQLSecurityRefusedE2E(t *testing.T) {
 				definition := target.definition(c)
 
 				got := runPtahIn(c, "schema", "apply", "--db-url", target.url,
-					"--schema-file", target.schemaFile(c, "", test.body), "--auto-approve", "--json")
+					"--schema-file", target.schemaFile(c, "", test.body), "--auto-approve", "--format=json")
 
 				assertRunExited(c, got, 2)
 				var document sqlSecurityRefusal

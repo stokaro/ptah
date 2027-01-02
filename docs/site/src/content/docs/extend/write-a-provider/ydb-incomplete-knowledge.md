@@ -174,7 +174,7 @@ the case.
 | Which differences does the run find? | `ptah schema compare --db-url <url> --schema-file <file> --schemas <directory>` |
 | Which statements would run? | `ptah schema apply` with the same flags and `--dry-run` |
 | Why was the plan refused? | The command's error output, which carries the provider's reason |
-| Which provider version runs, and which features does it list? | `ptah providers check --provider-engine ydb --json` |
+| Which provider version runs, and which features does it list? | `ptah providers check --provider-engine ydb --format json` |
 | Which host version runs? | `ptah version` |
 | What did Ptah send to the provider? | The same command with `--provider-exchanges <new directory>`, which writes each comparison request and its reply or error as JSON |
 | Which checks does the contract apply to a request? | The [SDK reference](../sdk-reference/) |

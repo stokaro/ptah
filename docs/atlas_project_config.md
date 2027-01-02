@@ -1009,7 +1009,7 @@ This means a repo can keep an Atlas-shaped migration setup while still letting
 one-off CLI invocations override any value:
 
 ```bash
-ptah migrations status --env local --json
+ptah migrations status --env local --format json
 ptah migrations up --env local
 ptah migrations up --env local --db-url postgres://override/db
 ```

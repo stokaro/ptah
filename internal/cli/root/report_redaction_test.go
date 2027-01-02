@@ -100,7 +100,7 @@ func TestMigrationsUp_TheDocumentHidesWhatTheErrorLineHides(t *testing.T) {
 	c := qt.New(t)
 	project := newReportProject(c, failingUp())
 
-	run := runReport(c, project.args("up", "--json")...)
+	run := runReport(c, project.args("up", "--format=json")...)
 
 	run.assertHidden(c)
 	c.Assert(run.code, qt.Equals, 2)
@@ -122,7 +122,7 @@ func TestMigrationsDown_TheDocumentHidesThePassword(t *testing.T) {
 	applied := runReport(c, project.args("up", "--limit", "1")...)
 	c.Assert(applied.code, qt.Equals, 0, qt.Commentf("%s", applied.stderr))
 
-	run := runReport(c, project.args("down", "--target", "0", "--confirm", "--json")...)
+	run := runReport(c, project.args("down", "--target", "0", "--confirm", "--format=json")...)
 
 	run.assertHidden(c)
 	c.Assert(run.code, qt.Equals, 2)
@@ -146,9 +146,9 @@ func TestMigrationsReports_HideThePasswordOfARecordedFailure(t *testing.T) {
 		args []string
 	}{
 		{name: "status", args: project.args("status")},
-		{name: "status as JSON", args: project.args("status", "--json")},
+		{name: "status as JSON", args: project.args("status", "--format=json")},
 		{name: "status in a JSON log", args: project.args("status", "--log-format", "json")},
-		{name: "log as JSON", args: []string{"migrations", "log", "--db-url", project.address, "--json"}},
+		{name: "log as JSON", args: []string{"migrations", "log", "--db-url", project.address, "--format=json"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -181,7 +181,7 @@ func TestMigrationsUp_ADirtyRefusalHidesAPasswordOfQuotes(t *testing.T) {
 			failed := runReport(c, project.args("up")...)
 			c.Assert(failed.code, qt.Equals, 2)
 
-			run := runReport(c, project.args("up", "--json")...)
+			run := runReport(c, project.args("up", "--format=json")...)
 
 			c.Assert(run.code, qt.Equals, 2)
 			var document migrator.RunResult
@@ -216,7 +216,7 @@ func undecidableProject(c *qt.C) (reportProject, string) {
 func TestMigrationsDrift_TheReportHidesThePassword(t *testing.T) {
 	c := qt.New(t)
 	project, shadow := undecidableProject(c)
-	for _, format := range [][]string{nil, {"--json"}} {
+	for _, format := range [][]string{nil, {"--format=json"}} {
 		t.Run("report "+strings.Join(format, ""), func(t *testing.T) {
 			c := qt.New(t)
 
@@ -234,7 +234,7 @@ func TestMigrationsUpCheckDrift_TheDocumentHidesThePassword(t *testing.T) {
 	c := qt.New(t)
 	project, shadow := undecidableProject(c)
 
-	run := runReport(c, project.args("up", "--check-drift", "--shadow-db", shadow, "--json")...)
+	run := runReport(c, project.args("up", "--check-drift", "--shadow-db", shadow, "--format=json")...)
 
 	run.assertHidden(c)
 	c.Assert(run.code, qt.Equals, 2)
@@ -273,7 +273,7 @@ func TestSchemaApply_TheDocumentHidesThePassword(t *testing.T) {
 		"CREATE INDEX by_name ON a (nofunc(name, '" + addressWord + "'));\n"})
 
 	run := runReport(c, "schema", "apply", "--db-url", project.address,
-		"--schema-file", filepath.Join(project.dir, "schema.sql"), "--auto-approve", "--json")
+		"--schema-file", filepath.Join(project.dir, "schema.sql"), "--auto-approve", "--format=json")
 
 	c.Assert(run.code, qt.Equals, 2)
 	var document struct {
@@ -294,7 +294,7 @@ func TestMigrationsStatus_KeepsAFieldThatEqualsThePassword(t *testing.T) {
 	failed := runReport(c, "migrations", "up", "--db-url", address+"?password=sqlite", "--migrations-dir", project.dir)
 	c.Assert(failed.code, qt.Equals, 2)
 
-	run := runReport(c, "migrations", "status", "--db-url", address+"?password=sqlite", "--migrations-dir", project.dir, "--json")
+	run := runReport(c, "migrations", "status", "--db-url", address+"?password=sqlite", "--migrations-dir", project.dir, "--format=json")
 
 	c.Assert(run.code, qt.Equals, 0)
 	var document migrator.MigrationStatus

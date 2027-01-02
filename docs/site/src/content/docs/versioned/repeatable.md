@@ -230,7 +230,7 @@ Repeatable Migrations: 1
 
 The states are `pending` (no record), `changed` (the file no longer hashes to
 the applied digest), `applied`, `failed`, `running`, and `orphaned` for a
-record whose file is no longer in the directory. With `--json`, the status
+record whose file is no longer in the directory. With `--format json`, the status
 document carries them under `repeatables`, each with `identity`, `path`,
 `checksum`, `applied_checksum`, `state`, `orphaned`, and what the last attempt
 recorded. The text output counts orphaned records apart, after the files, as
@@ -251,7 +251,7 @@ Would have run 1 repeatable migrations:
   account_names changed h1:Td8a3lsNQ6sxg5EVO97tgeSSgPbOG9E1KnfN3tI0tc0=
 ```
 
-The run document of `--json` carries the selection as `planned_repeatables`,
+The run document of `--format json` carries the selection as `planned_repeatables`,
 each entry with `identity`, `path`, `checksum`, `applied_checksum` and
 `reason` (`new`, `changed` or `retry`), and names the ones whose digest applied
 in `applied_repeatables`.

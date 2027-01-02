@@ -190,7 +190,7 @@ func TestMCPReadDatabaseOnAProviderEngineE2E(t *testing.T) {
 	f := inferenceFixture{cli: newProviderCLI(c, build), spec: build}
 	binary := clirun.Build(c, clirun.Ptah)
 	f.cli.plan(c)
-	f.cli.success(c, "apply", "--plan", f.cli.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	f.cli.success(c, "apply", "--plan", f.cli.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 	operator := f.recordingManifest(c, "operator")
 
 	server := f.serveMCP(c, binary, c.TempDir(), "--provider-config", operator.manifestPath)

@@ -46,13 +46,13 @@ verify_generated_source() {
 		"$ptah_bin" migrations plan \
 			"$@" \
 			--db-url "sqlite://$target" \
-			--report json >"$plan"
+			--format json >"$plan"
 		"$ptah_bin" migrations generate \
 			"$@" \
 			--db-url "sqlite://$target" \
 			--migrations-dir "$migrations" \
 			--name init \
-			--report json >/dev/null
+			--format json >/dev/null
 	)
 
 	if ! grep -Fq '"destructive": false' "$plan" || ! grep -Fq '"assessments": [' "$plan"; then

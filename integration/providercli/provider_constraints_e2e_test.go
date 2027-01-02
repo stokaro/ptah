@@ -168,7 +168,7 @@ func TestProviderConstraintChangesWithoutThePlanner_FailurePath(t *testing.T) {
 	f := constraintsFixture(c, "unplanned", heldOwners, heldPosts)
 	f.declare(c, declaredPosts(referencingOwner))
 
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Matches, `(?s).*changing constraint posts_owner_fk of table (main\.)?posts on the fixture engine, whose provider does not plan it.*`)
@@ -236,7 +236,7 @@ func TestProviderIndexNullsOrder_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	f := scoreIndexFixture(c, "nulls_last = true")
 
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(diagnostics, qt.Contains, `SQLite keeps no NULLS order in an index key, so the fixture cannot build index items_by_score with NULLS LAST`)
@@ -421,7 +421,7 @@ func TestProviderConstraintUnsupported_FailurePath(t *testing.T) {
 			c := qt.New(t)
 			f := constraintsFixture(c, "", test.held)
 			f.declare(c, test.schema)
-			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 			c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", diagnostics))
 			c.Assert(f.storedTable(c, "items"), qt.Equals, test.held)
 		})
@@ -432,7 +432,7 @@ func TestProviderConstraintAndIndexChange_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	f := constraintsFixture(c, "", heldOwners, `CREATE TABLE "posts" ("id" INTEGER NOT NULL PRIMARY KEY, "owner_id" INTEGER NOT NULL, CONSTRAINT "posts_owner_fk" FOREIGN KEY ("owner_id") REFERENCES "owners" ("id") ON DELETE CASCADE)`)
 	f.declare(c, declaredPosts(strings.Replace(referencingOwner, "CASCADE", "RESTRICT", 1))+"    indexes:\n      post_owners: {fields: [owner_id]}\n")
-	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 	c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", diagnostics))
 	c.Assert(diagnostics, qt.Contains, "constraint posts_owner_fk")
 }

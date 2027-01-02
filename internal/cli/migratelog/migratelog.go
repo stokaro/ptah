@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/envbinding"
@@ -33,7 +34,6 @@ import (
 const (
 	dbURLFlag = "db-url"
 	limitFlag = "limit"
-	jsonFlag  = "json"
 )
 
 type options struct {
@@ -79,7 +79,7 @@ command never decides that.`,
 	opts.RegisterFlags(flags)
 	flags.IntVar(&opts.limit, limitFlag, 50, "Maximum attempts to show; 0 shows every recorded attempt")
 	envbinding.BindAs(flags.Lookup(limitFlag), "log-limit")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false, "Output the log as JSON")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput, "the log")
 	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
@@ -164,7 +164,7 @@ type logRecord struct {
 	Error        string     `json:"error,omitempty"`
 }
 
-// logDocument is what --json prints.
+// logDocument is what --format json prints.
 type logDocument struct {
 	jsonreport.Header
 	// Attempts are the log's attempts, newest first. The list is never null.

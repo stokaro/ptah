@@ -30,7 +30,7 @@ import (
 // These tests hold the two logs a run leaves in the target to what a caller
 // reads back: the rows `ptah schema apply` writes to ptah_schema_apply_log and
 // the run reference `ptah migrations up` stores in its operation log. They run
-// the shipped binary, because the flags and the --json document are half the
+// the shipped binary, because the flags and the --format json document are half the
 // claim, and they read the rows with a connection of their own, because the
 // document is a report about them.
 
@@ -300,11 +300,11 @@ func (r *runLogTarget) savedPlan(c *qt.C, statements ...string) (string, atlassc
 	return path, plan, edited
 }
 
-// apply runs `ptah schema apply --json` and decodes the document.
+// apply runs `ptah schema apply --format json` and decodes the document.
 func (r *runLogTarget) apply(c *qt.C, args ...string) (clirun.Result, atlasschema.ApplyReport) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		append([]string{"schema", "apply", "--db-url", r.url, "--auto-approve", "--json"}, args...)...)
+		append([]string{"schema", "apply", "--db-url", r.url, "--auto-approve", "--format=json"}, args...)...)
 	var document atlasschema.ApplyReport
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
 	return result, document
@@ -369,11 +369,11 @@ func (r *runLogTarget) migrationsDir(c *qt.C, table string) string {
 	return dir
 }
 
-// up runs `ptah migrations up --json` and decodes the document.
+// up runs `ptah migrations up --format json` and decodes the document.
 func (r *runLogTarget) up(c *qt.C, dir, revisions string, args ...string) (clirun.Result, migrator.RunResult) {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, append([]string{
-		"migrations", "up", "--db-url", r.url, "--migrations-dir", dir, "--migrations-table", revisions, "--json",
+		"migrations", "up", "--db-url", r.url, "--migrations-dir", dir, "--migrations-table", revisions, "--format=json",
 	}, args...)...)
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil,
@@ -414,7 +414,7 @@ run_reference FROM `+log+` WHERE `+where+` ORDER BY seq`)
 	return found
 }
 
-// logRecord is the part of `ptah migrations log --json` these tests read.
+// logRecord is the part of `ptah migrations log --format json` these tests read.
 type logRecord struct {
 	RunID        string `json:"run_id"`
 	Version      int64  `json:"version"`
@@ -424,12 +424,12 @@ type logRecord struct {
 	RunReference string `json:"run_reference"`
 }
 
-// readLogDocument runs `ptah migrations log --json` and returns its records by
+// readLogDocument runs `ptah migrations log --format json` and returns its records by
 // the run reference they carry, a run given none under the empty string.
 func (r *runLogTarget) readLogDocument(c *qt.C, revisions string) map[string]logRecord {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		"migrations", "log", "--json", "--db-url", r.url, "--migrations-table", revisions)
+		"migrations", "log", "--format=json", "--db-url", r.url, "--migrations-table", revisions)
 	c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", result.Stderr))
 	var document struct {
 		Attempts []logRecord `json:"attempts"`

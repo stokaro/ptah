@@ -264,7 +264,7 @@ try {
   run([
     'migrations', 'generate', '--schema-file', join(fixtureRoot, 'schema.sql'),
     '--db-url', `sqlite://${currentDB}`, '--migrations-dir', generatedMigrations,
-    '--name', 'remove_legacy_inventory', '--report', 'html',
+    '--name', 'remove_legacy_inventory', '--format', 'html',
   ], workRoot);
   const safetyName = readdirSync(generatedMigrations).find((name) => name.endsWith('.safety.html'));
   if (!safetyName) throw new Error('migrations generate wrote no .safety.html report');
@@ -275,7 +275,7 @@ try {
 
   const migrationArgs = [
     'migrations', 'test', '--dir', join(fixtureRoot, 'migration-tests'),
-    '--migrations-dir', join(fixtureRoot, 'migrations'), '--report', 'html',
+    '--migrations-dir', join(fixtureRoot, 'migrations'), '--format', 'html',
   ];
   const migrationPass = execute([...migrationArgs, '--run', '^products accept a row$'], workRoot);
   const migrationFail = execute([...migrationArgs, '--run', '^empty catalog has two products$'], workRoot, [1]);
@@ -337,7 +337,7 @@ try {
 
   const schemaArgs = [
     'schema', 'test', '--dir', join(fixtureRoot, 'schema-tests'),
-    '--schema-file', join(fixtureRoot, 'schema.sql'), '--report', 'html',
+    '--schema-file', join(fixtureRoot, 'schema.sql'), '--format', 'html',
   ];
   const schemaPass = execute([...schemaArgs, '--run', '^product schema accepts a row$'], workRoot);
   const schemaFail = execute([...schemaArgs, '--run', '^empty product schema has two rows$'], workRoot, [1]);

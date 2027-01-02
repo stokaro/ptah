@@ -166,7 +166,7 @@ func TestProviderMigrationUnits(t *testing.T) {
 		c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_items.up.sql"), []byte(up), 0o600), qt.IsNil)
 		c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_items.down.sql"), []byte(`DROP TABLE "items";`), 0o600), qt.IsNil)
 
-		out := runProviderMigration(c, f, "up", "--migrations-dir", dir, "--statement-timeout", "30s", "--json")
+		out := runProviderMigration(c, f, "up", "--migrations-dir", dir, "--statement-timeout", "30s", "--format=json")
 
 		var result migrator.RunResult
 		c.Assert(json.Unmarshal([]byte(out), &result), qt.IsNil)

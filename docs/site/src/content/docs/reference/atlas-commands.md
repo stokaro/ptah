@@ -1164,8 +1164,8 @@ Over an env with `for_each`, each target reads the `dir` its instance names.
 The `migration` block's `format`, `revisions_schema` and `lock_timeout` must be
 the same on every target or be given as a flag, because this surface forwards
 each once for the run. `migration.lock_name` sets the lock name for a
-target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, such as `--db-url`, `--shadow-db` and
-`--json`, are refused, and their variables, such as `PTAH_DB_URL`, are not
+target unless `--lock-name` or `PTAH_LOCK_NAME` overrides it. The native flags, such as `--db-url` and
+`--shadow-db`, are refused, and their variables, such as `PTAH_DB_URL`, are not
 read. `--trust-replay-sql` is refused too, but `PTAH_TRUST_REPLAY_SQL=1` is
 read: it trusts the SQL the replay runs on the dev database, as it does on
 [`migrate down`](#ptah-compat-migrate-down) and

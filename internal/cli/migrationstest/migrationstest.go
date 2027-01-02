@@ -18,12 +18,12 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/testdb"
 	"ptah.run/internal/cli/internal/testexternal"
 	"ptah.run/internal/cli/internal/testpaths"
 	"ptah.run/internal/cli/internal/testprofile"
 	"ptah.run/internal/devdocker"
-	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/internal/migrationsnapshot"
 	"ptah.run/migration/dbtest"
@@ -37,14 +37,8 @@ const (
 	seedsDirFlag      = "seeds-dir"
 	dbURLFlag         = "db-url"
 	dirFormatFlag     = "dir-format"
-	reportFlag        = "report"
 	runFlag           = "run"
-
-	reportFormatText = "text"
 )
-
-// reportFormats are the report formats the command accepts.
-var reportFormats = []string{"text", "json", "html"}
 
 type options struct {
 	vars                 []string
@@ -150,7 +144,7 @@ The command exits non-zero if any case fails.`,
 	dbcli.RegisterProjectEnvFlag(flags)
 	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatPtah), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.report, reportFlag, reportFormatText, "Report format: text, json, or html")
+	outputformat.Register(flags, &opts.report, outputformat.Text, "Output format of the report: text, json, or html")
 	flags.StringVar(&opts.runPattern, runFlag, "", "Run only case names matching this Go regular expression")
 	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
 	opts.profileFlags = testprofile.Register(flags)
@@ -169,7 +163,7 @@ func run(ctx context.Context, out, notice io.Writer, opts options) (runErr error
 	if err != nil {
 		return err
 	}
-	if opts.report, err = flagvalue.Optional(reportFlag, opts.report, reportFormatText, reportFormats...); err != nil {
+	if opts.report, err = outputformat.TestReport(outputformat.FlagName, opts.report); err != nil {
 		return err
 	}
 

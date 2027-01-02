@@ -59,7 +59,7 @@ func assertStatusTimesTheRun(c *qt.C, binary, url string) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000002_later.down.sql"),
 		[]byte("DROP TABLE status_later;\n"), 0o600), qt.IsNil)
 
-	status, err := runPtahNativeWithError("migrations", "status", "--db-url", url, "--migrations-dir", dir, "--json")
+	status, err := runPtahNativeWithError("migrations", "status", "--db-url", url, "--migrations-dir", dir, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", status))
 	var document struct {
@@ -86,7 +86,7 @@ func assertStatusTimesTheRun(c *qt.C, binary, url string) {
 	c.Assert(pending.AppliedAt, qt.IsNil)
 	c.Assert(pending.ExecutionMs, qt.IsNil)
 
-	logOutput, err := runPtahNativeWithError("migrations", "log", "--db-url", url, "--json")
+	logOutput, err := runPtahNativeWithError("migrations", "log", "--db-url", url, "--format=json")
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", logOutput))
 	var logged struct {
 		Attempts []struct {

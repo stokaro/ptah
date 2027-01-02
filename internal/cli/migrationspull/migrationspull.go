@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/sourcepull"
 	"ptah.run/internal/migrationartifact"
 )
@@ -74,7 +75,7 @@ SSH requires --known-hosts-file.
 
 An https:// reference names one archive, which --expect-download-digest pins
 by the SHA-256 of its exact bytes; nothing is read from it before that digest
-matches. --format is tar.gz or zip, and --path the directory in it ("." for the
+matches. --archive-format is tar.gz or zip, and --path the directory in it ("." for the
 root); every file under it is written at its path relative to it. Every entry
 name is checked, and inside the directory only regular files and directories
 are read. The download and content digests are reported; with --expect-digest,
@@ -88,7 +89,7 @@ and PTAH_HTTPS_PASSWORD, a Bearer token from PTAH_HTTPS_TOKEN.`,
 
 	flags := cmd.Flags()
 	flags.StringVar(&opts.output, "output", "", "Output directory to create (required)")
-	flags.BoolVar(&opts.json, "json", false, "Print what was pulled as one JSON document")
+	outputformat.RegisterDocument(flags, &opts.json, "what was pulled")
 	flags.BoolVar(&opts.skipValidation, skipValidationFlag, false,
 		"OCI: write the artifact without reading it as migrations; the next command that reads the directory reports what it cannot read")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
@@ -181,7 +182,7 @@ func pullHTTPS(cmd *cobra.Command, reference string, opts *options) error {
 	return sourcepull.PrintHTTPSText(cmd.OutOrStdout(), reference, result, written)
 }
 
-// ociReport is the --json document of an OCI pull. Unvalidated is present only
+// ociReport is the --format json document of an OCI pull. Unvalidated is present only
 // on a pull that did not read the directory as migrations.
 type ociReport struct {
 	// Source is the kind of store the artifact was pulled from: oci for a

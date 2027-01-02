@@ -37,7 +37,7 @@ func TestMigrateUpJSONNamesAnUnreachableTarget(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, stderr, err := runUpSplit("--db-url", "postgres://ptah:secret@"+testutils.RefusedAddress(c)+"/app?sslmode=disable",
-		"--migrations-dir", writeUpMigrations(t), "--json")
+		"--migrations-dir", writeUpMigrations(t), "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(decodeOnly[migrator.RunResult](c, stdout), qt.DeepEquals, migrator.RunResult{
@@ -57,7 +57,7 @@ func TestMigrateUpJSONGivesAnUnreachableRegistryNoKind(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, _, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(t.TempDir(), "app.db"),
-		"--migrations-dir", "oci://"+testutils.RefusedAddress(c)+"/migrations/app:v1", "--plain-http", "--json")
+		"--migrations-dir", "oci://"+testutils.RefusedAddress(c)+"/migrations/app:v1", "--plain-http", "--format=json")
 
 	c.Assert(err, qt.ErrorAs, new(*net.OpError))
 	result := decodeOnly[migrator.RunResult](c, stdout)
@@ -71,7 +71,7 @@ func TestMigrateUpJSONNamesItsCommand(t *testing.T) {
 	c := qt.New(t)
 
 	stdout, _, err := runUpSplit("--db-url", "sqlite://"+filepath.Join(t.TempDir(), "app.db"),
-		"--migrations-dir", writeUpMigrations(t), "--json")
+		"--migrations-dir", writeUpMigrations(t), "--format=json")
 
 	c.Assert(err, qt.IsNil)
 	result := decodeOnly[migrator.RunResult](c, stdout)
@@ -93,7 +93,7 @@ func TestMigrateUpJSONRefusalAfterConnectingNamesTheServer(t *testing.T) {
 	c.Assert(os.WriteFile(filepath.Join(dir, "0000000001_users.up.sql"),
 		[]byte("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n"), 0o600), qt.IsNil)
 
-	stdout, _, err := runUpSplit("--db-url", dbURL, "--migrations-dir", dir, "--json")
+	stdout, _, err := runUpSplit("--db-url", dbURL, "--migrations-dir", dir, "--format=json")
 
 	c.Assert(err, qt.IsNotNil)
 	result := decodeOnly[migrator.RunResult](c, stdout)

@@ -21,13 +21,13 @@ func FetchHTTPS(ctx context.Context, raw string, f Flags, kind Kind) (httpsource
 		return httpsource.Result{}, err
 	}
 	for _, required := range []struct{ name, value string }{
-		{FormatFlag, f.Format}, {PathFlag, f.Path}, {ExpectDownloadDigestFlag, f.ExpectDownloadDigest},
+		{ArchiveFormatFlag, f.Format}, {PathFlag, f.Path}, {ExpectDownloadDigestFlag, f.ExpectDownloadDigest},
 	} {
 		if required.value == "" {
 			return httpsource.Result{}, fmt.Errorf("--%s is required for an https:// reference", required.name)
 		}
 	}
-	format, err := flagvalue.OneOf(FormatFlag, f.Format, sourcearchive.Formats...)
+	format, err := flagvalue.OneOf(ArchiveFormatFlag, f.Format, sourcearchive.Formats...)
 	if err != nil {
 		return httpsource.Result{}, err
 	}
@@ -42,7 +42,7 @@ func FetchHTTPS(ctx context.Context, raw string, f Flags, kind Kind) (httpsource
 	})
 }
 
-// HTTPSReport is the --json document of an HTTPS pull.
+// HTTPSReport is the --format json document of an HTTPS pull.
 type HTTPSReport struct {
 	Source         string       `json:"source"`
 	Reference      string       `json:"reference"`

@@ -2,6 +2,7 @@
 package atlasargs
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/fileurl"
+	"ptah.run/internal/flagvalue"
 )
 
 // LocalDir describes a parsed local Atlas migration directory URL.
@@ -393,6 +395,11 @@ func mapOneArg(
 	}
 	nativeFlag := "--" + nativeFlagName(flag)
 	emitted, consumed, err = mapFlagOccurrence(flag, parsed, arrays, nativeFlag, args, index)
+	// This refusal names the flag and the value already, as the native command
+	// writes it.
+	if refusal, ok := errors.AsType[*flagvalue.Refusal](err); ok {
+		return nil, 0, refusal
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("atlas %s %s %s: %w", group, use, displayName, err)
 	}

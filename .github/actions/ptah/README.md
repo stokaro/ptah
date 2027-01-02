@@ -131,8 +131,8 @@ contract version this Ptah meets, and checks it against the release's
 The action runs:
 
 ```bash
-ptah migrations plan --report text
-ptah migrations plan --report json --check-destructive
+ptah migrations plan --format text
+ptah migrations plan --format json --check-destructive
 ptah migrations lint --format json
 ```
 

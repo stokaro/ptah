@@ -1928,7 +1928,7 @@ both kinds, and writes nothing:
 generated column public.t.m is VIRTUAL and the schema declares it STORED; the postgres planner cannot change a generated column's kind in place, so drop the column and add it back, or declare it VIRTUAL
 ```
 
-The error names every such column. Under `--json`, `schema plan` and
+The error names every such column. Under `--format json`, `schema plan` and
 `schema apply` report it as `outcome: refused` with the code `generated-kind`,
 and `generated_columns` lists each column with `held_kind` and
 `declared_kind`. See [Refusal codes](../../direct/apply/#refusal-codes).
@@ -2295,7 +2295,7 @@ reports the difference under `views_modified` and does not refuse. A rollback
 migration is not refused either: a down file that removes an option its up file
 added restores the earlier state.
 
-Under `--json`, `schema plan` and `schema apply` report the refusal as
+Under `--format json`, `schema plan` and `schema apply` report the refusal as
 `outcome: refused` with the code `view-security-option` and a `view_options`
 list. See [Refusal codes](../../direct/apply/#refusal-codes).
 
@@ -2422,7 +2422,7 @@ publication belongs to the database, not to a schema, so its new owner needs
 `CREATE` on the database, and the server checks that as the statement runs. A
 table with the same name as the publication does not change the answer.
 
-Under `--json` the refusals Ptah issues before it sends a statement, and the
+Under `--format json` the refusals Ptah issues before it sends a statement, and the
 refusal of a role the server does not hold, are `outcome: refused` with their
 own codes: `missing-owner-role`, `owner-transfer` or `owner-schema-privilege`.
 `owner` names the statement, the role and what the server checks; see
@@ -2928,7 +2928,7 @@ CREATE ROLE "app" WITH LOGIN PASSWORD $PTAH_SECRET_PASSWORD_APP NOSUPERUSER NOCR
 ```
 
 That is what `schema render`, `schema plan`, `schema compare`, `schema apply`
-and its `--dry-run` and `--json` output, a saved plan, `migrations plan` and a
+and its `--dry-run` and `--format json` output, a saved plan, `migrations plan` and a
 generated migration file show, and what an error quotes. Ptah writes the
 password in only when it sends the statement:
 

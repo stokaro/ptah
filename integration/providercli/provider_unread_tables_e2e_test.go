@@ -106,7 +106,7 @@ func TestProviderUnreadTablesCLI(t *testing.T) {
 		f := unreadTablesCLI(c)
 		recordsSchema(c, f, "  orphan_replica:\n    columns:\n      Id:\n        type: INTEGER\n        not_null: true\n        primary: true\n")
 
-		_, stderr, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+		_, stderr, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 		c.Assert(code, qt.Equals, 2, qt.Commentf("%s", stderr))
 		c.Assert(stderr, qt.Contains, "table main.orphan_replica: "+unreadReason)
@@ -118,7 +118,7 @@ func TestProviderUnreadTablesCLI(t *testing.T) {
 		f := unreadTablesCLI(c)
 		recordsSchema(c, f, "")
 
-		planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+		planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 
 		c.Assert(planned, qt.Contains, `"outcome": "no-changes"`)
 	})
@@ -154,7 +154,7 @@ func TestProviderUnreadTablesUnlisted(t *testing.T) {
 	f := unreadTablesCLI(c, "FIXTURE_UNREAD_TABLES=silent")
 	recordsSchema(c, f, "  orphan_replica:\n    columns:\n      Id:\n        type: INTEGER\n        not_null: true\n        primary: true\n")
 
-	planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--json")
+	planned := f.success(c, "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"db", "read", "--provider-config", f.manifestPath, "--db-url", f.address})
 
 	c.Assert(planned, qt.Contains, "orphan_replica")

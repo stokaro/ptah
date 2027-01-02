@@ -115,7 +115,7 @@ func TestSkipParse_HappyPath_JSONSaysItDidNotParse(t *testing.T) {
 	reference, digest := publishSchema(c, futureSchema)
 	directory := c.TempDir()
 
-	stdout, err := runPull(c, reference, "--output", filepath.Join(directory, "schema.hcl"), "--plain-http", "--skip-parse", "--json")
+	stdout, err := runPull(c, reference, "--output", filepath.Join(directory, "schema.hcl"), "--plain-http", "--skip-parse", "--format=json")
 
 	c.Assert(err, qt.IsNil)
 	var report struct {
@@ -140,7 +140,7 @@ func TestDefaultPull_JSONDoesNotMentionParsing(t *testing.T) {
 	c := qt.New(t)
 	reference, _ := publishSchema(c, "schema \"public\" {}\n")
 
-	stdout, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
+	stdout, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--format=json")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Not(qt.Contains), "unparsed")
@@ -223,7 +223,7 @@ func TestPull_SaysThatItLeftTheReleaseChecksOut(t *testing.T) {
 			c.Assert(text, qt.Contains, "Not written: checks.sql, the release checks the artifact carries. "+
 				"Run them with ptah db verify --checks "+pinned+"\n")
 
-			out, err := runPull(c, append([]string{registry.Reference("v1"), "--plain-http", "--json",
+			out, err := runPull(c, append([]string{registry.Reference("v1"), "--plain-http", "--format=json",
 				"--output", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
 			c.Assert(err, qt.IsNil)
 			var report struct {
@@ -258,7 +258,7 @@ func TestPull_SaysNothingWithoutReleaseChecks(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Not(qt.Contains), "Not written")
 
-	out, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
+	out, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--format=json")
 	c.Assert(err, qt.IsNil)
 	c.Assert(out, qt.Not(qt.Contains), "unwritten")
 }

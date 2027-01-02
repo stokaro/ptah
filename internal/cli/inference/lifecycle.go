@@ -12,6 +12,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/buildinfo"
 	"ptah.run/internal/cli/internal/exitcode"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedcatchup"
 	"ptah.run/internal/embedcutover"
@@ -257,7 +258,7 @@ failing is the whole of the gate.`,
 	}
 	addCommonFlags(cmd, &options.commonOptions)
 	cmd.Flags().StringVar(&options.runID, "run-id", "", "Identifier of the run (required)")
-	cmd.Flags().StringVar(&options.format, "format", "text", "Output format: text or json")
+	outputformat.Register(cmd.Flags(), &options.format, "text", "Output format: text or json")
 	cmd.Flags().BoolVar(&options.requireReady, "require-ready", false,
 		"Return 1 unless the generation is verified and ready to cut over; errors still return 2")
 	return cmd

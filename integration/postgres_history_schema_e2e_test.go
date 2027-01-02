@@ -128,7 +128,7 @@ func TestMigrationsLogReadsThePostgresHistoryBesideARoleNamedSchema_HappyPath(t 
 	dir := lintDirectory(c, "CREATE TABLE t (id int);", "CREATE SCHEMA "+strconv.Quote(role)+";")
 
 	up := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "up", "--db-url", database, "--migrations-dir", dir)
-	logged := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "log", "--db-url", database, "--json")
+	logged := clirun.Run(c, clirun.Ptah, clirun.Options{}, "migrations", "log", "--db-url", database, "--format=json")
 
 	c.Assert(up.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", up.Stdout, up.Stderr))
 	c.Assert(logged.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", logged.Stdout, logged.Stderr))

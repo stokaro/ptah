@@ -88,10 +88,10 @@ var successfulRuns = []struct {
 	target clirun.Target
 	args   []string
 }{
-	{name: "migrations up, JSON", target: clirun.Ptah, args: []string{"migrations", "up", "--db-url", "ADDRESS", "--migrations-dir", "native", "--json"}},
-	{name: "migrations status, JSON", target: clirun.Ptah, args: []string{"migrations", "status", "--db-url", "ADDRESS", "--migrations-dir", "native", "--json"}},
+	{name: "migrations up, JSON", target: clirun.Ptah, args: []string{"migrations", "up", "--db-url", "ADDRESS", "--migrations-dir", "native", "--format=json"}},
+	{name: "migrations status, JSON", target: clirun.Ptah, args: []string{"migrations", "status", "--db-url", "ADDRESS", "--migrations-dir", "native", "--format=json"}},
 	{name: "migrations log", target: clirun.Ptah, args: []string{"migrations", "log", "--db-url", "ADDRESS"}},
-	{name: "migrations log, JSON", target: clirun.Ptah, args: []string{"migrations", "log", "--db-url", "ADDRESS", "--json"}},
+	{name: "migrations log, JSON", target: clirun.Ptah, args: []string{"migrations", "log", "--db-url", "ADDRESS", "--format=json"}},
 	{name: "migrations plan", target: clirun.Ptah, args: []string{"migrations", "plan", "--db-url", "ADDRESS", "--root-dir", "models"}},
 	{name: "migrations generate", target: clirun.Ptah, args: []string{"migrations", "generate", "--db-url", "ADDRESS", "--root-dir", "models", "--migrations-dir", "generated"}},
 	{name: "migrations down", target: clirun.Ptah, args: []string{"migrations", "down", "--db-url", "ADDRESS", "--migrations-dir", "native", "--target", "0", "--confirm"}},
@@ -102,7 +102,7 @@ var successfulRuns = []struct {
 	{name: "schema inspect", target: clirun.Ptah, args: []string{"schema", "inspect", "--db-url", "ADDRESS"}},
 	{name: "schema compare", target: clirun.Ptah, args: []string{"schema", "compare", "--db-url", "ADDRESS", "--root-dir", "models"}},
 	{name: "schema plan, to a file", target: clirun.Ptah, args: []string{"schema", "plan", "--db-url", "ADDRESS", "--root-dir", "models", "--output", "plan.json"}},
-	{name: "schema plan, JSON", target: clirun.Ptah, args: []string{"schema", "plan", "--db-url", "ADDRESS", "--root-dir", "models", "--dry-run", "--json"}},
+	{name: "schema plan, JSON", target: clirun.Ptah, args: []string{"schema", "plan", "--db-url", "ADDRESS", "--root-dir", "models", "--dry-run", "--format=json"}},
 	{name: "compat migrate status", target: clirun.Compat, args: []string{"migrate", "status", "--url", "ADDRESS", "--dir", "file://migrations"}},
 	{name: "compat migrate status, JSON", target: clirun.Compat, args: []string{"migrate", "status", "--url", "ADDRESS", "--dir", "file://migrations", "--format", "{{ json . }}"}},
 	{name: "compat schema inspect", target: clirun.Compat, args: []string{"schema", "inspect", "--url", "ADDRESS"}},

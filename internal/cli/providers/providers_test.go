@@ -20,7 +20,7 @@ func TestProviderCatalogWithoutInstallations(t *testing.T) {
 	command := providers.NewCommand()
 	var out bytes.Buffer
 	command.SetOut(&out)
-	command.SetArgs([]string{"list", "--json"})
+	command.SetArgs([]string{"list", "--format=json"})
 	c.Assert(command.ExecuteContext(c.Context()), qt.IsNil)
 	var report struct {
 		Catalog       []providercatalog.Entry
@@ -42,7 +42,7 @@ func TestProviderCheckReportsStructuredMissingInstallation(t *testing.T) {
 			var out, stderr bytes.Buffer
 			command.SetOut(&out)
 			command.SetErr(&stderr)
-			command.SetArgs([]string{"check", "--provider-engine", entry.EngineID, "--json"})
+			command.SetArgs([]string{"check", "--provider-engine", entry.EngineID, "--format=json"})
 			c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 			var report struct {
 				Status     string
@@ -75,7 +75,7 @@ func TestProviderCheckRefusesAnIdentityWithoutANamespace(t *testing.T) {
 			var out, stderr bytes.Buffer
 			command.SetOut(&out)
 			command.SetErr(&stderr)
-			command.SetArgs([]string{"check", "--provider-config", manifest, "--provider-engine", "custom", "--json"})
+			command.SetArgs([]string{"check", "--provider-config", manifest, "--provider-engine", "custom", "--format=json"})
 
 			c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 
@@ -108,7 +108,7 @@ func TestProviderInstallRefusesBeforeDownloading(t *testing.T) {
 			var out, stderr bytes.Buffer
 			command.SetOut(&out)
 			command.SetErr(&stderr)
-			command.SetArgs(append(append([]string{"install"}, test.args...), "--json"))
+			command.SetArgs(append(append([]string{"install"}, test.args...), "--format=json"))
 			c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 			var report struct {
 				Status     string
@@ -157,7 +157,7 @@ func TestProviderListShowsLaunchOptions(t *testing.T) {
 			Status           string   `json:"status"`
 		} `json:"installations"`
 	}
-	c.Assert(json.Unmarshal(runProviders(c, "list", "--provider-config", manifest, "--json"), &report), qt.IsNil)
+	c.Assert(json.Unmarshal(runProviders(c, "list", "--provider-config", manifest, "--format=json"), &report), qt.IsNil)
 	c.Assert(report.Installations, qt.HasLen, 1)
 	c.Assert(report.Installations[0].Args, qt.DeepEquals, []string{"--config", "prod config.yaml", "", `say="hi"`, "it's", `back\slash`, "zw\u200bsp"})
 	c.Assert(report.Installations[0].WorkingDirectory, qt.Equals, directory)
@@ -213,7 +213,7 @@ func TestProviderListOmitsAbsentLaunchOptions(t *testing.T) {
 	c.Assert(os.WriteFile(manifest, []byte(`{"format_version":2,"providers":[{"provider_id":"example.org/custom","executable":`+
 		string(path)+`,"engines":[{"id":"custom"}]}]}`), 0o600), qt.IsNil)
 
-	c.Assert(string(runProviders(c, "list", "--provider-config", manifest, "--json")), qt.Not(qt.Matches), `(?s).*"(args|working_directory)".*`)
+	c.Assert(string(runProviders(c, "list", "--provider-config", manifest, "--format=json")), qt.Not(qt.Matches), `(?s).*"(args|working_directory)".*`)
 	c.Assert(string(runProviders(c, "list", "--provider-config", manifest)), qt.Contains, "example.org/custom\tunpinned\t"+executable+"\n")
 }
 

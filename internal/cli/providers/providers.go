@@ -16,6 +16,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/providercatalog"
 	"ptah.run/internal/providerconfig"
 	"ptah.run/internal/providerdiagnostic"
@@ -39,12 +40,9 @@ type options struct {
 
 func flags(command *cobra.Command, opts *options) {
 	command.Flags().StringVar(&opts.path, "provider-config", "", "Explicit trusted provider manifest")
-	command.Flags().BoolVar(&opts.json, "json", false, "Print one JSON document")
-	names := []string{"provider-config", "json"}
-	for _, name := range names {
-		if err := cmdflags.DisableEnvBinding(command.Flags(), name); err != nil {
-			panic(err)
-		}
+	outputformat.RegisterDocument(command.Flags(), &opts.json, "what the command found")
+	if err := cmdflags.DisableEnvBinding(command.Flags(), "provider-config"); err != nil {
+		panic(err)
 	}
 	cmdutil.ConfigureCommandArgs(command, cmdutil.NoPositionalArgs)
 }

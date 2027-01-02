@@ -83,7 +83,7 @@ func TestMigrationsPushStoreSchemas_DriftNeedsNoShadowDatabase(t *testing.T) {
 	c.Assert(stdout, qt.Contains, "Current version: 1\nExpected schema: stored with the migration directory\nPending migrations: 1\n")
 
 	run.exec(c, "ALTER TABLE users ADD COLUMN nickname TEXT")
-	code, stdout, _ = run.drift(c, "--json")
+	code, stdout, _ = run.drift(c, "--format=json")
 	c.Assert(code, qt.Equals, 1)
 	var report struct {
 		Check struct {

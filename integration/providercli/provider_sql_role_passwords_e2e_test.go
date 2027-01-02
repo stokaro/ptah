@@ -68,7 +68,7 @@ func TestNativeCLIPlansTheRolePasswordASQLReadingReturns(t *testing.T) {
 	schema := writeRoleSchema(c, f, "app", rolePasswordSecret)
 
 	planned := f.success(c, "plan", "--schema-file", schema, "--dry-run")
-	saved := f.success(c, "plan", "--schema-file", schema, "--output", f.planPath, "--json")
+	saved := f.success(c, "plan", "--schema-file", schema, "--output", f.planPath, "--format=json")
 	file, err := os.ReadFile(f.planPath)
 
 	c.Assert(err, qt.IsNil)

@@ -121,7 +121,7 @@ selectors that matched nothing on that target.
 
 ## Read the JSON report
 
-`--json` prints one document on standard output. Its fields:
+`--format json` prints one document on standard output. Its fields:
 
 | Field | What it holds |
 | --- | --- |
@@ -310,7 +310,7 @@ the target's heading, as in
 `Instance 2 of env "tenants": postgres://db2.example/app: Warning: ...`, so it
 names the database it is about.
 
-With `--json` the run prints one document with the `env` it selected and a
+With `--format json` the run prints one document with the `env` it selected and a
 `targets` list. Each entry holds:
 
 - `instance`: the target's position, from 1, in the `for_each` expansion;
@@ -415,7 +415,7 @@ jobs:
           status=0
           docker run --rm --network host -v "$PWD/migrations:/migrations:ro" \
             -e PTAH_DB_URL -e PTAH_SHADOW_DB ghcr.io/stokaro/ptah:<version> \
-            migrations drift --migrations-dir /migrations --json > report.json || status=$?
+            migrations drift --migrations-dir /migrations --format json > report.json || status=$?
           case "$status" in
             0) exit 0 ;;
             1) title="The production schema changed outside its migrations" ;;
@@ -466,7 +466,7 @@ spec:
               args:
                 - |
                   status=0
-                  ptah migrations drift --json > report.json || status=$?
+                  ptah migrations drift --format json > report.json || status=$?
                   [ "$status" -eq 0 ] && exit 0
                   [ -s report.json ] || echo "{\"error\":{\"message\":\"status $status and no report\"}}" > report.json
                   wget -q -O /dev/null --header 'Content-Type: application/json' \
@@ -614,7 +614,7 @@ every target. This surface forwards the `migration` block's `format`,
 same on every target or be given as a flag. `--url` or `PTAH_URL` over such an
 env is refused, because it would point every target at one database; leave both
 unset to report each target. The variables of the native flags, such as
-`PTAH_DB_URL`, `PTAH_SHADOW_DB` and `PTAH_JSON`, are not read here.
+`PTAH_DB_URL` and `PTAH_SHADOW_DB`, are not read here.
 
 With text output the exit codes match `ptah migrations drift`. The status is
 0 when every database matches its history, 1 when one differs and every

@@ -46,14 +46,14 @@ func newDriftExcludeRun(c *qt.C, project string) driftExcludeRun {
 	return run
 }
 
-// check runs `ptah migrations up --check-drift --json` from the project
+// check runs `ptah migrations up --check-drift --format json` from the project
 // directory, with no PTAH_* variable but env, and decodes the run document
 // from standard output.
 func (r driftExcludeRun) check(c *qt.C, env []string, args ...string) (migrator.RunResult, clirun.Result) {
 	c.Helper()
 	got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: r.projectDir, Env: append(clirun.WithoutPtahVariables(os.Environ()), env...)},
 		append([]string{"migrations", "up", "--db-url", r.target, "--migrations-dir", r.migrationsDir,
-			"--check-drift", "--shadow-db", r.shadow, "--json"}, args...)...)
+			"--check-drift", "--shadow-db", r.shadow, "--format=json"}, args...)...)
 	var result migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(got.Stdout), &result), qt.IsNil, historyComment(got))
 	return result, got

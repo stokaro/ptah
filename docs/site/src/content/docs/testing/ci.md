@@ -27,7 +27,7 @@ ptah schema validate --schema-file schema.sql --dialect postgres
 ptah migrations plan \
   --schema-file schema.sql \
   --db-url "$PTAH_DATABASE_URL" \
-  --report json --check-destructive
+  --format json --check-destructive
 ptah schema drift \
   --schema-file schema.sql \
   --db-url "$PTAH_DATABASE_URL"
@@ -112,8 +112,8 @@ jobs:
 Behind the scenes the action runs:
 
 ```bash
-ptah migrations plan --report text
-ptah migrations plan --report json --check-destructive
+ptah migrations plan --format text
+ptah migrations plan --format json --check-destructive
 ptah migrations lint --format json
 ```
 
@@ -422,7 +422,7 @@ machine-readable outputs it renders. Both are available to any platform:
 
 | Output | What it answers |
 | --- | --- |
-| `ptah migrations plan --report json --check-destructive` | Whether the plan is destructive, as a document rather than an exit code |
+| `ptah migrations plan --format json --check-destructive` | Whether the plan is destructive, as a document rather than an exit code |
 | `ptah migrations lint --format json` | Every finding, with rule, severity, file and line |
 
 `--format sarif`, `--format github-actions` and `--format gitlab` are the same

@@ -55,7 +55,7 @@ cannot install them.
 List the catalog without executing providers:
 
 ```console
-ptah providers list --json
+ptah providers list --format json
 ```
 
 The YDB entry reports its provider ID, repository and setup link. An empty
@@ -77,7 +77,7 @@ Set `provider_id` to `github.com/stokaro/ptah-ydb-plugin` and declare the canoni
 Check the copy that `ptah providers install ydb` stored. It needs no manifest:
 
 ```console
-ptah providers check --provider-engine ydb --json
+ptah providers check --provider-engine ydb --format json
 ```
 
 It checks the executable against the SHA-256 in the install record, starts
@@ -89,7 +89,7 @@ To check a manifest entry instead, given the reviewed manifest at
 
 ```console
 ptah providers check --provider-config providers.json \
-  --provider-engine ydb --json
+  --provider-engine ydb --format json
 ```
 
 A successful check reports `"status": "compatible"`. Read the

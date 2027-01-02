@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/providercommand"
 	"ptah.run/internal/cli/internal/webartifact"
 	"ptah.run/internal/cli/schemapull"
@@ -221,8 +222,7 @@ The JSON Schema output describes the parsed representation of every supported
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&format, "format", "json-schema", "Annotation metadata format: json-schema")
-	envbinding.BindAs(flags.Lookup("format"), "annotation-format")
+	outputformat.Register(flags, &format, "json-schema", "Annotation metadata format: json-schema")
 	flags.StringVar(&outPath, exportOutFlag, "", "Output JSON Schema file")
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
@@ -230,7 +230,7 @@ The JSON Schema output describes the parsed representation of every supported
 
 func runAnnotations(cmd *cobra.Command, format, outPath string) error {
 	if _, err := flagvalue.OneOf("format", format, "json-schema"); err != nil {
-		return cmdutil.Fail(cmd, cmdflags.WithEnvSource(cmd.Flags(), err, "format"))
+		return cmdutil.Fail(cmd, err)
 	}
 	runtime, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {

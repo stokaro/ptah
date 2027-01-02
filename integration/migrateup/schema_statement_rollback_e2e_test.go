@@ -82,10 +82,10 @@ func migrationsDir(c *qt.C, down string, bodies ...string) string {
 	return dir
 }
 
-// runUp runs `migrations up --json` and reads the document.
+// runUp runs `migrations up --format json` and reads the document.
 func (r *rollbackTarget) runUp(c *qt.C, dir string, extra ...string) (clirun.Result, migrator.RunResult) {
 	c.Helper()
-	args := append([]string{"migrations", "up", "--db-url", r.url, "--migrations-dir", dir, "--json"}, extra...)
+	args := append([]string{"migrations", "up", "--db-url", r.url, "--migrations-dir", dir, "--format=json"}, extra...)
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()}, args...)
 	var document migrator.RunResult
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &document), qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
@@ -97,7 +97,7 @@ func (r *rollbackTarget) runUp(c *qt.C, dir string, extra ...string) (clirun.Res
 func (r *rollbackTarget) dirtyRow(c *qt.C, dir string) *migrator.MigrationRevision {
 	c.Helper()
 	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-		"migrations", "status", "--db-url", r.url, "--migrations-dir", dir, "--json")
+		"migrations", "status", "--db-url", r.url, "--migrations-dir", dir, "--format=json")
 	var status migrator.MigrationStatus
 	c.Assert(json.Unmarshal([]byte(result.Stdout), &status), qt.IsNil, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 	return status.DirtyRevision

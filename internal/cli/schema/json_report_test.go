@@ -24,7 +24,7 @@ import (
 )
 
 // runSchemaStreamsWithInput is runSchemaStreams with stdin, for the one row
-// that answers the confirmation prompt. A --json caller parses one stream and
+// that answers the confirmation prompt. A --format json caller parses one stream and
 // a person reads the other, so the prompt has to be found on the second.
 func runSchemaStreamsWithInput(stdin string, args ...string) (stdout, stderr string, err error) {
 	cmd := schema.NewSchemaCommand()
@@ -139,7 +139,7 @@ func TestSchemaPlanJSONReportsTheSavedPlan(t *testing.T) {
 	planPath := filepath.Join(f.dir, "add-orders.plan.json")
 
 	stdout, stderr, err := runSchemaStreams("plan",
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--output", planPath, "--json")
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--output", planPath, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
@@ -158,7 +158,7 @@ func TestSchemaPlanJSONReportsTheSavedPlan(t *testing.T) {
 }
 
 // TestSchemaPlanJSONDigestNamesTheDocumentDryRunPrints holds the digest to the
-// bytes a caller can obtain without --json, which is what makes it an identity
+// bytes a caller can obtain without --format json, which is what makes it an identity
 // rather than a checksum of an encoding only the report ever held.
 func TestSchemaPlanJSONDigestNamesTheDocumentDryRunPrints(t *testing.T) {
 	c := qt.New(t)
@@ -168,7 +168,7 @@ func TestSchemaPlanJSONDigestNamesTheDocumentDryRunPrints(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 
 	stdout, stderr, err := runSchemaStreams("plan",
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--dry-run", "--json")
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--dry-run", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
@@ -185,7 +185,7 @@ func TestSchemaPlanJSONDigestNamesTheDocumentDryRunPrints(t *testing.T) {
 func TestSchemaPlanJSONIsByteStableAcrossReads(t *testing.T) {
 	c := qt.New(t)
 	f := newPlanFixture(c)
-	args := []string{"plan", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--dry-run", "--json"}
+	args := []string{"plan", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--dry-run", "--format=json"}
 
 	first, _, err := runSchemaStreams(args...)
 	c.Assert(err, qt.IsNil)
@@ -203,7 +203,7 @@ func TestSchemaPlanJSONReportsNoChanges(t *testing.T) {
 	t.Chdir(f.dir)
 
 	stdout, stderr, err := runSchemaStreams("plan",
-		"--db-url", f.dbURL, "--schema-file", synced, "--save", "--json")
+		"--db-url", f.dbURL, "--schema-file", synced, "--save", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(decodeOneDocument[atlasschema.PlanReport](c, stdout), qt.DeepEquals, atlasschema.PlanReport{
@@ -223,7 +223,7 @@ func TestSchemaPlanJSONReportsNoChanges(t *testing.T) {
 func TestSchemaPlanJSONReportsAProtectedTableRefusal(t *testing.T) {
 	c := qt.New(t)
 	f := newRowsFixture(c)
-	args := []string{"plan", "--db-url", f.dbURL, "--root-dir", f.entities, "--dry-run", "--json"}
+	args := []string{"plan", "--db-url", f.dbURL, "--root-dir", f.entities, "--dry-run", "--format=json"}
 
 	stdout, stderr, err := runSchemaStreams(append(args, "--protected-table", "regions")...)
 
@@ -289,7 +289,7 @@ func TestSchemaPlanJSONListsTheExcludeSelectorsThatMatchedNothing(t *testing.T) 
 			}
 
 			stdout, stderr, err := runSchemaStreams(append([]string{"plan",
-				"--db-url", f.dbURL, "--schema-file", schemaFiles[test.synced], "--dry-run", "--json",
+				"--db-url", f.dbURL, "--schema-file", schemaFiles[test.synced], "--dry-run", "--format=json",
 			}, test.exclude...)...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -309,7 +309,7 @@ func TestSchemaPlanJSONRefusedPlanListsTheExcludeSelectorsThatMatchedNothing(t *
 	f := newRowsFixture(c)
 
 	stdout, stderr, err := runSchemaStreams("plan", "--db-url", f.dbURL, "--root-dir", f.entities,
-		"--dry-run", "--json", "--protected-table", "regions", "--exclude", "nosuch")
+		"--dry-run", "--format=json", "--protected-table", "regions", "--exclude", "nosuch")
 
 	c.Assert(err, qt.ErrorMatches, `refusing to change protected table\(s\) regions: .*`)
 	report := decodeOneDocument[atlasschema.PlanReport](c, stdout)
@@ -342,7 +342,7 @@ func TestSchemaPlanJSONReportsAFailure(t *testing.T) {
 	f := newPlanFixture(c)
 
 	stdout, stderr, err := runSchemaStreams("plan",
-		"--db-url", f.dbURL, "--schema-file", filepath.Join(f.dir, "missing.sql"), "--dry-run", "--json")
+		"--db-url", f.dbURL, "--schema-file", filepath.Join(f.dir, "missing.sql"), "--dry-run", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, `error parsing schema file: schema file does not exist: .*missing\.sql`)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -356,7 +356,7 @@ func TestSchemaPlanJSONReportsAFailure(t *testing.T) {
 }
 
 // TestSchemaPlanWithoutJSONKeepsItsOutput pins the human output byte for byte,
-// on the stream it has always used. Callers that read it exist, and --json is
+// on the stream it has always used. Callers that read it exist, and --format json is
 // an addition beside it rather than a replacement for it.
 func TestSchemaPlanWithoutJSONKeepsItsOutput(t *testing.T) {
 	c := qt.New(t)
@@ -387,7 +387,7 @@ func TestSchemaApplyJSONReportsAnAppliedPlan(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{
@@ -414,7 +414,7 @@ func TestSchemaApplyJSONDryRunVerifiesThePlanAndChangesNothing(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--dry-run", "--json")
+		"--db-url", f.dbURL, "--plan", planPath, "--dry-run", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{
@@ -437,7 +437,7 @@ func TestSchemaApplyJSONReportsAStalePlan(t *testing.T) {
 	seedSQLite(c, f.dbPath, "CREATE TABLE drifted (id INTEGER PRIMARY KEY);")
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, "pre-planned migration is stale: .*")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -470,7 +470,7 @@ func TestSchemaApplyJSONReportsStaleRows(t *testing.T) {
 	seedSQLite(c, f.dbPath, "UPDATE regions SET name = 'Noreg' WHERE code = 'NO';")
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, "pre-planned migration is stale: the declared rows .*", qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -487,7 +487,7 @@ func TestSchemaApplyJSONReportsAProtectedTableRefusal(t *testing.T) {
 	f := newRowsFixture(c)
 
 	stdout, _, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--root-dir", f.entities, "--protected-table", "regions", "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--root-dir", f.entities, "--protected-table", "regions", "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, `refusing to change protected table\(s\) regions: .*`)
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{
@@ -505,7 +505,7 @@ func TestSchemaApplyJSONReportsNoChanges(t *testing.T) {
 	synced := writeSchemaSQLFile(c, f.dir, "synced.sql", "CREATE TABLE users (id INTEGER PRIMARY KEY);\n")
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--schema-file", synced, "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--schema-file", synced, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{
@@ -517,13 +517,13 @@ func TestSchemaApplyJSONReportsNoChanges(t *testing.T) {
 }
 
 // TestSchemaApplyJSONReportsADeclinedConfirmation keeps the prompt usable
-// under --json: it is written for a person, so it goes where a person reads.
+// under --format json: it is written for a person, so it goes where a person reads.
 func TestSchemaApplyJSONReportsADeclinedConfirmation(t *testing.T) {
 	c := qt.New(t)
 	f := newPlanFixture(c)
 
 	stdout, stderr, err := runSchemaStreamsWithInput("no\n", "apply",
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--json")
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -548,7 +548,7 @@ func TestSchemaApplyJSONReportsAConfirmedRollbackAsFailed(t *testing.T) {
 	c.Assert(os.WriteFile(planPath, document, 0o600), qt.IsNil)
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, "(?s)apply schema changes: .*", qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{
@@ -571,7 +571,7 @@ func TestSchemaApplyJSONReportsAFailureBeforeDispatch(t *testing.T) {
 	f := newPlanFixture(c)
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--plan", filepath.Join(f.dir, "missing.plan.json"), "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", filepath.Join(f.dir, "missing.plan.json"), "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, "read plan file: .*")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -613,7 +613,7 @@ func TestSchemaApplyJSONReportsAComputedPlanRollbackAsFailed(t *testing.T) {
 		"CREATE TABLE users (id INTEGER PRIMARY KEY, age INTEGER CHECK (age > 0));\n")
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", "sqlite://"+dbPath, "--schema-file", schemaPath, "--auto-approve", "--json")
+		"--db-url", "sqlite://"+dbPath, "--schema-file", schemaPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, `(?s)apply schema changes: .*CHECK constraint failed.*`, qt.Commentf("stderr:\n%s", stderr))
 	report := decodeOneDocument[atlasschema.ApplyReport](c, stdout)
@@ -635,10 +635,10 @@ func TestSchemaApplyJSONRefusesEdit(t *testing.T) {
 	c.Setenv("EDITOR", filepath.Join(f.dir, "no-such-editor"))
 
 	stdout, stderr, err := runSchemaStreams("apply",
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--edit", "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--edit", "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches,
-		`--edit cannot be combined with --json: the JSON document is read by a program, and --edit waits for a person in an editor`)
+		`--edit cannot be combined with --format json: the JSON document is read by a program, and --edit waits for a person in an editor`)
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{
 		ContractVersion: atlasschema.ApplyReportContractVersion,
@@ -659,7 +659,7 @@ func (panicOnWrite) Write([]byte) (int, error) {
 }
 
 // TestSchemaPlanJSONReportsAPanicAsFailed is the document a panicking plan
-// still owes. Under --json the first thing written for a person is the plan
+// still owes. Under --format json the first thing written for a person is the plan
 // block on standard error, ahead of the file, so the panic lands in the middle
 // of the run. The panic goes on to the caller, which is what makes the process
 // report an internal error and exit 2.
@@ -671,7 +671,7 @@ func TestSchemaPlanJSONReportsAPanicAsFailed(t *testing.T) {
 	var stdout bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(panicOnWrite{})
-	cmd.SetArgs([]string{"plan", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--output", planPath, "--json"})
+	cmd.SetArgs([]string{"plan", "--db-url", f.dbURL, "--schema-file", f.schemaPath, "--output", planPath, "--format=json"})
 
 	c.Assert(func() { _ = cmd.Execute() }, qt.PanicMatches, "standard error refused the write")
 	c.Assert(decodeOneDocument[atlasschema.PlanReport](c, stdout.String()), qt.DeepEquals, atlasschema.PlanReport{
@@ -725,7 +725,7 @@ func TestSchemaApplyJSONReportsASimulationFailure(t *testing.T) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	seedSQLite(c, dbPath, "INSERT INTO countries (code) VALUES ('NO');")
 	c.Assert(os.WriteFile(citiesFile, []byte("- id: 1\n  country: NO\n"), 0o600), qt.IsNil)
-	args := []string{"apply", "--db-url", dbURL, "--root-dir", entities, "--auto-approve", "--json"}
+	args := []string{"apply", "--db-url", dbURL, "--root-dir", entities, "--auto-approve", "--format=json"}
 
 	stdout, stderr, err := runSchemaStreams(append(args, "--dev-url", "sqlite://"+filepath.Join(dir, "dev.db"))...)
 
@@ -769,7 +769,7 @@ func TestSchemaVerbsReportTheirWorkFinished(t *testing.T) {
 	planCtx, planFinished := cmdutil.WithWorkReport(c.Context())
 
 	_, stderr, err := runSchemaStreamsContext(planCtx, "plan",
-		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--output", planPath, "--json")
+		"--db-url", f.dbURL, "--schema-file", f.schemaPath, "--output", planPath, "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(planFinished(), qt.IsTrue)
@@ -777,7 +777,7 @@ func TestSchemaVerbsReportTheirWorkFinished(t *testing.T) {
 	applyCtx, applyFinished := cmdutil.WithWorkReport(c.Context())
 
 	stdout, stderr, err := runSchemaStreamsContext(applyCtx, "apply",
-		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", planPath, "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout).Outcome, qt.Equals, atlasschema.ApplyOutcomeApplied)
@@ -793,7 +793,7 @@ func TestSchemaApplyDoesNotReportAFailedRunFinished(t *testing.T) {
 	ctx, finished := cmdutil.WithWorkReport(c.Context())
 
 	_, _, err := runSchemaStreamsContext(ctx, "apply",
-		"--db-url", f.dbURL, "--plan", filepath.Join(f.dir, "missing.plan.json"), "--auto-approve", "--json")
+		"--db-url", f.dbURL, "--plan", filepath.Join(f.dir, "missing.plan.json"), "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, "read plan file: .*")
 	c.Assert(finished(), qt.IsFalse)

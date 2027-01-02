@@ -95,7 +95,7 @@ func TestNativeCLIRefusesATableClauseTheProviderRefuses_FailurePath(t *testing.T
 			resolved, err := pathguard.ResolveCLIPath(schema)
 			c.Assert(err, qt.IsNil)
 
-			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--json")
+			_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", schema, "--output", f.planPath, "--format=json")
 
 			c.Assert(code, qt.Equals, 2)
 			c.Assert(diagnostics, qt.Contains, "read SQL schema file "+resolved+test.at+" table clause of ")

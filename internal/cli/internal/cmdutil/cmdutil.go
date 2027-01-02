@@ -13,6 +13,7 @@ import (
 
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/flagvalue"
 )
 
 const (
@@ -290,7 +291,14 @@ func Fail(cmd *cobra.Command, err error) error {
 // FlagErrorFunc reports a cobra flag-parse error (unknown flag, bad value)
 // with a printed message and exit code 2, matching every other usage error.
 // Install it with cmd.SetFlagErrorFunc.
+//
+// A flag that reads its word as it is parsed refuses in the words of
+// [flagvalue.OneOf], without the text the parser puts in front, so the refusal
+// reads as it does for a flag the command checks later.
 func FlagErrorFunc(cmd *cobra.Command, err error) error {
+	if refusal, ok := errors.AsType[*flagvalue.Refusal](err); ok {
+		err = refusal
+	}
 	return Fail(cmd, err)
 }
 

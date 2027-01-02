@@ -65,7 +65,7 @@ func TestSchemaApplyRefusesARoutineOwnerItMayNotGiveE2E(t *testing.T) {
 					[]string{routine.held, routine.give, "ALTER SCHEMA public OWNER TO {applier}"}))...)
 				before := target.routines(c)
 
-				got := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--auto-approve", "--json",
+				got := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--auto-approve", "--format=json",
 					"--schema-file", target.schemaFile(c, viewOwnerBody, routine.declared))
 
 				c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

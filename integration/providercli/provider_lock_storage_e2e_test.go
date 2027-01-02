@@ -22,7 +22,7 @@ func TestProviderLockStorage_HappyPath(t *testing.T) {
 	f.plan(c)
 	c.Assert(tables(c, f.databasePath), qt.HasLen, 0)
 
-	out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", out, diagnostics))
 	c.Assert(out, qt.Contains, `"outcome": "applied"`)
@@ -39,7 +39,7 @@ func TestProviderLockStorage_FailurePath(t *testing.T) {
 	f.plan(c)
 	createTable(c, f.databasePath, "accounts")
 
-	out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--json")
+	out, diagnostics, code := f.run(c, c.Context(), "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve", "--format=json")
 
 	c.Assert(code, qt.Equals, 2, qt.Commentf("%s\n%s", out, diagnostics))
 	c.Assert(out, qt.Contains, `"code": "stale-plan"`)

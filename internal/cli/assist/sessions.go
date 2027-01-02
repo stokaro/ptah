@@ -12,6 +12,7 @@ import (
 	"ptah.run/internal/assistsession"
 	"ptah.run/internal/cli/internal/agentflags"
 	"ptah.run/internal/cli/internal/cmdutil"
+	"ptah.run/internal/cli/internal/outputformat"
 )
 
 // olderThanFlag names the prune window.
@@ -34,7 +35,7 @@ type sessionsOptions struct {
 func registerSessionsFlags(cmd *cobra.Command, opts *sessionsOptions) {
 	cmd.Flags().StringVar(&opts.workspace, agentflags.WorkspaceFlag, "",
 		"Project whose sessions to work with; the working directory when omitted")
-	cmd.Flags().StringVar(&opts.format, formatFlag, formatText, "Output format: text or json")
+	outputformat.Register(cmd.Flags(), &opts.format, formatText, "Output format: text or json")
 }
 
 // newSessionsCommand returns the sessions namespace.

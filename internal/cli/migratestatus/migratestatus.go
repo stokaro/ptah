@@ -24,6 +24,7 @@ import (
 	"ptah.run/internal/cli/internal/exitcode"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/reporttext"
 	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/dblock"
@@ -43,7 +44,6 @@ const (
 	dirFormatFlag  = "dir-format"
 	atlasEnvFlag   = "atlas-env"
 	verboseFlag    = "verbose"
-	jsonFlag       = "json"
 	exitCodeFlag   = "exit-code"
 	plainHTTPFlag  = "plain-http"
 	verifySumFlag  = "verify-sum"
@@ -98,7 +98,7 @@ migrations or for debugging migration issues.`,
 // Command is the command a status document names.
 const Command = "migrations status"
 
-// NewFailureDocument is what `migrations status --json` prints when it fails
+// NewFailureDocument is what `migrations status --format json` prints when it fails
 // with err: the status contract version, the command and the error, and none
 // of the status fields. A run that connected before it failed adds the
 // server's dialect. A document carrying error is never a status.
@@ -106,7 +106,7 @@ func NewFailureDocument(err error) errorkind.Failure {
 	return errorkind.NewFailure(migrator.StatusContractVersion, Command, err)
 }
 
-// statusDocument is the one document a --json run prints on standard output:
+// statusDocument is the one document a --format json run prints on standard output:
 // the status when the run read one, and the failure otherwise. A failure that
 // follows the status, such as the --exit-code verdict, adds no second one.
 type statusDocument struct {
@@ -160,8 +160,8 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	opts.RegisterFlags(flags)
 	opts.RegisterDirectoryFlags(flags, revisiontarget.PublishedDirUsage)
 	flags.BoolVar(&opts.verbose, verboseFlag, false, "Enable verbose output with detailed migration information")
-	flags.BoolVar(&opts.jsonOutput, jsonFlag, false,
-		"Print the status as one JSON document, or the failure when the status cannot be read")
+	outputformat.RegisterDocument(flags, &opts.jsonOutput,
+		"the status, or the failure when the status cannot be read")
 	flags.BoolVar(&opts.exitOnPending, exitCodeFlag, false,
 		"Exit with 1 when the database is not up to date with the migration directory")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
@@ -248,7 +248,7 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	// The provenance qualifier rides along, so status cannot claim more for a
 	// movable OCI tag than `up` does.
 	//
-	// The warning goes to standard error under --json, because a `Warning:`
+	// The warning goes to standard error under --format json, because a `Warning:`
 	// line on standard output would corrupt the document a caller is parsing.
 	//
 	// The escape-hatch policy is resolved here rather than at the top of the
@@ -359,10 +359,10 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 // integrityEmitter selects where the integrity gate's operator-facing output
 // goes.
 //
-// Everything else this verb prints for a human is suppressed under --json by
+// Everything else this verb prints for a human is suppressed under --format json by
 // the output branch at the end of the run, but the gate speaks BEFORE that
 // branch is reached and cannot be routed the same way. Writing its provenance
-// warning to standard output under --json would put a `Warning:` line in front
+// warning to standard output under --format json would put a `Warning:` line in front
 // of the document a caller is parsing, which is a worse failure than the
 // warning is a help: the caller sees a JSON parse error rather than the
 // unpinned tag the warning is about.

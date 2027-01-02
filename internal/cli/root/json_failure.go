@@ -9,7 +9,7 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/exitcode"
-	"ptah.run/internal/flagvalue"
+	"ptah.run/internal/cli/internal/outputformat"
 )
 
 type reportWriter struct {
@@ -28,16 +28,21 @@ func (w *reportWriter) Write(p []byte) (int, error) {
 // Install only on native verbs. Cobra rejects invalid command lines before
 // RunE, when there is no run to report. Some failures already carry a full
 // report, such as a vulnerability assessment with an unavailable target.
-func installJSONFailures(cmd *cobra.Command) {
+//
+// The same runs name the variables that look as if they chose the format. The
+// compatibility surface reads PTAH_FORMAT, so the notice belongs here and not in
+// the verbs it shares.
+func installOutputFormat(cmd *cobra.Command) {
 	for _, child := range cmd.Commands() {
-		installJSONFailures(child)
+		installOutputFormat(child)
 	}
 	run := cmd.RunE
-	if run == nil {
+	if run == nil || cmd.Flags().Lookup(outputformat.FlagName) == nil {
 		return
 	}
 	cmd.RunE = func(verb *cobra.Command, args []string) error {
-		if !jsonRequested(verb) {
+		outputformat.ReportIgnoredVariables(verb.ErrOrStderr())
+		if !outputformat.Requested(verb.Flags()) {
 			return run(verb, args)
 		}
 		out := &reportWriter{Writer: verb.OutOrStdout()}
@@ -51,12 +56,4 @@ func installJSONFailures(cmd *cobra.Command) {
 		cmdutil.WriteJSONFailure(verb, strings.TrimPrefix(verb.CommandPath(), "ptah "), err)
 		return err
 	}
-}
-
-func jsonRequested(cmd *cobra.Command) bool {
-	flags := cmd.Flags()
-	enabled, _ := flags.GetBool("json")
-	format, _ := flags.GetString("format")
-	report, _ := flags.GetString("report")
-	return enabled || flagvalue.Is(format, "json") || flagvalue.Is(report, "json")
 }

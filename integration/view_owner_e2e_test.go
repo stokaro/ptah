@@ -343,7 +343,7 @@ const missingOwnerRefusal = `ALTER VIEW "public"."my_docs" OWNER TO "ptah_vo_mis
 // role on the server is, beside a table the plan would create first. The
 // refusal comes before any statement is sent, so the table is not created, and
 // it names the statement and the role rather than the server's SQLSTATE 42704.
-// The --json document says refused rather than failed, with the code and the
+// The --format json document says refused rather than failed, with the code and the
 // owner a caller acts on.
 func TestSchemaApplyRefusesAnOwnerTheServerDoesNotHoldE2E(t *testing.T) {
 	for _, engine := range viewOwnerEngines {
@@ -352,7 +352,7 @@ func TestSchemaApplyRefusesAnOwnerTheServerDoesNotHoldE2E(t *testing.T) {
 			target := newViewOwnerTarget(c, engine)
 
 			got := target.apply(c, target.schemaFile(c, viewOwnerBody,
-				"CREATE TABLE extra (id integer PRIMARY KEY);\nALTER VIEW my_docs OWNER TO ptah_vo_missing;\n"), "--json")
+				"CREATE TABLE extra (id integer PRIMARY KEY);\nALTER VIEW my_docs OWNER TO ptah_vo_missing;\n"), "--format=json")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 			c.Assert(got.Stderr, qt.Contains, missingOwnerRefusal)
@@ -373,7 +373,7 @@ func TestSchemaApplyRefusesAnOwnerTheServerDoesNotHoldE2E(t *testing.T) {
 // on a dev database Ptah does not start. Its roles are the dev server's own, so
 // the rehearsal refuses first, says where to create the role or that a
 // docker:// dev URL brings the target's roles, and the target is untouched.
-// The --json document names the failed rehearsal and no owner: the dev
+// The --format json document names the failed rehearsal and no owner: the dev
 // server's roles answered, not the target's.
 func TestSchemaApplyRefusesAnOwnerOnANamedDevDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
@@ -381,7 +381,7 @@ func TestSchemaApplyRefusesAnOwnerOnANamedDevDatabaseE2E(t *testing.T) {
 	dev := postgresScratchDevURL(c, "ptah_view_owner_dev")
 
 	got := target.apply(c, target.schemaFile(c, viewOwnerBody, "ALTER VIEW my_docs OWNER TO ptah_vo_missing;\n"),
-		"--dev-url", dev, "--json")
+		"--dev-url", dev, "--format=json")
 
 	c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
 	c.Assert(got.Stderr, qt.Contains, "dev database simulation failed during plan: "+missingOwnerRefusal+
@@ -474,13 +474,13 @@ type viewOwnerTransfer struct {
 	refusal map[string]string
 	// owner is who owns my_docs before and after the refused apply.
 	owner string
-	// code is the refusal code the --json document names, and refused the
+	// code is the refusal code the --format json document names, and refused the
 	// owner it names on each engine, by engine name.
 	code    string
 	refused map[string]viewOwnerRefusal
 }
 
-// viewOwnerRefusal is the owner a refusal of the --json document names. Its
+// viewOwnerRefusal is the owner a refusal of the --format json document names. Its
 // statement, role and connected role hold the placeholders of
 // [viewOwnerTarget] and [viewOwnerApplier].
 type viewOwnerRefusal struct {
@@ -510,7 +510,7 @@ type ownerRefusalDocument struct {
 	} `json:"refusal"`
 }
 
-// readOwnerRefusal decodes the document `schema apply --json` printed.
+// readOwnerRefusal decodes the document `schema apply --format json` printed.
 func readOwnerRefusal(c *qt.C, got clirun.Result) ownerRefusalDocument {
 	c.Helper()
 	var document ownerRefusalDocument
@@ -628,7 +628,7 @@ const refusalNoCreate = `ALTER VIEW "public"."my_docs" OWNER TO "{other}" gives 
 // SQLSTATE 42501 after the statements before it ran, a rebuild's DROP VIEW
 // among them. Ptah asks the server first and refuses before any statement,
 // naming the view, the role, the connected role and both ways out, so my_docs
-// keeps its oid and its owner. The --json document says refused rather than
+// keeps its oid and its owner. The --format json document says refused rather than
 // failed, with the code and the owner a caller acts on.
 func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveE2E(t *testing.T) {
 	for _, engine := range viewOwnerEngines {
@@ -639,7 +639,7 @@ func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveE2E(t *testing.T) {
 				target := newViewOwnerTarget(c, engine, applier.statements(slices.Concat(viewOwnerApplierGrants, transfer.held[engine.name]))...)
 				objects := target.objectIDs(c)
 
-				got := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--auto-approve", "--json",
+				got := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--auto-approve", "--format=json",
 					"--schema-file", target.schemaFile(c, transfer.body, transfer.owners))
 
 				c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))
@@ -661,7 +661,7 @@ func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveE2E(t *testing.T) {
 // rehearses the rebuild on a dev database first, as a role that may give the
 // view to anyone. The rehearsal passes, and the target, applied as the
 // applier, refuses as it does without one: the plan was not applied, and
-// my_docs keeps its oid and its owner. The --json document names the target's
+// my_docs keeps its oid and its owner. The --format json document names the target's
 // refusal, not a failed rehearsal.
 func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveOnADevDatabaseE2E(t *testing.T) {
 	c := qt.New(t)
@@ -671,7 +671,7 @@ func TestSchemaApplyRefusesAnOwnerTheConnectionMayNotGiveOnADevDatabaseE2E(t *te
 	objects := target.objectIDs(c)
 	dev := postgresScratchDevURL(c, "ptah_view_owner_dev")
 
-	got := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--auto-approve", "--dev-url", dev, "--json",
+	got := runPtahIn(c, "schema", "apply", "--db-url", applier.url(c, target), "--auto-approve", "--dev-url", dev, "--format=json",
 		"--schema-file", target.schemaFile(c, transfer.body, transfer.owners))
 
 	c.Assert(got.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", got.Stdout, got.Stderr))

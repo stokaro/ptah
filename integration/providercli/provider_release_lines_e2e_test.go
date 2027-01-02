@@ -25,7 +25,7 @@ func TestProviderReportsItsReleaseLines(t *testing.T) {
 func TestProviderCheckListsReleaseLines(t *testing.T) {
 	c := qt.New(t)
 	f := newProviderCLI(c, migrationProviderCommandSpec(c, "devdb"))
-	out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+	out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	var report struct {
 		ReleaseLines []providerhost.ReleaseLine `json:"release_lines"`
@@ -42,7 +42,7 @@ func TestProviderCheckListsALinkedReleaseLine(t *testing.T) {
 	spec := migrationProviderCommandSpec(c, "devdb")
 	spec.Environment = append(spec.Environment, "FIXTURE_RELEASE_LINES=linked")
 	f := newProviderCLI(c, spec)
-	out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--json"})
+	out, stderr, code := executeProviderCLI(c.Context(), []string{"providers", "check", "--provider-config", f.manifestPath, "--provider-engine", "fixture", "--format=json"})
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	var report struct {
 		ReleaseLines []providerhost.ReleaseLine `json:"release_lines"`

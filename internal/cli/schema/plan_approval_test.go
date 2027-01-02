@@ -208,7 +208,7 @@ func TestSchemaApplyRequireApprovalExecutesTheBytesItVerified(t *testing.T) {
 	cmd.SetIn(strings.NewReader(""))
 	cmd.SetArgs([]string{"apply",
 		"--db-url", f.dbURL, "--plan", planPath, "--require-approval",
-		"--allowed-signers", signersPath(approverDir), "--auto-approve", "--json"})
+		"--allowed-signers", signersPath(approverDir), "--auto-approve", "--format=json"})
 
 	err = cmd.Execute()
 
@@ -239,7 +239,7 @@ func TestSchemaApplyJSONReportsAnUnapprovedPlanAsFailed(t *testing.T) {
 
 	stdout, stderr, err := runSchemaStreams("apply",
 		"--db-url", f.dbURL, "--plan", planPath, "--require-approval",
-		"--allowed-signers", signersPath(approverDir), "--auto-approve", "--json")
+		"--allowed-signers", signersPath(approverDir), "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, `--require-approval: .*add-orders\.plan\.json carries no approval; sign it with `+"`ptah schema approve`")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -271,7 +271,7 @@ func TestSchemaApplyJSONReportsAPlanEditedAfterApprovalAsFailed(t *testing.T) {
 
 	stdout, _, err := runSchemaStreams("apply",
 		"--db-url", f.dbURL, "--plan", planPath, "--require-approval",
-		"--allowed-signers", signersPath(approverDir), "--auto-approve", "--json")
+		"--allowed-signers", signersPath(approverDir), "--auto-approve", "--format=json")
 
 	c.Assert(err, qt.ErrorMatches, `--require-approval: approval does not verify against .*: either the plan changed after it was approved.*`)
 	c.Assert(decodeOneDocument[atlasschema.ApplyReport](c, stdout), qt.DeepEquals, atlasschema.ApplyReport{

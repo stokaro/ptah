@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/envbinding"
 	"ptah.run/internal/errorkind"
@@ -28,8 +29,8 @@ const envPrefix = "PTAH"
 // in the background.
 const pipeDrainDelay = 5 * time.Second
 
-// processExecutor runs each target as `ptah migrations up --json` and reads
-// each back as `ptah migrations status --json`, in processes of their own.
+// processExecutor runs each target as `ptah migrations up --format json` and reads
+// each back as `ptah migrations status --format json`, in processes of their own.
 type processExecutor struct {
 	// program is the ptah binary running the rollout.
 	program string
@@ -45,7 +46,7 @@ type processExecutor struct {
 	relay *syncWriter
 }
 
-// Apply runs `ptah migrations up --json` against target and returns its run
+// Apply runs `ptah migrations up --format json` against target and returns its run
 // document.
 func (e *processExecutor) Apply(ctx context.Context, target migrationrollout.Target) migrationrollout.Result {
 	args := e.arguments("up", target)
@@ -66,7 +67,7 @@ func (e *processExecutor) Apply(ctx context.Context, target migrationrollout.Tar
 	return migrationrollout.Result{Run: &run}
 }
 
-// Inspect reads target's revision state with `ptah migrations status --json`.
+// Inspect reads target's revision state with `ptah migrations status --format json`.
 func (e *processExecutor) Inspect(ctx context.Context, target migrationrollout.Target) (*migrator.MigrationStatus, error) {
 	stdout, err := e.run(ctx, target, e.arguments("status", target))
 	if err != nil {
@@ -94,7 +95,7 @@ func (e *processExecutor) arguments(verb string, target migrationrollout.Target)
 	args := []string{
 		"migrations", verb,
 		"--migrations-dir", e.location,
-		"--json",
+		"--format=json",
 		// A JSON log shares standard output with the document; text logs go
 		// to standard error, which the rollout relays.
 		"--log-format=text",
@@ -153,8 +154,10 @@ func (e *processExecutor) run(ctx context.Context, target migrationrollout.Targe
 // without any variable a target's url_env names. A run, and every hook or
 // config program it starts, would otherwise hold the credentials of every
 // other target in the plan; [targetEnvironment] gives each run back its own.
+// The variables that choose no output format go too: the rollout has reported
+// them, and each run would report them again.
 func childEnvironment(environ []string, plan migrationrollout.Plan) []string {
-	dropped := []string{envbinding.Name(envPrefix, "db-url")}
+	dropped := append([]string{envbinding.Name(envPrefix, "db-url")}, outputformat.Variables...)
 	for _, stage := range plan.Stages {
 		for _, target := range stage.Targets {
 			if target.URLEnv != "" {

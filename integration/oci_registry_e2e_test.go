@@ -194,7 +194,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		"migrations", "status",
 		"--db-url", databaseURL,
 		"--migrations-dir", firstDigestReference,
-		"--json",
+		"--format=json",
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("status output:\n%s", statusOutput))
@@ -470,7 +470,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 		"migrations", "plan",
 		"--schema-file", schemaDigestReference,
 		"--db-url", databaseURL,
-		"--report", "json",
+		"--format", "json",
 		"--attach",
 		"--plain-http",
 	)
@@ -526,7 +526,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 		"migrations", "plan",
 		"--schema-file", destructiveDigestReference,
 		"--db-url", databaseURL,
-		"--report", "json",
+		"--format", "json",
 		"--check-destructive",
 		"--attach",
 		"--plain-http",

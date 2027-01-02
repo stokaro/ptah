@@ -44,7 +44,7 @@ func TestProviderSetupFailurePreservesMigrationJSON(t *testing.T) {
 			var out, diagnostics bytes.Buffer
 			command.SetOut(&out)
 			command.SetErr(&diagnostics)
-			command.SetArgs([]string{verb, "--provider-engine=", "--json"})
+			command.SetArgs([]string{verb, "--provider-engine=", "--format=json"})
 			c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 			c.Assert(diagnostics.String(), qt.Contains, "requires an engine ID")
 			var result map[string]any
@@ -72,7 +72,7 @@ func TestProviderMigrationSetupReportsOfficialInstallation(t *testing.T) {
 				var out, diagnostics bytes.Buffer
 				command.SetOut(&out)
 				command.SetErr(&diagnostics)
-				command.SetArgs([]string{verb, "--provider-engine", entry.EngineID, "--json"})
+				command.SetArgs([]string{verb, "--provider-engine", entry.EngineID, "--format=json"})
 				c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 				var report struct {
 					Diagnostic providerdiagnostic.Diagnostic `json:"provider_diagnostic"`
@@ -97,7 +97,7 @@ func TestProviderSetupFailureIsTheVerbsFailureDocument(t *testing.T) {
 		var out bytes.Buffer
 		command.SetOut(&out)
 		command.SetErr(&bytes.Buffer{})
-		command.SetArgs([]string{verb, "--provider-engine=", "--json"})
+		command.SetArgs([]string{verb, "--provider-engine=", "--format=json"})
 		c.Assert(command.ExecuteContext(c.Context()), qt.IsNotNil)
 		return out.String()
 	}

@@ -178,7 +178,7 @@ for the JSON form. Use that exact artifact in every later step:
 ptah migrations status \
   --db-url "$DATABASE_URL" \
   --migrations-dir "$MIGRATIONS" \
-  --json
+  --format json
 
 ptah migrations up \
   --db-url "$DATABASE_URL" \
@@ -257,8 +257,8 @@ rejected without being overwritten, including one that appears during the pull.
 
 `--skip-validation` is for a step that holds registry credentials and must not
 report what an artifact says. A file the format does not read is then reported
-by the next command that reads the directory, such as `migrations status --json`. Every check of the artifact
-itself still runs, and an artifact with no migration file is still refused. `--json`
+by the next command that reads the directory, such as `migrations status --format json`. Every check of the artifact
+itself still runs, and an artifact with no migration file is still refused. `--format json`
 adds `"unvalidated": true`, and a Git or HTTPS reference refuses the flag.
 
 ## Understand deployment reporting
@@ -302,7 +302,7 @@ SCHEMA=oci://ghcr.io/acme/app-schema@sha256:0123456789abcdef0123456789abcdef0123
 ptah migrations plan \
   --schema-file "$SCHEMA" \
   --db-url "$DATABASE_URL" \
-  --report json \
+  --format json \
   --attach
 ```
 
@@ -618,7 +618,7 @@ when the other cannot be: an HCL without its row layer reads like an artifact
 that declares no rows.
 
 Release checks stay in the artifact. The receipt then prints a `Not written`
-line with the `ptah db verify --checks` reference that runs them, and `--json`
+line with the `ptah db verify --checks` reference that runs them, and `--format json`
 lists `checks.sql` under `unwritten`.
 
 ### Pull without reading the schema

@@ -115,7 +115,7 @@ func TestSchemaApplyE2E_ThePromptReadsThePlansRating(t *testing.T) {
 }
 
 // TestSchemaApplyE2E_TheRatingStaysBesideThePrompt holds the runs that read the
-// prompt some other way: --json keeps its document, a run with no input fails as it
+// prompt some other way: --format json keeps its document, a run with no input fails as it
 // does without a rating, and a dry run has no prompt.
 func TestSchemaApplyE2E_TheRatingStaysBesideThePrompt(t *testing.T) {
 	for _, engine := range promptEngines() {
@@ -124,7 +124,7 @@ func TestSchemaApplyE2E_TheRatingStaysBesideThePrompt(t *testing.T) {
 			_, address, narrowing, _ := newPromptDatabase(c, engine)
 			args := []string{"schema", "apply", "--db-url", address, "--schema-file", narrowing}
 
-			asJSON := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Stdin: "no\n"}, append(args, "--json")...)
+			asJSON := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Stdin: "no\n"}, append(args, "--format=json")...)
 			c.Assert(asJSON.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", asJSON.Stderr))
 			var report struct {
 				Outcome string `json:"outcome"`
