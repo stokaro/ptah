@@ -134,9 +134,13 @@ func assignedSelfReferencingForeignKeys(
 	return assigned
 }
 
+// foreignKeyOwnerTable is the table of a qualified name, which is how
+// [schemamodel.Database.SelfReferencingForeignKeys] is keyed. A bare name is a
+// table without a schema: read as the name alone, `users` would also be
+// app.users, whose key of the same column has another name.
 func foreignKeyOwnerTable(tables []schemamodel.Table, tableName string) *schemamodel.Table {
 	for i := range tables {
-		if tables[i].QualifiedName() == tableName || tables[i].Name == tableName {
+		if tables[i].QualifiedName() == tableName {
 			return &tables[i]
 		}
 	}

@@ -22,12 +22,12 @@ type ForeignKeys struct {
 }
 
 // ForeignKeysOf returns the builder for a plan for diff on dialect. A reference
-// without a schema is read in the default schema the comparison's connection
-// reported, or the dialect's where none did.
+// is read by the names and the schemas the comparison's connection reported, or
+// the dialect's where none did.
 func ForeignKeysOf(diff *difftypes.SchemaDiff, dialect string) ForeignKeys {
 	return ForeignKeys{
 		declared: diff.DeclaredTables,
-		scope:    tablelookup.ScopeOf(dialect, diff.EffectiveIdentifierSemantics(dialect).DefaultSchema),
+		scope:    tablelookup.SessionScopeOf(dialect, diff.EffectiveIdentifierSemantics(dialect)),
 	}
 }
 
@@ -39,24 +39,32 @@ func ForeignKeysOf(diff *difftypes.SchemaDiff, dialect string) ForeignKeys {
 // A field with foreign= and no foreign_key_name= declares a foreign key like any
 // other. It gets the name [schemaprep.GenerateForeignKeyName] derives, which is
 // the one the comparison looks for and a later drop needs.
+//
+// Whether a field's key is one a table has on itself is asked of the same rule
+// that fills [difftypes.TableCreation.SelfReferencingForeignKeys]
+// ([tablelookup.ReferencesItself]). A creation that lists none adds no such key:
+// a rollback gives them back with the constraints it restores. One that lists a
+// key the target reads as a key to another table has that key once.
 func (f ForeignKeys) OfNewTables(created difftypes.TableChanges) []ast.Node {
 	var nodes []ast.Node
 	for _, creation := range created.InDependencyOrder() {
 		table := creation.Table
+		added := make(map[columnKey]bool)
 		for _, field := range creation.Fields {
 			if field.StructName != table.StructName {
 				continue
 			}
 			ref := modelast.ForeignKeyReference(field.Foreign)
-			if ref == nil || tablelookup.ResolveReference(f.declared, table, ref.Table, f.scope) == table.QualifiedName() {
+			if ref == nil || tablelookup.ReferencesItself(f.declared, table, ref.Table, f.scope) {
 				continue
 			}
+			added[columnKeyOf(table, field.ForeignKeyName, field.Name)] = true
 			modelast.WithFieldReferenceClauses(ref, field)
 			nodes = append(nodes, f.add(table, table.QualifiedName(), field.ForeignKeyName, field.Name, ref))
 		}
 		for _, self := range creation.SelfReferencingForeignKeys {
 			ref := modelast.ForeignKeyReference(self.Foreign)
-			if ref == nil {
+			if ref == nil || added[columnKeyOf(table, self.ForeignKeyName, self.FieldName)] {
 				continue
 			}
 			modelast.WithSelfReferenceClauses(ref, self)
@@ -86,8 +94,14 @@ func (f ForeignKeys) OfNewColumns(table schemamodel.Table, change difftypes.Tabl
 // statement names the table.
 func (f ForeignKeys) add(table schemamodel.Table, written, declaredName, column string, ref *ast.ForeignKeyRef) ast.Node {
 	ref.Table = tablelookup.WrittenReference(f.declared, table, ref.Table, f.scope)
-	name := cmp.Or(declaredName, schemaprep.GenerateForeignKeyName(table.Name, column))
-	return AddForeignKey(written, name, []string{column}, ref)
+	return AddForeignKey(written, columnKeyOf(table, declaredName, column).name, []string{column}, ref)
+}
+
+// columnKey is a foreign key of one column, by the name it is created under.
+type columnKey struct{ column, name string }
+
+func columnKeyOf(table schemamodel.Table, declaredName, column string) columnKey {
+	return columnKey{column: column, name: cmp.Or(declaredName, schemaprep.GenerateForeignKeyName(table.Name, column))}
 }
 
 // AddForeignKey is the statement that adds the foreign key name over columns of

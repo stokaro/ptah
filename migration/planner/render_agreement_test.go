@@ -145,3 +145,110 @@ func TestPlanForAnEmptyDatabase_AgreesWithTheRender(t *testing.T) {
 		})
 	}
 }
+
+// A plan for an empty database and a render read the table a foreign key names
+// by one rule, the one of the target: in the session's schema on PostgreSQL and
+// SQL Server, in the table's own schema first elsewhere, and without regard to
+// letter case where the target compares names so. Each writes every declared key
+// once.
+func TestPlanForAnEmptyDatabase_ReadsAReferenceAsTheRenderDoes(t *testing.T) {
+	table := func(structName, schema, name string) schemamodel.Table {
+		return schemamodel.Table{StructName: structName, Schema: schema, Name: name}
+	}
+	id := func(structName string) schemamodel.Field {
+		return schemamodel.Field{StructName: structName, Name: "id", Type: "INTEGER", Primary: true}
+	}
+	key := func(structName, column, foreign, name string) schemamodel.Field {
+		return schemamodel.Field{StructName: structName, Name: column, Type: "INTEGER", Nullable: true, Foreign: foreign, ForeignKeyName: name}
+	}
+	all := []string{platform.Postgres, platform.CockroachDB, platform.YugabyteDB, platform.MySQL, platform.MariaDB, platform.SQLServer, platform.Oracle}
+	tests := []struct {
+		name     string
+		dialects []string
+		tables   []schemamodel.Table
+		fields   []schemamodel.Field
+		wantKeys int
+	}{
+		{
+			name: "a name without a schema that two schemas hold", dialects: all,
+			tables: []schemamodel.Table{table("Users", "", "users"), table("AppUsers", "app", "users")},
+			fields: []schemamodel.Field{
+				id("Users"), key("Users", "boss", "users(id)", "fk_boss"),
+				id("AppUsers"), key("AppUsers", "boss", "users(id)", "fk_app_boss"),
+			},
+			wantKeys: 2,
+		},
+		{
+			name: "the same with no key name", dialects: all,
+			tables:   []schemamodel.Table{table("T", "", "t1"), table("AppT", "app", "t1")},
+			fields:   []schemamodel.Field{id("T"), key("T", "ref2", "t1(id)", ""), id("AppT"), key("AppT", "ref3", "t1(id)", "")},
+			wantKeys: 2,
+		},
+		{
+			name: "names with their schema", dialects: all,
+			tables: []schemamodel.Table{table("AuxUsers", "aux", "users"), table("AppUsers", "app", "users")},
+			fields: []schemamodel.Field{
+				id("AuxUsers"), key("AuxUsers", "boss", "aux.users(id)", "fk_boss"), key("AuxUsers", "peer", "app.users(id)", ""),
+				id("AppUsers"), key("AppUsers", "boss", "app.users(id)", ""), key("AppUsers", "peer", "aux.users(id)", "fk_peer"),
+			},
+			wantKeys: 4,
+		},
+		{
+			name: "names that differ by letter case in two schemas", dialects: all,
+			tables: []schemamodel.Table{table("Upper", "", "Users"), table("Lower", "aux", "users")},
+			fields: []schemamodel.Field{
+				id("Upper"), key("Upper", "boss", "Users(id)", "fk_boss"),
+				id("Lower"), key("Lower", "ref_id", "Users(id)", "fk_ref"), key("Lower", "own_id", "aux.users(id)", ""),
+			},
+			wantKeys: 3,
+		},
+		{
+			name: "a table named in another letter case", dialects: []string{platform.SQLServer, platform.Oracle},
+			tables:   []schemamodel.Table{table("Users", "", "Users"), table("Items", "", "items")},
+			fields:   []schemamodel.Field{id("Users"), key("Users", "boss", "USERS(id)", "fk_boss"), id("Items"), key("Items", "owner", "users(id)", "")},
+			wantKeys: 2,
+		},
+	}
+	for _, test := range tests {
+		for _, dialect := range test.dialects {
+			t.Run(dialect+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				runtime := builtintest.Runtime()
+				declared := func() *schemamodel.Database {
+					return &schemamodel.Database{Tables: slices.Clone(test.tables), Fields: slices.Clone(test.fields)}
+				}
+				finalized := declared()
+				schemamodel.Finalize(finalized)
+				rendered, err := builtin.GetOrderedCreateStatements(finalized, dialect)
+				c.Assert(err, qt.IsNil)
+				render := strings.Join(rendered, "\n")
+				keys := addedForeignKeys(render)
+				c.Assert(keys, qt.HasLen, test.wantKeys)
+				c.Assert(slices.Compact(slices.Clone(keys)), qt.HasLen, test.wantKeys)
+
+				for _, desired := range []*schemamodel.Database{finalized, declared()} {
+					diff, err := schemadiff.CompareWithDialect(c.Context(), desired, &catalog.Database{}, dialect, runtime)
+					c.Assert(err, qt.IsNil)
+					statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), runtime, diff, dialect)
+					c.Assert(err, qt.IsNil)
+					plan := strings.Join(statements, ";\n")
+					c.Assert(addedForeignKeys(plan), qt.DeepEquals, keys)
+					c.Assert(createdTables(plan), qt.DeepEquals, createdTables(render))
+				}
+			})
+		}
+	}
+}
+
+var addedForeignKeyPattern = regexp.MustCompile(`ALTER TABLE (\S+) ADD (CONSTRAINT \S+ FOREIGN KEY [^;\n]*)`)
+
+// addedForeignKeys is every foreign key sql adds to a table, sorted, each with
+// the table, so that a key written twice stands twice.
+func addedForeignKeys(sql string) []string {
+	var keys []string
+	for _, match := range addedForeignKeyPattern.FindAllStringSubmatch(sql, -1) {
+		keys = append(keys, match[1]+" "+match[2])
+	}
+	slices.Sort(keys)
+	return keys
+}

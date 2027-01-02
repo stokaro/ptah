@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/tablelookup"
 )
 
 // TestTableGraphSelfReferences_DerivesWhatFinalizeWouldHave is
@@ -67,7 +68,7 @@ func TestTableGraphSelfReferences_DerivesWhatFinalizeWouldHave(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			derived := deporder.TableGraph(test.schema).SelfReferences
+			derived := deporder.TableGraph(test.schema, tablelookup.Scope{}).SelfReferences
 
 			c.Assert(derived["nodes"], qt.DeepEquals, []schemamodel.SelfReferencingFK{test.want})
 		})
@@ -94,7 +95,7 @@ func TestTableGraphSelfReferences_AReferenceToAnotherTableIsNotOne(t *testing.T)
 		},
 	}
 
-	derived := deporder.TableGraph(schema).SelfReferences
+	derived := deporder.TableGraph(schema, tablelookup.Scope{}).SelfReferences
 
 	c.Assert(derived["nodes"], qt.HasLen, 0)
 	c.Assert(derived["owners"], qt.HasLen, 0)
@@ -118,7 +119,7 @@ func TestTableGraphSelfReferences_KeepsWhatTheDeclarationCarries(t *testing.T) {
 		},
 	}
 
-	derived := deporder.TableGraph(schema).SelfReferences
+	derived := deporder.TableGraph(schema, tablelookup.Scope{}).SelfReferences
 
 	c.Assert(derived["nodes"], qt.DeepEquals, []schemamodel.SelfReferencingFK{carried})
 }
@@ -145,7 +146,7 @@ func TestTableGraphSelfReferences_DoesNotRecordOneTwice(t *testing.T) {
 		},
 	}
 
-	derived := deporder.TableGraph(schema).SelfReferences
+	derived := deporder.TableGraph(schema, tablelookup.Scope{}).SelfReferences
 
 	c.Assert(derived["nodes"], qt.HasLen, 1)
 }
@@ -185,7 +186,7 @@ func TestTableGraphSelfReferences_LeavesATableLevelConstraintAlone(t *testing.T)
 				}},
 			}
 
-			c.Assert(deporder.TableGraph(schema).SelfReferences["nodes"], qt.HasLen, 0)
+			c.Assert(deporder.TableGraph(schema, tablelookup.Scope{}).SelfReferences["nodes"], qt.HasLen, 0)
 		})
 	}
 }
@@ -206,7 +207,7 @@ func TestTableGraphSelfReferences_StillDerivesAFieldReference(t *testing.T) {
 		}},
 	}
 
-	derived := deporder.TableGraph(schema).SelfReferences["nodes"]
+	derived := deporder.TableGraph(schema, tablelookup.Scope{}).SelfReferences["nodes"]
 
 	c.Assert(derived, qt.HasLen, 1)
 	c.Assert(derived[0].FieldName, qt.Equals, "parent_id")
@@ -229,6 +230,6 @@ func TestTableGraphSelfReferences_RelationWithActions(t *testing.T) {
 		FieldName: "x_parent_id", Foreign: "nodes(id)", ForeignKeyName: "fk_node_x_parent_id",
 		OnDelete: "CASCADE", OnUpdate: "RESTRICT",
 	}}
-	c.Check(deporder.TableGraph(raw).SelfReferences["nodes"], qt.DeepEquals, want)
-	c.Check(deporder.TableGraph(finalized).SelfReferences["nodes"], qt.DeepEquals, want)
+	c.Check(deporder.TableGraph(raw, tablelookup.Scope{}).SelfReferences["nodes"], qt.DeepEquals, want)
+	c.Check(deporder.TableGraph(finalized, tablelookup.Scope{}).SelfReferences["nodes"], qt.DeepEquals, want)
 }

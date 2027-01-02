@@ -542,6 +542,9 @@ cannot order.
 is created after and which foreign keys reference their own table. It changes
 nothing and needs no `Finalize`. `BuildDependencyGraph` stores its result, and
 `SelfReferencingFK.SameConstraint` says when two such keys are one.
+It knows no target, so it reads a reference without a schema as a table of the
+same schema first. `schemamodel.SelfReferencesOf` lists the keys a table has on
+itself by the reading its caller passes, such as the one of a search path.
 
 The `Changes` maps of a `difftypes` modification hold each change as one text,
 `old -> new`. `difftypes.ChangeText` writes it and `difftypes.CutChange` reads
