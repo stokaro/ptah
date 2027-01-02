@@ -114,6 +114,7 @@ func (t atlasSchemaPlanTransitionFlags) open(ctx context.Context, runtime atlass
 	source := atlasPlanSource{set: set, runtime: runtime, vars: vars}
 	base, err := atlasschema.OpenPlanBase(ctx, atlasschema.PlanBaseOptions{
 		DevURL: t.devURL, ProjectURL: t.env.Config.StringValue(projectconfig.StringDatabaseURL).Value, ConnectTimeout: dbcli.DefaultConnectTimeout, Runtime: runtime, Roots: roots, Load: source.resolve,
+		Disposable: t.devServerDisposable,
 	})
 	if err != nil {
 		return nil, nil, err

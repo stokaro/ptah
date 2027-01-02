@@ -239,3 +239,27 @@ func TestSchemaTestAppliesANamedCollectionE2E(t *testing.T) {
 		})
 	}
 }
+
+// TestSchemaPlanFromAFileReadsTheReplayDeclarationE2E builds the schema of --from
+// on the dev database, which creates a named collection on the whole server. The
+// guard refuses this statement until the operator trusts the SQL, for `schema
+// plan` as for the verbs that check its file.
+func TestSchemaPlanFromAFileReadsTheReplayDeclarationE2E(t *testing.T) {
+	c := qt.New(t)
+	run := newServerObjectRun(c, dbtarget.ClickHouse, "DROP NAMED COLLECTION IF EXISTS P_source")
+	dropAfter(c, connectDevDialect(c, run.url), run.text("DROP NAMED COLLECTION IF EXISTS P_source"))
+	run.env = append(run.env, "PTAH_SECRET_COLLECTION_"+strings.ToUpper(run.prefix)+"SOURCE_HOST=h")
+	schema := func(name, columns string) string {
+		return "file://" + filepath.ToSlash(run.file(c, name, "CREATE TABLE t (id UInt64"+columns+") ENGINE = MergeTree ORDER BY id;\n"+
+			"CREATE NAMED COLLECTION P_source AS host = 'h';\n"))
+	}
+	args := []string{"schema", "plan", "--from", schema("from.sql", ""), "--to", schema("to.sql", ", b UInt8"), "--dev-url", run.url, "--dry-run", "--name", "wider"}
+
+	refused := clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: run.env}, args...)
+	c.Assert(refused.ExitCode, qt.Equals, 1)
+	c.Assert(refused.Stderr, qt.Contains, "PTAH_TRUST_REPLAY_SQL=1")
+
+	planned := clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: append(run.env, "PTAH_TRUST_REPLAY_SQL=1")}, args...)
+	c.Assert(planned.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", planned.Stdout, planned.Stderr))
+	c.Assert(planned.Stdout, qt.Contains, "ADD COLUMN `b` UInt8")
+}

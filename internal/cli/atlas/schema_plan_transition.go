@@ -63,6 +63,9 @@ type atlasSchemaPlanTransitionFlags struct {
 	// excludeSources names the project file for the exclude selectors the
 	// env supplied; see [effectiveAtlasExclude].
 	excludeSources atlasfilter.ExcludeSources
+	// devServerDisposable is the operator's declaration that the dev server is
+	// the run's own. Each verb resolves it before its first early return.
+	devServerDisposable bool
 }
 
 // registerAtlasSchemaPlanTransitionFlags registers the transition flag set

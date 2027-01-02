@@ -135,12 +135,13 @@ func runAtlasSchemaPlanValidate(cmd *cobra.Command, opts atlasSchemaPlanValidate
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
+	transition.devServerDisposable = devServerDisposable
 	opts.atlasSchemaPlanTransitionFlags = transition
 	if err := validateAtlasSchemaPlanValidateOptions(cmd, opts); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	if _, err := verifyAtlasSchemaPlanFile(
-		cmd, atlasSchemaPlanValidateVerb, opts.file, opts.atlasSchemaPlanTransitionFlags, devServerDisposable, policy); err != nil {
+		cmd, atlasSchemaPlanValidateVerb, opts.file, opts.atlasSchemaPlanTransitionFlags, policy); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	// Success is silent on stdout. The shape of a successful plan validation is
