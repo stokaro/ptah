@@ -140,6 +140,43 @@ func TestWorkload_AHeldLockMakesTheApplicationWait_FailurePath(t *testing.T) {
 	}
 }
 
+// A connection the server closes is one failed statement and is replaced, as an
+// application's pool replaces it.
+func TestWorkload_ALostConnectionIsOneError(t *testing.T) {
+	tests := []struct {
+		name, prepare, kill string
+		engine              dbtarget.Engine
+	}{
+		{"PostgreSQL", "SELECT 1", "SELECT pg_terminate_backend(pid) FROM pg_stat_activity " +
+			"WHERE datname = current_database() AND pid <> pg_backend_pid()", dbtarget.PostgreSQL},
+		{"MySQL", "CREATE PROCEDURE kill_others() BEGIN DECLARE done INT DEFAULT 0; DECLARE i BIGINT; " +
+			"DECLARE others CURSOR FOR SELECT ID FROM information_schema.PROCESSLIST WHERE DB = DATABASE() AND ID <> CONNECTION_ID(); " +
+			"DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1; OPEN others; " +
+			"l: LOOP FETCH others INTO i; IF done THEN LEAVE l; END IF; KILL i; END LOOP; CLOSE others; END",
+			"CALL kill_others()", dbtarget.MySQLAdmin},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			report := runWorkloadCase(c, tt.engine, []dbtest.Step{
+				{Name: "prepare", Exec: tt.prepare},
+				{Name: "change", Exec: tt.kill, Workload: &dbtest.Workload{
+					Connections: 5, Rate: 50, Before: new(300 * time.Millisecond), After: new(time.Second),
+					Statements: []string{"SELECT 1"}, Limits: &dbtest.WorkloadLimits{MaxErrors: new(5)},
+				}},
+			})
+
+			// On MySQL a session can also be lost while it rolls back after a
+			// statement that succeeded, which is no failed statement.
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+			measured := report.Cases[0].Steps[1].Workload
+			c.Assert(measured.Total.Errors > 0, qt.IsTrue, qt.Commentf("%s", report.Text()))
+			c.Assert(measured.After.Statements > 20, qt.IsTrue, qt.Commentf("%s", report.Text()))
+		})
+	}
+}
+
 // sessionsRunning counts the sessions whose statement holds marker, until there
 // are none or the time is up. The server notices a closed connection a moment
 // after the client closed it.
