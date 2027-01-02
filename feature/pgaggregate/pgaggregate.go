@@ -302,22 +302,21 @@ func (d Definition) Ordered() bool {
 // pg_proc.proargtypes holds them: the direct arguments and then the aggregated
 // ones. A final VARIADIC "any" among both is one argument there.
 func signature(arguments string) string {
-	direct, aggregated, _ := splitOrderBy(arguments)
-	first, second := routineargs.InputTypes(direct), routineargs.InputTypes(aggregated)
-	switch {
-	case first == "":
-		return second
-	case second == "" || variadicAny(direct) && variadicAny(aggregated):
-		return first
-	default:
-		return first + ", " + second
+	list := ParseArguments(arguments)
+	direct, aggregated := list.Direct, list.Aggregated
+	if variadicAny(direct) && variadicAny(aggregated) {
+		aggregated = nil
 	}
+	var types []string
+	for _, argument := range slices.Concat(direct, aggregated) {
+		types = append(types, routineargs.AddressedTypes(argument.Type))
+	}
+	return strings.Join(types, ", ")
 }
 
 // variadicAny reports whether the last argument of a list is VARIADIC "any".
-func variadicAny(arguments string) bool {
-	parts := routineargs.Split(arguments)
-	return len(parts) > 0 && strings.HasPrefix(strings.ToUpper(parts[len(parts)-1]), "VARIADIC ") && strings.HasSuffix(parts[len(parts)-1], `"any"`)
+func variadicAny(list []Argument) bool {
+	return len(list) > 0 && list[len(list)-1].Variadic && list[len(list)-1].Type == `"any"`
 }
 
 // Ref builds the identity of the aggregate schema.name over arguments under
@@ -437,6 +436,9 @@ func (d Definition) Validate() error {
 			return err
 		}
 	}
+	if err := d.validateArguments(); err != nil {
+		return err
+	}
 	if err := d.validateOptions(); err != nil {
 		return err
 	}
@@ -445,6 +447,21 @@ func (d Definition) Validate() error {
 
 func refused(format string, values ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{schemaext.ErrInvalidValue}, values...)...)
+}
+
+// validateArguments refuses an argument the server takes in no aggregate: one
+// that returns a value, and one whose type the list leaves out.
+func (d Definition) validateArguments() error {
+	direct, aggregated, _ := d.splitArguments()
+	for _, text := range slices.Concat(routineargs.Split(direct), routineargs.Split(aggregated)) {
+		switch argument := routineargs.ParseArgument(text); {
+		case argument.Mode == "out" || argument.Mode == "inout":
+			return refused("the argument %s of an aggregate cannot have the mode %s", text, strings.ToUpper(argument.Mode))
+		case argument.Type == "":
+			return refused("the argument %s of an aggregate has no type", text)
+		}
+	}
+	return nil
 }
 
 // validateOptions refuses an impossible set of options of the plain half.

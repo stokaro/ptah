@@ -46,3 +46,28 @@ func TestInputTypes_AQuotedBuiltInTypeIsTheTypeTheCatalogReports(t *testing.T) {
 
 	c.Assert(routineargs.InputTypes(`a "int4", b "_varchar"`), qt.Equals, routineargs.InputTypes("a integer, b character varying[]"))
 }
+
+// White space inside double quotes is part of a name, and a mode may stand on
+// either side of the name.
+func TestParseArgument(t *testing.T) {
+	for _, test := range []struct {
+		argument string
+		want     routineargs.Argument
+	}{
+		{`"My X" int`, routineargs.Argument{Name: `"My X"`, Type: "int"}},
+		{`"My T"`, routineargs.Argument{Type: `"My T"`}},
+		{`"a b" app."My T"[] DEFAULT NULL`, routineargs.Argument{Name: `"a b"`, Type: `app."My T"[]`}},
+		{`IN x int`, routineargs.Argument{Mode: "in", Name: "x", Type: "int"}},
+		{`"My X"  INOUT	double  precision`, routineargs.Argument{Mode: "inout", Name: `"My X"`, Type: "double precision"}},
+		{`VARIADIC "any"`, routineargs.Argument{Mode: "variadic", Type: `"any"`}},
+		{`numeric (10, 2)`, routineargs.Argument{Type: "numeric (10, 2)"}},
+		{`timestamp with time zone`, routineargs.Argument{Type: "timestamp with time zone"}},
+	} {
+		t.Run(test.argument, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(routineargs.ParseArgument(test.argument), qt.Equals, test.want)
+			c.Assert(routineargs.InputTypes(test.argument), qt.Equals, routineargs.InputTypes(test.want.Type))
+		})
+	}
+}

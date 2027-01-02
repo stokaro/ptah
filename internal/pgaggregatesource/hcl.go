@@ -189,13 +189,8 @@ func encodedArguments(arguments string) []hclext.EncodedChild {
 func encodedArgumentBlocks(block string, arguments []pgaggregate.Argument) []hclext.EncodedChild {
 	children := make([]hclext.EncodedChild, 0, len(arguments))
 	for _, argument := range arguments {
-		child := hclext.EncodedChild{Type: block, Unlabeled: argument.Name == "",
+		child := hclext.EncodedChild{Type: block, Name: argument.StoredName(), Unlabeled: argument.Name == "",
 			Attributes: []hclext.EncodedAttribute{{Name: typeAttribute, Value: hclext.Value{Kind: hclext.SQL, Text: argument.Type}}}}
-		if argument.Name != "" {
-			if ref, ok := tableref.Parse(argument.Name); ok {
-				child.Name = ref.Name
-			}
-		}
 		if argument.Variadic {
 			child.Attributes = append(child.Attributes, hclext.EncodedAttribute{Name: modeAttribute, Value: hclext.Value{Kind: hclext.String, Text: variadicMode}})
 		}

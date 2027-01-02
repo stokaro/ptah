@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
@@ -189,7 +190,7 @@ func normalizeRoutineType(text string) string {
 		text = strings.TrimSpace(strings.TrimSuffix(text, "[]"))
 	}
 	array := strings.Repeat("[]", dimensions)
-	fields := strings.Fields(text)
+	fields := words(text)
 	if len(fields) == 0 {
 		return array
 	}
@@ -404,15 +405,31 @@ func splitTopLevel(text string) []string {
 // A spelling this reads wrongly makes one routine two, which surfaces as a
 // grant added and another removed rather than as a silent match.
 func InputTypes(arguments string) string {
+	return inputTypes(arguments, normalizeRoutineType)
+}
+
+// AddressedTypes is [InputTypes] as a statement that names the routine has to
+// write them: the case of a type name in double quotes stays, since `"My T"` and
+// `"my t"` are two types to the server.
+func AddressedTypes(arguments string) string {
+	return inputTypes(arguments, func(written string) string {
+		spelled := normalizeRoutineType(written)
+		if !strings.Contains(spelled, `"`) {
+			return spelled
+		}
+		return WithoutTypeModifiers(arraySuffix(written))
+	})
+}
+
+func inputTypes(arguments string, spell func(typ string) string) string {
 	parts := splitTopLevel(arguments)
 	types := make([]string, 0, len(parts))
 	for _, part := range parts {
-		text, _, _ := CutDefault(part)
-		mode, rest := splitArgumentMode(text)
-		if mode == "out" || rest == "" {
+		argument := ParseArgument(part)
+		if argument.Mode == "out" || argument.Type == "" {
 			continue
 		}
-		types = append(types, normalizeRoutineType(withoutParameterName(rest)))
+		types = append(types, spell(argument.Type))
 	}
 	return strings.Join(types, ", ")
 }
@@ -486,21 +503,27 @@ func arraySuffix(text string) string {
 	return arrayEnding.ReplaceAllString(text, "[]")
 }
 
+// words are the parts of text between its white space. White space inside
+// double quotes is part of a name.
+func words(text string) []string {
+	quoted := false
+	return strings.FieldsFunc(text, func(r rune) bool {
+		if r == '"' {
+			quoted = !quoted
+		}
+		return !quoted && unicode.IsSpace(r)
+	})
+}
+
 // A mode may precede the name or follow it.
 func splitArgumentMode(text string) (mode, rest string) {
-	lowered := strings.ToLower(text)
-	for _, candidate := range routineArgumentModes {
-		if strings.HasPrefix(lowered, candidate+" ") {
-			return candidate, strings.TrimSpace(text[len(candidate):])
-		}
-	}
-	if name, rest, ok := strings.Cut(text, " "); ok {
-		rest = strings.TrimSpace(rest)
-		for _, candidate := range routineArgumentModes {
-			if strings.HasPrefix(strings.ToLower(rest), candidate+" ") {
-				return candidate, name + " " + strings.TrimSpace(rest[len(candidate):])
-			}
-		}
+	parts := words(text)
+	isMode := func(word string) bool { return slices.Contains(routineArgumentModes, strings.ToLower(word)) }
+	switch {
+	case len(parts) > 1 && isMode(parts[0]):
+		return strings.ToLower(parts[0]), strings.Join(parts[1:], " ")
+	case len(parts) > 2 && isMode(parts[1]):
+		return strings.ToLower(parts[1]), parts[0] + " " + strings.Join(parts[2:], " ")
 	}
 	return "", text
 }
@@ -513,18 +536,40 @@ var multiWordTypeStarts = map[string]bool{
 	"timestamp": true, "time": true, "interval": true,
 }
 
+// cutParameterName splits an argument without its mode and its default into the
+// leading parameter name, empty where it has none, and the type.
+func cutParameterName(text string) (name, typ string) {
+	text = arraySuffix(text)
+	if parts := floatPrecision.FindStringSubmatch(text); parts != nil && parts[1] == "" {
+		return "", text
+	}
+	parts := words(text)
+	if len(parts) < 2 || multiWordTypeStarts[strings.ToLower(parts[0])] || strings.HasPrefix(parts[1], "(") {
+		return "", text
+	}
+	return parts[0], strings.Join(parts[1:], " ")
+}
+
 // withoutParameterName drops a leading parameter name from an argument that
 // has one.
 func withoutParameterName(text string) string {
-	text = arraySuffix(text)
-	if parts := floatPrecision.FindStringSubmatch(text); parts != nil && parts[1] == "" {
-		return text
-	}
-	fields := strings.Fields(text)
-	if len(fields) < 2 || multiWordTypeStarts[strings.ToLower(fields[0])] {
-		return text
-	}
-	return strings.Join(fields[1:], " ")
+	_, typ := cutParameterName(text)
+	return typ
+}
+
+// Argument is one argument of a list: its mode in lower case, empty where the
+// list states none, its name with the quotes it is written in, empty for an
+// argument without one, and its type.
+type Argument struct {
+	Mode, Name, Type string
+}
+
+// ParseArgument reads one argument of a list, without its default.
+func ParseArgument(argument string) Argument {
+	text, _, _ := CutDefault(argument)
+	mode, rest := splitArgumentMode(text)
+	name, typ := cutParameterName(strings.TrimSpace(rest))
+	return Argument{Mode: mode, Name: name, Type: strings.TrimSpace(typ)}
 }
 
 // SplitTarget splits a routine named with its argument types, `purge(uuid)`,
@@ -549,10 +594,8 @@ func SplitTarget(value string) (name, arguments string, ok bool) {
 func ArgumentTypes(arguments string) []string {
 	var types []string
 	for _, part := range splitTopLevel(arguments) {
-		text, _, _ := CutDefault(part)
-		_, rest := splitArgumentMode(strings.TrimSpace(text))
-		if rest = strings.TrimSpace(withoutParameterName(strings.TrimSpace(rest))); rest != "" {
-			types = append(types, rest)
+		if argument := ParseArgument(part); argument.Type != "" {
+			types = append(types, argument.Type)
 		}
 	}
 	return types

@@ -167,7 +167,7 @@ func argumentNames(arguments string) []string {
 	list := ParseArguments(arguments)
 	var names []string
 	for _, argument := range slices.Concat(list.Direct, list.Aggregated) {
-		names = append(names, argumentName(argument.Name))
+		names = append(names, argument.StoredName())
 	}
 	return names
 }

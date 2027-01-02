@@ -152,7 +152,15 @@ func declare(schema, name, arguments, comment, structName string, written map[st
 	if len(targets) == 0 {
 		targets = pgaggregate.Targets()
 	}
-	return pgaggregate.DeclaredObject(schema, name, declared, targets)
+	object, err := pgaggregate.DeclaredObject(schema, name, declared, targets)
+	if err != nil {
+		return schemaext.Object{}, err
+	}
+	// A list a SQL document writes with the mode IN says what an HCL document
+	// says without it.
+	declared.Arguments = pgaggregate.ParseArguments(declared.Arguments).String()
+	object.Value = declared
+	return object, nil
 }
 
 // normalizedArguments is an argument list without the `*` of an aggregate over
