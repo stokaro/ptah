@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/featureselect"
 	"ptah.run/internal/migrationreplay"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/rolescope"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
@@ -681,6 +682,12 @@ func materializeOnLockedDev(
 		if err != nil {
 			return err
 		}
+		// The statements name a variable in place of a secret the document
+		// states, such as the password of a role.
+		secrets, err := rolepassword.Declared(desired)
+		if err != nil {
+			return err
+		}
 		// Scoped before the reset, so a document that reaches outside the dev
 		// database is refused with nothing on the dev database touched.
 		statements, err = scopeMaterializationToDev(statements, materializedConn.Info())
@@ -707,7 +714,7 @@ func materializeOnLockedDev(
 		if err := devclean.DatabaseRealmKeeping(ctx, materializedConn, baseline); err != nil {
 			return fmt.Errorf("reset dev database: %w", err)
 		}
-		if err := executeApplyStatements(ctx, materializedConn.Writer(), statements); err != nil {
+		if err := executeApplyStatements(rolepassword.With(ctx, secrets), materializedConn.Writer(), statements); err != nil {
 			return fmt.Errorf("materialize schema on dev database: %w", err)
 		}
 		return consume(materializedConn, baseline)
