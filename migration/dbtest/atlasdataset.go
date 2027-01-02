@@ -103,8 +103,13 @@ func atlasCSVDataset(block *hclsyntax.Block, scope atlasScope, dir string, defin
 			return nil, fmt.Errorf("%s: %w", place, err)
 		}
 		defer root.Close()
-		directory, err := root.OpenRoot(filepath.FromSlash(path))
+		name := filepath.FromSlash(path)
+		directory, err := root.OpenRoot(name)
 		if err != nil {
+			// Windows answers for a file as for a name that is not there.
+			if info, statErr := root.Stat(name); statErr == nil && !info.IsDir() {
+				return nil, fmt.Errorf("%s: %s is not a directory", place, path)
+			}
 			return nil, fmt.Errorf("%s: %w; %s", place, err, atlasOutsideTestDir)
 		}
 		return directory, nil

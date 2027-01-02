@@ -138,7 +138,7 @@ func TestParseAtlasTestCases_DatasetSource_FailurePath(t *testing.T) {
 		{"an absolute path inside the directory", filepath.ToSlash(filepath.Join(dir, "data")), `.*escapes from parent.*`},
 		{"a file URL with an absolute path", "file:///outside", `.*escapes from parent.*`},
 		{"a link that leaves the directory", "linked", `.*escapes from parent.*`},
-		{"a file", "data.csv", `m.test.hcl:2: src: .*data.csv.*; a test file reads only inside the directory that holds it`},
+		{"a file", "data.csv", `m.test.hcl:2: src: data.csv is not a directory`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
