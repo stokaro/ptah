@@ -224,16 +224,18 @@ func TestTiDBCheckKeepsSequencesE2E(t *testing.T) {
 	rebuildExec(c, conn, "CREATE SEQUENCE s NOCACHE")
 	migrations := filepath.Join(run.dir, "migrations")
 	c.Assert(os.Mkdir(migrations, 0o755), qt.IsNil)
-	run.file(c, "migrations/0000000001_t.up.sql",
-		"-- +ptah check name=\"moves\" assert=\"SELECT NEXTVAL(s) > 0\"\nCREATE TABLE t (id INT PRIMARY KEY);\n")
 	run.file(c, "migrations/0000000001_t.down.sql", "DROP TABLE t;\n")
-	run.succeed(c, clirun.Ptah, "migrations", "hash", "--migrations-dir", migrations)
+	for _, assertion := range []string{"NEXTVAL(s) > 0", "1 /*T! + NEXTVAL(s) */ > 0", "1 /*!99999 + NEXTVAL(s) */ > 0"} {
+		run.file(c, "migrations/0000000001_t.up.sql",
+			"-- +ptah check name=\"moves\" assert=\"SELECT "+assertion+"\"\nCREATE TABLE t (id INT PRIMARY KEY);\n")
+		run.succeed(c, clirun.Ptah, "migrations", "hash", "--migrations-dir", migrations)
 
-	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: run.dir, Env: run.env},
-		"migrations", "up", "--db-url", database, "--migrations-dir", migrations)
+		result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: run.dir, Env: run.env},
+			"migrations", "up", "--db-url", database, "--migrations-dir", migrations)
 
-	c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
-	c.Assert(result.Stderr, qt.Contains, "check assertion must not move a TiDB sequence")
+		c.Assert(result.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%s", assertion))
+		c.Assert(result.Stderr, qt.Contains, "check assertion must not move a TiDB sequence")
+	}
 	c.Assert(tidbRows(c, conn, "SELECT CAST(NEXTVAL(s) AS CHAR)"), qt.DeepEquals, []string{"1"})
 }
 

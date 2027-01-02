@@ -720,6 +720,10 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 	// MySQL 8.0 reads five guard digits and treats any following digits as
 	// SQL. Check both readings on a five-digit server. On a six-digit
 	// server the sixth digit belongs to the guard.
+	runnable := func(string) (string, bool) { return "", false }
+	if reader, ok := builtin.Lookup(dialect).Checks.(migratorext.CommentReader); ok {
+		runnable = func(comment string) (string, bool) { return reader.RunnableComment(comment, serverVersion) }
+	}
 	widths := []int{6}
 	if server, ok := mysqlExecutableCommentServerVersion(serverVersion); ok && server < 100000 && checkLexerOptions(dialect).ExecutableComments == lexer.ExecutableCommentsMySQL {
 		widths = append(widths, 5)
@@ -729,7 +733,9 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 		for _, backslashEscapes := range []bool{false, true} {
 			options := checkLexerOptions(dialect)
 			options.BackslashEscapes = backslashEscapes
-			form, err := effectiveCheckSQLWithOptions(source, options, width, serverVersion)
+			form, err := effectiveCheckSQLWithOptions(source, checkCommentRules{
+				options: options, width: width, serverVersion: serverVersion, runnable: runnable,
+			})
 			if err != nil {
 				return nil, err
 			}
@@ -741,15 +747,31 @@ func effectiveCheckSQLForms(source, dialect, serverVersion string) ([]string, er
 	return forms, nil
 }
 
-func effectiveCheckSQLWithOptions(
-	source string,
-	options lexer.Options,
-	width int, serverVersion string,
-) (string, error) {
-	lexr := lexer.NewLexerWithOptions(source, options)
+// checkCommentRules is how a server reads the comments of an assertion.
+type checkCommentRules struct {
+	options       lexer.Options
+	width         int
+	serverVersion string
+	// runnable returns the SQL of a comment that the server runs beside the
+	// executable ones of its dialect.
+	runnable func(comment string) (string, bool)
+}
+
+func effectiveCheckSQLWithOptions(source string, rules checkCommentRules) (string, error) {
+	lexr := lexer.NewLexerWithOptions(source, rules.options)
 	var effective strings.Builder
 	for {
 		tok := lexr.NextToken()
+		if tok.Type == lexer.TokenComment || tok.Type == lexer.TokenUnknown {
+			if body, runs := rules.runnable(tok.Value); runs {
+				expanded, err := effectiveCheckSQLWithOptions(body, rules)
+				if err != nil {
+					return "", err
+				}
+				effective.WriteString(" " + expanded + " ")
+				continue
+			}
+		}
 		switch tok.Type {
 		case lexer.TokenEOF:
 			return effective.String(), nil
@@ -757,11 +779,11 @@ func effectiveCheckSQLWithOptions(
 			effective.WriteByte(' ')
 			continue
 		case lexer.TokenUnknown:
-			comment, ok := parseExecutableComment(tok.Value, width)
+			comment, ok := parseExecutableComment(tok.Value, rules.width)
 			if !ok {
 				return "", fmt.Errorf("check assertion contains an unrecognized SQL token")
 			}
-			applies, err := executableCommentApplies(comment, serverVersion)
+			applies, err := executableCommentApplies(comment, rules.serverVersion)
 			if err != nil {
 				return "", err
 			}
@@ -769,7 +791,7 @@ func effectiveCheckSQLWithOptions(
 				effective.WriteByte(' ')
 				continue
 			}
-			expanded, err := effectiveCheckSQLWithOptions(comment.body, options, width, serverVersion)
+			expanded, err := effectiveCheckSQLWithOptions(comment.body, rules)
 			if err != nil {
 				return "", err
 			}

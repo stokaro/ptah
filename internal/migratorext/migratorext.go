@@ -121,6 +121,14 @@ type Checks interface {
 	Validate(assertion, serverVersion string) error
 }
 
+// CommentReader is implemented by [Checks] of an engine with servers that run
+// the text of a comment which the common rules leave out.
+type CommentReader interface {
+	// RunnableComment returns the SQL inside comment, and whether the server can
+	// run it.
+	RunnableComment(comment, serverVersion string) (body string, runs bool)
+}
+
 // RollbackEvidence is what the migrator saw of a migration body whose
 // transaction ended in a rollback. The session half is read before the rollback
 // is sent, which ends the transaction whatever had happened to it.

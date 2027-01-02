@@ -21,7 +21,7 @@ type checks struct{}
 // sequence, so the names are those of user functions there, which the read-only
 // transaction holds.
 func (checks) Validate(assertion, serverVersion string) error {
-	if capability.CompatibleServer(platform.MySQL, serverVersion) != "TiDB" {
+	if !isTiDB(serverVersion) {
 		return nil
 	}
 	options := dialectlexer.Options(platform.MySQL)
@@ -30,6 +30,31 @@ func (checks) Validate(assertion, serverVersion string) error {
 		return errors.New("check assertion must not move a TiDB sequence with NEXTVAL, SETVAL or NEXT VALUE FOR")
 	}
 	return nil
+}
+
+// RunnableComment returns the SQL inside a comment that TiDB can run. It runs /*T!
+// and /*! comments, and the second with a version number above its own too:
+// measured on TiDB 8.5.3, `/*!99999 + NEXTVAL(s) */` moved the sequence. A
+// /*T![feature] comment of a feature the server does not have stays a comment
+// there, and is read here as if it ran.
+func (checks) RunnableComment(comment, serverVersion string) (sql string, runs bool) {
+	if !isTiDB(serverVersion) {
+		return "", false
+	}
+	inner, own := strings.CutPrefix(comment, "/*T!")
+	if own {
+		if _, after, feature := strings.Cut(inner, "]"); feature && strings.HasPrefix(inner, "[") {
+			inner = after
+		}
+	} else if inner, runs = strings.CutPrefix(comment, "/*!"); !runs {
+		return "", false
+	}
+	return strings.TrimSuffix(strings.TrimLeft(inner, "0123456789"), "*/"), true
+}
+
+// isTiDB reports whether the version is the one of a TiDB server.
+func isTiDB(serverVersion string) bool {
+	return capability.CompatibleServer(platform.MySQL, serverVersion) == "TiDB"
 }
 
 // callsFunction reports whether source calls a function of one of names,
