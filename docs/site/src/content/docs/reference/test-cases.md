@@ -129,6 +129,11 @@ Ptah checks them on every run, with or without `--profile`, so the run needs a
 server that can be profiled. Where a flag sets the same limit, the lower one
 decides.
 
+Beside a [workload](#run-application-queries-beside-a-step), `max_blocking` counts
+the locks of the step and not those of the workload, which the report marks.
+`max_growth_bytes` includes the traffic: a server does not say which session wrote
+a byte, so leave room for the rows the workload writes while the step runs.
+
 ### Run application queries beside a step
 
 A `migrate_to` or `exec` step can carry a `workload`: statements that run on

@@ -33,6 +33,9 @@ type lockTrace struct {
 	// name.
 	existed map[uint32]bool
 	names   map[string]bool
+	// traffic tells the sessions of the step's workload, and is nil for a step
+	// without one.
+	traffic func(pid int) bool
 
 	taken, failed int
 	firstErr      error
@@ -110,6 +113,7 @@ func (t *lockTrace) start(key lockKey, lock profiling.Lock, sample lockSample) *
 			PID: lock.PID, LockType: lock.LockType, Relation: lock.RelationName, Mode: lock.Mode,
 			Granted: lock.Granted, BlocksWrites: lock.BlocksWrites,
 			Preexisting: lock.Relation != 0 && t.existed[lock.Relation] || lock.Relation == 0 && t.names[lock.RelationName],
+			Workload:    t.traffic != nil && t.traffic(lock.PID),
 		},
 		absent: t.previous, firstReceived: sample.received,
 	}
@@ -174,6 +178,12 @@ func (t *lockTrace) finish(interrupted error) LockProfile {
 	}
 	profile.Samples, profile.FailedSamples = new(t.taken), new(t.failed)
 	return profile
+}
+
+// blocksApplication reports whether the step kept an application from writing to
+// a relation it was using.
+func (l ObservedLock) blocksApplication() bool {
+	return l.BlocksWrites && l.Preexisting && !l.Workload
 }
 
 // afterStatement reports whether a sample was sent and answered while the

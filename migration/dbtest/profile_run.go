@@ -43,6 +43,10 @@ type caseProfiler struct {
 	rewriteState  MetricState
 	rewriteReason string
 
+	// traffic tells the sessions of the workload that runs beside the step
+	// from the others. It is nil for a step without one.
+	traffic func(pid int) bool
+
 	// stepLimits are the limits a measured step carries, by its index.
 	stepLimits map[int]*ProfileLimits
 
@@ -289,6 +293,7 @@ func (p *caseProfiler) measure(
 	trace := &stepTrace{}
 	trace.setPhase(stepLabel)
 	samples := newStepSamples(before)
+	samples.locks.traffic = p.traffic
 	samples.add(p.sample(ctx, trace))
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -632,7 +637,7 @@ func (l *ProfileLimits) violations(label string, step StepProfile) []ProfileViol
 		for _, lock := range step.Locks.Locks {
 			// A waiting request blocks writers too: PostgreSQL queues every
 			// later conflicting request behind it.
-			if !lock.BlocksWrites || !lock.Preexisting {
+			if !lock.blocksApplication() {
 				continue
 			}
 			if *limit > 0 && time.Duration(lock.AtLeastNS) <= *limit {

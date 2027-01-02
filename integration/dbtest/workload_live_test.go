@@ -409,6 +409,66 @@ func TestWorkload_BesideAProfiledStep(t *testing.T) {
 	c.Assert(busy.Steps[2].Workload.Before.Statements > 0, qt.IsTrue)
 }
 
+// lockingEngines are statements that hold a lock against writers: of the traffic
+// for a tenth of a second at a time, and of the step for longer than the limit.
+// idle takes as long as the step and locks nothing.
+var lockingEngines = []struct {
+	name, traffic, idle, locks string
+	engine                     dbtarget.Engine
+}{
+	{"PostgreSQL", "BEGIN; LOCK TABLE workload_orders IN SHARE ROW EXCLUSIVE MODE; SELECT pg_sleep(0.1); COMMIT", "SELECT pg_sleep(0.6)",
+		"BEGIN; LOCK TABLE workload_orders IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(0.3); COMMIT", dbtarget.PostgreSQL},
+	{"MySQL", "LOCK TABLES workload_orders WRITE; DO SLEEP(0.1); UNLOCK TABLES", "DO SLEEP(0.6)",
+		"LOCK TABLES workload_orders WRITE; DO SLEEP(0.3); UNLOCK TABLES", dbtarget.MySQLAdmin},
+}
+
+// runBesideLocks runs a step whose own limit on blocking is 50 milliseconds
+// beside traffic that blocks writers for longer, and returns the case and the
+// locks of the traffic that the profile saw block writers.
+func runBesideLocks(c *qt.C, engine dbtarget.Engine, change, traffic string) (result dbtest.CaseResult, ofTraffic int) {
+	c.Helper()
+	steps := appSteps(change, &dbtest.Workload{Connections: 2, Rate: 20, Statements: []string{traffic}})
+	steps[2].ProfileLimits = &dbtest.ProfileLimits{MaxBlocking: new(50 * time.Millisecond)}
+	result = runWorkloadCase(c, engine, steps).Cases[0]
+	c.Assert(result.Profile.Steps, qt.HasLen, 1)
+	for _, lock := range result.Profile.Steps[0].Locks.Locks {
+		if lock.Workload && lock.BlocksWrites && lock.Preexisting && lock.AtLeastNS > int64(50*time.Millisecond) {
+			ofTraffic++
+		}
+	}
+	return result, ofTraffic
+}
+
+// The blocking limit of a step is about the step. The locks of its own traffic
+// stay in the profile, marked as such, and do not count.
+func TestWorkload_ItsLocksAreNotTheOnesOfTheStep(t *testing.T) {
+	for _, tt := range lockingEngines {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, ofTraffic := runBesideLocks(c, tt.engine, tt.idle, tt.traffic)
+
+			c.Assert(result.Profile.Violations, qt.HasLen, 0)
+			c.Assert(result.Passed, qt.IsTrue)
+			c.Assert(ofTraffic > 0, qt.IsTrue, qt.Commentf("%+v", result.Profile.Steps[0].Locks))
+		})
+	}
+}
+
+func TestWorkload_TheLocksOfTheStepStillCount_FailurePath(t *testing.T) {
+	for _, tt := range lockingEngines {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result, _ := runBesideLocks(c, tt.engine, tt.locks, tt.traffic)
+
+			c.Assert(result.Passed, qt.IsFalse)
+			c.Assert(len(result.Profile.Violations) > 0, qt.IsTrue, qt.Commentf("%+v", result.Profile.Steps[0].Locks))
+			c.Assert(result.Profile.Violations[0].Rule, qt.Equals, "max blocking 50ms")
+		})
+	}
+}
+
 // A server that speaks the protocol of a served engine is refused by the name
 // the server gives, before the first case.
 func TestWorkload_RefusesAnotherEngineBehindTheSameProtocol_FailurePath(t *testing.T) {

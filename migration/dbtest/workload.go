@@ -225,6 +225,10 @@ func (r *runner) runWorkload(
 		err = errors.Join(err, pool.Close(ctx))
 		return false, fmt.Sprintf("workload failed, and the step did not run: %v", err), nil
 	}
+	if r.profiler != nil {
+		r.profiler.traffic = pool.Opened
+		defer func() { r.profiler.traffic = nil }()
+	}
 	// A panic in the step must not leave the senders behind.
 	defer func() { _, _ = run.Stop() }()
 

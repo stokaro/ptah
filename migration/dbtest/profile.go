@@ -91,7 +91,8 @@ type ProfileLimits struct {
 	// for longer than this, by the observed lower bound. A waiting lock
 	// counts: PostgreSQL queues later lock requests behind it, so every
 	// writer that arrives while it waits waits too. Zero fails on any
-	// observed write-blocking lock.
+	// observed write-blocking lock. The locks of the step's [Workload] do not
+	// count.
 	MaxBlocking *time.Duration `yaml:"max_blocking"`
 	// FailOnRewrite fails a step during which the server announced a table
 	// rewrite through its table_rewrite event: ALTER TABLE that changes a
@@ -105,7 +106,9 @@ type ProfileLimits struct {
 	// rewrite and the storage copies that announce none.
 	FailOnStorageChange bool `yaml:"fail_on_storage_change"`
 	// MaxGrowthBytes fails a step whose stored size grew by more bytes than
-	// this, summed over every table, index and TOAST relation.
+	// this, summed over every table, index and TOAST relation. The server does
+	// not say which session wrote a byte, so what the step's [Workload] writes
+	// beside it counts too.
 	MaxGrowthBytes *int64 `yaml:"max_growth_bytes"`
 }
 
@@ -374,6 +377,10 @@ type ObservedLock struct {
 	// Preexisting reports a relation that existed before the step, which is
 	// a relation application traffic would have been using.
 	Preexisting bool `json:"preexisting,omitempty"`
+	// Workload reports a lock of the step's [Workload] rather than of the
+	// step. [ProfileLimits.MaxBlocking] and a comparison with a baseline leave
+	// it out.
+	Workload bool `json:"workload,omitempty"`
 	// HeldAfterStatement reports a lock seen after the statement that ran
 	// last had completed, while its transaction had not: either the server
 	// showed the session idle in its transaction, or a sample was sent and

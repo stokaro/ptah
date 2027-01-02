@@ -84,6 +84,8 @@ type Pool struct {
 	entries map[string][]string
 
 	mu sync.Mutex
+	// opened holds the server's number of every session the pool opened.
+	opened map[int]bool
 	// cutOff holds the closed sessions whose last statement was cut off.
 	cutOff []*session
 }
@@ -101,7 +103,9 @@ func Connect(ctx context.Context, url string, split func(entry, dialect string) 
 	if !found {
 		return nil, errors.Join(&UnservedError{Dialect: conn.Info().Dialect}, conn.Close())
 	}
-	pool := &Pool{conn: conn, engine: engine, entries: make(map[string][]string, len(entries))}
+	pool := &Pool{
+		conn: conn, engine: engine, entries: make(map[string][]string, len(entries)), opened: make(map[int]bool),
+	}
 	for i, entry := range entries {
 		statements := split(entry, conn.Info().Dialect)
 		if len(statements) == 0 {
@@ -127,7 +131,18 @@ func (p *Pool) Open(ctx context.Context) (workload.Session, error) {
 	if err != nil {
 		return nil, errors.Join(err, sqlrunner.Discard(conn, "workload connection"))
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.opened[id] = true
 	return &session{conn: conn, pool: p, id: id, end: end}, nil
+}
+
+// Opened reports whether the pool opened the session the server numbers id,
+// whether or not it is still open.
+func (p *Pool) Opened(id int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.opened[id]
 }
 
 // Close ends on the server every session whose statement was cut off, and closes

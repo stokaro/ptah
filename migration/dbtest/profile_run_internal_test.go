@@ -326,6 +326,12 @@ func awaitedLock() StepProfile {
 	return step
 }
 
+func workloadLock() StepProfile {
+	step := awaitedLock()
+	step.Locks.Locks[0].Workload = true
+	return step
+}
+
 func newStorage() StepProfile {
 	step := measuredStep()
 	step.Storage.Changed = []string{"public.t", "public.t_pkey (index)"}
@@ -384,6 +390,11 @@ func TestEvaluate_LimitsAndRequirements(t *testing.T) {
 			name:    "an awaited lock within the limit",
 			options: ProfileOptions{Limits: ProfileLimits{MaxBlocking: new(time.Second)}},
 			step:    awaitedLock(),
+		},
+		{
+			name:    "a lock of the workload blocks nobody on behalf of the step",
+			options: ProfileOptions{Limits: ProfileLimits{MaxBlocking: new(time.Duration(0))}},
+			step:    workloadLock(),
 		},
 		{
 			name:    "new storage fails the storage limit",
