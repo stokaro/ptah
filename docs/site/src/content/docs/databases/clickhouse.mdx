@@ -4517,10 +4517,24 @@ value because it could not read it:
 | The declaration holds | The server shows the value | The plan |
 | --- | --- | --- |
 | A literal or an HCL variable | Yes | Writes the declared value where it differs. |
-| A literal or an HCL variable | No | Leaves the value as it is, and reports that it was not compared. |
+| A literal or an HCL variable | No | Leaves the value as it is. |
 | A `$PTAH_SECRET_` reference | Either | Leaves the value as it is. |
 
-To write a new value in the last two cases, use a migration:
+In the last two cases nothing was compared, so the server can hold another value.
+Every command that compares, plans or verifies a schema then names the collection
+and the key, and never a value. `ptah schema drift`, `ptah schema compare` and
+`ptah migrations drift` list the key of a reference in their report, and
+`ptah schema test` in the step. Any other note is a warning on standard error:
+
+```text title="Warning of ptah schema apply"
+warning: 1 named collection value was not compared between the database and the desired schema: "orders_db.password": the schema names an environment variable in place of the value, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration
+```
+
+A reference changes no exit status. A literal the server hides counts as an
+undecided object, so `ptah schema drift` and `ptah schema compare --exit-code` exit
+with 1 for it.
+
+To write a new value, use a migration:
 
 ```sql title="migrations/20270101000001_rotate.up.sql"
 ALTER NAMED COLLECTION orders_db SET password = $PTAH_SECRET_ORDERS_PASSWORD;
@@ -4533,13 +4547,12 @@ the variable to set, and refuses `--cleanup-go-annotations`, which would remove 
 one copy of the value.
 
 `ptah schema diff` between two schema files compares what the files state. Another
-literal is a change, and so is another variable.
+literal is a change, and so is another variable. A diff between a schema file and a
+database compares a literal of the file, whichever side the file is on.
 
-A dev server hides the values too. `ptah migrations generate --shadow-db`,
-`ptah-compat migrate diff` and a plan check on a dev database compare the keys, and a
-warning names the keys whose values they did not compare. `ptah schema drift`,
-`ptah schema compare` and `ptah migrations drift` list a value that the schema or the
-migrations name a variable for as not compared:
+Two values that are both on a server are never compared, since Ptah reads neither.
+That is so for a diff between two databases, and for migrations or a schema file that
+a command replays on a dev database. The keys are compared and named as above:
 
 ```text title="Output of ptah migrations drift"
 No drift: the database matches the schema its 1 applied migration produces.
