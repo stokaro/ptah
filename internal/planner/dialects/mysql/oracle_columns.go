@@ -31,7 +31,7 @@ func (p *Planner) grantKeysFirst(result []ast.Node, diff *difftypes.SchemaDiff) 
 	}
 	var ahead, later []difftypes.GrantRef
 	for _, grant := range diff.GrantsAdded {
-		if tablelookup.IsKeyGrant(diff.DeclaredTables, grant.Role, grant.Privilege, grant.ObjectName, scope) && !revoked[names.revokedPrivilege(grant)] {
+		if tablelookup.IsKeyGrant(diff.DeclaredTables, grant.Privilege, grant.ObjectName, scope) && !revoked[names.revokedPrivilege(grant)] {
 			ahead = append(ahead, grant)
 			continue
 		}

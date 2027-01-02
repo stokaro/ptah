@@ -94,9 +94,9 @@ func TestScopeDatabase_NamesWhatASelectionHides_HappyPath(t *testing.T) {
 }
 
 // TestScopeDatabase_NamesNothingOutOfScopeElsewhere is the control of
-// [TestScopeDatabase_NamesWhatASelectionHides_HappyPath]: on PostgreSQL a
-// constraint name is per table and nothing a selection hides holds it, and a
-// selection that hides nothing names nothing.
+// [TestScopeDatabase_NamesWhatASelectionHides_HappyPath]: on PostgreSQL the name
+// of a CHECK is per table and nothing a selection hides holds it, and a selection
+// that hides nothing names nothing.
 func TestScopeDatabase_NamesNothingOutOfScopeElsewhere(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -116,6 +116,42 @@ func TestScopeDatabase_NamesNothingOutOfScopeElsewhere(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(filtered.NamesOutOfScope, qt.HasLen, 0)
+		})
+	}
+}
+
+// TestScopeDatabase_NamesTheConstraintsAKeyCannotBeRenamedTo hides a table whose
+// constraints hold names a renamed primary key cannot take: every one of them on
+// Oracle, and on PostgreSQL the ones with an index. CockroachDB keeps the names
+// within the table.
+func TestScopeDatabase_NamesTheConstraintsAKeyCannotBeRenamedTo(t *testing.T) {
+	named := func(name string) catalog.ObjectName {
+		return catalog.ObjectName{Schema: "app", Table: "u", Name: name, Kind: "constraint"}
+	}
+	tests := []struct {
+		name, dialect string
+		want          []catalog.ObjectName
+	}{
+		{name: "Oracle", dialect: platform.Oracle, want: []catalog.ObjectName{named("u_check"), named("u_pkey"), named("u_unique")}},
+		{name: "PostgreSQL", dialect: platform.Postgres, want: []catalog.ObjectName{named("u_pkey"), named("u_unique")}},
+		{name: "CockroachDB", dialect: platform.CockroachDB},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			read := &catalog.Database{
+				Tables: []catalog.Table{{Schema: "app", Name: "t", Columns: []catalog.Column{{Name: "id"}}}, {Schema: "app", Name: "u", Columns: []catalog.Column{{Name: "id"}}}},
+				Constraints: []catalog.Constraint{
+					{Schema: "app", TableName: "u", Name: "u_unique", Type: "UNIQUE", ColumnNames: []string{"id"}},
+					{Schema: "app", TableName: "u", Name: "u_check", Type: "CHECK", CheckClause: new("id > 0")},
+					{Schema: "app", TableName: "u", Name: "u_pkey", Type: "PRIMARY KEY", ColumnNames: []string{"id"}},
+				},
+			}
+
+			filtered, err := atlasfilter.ScopeDatabase(read, atlasfilter.Scope{Exclude: []string{"u"}, Dialect: test.dialect, Selections: ownerSelections(), DefaultSchema: "app"})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(filtered.NamesOutOfScope, qt.DeepEquals, test.want)
 		})
 	}
 }

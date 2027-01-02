@@ -46,7 +46,7 @@ func splitKeyGrants(database schemamodel.Database, target string) (ahead, later 
 	scope := tablelookup.ScopeOf(target, "")
 	for _, grant := range database.Grants {
 		needed := slices.ContainsFunc(grant.Privileges, func(privilege string) bool {
-			return tablelookup.IsKeyGrant(database.Tables, grant.Role, privilege, grant.OnTable, scope)
+			return tablelookup.IsKeyGrant(database.Tables, privilege, grant.OnTable, scope)
 		})
 		revoked := slices.ContainsFunc(database.RevokedGrants, func(other schemamodel.Grant) bool {
 			return strings.EqualFold(other.Role, grant.Role) && strings.EqualFold(other.OnTable, grant.OnTable)

@@ -14,24 +14,24 @@ func TestIsKeyGrant(t *testing.T) {
 	oneSchema := []schemamodel.Table{{Name: "users"}, {Name: "orders"}}
 	offline, connected := tablelookup.ScopeOf("oracle", ""), tablelookup.ScopeOf("oracle", "PTAH")
 	tests := []struct {
-		name                   string
-		tables                 []schemamodel.Table
-		role, privilege, table string
-		scope                  tablelookup.Scope
-		want                   bool
+		name             string
+		tables           []schemamodel.Table
+		privilege, table string
+		scope            tablelookup.Scope
+		want             bool
 	}{
-		{name: "REFERENCES to the owner of a table", tables: both, role: "APP", privilege: "REFERENCES", table: "users", scope: offline, want: true},
-		{name: "ALL, which gives a user REFERENCES too", tables: both, role: "app", privilege: "ALL", table: "users", scope: offline, want: true},
-		{name: "the session's schema written out", tables: both, role: "app", privilege: "references", table: "ptah.users", scope: connected, want: true},
-		{name: "another privilege", tables: both, role: "app", privilege: "SELECT", table: "users", scope: offline},
-		{name: "a role that owns no table", tables: both, role: "reader", privilege: "REFERENCES", table: "users", scope: offline},
-		{name: "a view, which the document declares no table for", tables: both, role: "app", privilege: "REFERENCES", table: "v", scope: offline},
-		{name: "a document of one schema", tables: oneSchema, role: "app", privilege: "REFERENCES", table: "users", scope: offline},
+		{name: "REFERENCES on a declared table", tables: both, privilege: "REFERENCES", table: "users", scope: offline, want: true},
+		{name: "ALL, which gives a user REFERENCES too", tables: both, privilege: "ALL", table: "users", scope: offline, want: true},
+		{name: "the session's schema written out", tables: both, privilege: "references", table: "ptah.users", scope: connected, want: true},
+		{name: "another privilege", tables: both, privilege: "SELECT", table: "users", scope: offline},
+		{name: "a table of another schema", tables: both, privilege: "REFERENCES", table: "app.users", scope: offline, want: true},
+		{name: "a view, which the document declares no table for", tables: both, privilege: "REFERENCES", table: "v", scope: offline},
+		{name: "a document of one schema", tables: oneSchema, privilege: "REFERENCES", table: "users", scope: offline, want: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(tablelookup.IsKeyGrant(test.tables, test.role, test.privilege, test.table, test.scope), qt.Equals, test.want)
+			c.Assert(tablelookup.IsKeyGrant(test.tables, test.privilege, test.table, test.scope), qt.Equals, test.want)
 		})
 	}
 }

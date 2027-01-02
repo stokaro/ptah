@@ -409,9 +409,11 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
-	if err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics); err != nil {
+	keptKeys, err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics)
+	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	warnKeptKeyParts(ctx, keptKeys)
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)
@@ -475,6 +477,9 @@ func refuseComparisonChanges(ctx context.Context, runtime any, target string, se
 	desired schemaext.FeatureState, current *catalog.Database, diff *difftypes.SchemaDiff,
 ) error {
 	if err := refuseCreatesBesideKeptNamesakes(diff, current, target, semantics); err != nil {
+		return err
+	}
+	if err := refuseKeyRenamesOntoHeldNames(diff, current, target, semantics); err != nil {
 		return err
 	}
 	if err := refuseReservedChanges(ctx, runtime, target, semantics, desired, current, diff); err != nil {

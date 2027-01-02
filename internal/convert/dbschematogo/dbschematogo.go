@@ -877,14 +877,16 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 			comment = constraint.Comment
 		}
 		name := keptPrimaryKeyName(constraint, dialect)
+		parts := observedKeyParts(constraint, dialect)
 		if len(columns) == 1 && name == "" && !partitions[constraint.QualifiedTableName()] && len(constraint.IncludeColumns) == 0 &&
 			len(constraint.PrimaryKeyParts) == 0 && !constraint.Deferrable && method == "" && comment == "" &&
 			constraint.Facets.IsZero() && !constraint.WithoutOverlaps {
+			// The column's flag is the key, and the parts say beside it that
+			// the column ascends ([observedKeyParts]).
+			if len(parts) > 0 {
+				result[constraint.QualifiedTableName()] = tablePrimaryKey{parts: parts}
+			}
 			continue
-		}
-		var parts []schemamodel.PrimaryKeyPart
-		for _, part := range constraint.PrimaryKeyParts {
-			parts = append(parts, schemamodel.PrimaryKeyPart{Name: part.Name, Prefix: part.Prefix, Desc: part.Desc})
 		}
 		result[constraint.QualifiedTableName()] = tablePrimaryKey{
 			name:       name,
@@ -904,6 +906,25 @@ func primaryKeysByTable(dbSchema *catalog.Database, dialect string) map[string]t
 		addFlaggedPrimaryKeys(result, dbSchema.Tables)
 	}
 	return result
+}
+
+// observedKeyParts is the parts of a key a read describes. On a target whose read
+// says which columns are descending or indexed by a prefix
+// ([descriptor.Comparison.PrimaryKeyParts]), a key read without parts has none of
+// either, and each of its columns is stated ascending: a comparison takes a key
+// with no parts for one whose source cannot state a direction.
+func observedKeyParts(constraint catalog.Constraint, dialect string) []schemamodel.PrimaryKeyPart {
+	var parts []schemamodel.PrimaryKeyPart
+	for _, part := range constraint.PrimaryKeyParts {
+		parts = append(parts, schemamodel.PrimaryKeyPart{Name: part.Name, Prefix: part.Prefix, Desc: part.Desc})
+	}
+	if described, _ := platform.Lookup(dialect); len(parts) > 0 || !described.Comparison.PrimaryKeyParts {
+		return parts
+	}
+	for _, column := range constraint.ColumnNamesOrDefault() {
+		parts = append(parts, schemamodel.PrimaryKeyPart{Name: column})
+	}
+	return parts
 }
 
 // addFlaggedPrimaryKeys adds the key of each table that the read leaves to the

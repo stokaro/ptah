@@ -715,6 +715,12 @@ type RenameConstraintOperation struct {
 	From string
 	// To is the name the declaration asks for.
 	To string
+	// Index asks for the constraint's index to take the new name too, where the
+	// index has the old one. Oracle names the index of a key after the key and
+	// leaves it at a rename, so the old name stays taken among the schema's
+	// indexes. PostgreSQL renames the index with its constraint. Only the Oracle
+	// renderer reads it.
+	Index bool
 }
 
 // Accept implements the Node interface for RenameConstraintOperation.

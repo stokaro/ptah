@@ -229,7 +229,10 @@ names every missing column the run reads: `seed_path`, `checksum` and
   constraints, and indexes with ascending or descending key columns. The
   direction of a primary key's columns is read back and compared; no plan
   changes it, so a schema that declares another one is refused with the key the
-  database holds. An index over an expression is refused by name, because SQL
+  database holds. A table key in an SQL file and a `primary_key` block in an HCL
+  file state a direction, ascending where they write none. A Go annotation, a YAML
+  file and a `PRIMARY KEY` written on its column cannot state one, so the key is
+  kept as it is, and a warning names it. An index over an expression is refused by name, because SQL
   Server indexes columns alone (`Msg 16216`): declare a computed column and
   index that.
 - [Column collations](#column-collations) in table creation, inspection, and

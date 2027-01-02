@@ -218,7 +218,9 @@ SQL:
   keep their supporting index.
 - Inspection preserves primary-key prefix lengths and descending parts.
   Plans that would change a key with these options report the unsupported
-  change before writing SQL.
+  change before writing SQL. A Go annotation, a YAML file and a `PRIMARY KEY`
+  written on its column cannot state a prefix length or a direction, so the key
+  is kept as it is, and a warning names it.
 - MySQL and MariaDB create a full index when a shared schema declares a
   partial index. Apply reports the omitted predicate, and a repeated apply
   recognizes the full index.

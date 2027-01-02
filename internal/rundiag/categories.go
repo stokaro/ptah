@@ -271,6 +271,27 @@ var (
 		},
 	}
 
+	// KeptKeyParts is a primary key the database holds with a sort direction or
+	// a prefix length on a column, where the desired schema states none, so the
+	// comparison keeps the key. Its records carry the table as the "table"
+	// attribute and the key the database holds as the "key" attribute. Like
+	// [UndecidedObjects], the summary names every table, since each is one whose
+	// key the run did not compare in full.
+	KeptKeyParts = &Category{
+		Name: "kept-key-parts",
+		Summary: func(records []Record) string {
+			keys := make([]string, 0, len(records))
+			for _, record := range records {
+				table, _ := attr(record, "table")
+				key, _ := attr(record, "key")
+				keys = append(keys, table.String()+" ("+key.String()+")")
+			}
+			return fmt.Sprintf("%d primary keys are kept with a sort direction or a prefix length the schema does not state: %s. "+
+				"A Go annotation, a YAML file and a key written on its column cannot state one; a table key in an SQL or HCL file can",
+				len(records), strings.Join(keys, ", "))
+		},
+	}
+
 	// RenderOmissions is a declaration the render of a planned statement, or of
 	// a schema, goes on without: a property the target keeps only in part, or
 	// an object it has no statement for. Each is a warning of its own, since

@@ -7,6 +7,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/schemadiff"
@@ -58,4 +59,19 @@ func TestCompareWithDialect_OracleKeyNameKept(t *testing.T) {
 			c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%+v", diff))
 		})
 	}
+}
+
+// A table a selection hides keeps its constraints, and Oracle refuses a key that
+// takes the name of one with ORA-02264, after the statements ahead of the rename
+// have committed.
+func TestCompareWithDialect_OracleKeyNameAHiddenConstraintHolds_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	current := oracleHolding("PK1")
+	current.NamesOutOfScope = []catalog.ObjectName{{Table: "HIDDEN", Name: "PK2", Kind: "constraint"}}
+
+	diff, err := schemadiff.CompareWithDialect(t.Context(), oracleKeyed("pk2"), current, "oracle", builtintest.Runtime())
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `.*renames primary key "PK1" of table "t" to "pk2", and a constraint of table "HIDDEN" holds that name.*`)
+	c.Assert(diff, qt.IsNil)
 }

@@ -1000,6 +1000,15 @@ PostgreSQL, CockroachDB and YugabyteDB: the plan writes `RENAME CONSTRAINT`, so 
 is not rebuilt and a foreign key over it stays. A key that declares no name keeps
 the name it holds.
 
+On PostgreSQL and YugabyteDB a key shares its name with the tables, views, sequences
+and indexes of the schema. So the rename waits for the statement that frees the name,
+such as the rename of another key or the `DROP TABLE` of the table that holds it, and
+goes ahead of a statement that takes the old name. Ptah refuses the plan before a
+statement runs when no order works: two keys that trade names, a name that a key of
+a table `--exclude` hides keeps, and a plan that creates a table under the old name
+and drops another under the new one. CockroachDB keeps the names within each table, so
+there only an index of the same table waits for the rename.
+
 A column-level `UNIQUE` is compared by the name PostgreSQL gives it,
 `<table>_<column>_key`, numbered `1` and on where another relation or
 constraint of the schema already holds that name. When the database holds the
@@ -1389,6 +1398,17 @@ ascending `integer` identity, for example, has bounds `1` and `2147483647`.
 The default start is the minimum for an ascending sequence and the maximum
 for a descending one. With `MINVALUE 0`, the reader keeps `START WITH 1`
 on an ascending sequence because omitting it would start the sequence at `0`.
+
+PostgreSQL and YugabyteDB keep the counter where it stands and refuse bounds that
+leave it out, with SQLSTATE `22023`. CockroachDB takes them, and the counter goes on
+outside, with values that rows already hold. An identity that turns from counting up
+to counting down gets such bounds, and so does one that turns back. Ptah refuses the
+change on all three before a statement runs. Declare bounds that hold the old and the new
+values, or turn the column in a migration of your own that restarts the counter:
+
+```sql
+ALTER TABLE t ALTER COLUMN id SET START WITH -1 SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE RESTART;
+```
 
 CockroachDB takes `SET GENERATED` in a statement of its own, so a change of the
 generation and of an option is two statements there. It keeps the scope of a
@@ -1874,8 +1894,9 @@ aggregate whose result type,
 direct arguments or argument names change. Ptah drops such an aggregate and
 creates it again, with its comment and the privileges it had, and does the same
 for another final function, whose result type only the server knows. The role
-that runs the plan then owns the aggregate. When a view uses the aggregate, the
-server refuses the drop and the plan stops.
+that runs the plan then owns the aggregate. A view or a function that calls the
+aggregate and leaves in the same plan is dropped first. When a view that stays
+uses the aggregate, the server refuses the drop and the plan stops.
 
 PostgreSQL drops no function that an aggregate calls. So Ptah keeps such a
 function when the schema leaves it out, and the plan names it:
