@@ -369,8 +369,10 @@ values from the `seed`, so two runs give the same rows:
 A number that an expression writes keeps up to 150 digits. In a column with a scale
 it is rounded to that scale as the server rounds it.
 
-A `csv` dataset loads every `*.csv` file under `src`, a local directory relative
-to the test file. A file is named `<table>.csv`, `<schema>.<table>.csv` or
+A `csv` dataset loads every `*.csv` file under `src`, a path relative to the test
+file. As for `file()`, the directory has to lie inside the one that holds the test
+file: Ptah refuses an absolute path, a path that leaves through `..`, and a link that
+points outside. A file is named `<table>.csv`, `<schema>.<table>.csv` or
 `<database>.<schema>.<table>.csv`, and the database part is not used. `include` and
 `exclude` are patterns matched against `<table>` and `<schema>.<table>`. `\N` is
 `NULL`. An empty field is `NULL` too, except in a text, enum or JSON column.

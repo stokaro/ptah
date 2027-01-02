@@ -249,6 +249,14 @@ func writeFiles(c *qt.C, files map[string]string) string {
 	return dir
 }
 
+// fixtures is a definition over the files of a directory.
+func fixtures(dir string, include, exclude []string) *dataset.Definition {
+	return &dataset.Definition{
+		Name: "fixtures", Directory: dir, OpenDirectory: func() (*os.Root, error) { return os.OpenRoot(dir) },
+		Include: include, Exclude: exclude,
+	}
+}
+
 // A directory can hold more than the database does. A file without a table is
 // named in the record, a column without one is left out, and a field is NULL by
 // the marker or by being empty where the type has no empty value.
@@ -260,7 +268,7 @@ func TestDefinition_ReadsADirectory(t *testing.T) {
 		"readme.txt":                      "not a table",
 	})
 
-	engine, record, err := loadDefinition(c, &dataset.Definition{Name: "fixtures", Directory: dir}, storeShapes())
+	engine, record, err := loadDefinition(c, fixtures(dir, nil, nil), storeShapes())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(record.Skipped, qt.DeepEquals, []string{"nested/app.public.gone_away.csv"})
@@ -295,9 +303,7 @@ func TestDefinition_SelectsFilesByPattern(t *testing.T) {
 			shapes["public.tenants"] = shapes["tenants"]
 			exclude := append([]string{"invoices"}, tt.exclude...)
 
-			_, record, err := loadDefinition(c, &dataset.Definition{
-				Name: "fixtures", Directory: writeFiles(c, files), Include: tt.include, Exclude: exclude,
-			}, shapes)
+			_, record, err := loadDefinition(c, fixtures(writeFiles(c, files), tt.include, exclude), shapes)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(record.Tables, qt.HasLen, 1)
@@ -326,7 +332,7 @@ func TestDefinition_Directory_FailurePath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			_, _, err := loadDefinition(c, &dataset.Definition{Name: "fixtures", Directory: writeFiles(c, tt.files), Exclude: tt.exclude}, storeShapes())
+			_, _, err := loadDefinition(c, fixtures(writeFiles(c, tt.files), nil, tt.exclude), storeShapes())
 			c.Assert(err, qt.ErrorIs, dataset.ErrRefused)
 			c.Assert(err, qt.ErrorMatches, tt.want)
 		})
@@ -337,7 +343,7 @@ func TestDefinition_Directory_FailurePath(t *testing.T) {
 func TestDefinition_ReopenSeesAChange(t *testing.T) {
 	c := qt.New(t)
 	dir := writeFiles(c, map[string]string{"tenants.csv": "id\n1\n"})
-	pin, err := (&dataset.Definition{Name: "fixtures", Directory: dir}).Pin()
+	pin, err := fixtures(dir, nil, nil).Pin()
 	c.Assert(err, qt.IsNil)
 	c.Assert(os.WriteFile(filepath.Join(dir, "tenants.csv"), []byte("id\n2\n"), 0o600), qt.IsNil)
 

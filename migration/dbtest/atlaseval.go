@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -75,7 +76,8 @@ func WithAtlasTestVars(vars []string) AtlasTestOption {
 	return func(o *atlasEvalOptions) { o.vars = vars }
 }
 
-// WithAtlasTestDir names the directory `file()` reads from.
+// WithAtlasTestDir names the directory the paths of the document are read in:
+// those of `file()` and the `src` of a csv dataset.
 //
 // It is supplied rather than derived from the document's name, because the name
 // a diagnostic should print and the directory a read should resolve against are
@@ -85,7 +87,7 @@ func WithAtlasTestVars(vars []string) AtlasTestOption {
 // whatever directory the process happened to be started in.
 //
 // Omitting it does not fall back to the working directory. See
-// [atlasTestFileFunc].
+// [atlasTestRoot].
 func WithAtlasTestDir(dir string) AtlasTestOption {
 	return func(o *atlasEvalOptions) { o.dir = dir }
 }
@@ -203,7 +205,8 @@ func orEmptyObject(values map[string]cty.Value) map[string]cty.Value {
 	return values
 }
 
-// atlasTestFileFunc binds `file()` to the directory holding the test file.
+// atlasTestRoot opens the directory holding the test file, which every path the
+// file names is opened under.
 //
 // The confinement is the operating system's: os.Root resolves every component
 // in the kernel, so a path leaving the directory is refused whether it leaves
@@ -213,30 +216,37 @@ func orEmptyObject(values map[string]cty.Value) map[string]cty.Value {
 // naming the offending link, and it is deliberately not copied here rather than
 // maintained twice -- a second copy could drift in what it explains, and the
 // set it refuses is not its to decide.
+//
+// No directory means no read. Falling back to the process's own working
+// directory would resolve a relative name against whatever happened to be
+// current, so a document asking for "payload.txt" could be handed a different
+// file entirely and never say so.
+func atlasTestRoot(dir string) (*os.Root, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errors.New("this reader was given no directory to read from, so the path is refused " +
+			"rather than resolved against the process's working directory")
+	}
+	return os.OpenRoot(dir)
+}
+
+// atlasOutsideTestDir ends the message of a path that could not be opened.
+const atlasOutsideTestDir = "a test file reads only inside the directory that holds it"
+
+// atlasTestFileFunc binds `file()` to the directory holding the test file.
 func atlasTestFileFunc(dir string) function.Function {
 	return function.New(&function.Spec{
 		Params: []function.Parameter{{Name: "path", Type: cty.String}},
 		Type:   function.StaticReturnType(cty.String),
 		Impl: func(args []cty.Value, _ cty.Type) (cty.Value, error) {
-			// No directory means no read. Falling back to the process's own
-			// working directory would resolve a relative name against whatever
-			// happened to be current, so a document asking for "payload.txt"
-			// could be handed a different file entirely and never say so.
-			if strings.TrimSpace(dir) == "" {
-				return cty.NilVal, fmt.Errorf(
-					"file(): this reader was given no directory to read from, so the call is refused " +
-						"rather than resolved against the process's working directory")
-			}
-			root, err := os.OpenRoot(dir)
+			root, err := atlasTestRoot(dir)
 			if err != nil {
-				return cty.NilVal, fmt.Errorf("file(): open %s: %w", dir, err)
+				return cty.NilVal, fmt.Errorf("file(): %w", err)
 			}
 			defer root.Close()
 
 			raw, err := fs.ReadFile(root.FS(), filepath.ToSlash(args[0].AsString()))
 			if err != nil {
-				return cty.NilVal, fmt.Errorf(
-					"file(): %w; a test file reads only inside the directory that holds it", err)
+				return cty.NilVal, fmt.Errorf("file(): %w; %s", err, atlasOutsideTestDir)
 			}
 			return cty.StringVal(string(raw)), nil
 		},
