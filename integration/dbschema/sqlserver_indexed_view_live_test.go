@@ -87,7 +87,7 @@ func TestSQLServerLiveIndexedView(t *testing.T) {
 
 	declared, err := loadIndexedViewDocument(c, indexedViewDocument(schemaName, "SELECT a, b FROM "+quoted+".[t]"))
 	c.Assert(err, qt.IsNil)
-	statements := planDocumentAgainstLive(c, conn, declared, schemaName)
+	statements := planDeclared(c, conn, declared, schemaName)
 	// The schema guard, the table, the view, and the clustered index ahead of
 	// the nonclustered one.
 	c.Assert(statements, qt.HasLen, 5)
@@ -99,11 +99,11 @@ func TestSQLServerLiveIndexedView(t *testing.T) {
 	c.Assert(viewIndexes(live), qt.DeepEquals, []string{"a_nonclustered ", "z_clustered CLUSTERED"})
 	c.Assert(live.Views, qt.HasLen, 1)
 	c.Assert(live.Views[0].Attributes, qt.DeepEquals, []string{"SCHEMABINDING"})
-	c.Assert(planDocumentAgainstLive(c, conn, declared, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, declared, schemaName), qt.HasLen, 0)
 
 	changed, err := loadIndexedViewDocument(c, indexedViewDocument(schemaName, "SELECT a, b, a + b AS c FROM "+quoted+".[t]"))
 	c.Assert(err, qt.IsNil)
-	statements = planDocumentAgainstLive(c, conn, changed, schemaName)
+	statements = planDeclared(c, conn, changed, schemaName)
 	c.Assert(strings.Join(statements, "\n"), qt.Not(qt.Contains), "DROP INDEX")
 	c.Assert(statements, qt.HasLen, 3)
 	applyStatements(c, conn, statements)
@@ -111,7 +111,7 @@ func TestSQLServerLiveIndexedView(t *testing.T) {
 	live, err = dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
 	c.Assert(err, qt.IsNil)
 	c.Assert(viewIndexes(live), qt.DeepEquals, []string{"a_nonclustered ", "z_clustered CLUSTERED"})
-	c.Assert(planDocumentAgainstLive(c, conn, changed, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, changed, schemaName), qt.HasLen, 0)
 }
 
 // TestSQLServerLiveIndexOnUnboundView refuses an index on a view created

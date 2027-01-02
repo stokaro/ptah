@@ -50,7 +50,7 @@ func collationsOf(c *qt.C, schema *catalog.Database, table string) map[string]co
 // quoted, since another schema may hold a collation of the same name.
 func TestPostgresLiveColumnCollation_ReportsOnlyADeclaredCollation(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(`
 CREATE DOMAIN "%[1]s".dc AS text COLLATE "C";
 CREATE DOMAIN "%[1]s".dn AS text;

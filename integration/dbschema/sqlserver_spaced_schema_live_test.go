@@ -34,7 +34,7 @@ func spacedSchemaPlan(c *qt.C, conn *dbschema.DatabaseConnection, schema, base s
 		Tables:  []schemamodel.Table{{StructName: "W", Name: "widget", Schema: schema}},
 		Fields:  []schemamodel.Field{{StructName: "W", Name: "id", Type: "INT", Primary: true}},
 	}
-	for _, statement := range planSQLServerAgainstLive(c, conn, declared, schema) {
+	for _, statement := range planDeclared(c, conn, declared, schema) {
 		_, err := conn.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement:\n%s", statement))
 	}

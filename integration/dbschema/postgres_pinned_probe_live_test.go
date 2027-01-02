@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 )
 
 // tableExists asks the connection's own session whether a table of the schema
@@ -30,7 +31,7 @@ func tableExists(c *qt.C, conn *dbschema.DatabaseConnection, schemaName, table s
 // (stokaro/ptah#3643).
 func TestWithRolledBackTransaction_LivePostgresPinnedIdleSessionRunsAndRollsBack(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
 	c.Assert(conn.WithSession(c.Context(), func(pinned *dbschema.DatabaseConnection) error {
 		bodyRan := false
@@ -55,7 +56,7 @@ func TestWithRolledBackTransaction_LivePostgresPinnedIdleSessionRunsAndRollsBack
 // still there afterwards.
 func TestWithRolledBackTransaction_LivePostgresPinnedSessionInsideATransactionRunsNothing(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
 	c.Assert(conn.WithSession(c.Context(), func(pinned *dbschema.DatabaseConnection) error {
 		_, err := pinned.ExecContext(c.Context(), "BEGIN")

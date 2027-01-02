@@ -19,7 +19,6 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/planner"
-	"ptah.run/migration/schemadiff"
 )
 
 // TestPostgresLiveProcedureConverges is what stokaro/ptah#1722 asked for on the
@@ -32,22 +31,8 @@ import (
 // the procedure, the comparison has to leave it alone, and a removal has to
 // emit the verb the server takes.
 func TestPostgresLiveProcedureConverges(t *testing.T) {
-	dbURL := dbtarget.URL(t, dbtarget.PostgreSQL)
 	c := qt.New(t)
-	ctx := t.Context()
-
-	conn, err := dbschema.ConnectToDatabase(ctx, dbURL)
-	c.Assert(err, qt.IsNil)
-	defer dbschema.CloseAndWarn(conn)
-
-	schemaName := fmt.Sprintf("ptah_proc_%d", time.Now().UnixNano())
-	_, err = conn.ExecContext(ctx, `CREATE SCHEMA "`+schemaName+`"`)
-	c.Assert(err, qt.IsNil)
-	defer func() {
-		_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`" CASCADE`)
-	}()
-	_, err = conn.ExecContext(ctx, `SET search_path TO "`+schemaName+`"`)
-	c.Assert(err, qt.IsNil)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
 	declared := &schemamodel.Database{Functions: []schemamodel.Function{{
 		Name:       schemaName + ".bump",
@@ -58,33 +43,25 @@ func TestPostgresLiveProcedureConverges(t *testing.T) {
 		Body:       "SELECT n",
 	}}}
 
-	// 1. The creation is planned and the server takes it. A CREATE PROCEDURE
+	// 1. The creation is planned and the server takes it: a CREATE PROCEDURE
 	//    carrying RETURNS would not parse, which is the grammar difference the
-	//    kind exists for.
-	created := compareLiveRoutines(c, ctx, conn, declared, schemaName)
-	c.Assert(created.FunctionsAdded, qt.HasLen, 1)
-	applyLiveRoutines(c, ctx, conn, created, declared, platform.Postgres)
+	//    kind exists for. The read then returns it, so the document plans
+	//    nothing more: a read that dropped it would ask for the same CREATE on
+	//    every run.
+	live := settleDeclared(c, conn, declared, schemaName)
+	c.Assert(live.Functions, qt.HasLen, 1)
 
-	// 2. The read returns it, so the comparison is empty. Before this the read
-	//    dropped it and the next comparison asked for the same CREATE forever.
-	converged := compareLiveRoutines(c, ctx, conn, declared, schemaName)
-	c.Assert(converged.FunctionsAdded, qt.HasLen, 0)
-	c.Assert(converged.FunctionsModified, qt.HasLen, 0)
-	c.Assert(converged.FunctionsRemoved, qt.HasLen, 0)
-	c.Assert(converged.ProceduresRemoved, qt.HasLen, 0)
-
-	// 3. It is a working procedure, not merely a catalog row that reads back.
-	_, err = conn.ExecContext(ctx, fmt.Sprintf(`CALL %q."bump"(1)`, schemaName))
+	// 2. It is a working procedure, not merely a catalog row that reads back.
+	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(`CALL %q."bump"(1)`, schemaName))
 	c.Assert(err, qt.IsNil)
 
-	// 4. A removal is reported as a procedure and dropped with the verb the
+	// 3. A removal is reported as a procedure and dropped with the verb the
 	//    server takes. DROP FUNCTION aimed at one is refused by name.
-	removed := compareLiveRoutines(c, ctx, conn, &schemamodel.Database{}, schemaName)
+	nothing := &schemamodel.Database{}
+	removed := compareDeclared(c, conn, nothing, schemaName)
 	c.Assert(removed.ProceduresRemoved, qt.HasLen, 1)
 	c.Assert(removed.FunctionsRemoved, qt.HasLen, 0)
-	applyLiveRoutines(c, ctx, conn, removed, &schemamodel.Database{}, platform.Postgres)
-
-	c.Assert(compareLiveRoutines(c, ctx, conn, &schemamodel.Database{}, schemaName).ProceduresRemoved, qt.HasLen, 0)
+	settleDeclared(c, conn, nothing, schemaName)
 }
 
 // TestMySQLLiveProcedureConverges is the same round trip on the other family,
@@ -114,36 +91,16 @@ func TestMySQLLiveProcedureConverges(t *testing.T) {
 		Body:       "SELECT n",
 	}}}
 
-	created := compareLiveRoutines(c, ctx, conn, declared, "")
+	created := compareDeclared(c, conn, declared)
 	c.Assert(created.FunctionsAdded, qt.HasLen, 1)
 	applyLiveRoutines(c, ctx, conn, created, declared, platform.MySQL)
 
-	converged := compareLiveRoutines(c, ctx, conn, declared, "")
+	converged := compareDeclared(c, conn, declared)
 	c.Assert(converged.FunctionsAdded, qt.HasLen, 0)
 	c.Assert(converged.FunctionsModified, qt.HasLen, 0)
 
 	_, err = conn.ExecContext(ctx, "CALL `"+name+"`(1)")
 	c.Assert(err, qt.IsNil)
-}
-
-// compareLiveRoutines reads the schema and compares it through the connection.
-func compareLiveRoutines(
-	c *qt.C,
-	ctx context.Context,
-	conn *dbschema.DatabaseConnection,
-	declared *schemamodel.Database,
-	schemaName string,
-) *difftypes.SchemaDiff {
-	c.Helper()
-	schemas := []string{schemaName}
-	if schemaName == "" {
-		schemas = nil
-	}
-	current, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, schemas)
-	c.Assert(err, qt.IsNil)
-	diff, err := schemadiff.CompareWithDatabase(ctx, conn, declared, current, nil, must.Must(builtin.New()))
-	c.Assert(err, qt.IsNil)
-	return diff
 }
 
 // applyLiveRoutines plans the diff and runs every statement it produces.
