@@ -174,7 +174,9 @@ func reportAtlasApplyDrift(ctx context.Context, out io.Writer, drift *driftgate.
 	case drift.OnDrift() == driftgate.Continue:
 		driftgate.WriteUnavailable(out, *reporttext.DriftCheck(ctx, check))
 	}
-	if check != nil {
+	// A replay is what the dev database of this command is for, so only the other
+	// source is worth a line here.
+	if check != nil && check.ExpectedSchema == migrator.ExpectedStored {
 		_, _ = fmt.Fprint(out, driftgate.ExpectedSchemaLine(*check))
 	}
 }
