@@ -91,6 +91,37 @@ func TestChanges(t *testing.T) {
 	}
 }
 
+// Oracle keeps the counter at a MODIFY and refuses bounds that leave it out, with
+// ORA-04007 and ORA-04009, measured on Oracle Free 23.26. The held side is the one
+// a change records, which names only the options that differ.
+func TestHoldsCounterOf(t *testing.T) {
+	tests := []struct {
+		name, held, declared string
+		want                 bool
+	}{
+		{name: "another step", held: "INCREMENT BY 5", declared: "", want: true},
+		{name: "a lower maximum", held: "", declared: "MAXVALUE 100", want: true},
+		{name: "from counting up to counting down", held: "", declared: "INCREMENT BY -1", want: false},
+		{name: "from counting down to counting up", held: "INCREMENT BY -1", declared: "", want: false},
+		{name: "counting down within bounds that hold the old values", held: "", declared: "INCREMENT BY -1 MINVALUE -100 MAXVALUE 100", want: true},
+		{name: "bounds above the old ones", held: "MAXVALUE 100", declared: "MINVALUE 200 MAXVALUE 300", want: false},
+		{name: "bounds below the old ones, counting down on both sides", held: "INCREMENT BY -1 MINVALUE -100", declared: "INCREMENT BY -1 MINVALUE -300 MAXVALUE -200", want: false},
+		{name: "bounds that meet in one value", held: "MAXVALUE 100", declared: "MINVALUE 100 MAXVALUE 300", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held, err := oracleidentity.Parse(test.held, "", "")
+			c.Assert(err, qt.IsNil)
+			declared, err := oracleidentity.Parse(test.declared, "", "")
+			c.Assert(err, qt.IsNil)
+			holds, err := declared.HoldsCounterOf(held.Changes(declared))
+			c.Assert(err, qt.IsNil)
+			c.Assert(holds, qt.Equals, test.want)
+		})
+	}
+}
+
 func TestParse_ReadsAStartAndAStepNamedApart(t *testing.T) {
 	c := qt.New(t)
 	apart, err := oracleidentity.Parse("", "10", "2")

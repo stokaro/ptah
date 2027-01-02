@@ -168,13 +168,18 @@ func canonical(text string) (string, error) {
 
 func (o Options) descending() bool { return strings.HasPrefix(o.increment, "-") }
 
+// defaultBounds is the bounds Oracle gives a sequence of o's direction.
+func (o Options) defaultBounds() (minimum, maximum string) {
+	if o.descending() {
+		return descendingMin, "-1"
+	}
+	return "1", ascendingMax
+}
+
 // normalized is o with each bound, and the start, Oracle would give it
 // anyway left empty.
 func (o Options) normalized() Options {
-	minimum, maximum := "1", ascendingMax
-	if o.descending() {
-		minimum, maximum = descendingMin, "-1"
-	}
+	minimum, maximum := o.defaultBounds()
 	if o.min == minimum {
 		o.min = ""
 	}
@@ -280,4 +285,38 @@ func cacheClause(size string) string {
 		return "NOCACHE"
 	}
 	return "CACHE " + size
+}
+
+// HoldsCounterOf reports whether the bounds of o leave room for a counter that
+// counted within the bounds the column holds. heldChanges is the held side of a
+// change, which [Options.Changes] spells with o and the held options the other way
+// round: the options it leaves out are o's.
+//
+// Oracle keeps the counter at a MODIFY and refuses a bound that leaves it outside.
+// Measured on Oracle Free 23.26, INCREMENT BY -1 NOMINVALUE NOMAXVALUE over a column
+// that has counted from 1 up answers ORA-04009, and INCREMENT BY 1 over one that
+// has counted from -1 down ORA-04007. Only a START WITH in the same statement moves
+// the counter, to a value the declaration did not ask for.
+func (o Options) HoldsCounterOf(heldChanges string) (bool, error) {
+	held := o
+	tokens := strings.Fields(strings.ToUpper(heldChanges))
+	for len(tokens) > 0 {
+		rest, err := held.read(tokens)
+		if err != nil {
+			return false, err
+		}
+		tokens = rest
+	}
+	minimum, maximum := o.bounds()
+	heldMinimum, heldMaximum := held.bounds()
+	return minimum.Cmp(heldMaximum) <= 0 && heldMinimum.Cmp(maximum) <= 0, nil
+}
+
+// bounds is the lowest and the highest value of the sequence.
+func (o Options) bounds() (minimum, maximum *big.Int) {
+	lowest, highest := o.defaultBounds()
+	// Every number of an Options is canonical, and the defaults are numbers.
+	minimum, _ = new(big.Int).SetString(cmp.Or(o.min, lowest), 10)
+	maximum, _ = new(big.Int).SetString(cmp.Or(o.max, highest), 10)
+	return minimum, maximum
 }

@@ -67,3 +67,30 @@ func TestCachingAtLeast_RaisesASmallerCache(t *testing.T) {
 	c.Assert(large.CachingAtLeast(100), qt.Equals, large)
 	c.Assert(small.CachingAtLeast(0), qt.Equals, small)
 }
+
+// PostgreSQL keeps the counter at ALTER COLUMN SET and refuses bounds that leave
+// it out, with SQLSTATE 22023.
+func TestHoldsCounterOf(t *testing.T) {
+	tests := []struct {
+		name, held, desired string
+		want                bool
+	}{
+		{name: "another step", held: "INCREMENT BY 5", desired: "", want: true},
+		{name: "a lower maximum", held: "", desired: "MAXVALUE 100", want: true},
+		{name: "from counting up to counting down", held: "", desired: "INCREMENT BY -1", want: false},
+		{name: "from counting down to counting up", held: "INCREMENT BY -1", desired: "", want: false},
+		{name: "counting down within bounds that hold the old values", held: "", desired: "INCREMENT BY -1 MINVALUE -100 MAXVALUE 100", want: true},
+		{name: "bounds above the old ones", held: "MAXVALUE 100", desired: "MINVALUE 200 MAXVALUE 300", want: false},
+		{name: "bounds that meet in one value", held: "MAXVALUE 100", desired: "MINVALUE 100 MAXVALUE 300", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			held, err := pgidentity.Parse("integer", test.held, "", "")
+			c.Assert(err, qt.IsNil)
+			desired, err := pgidentity.Parse("bigint", test.desired, "", "")
+			c.Assert(err, qt.IsNil)
+			c.Assert(desired.HoldsCounterOf(held, "bigint", "integer"), qt.Equals, test.want)
+		})
+	}
+}

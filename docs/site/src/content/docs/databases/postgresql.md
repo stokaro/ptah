@@ -1390,6 +1390,17 @@ The default start is the minimum for an ascending sequence and the maximum
 for a descending one. With `MINVALUE 0`, the reader keeps `START WITH 1`
 on an ascending sequence because omitting it would start the sequence at `0`.
 
+PostgreSQL and YugabyteDB keep the counter where it stands and refuse bounds that
+leave it out, with SQLSTATE `22023`. CockroachDB takes them, and the counter goes on
+outside, with values that rows already hold. An identity that turns from counting up
+to counting down gets such bounds, and so does one that turns back. Ptah refuses the
+change on all three before a statement runs. Declare bounds that hold the old and the new
+values, or turn the column in a migration of your own that restarts the counter:
+
+```sql
+ALTER TABLE t ALTER COLUMN id SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE RESTART WITH -1;
+```
+
 CockroachDB takes `SET GENERATED` in a statement of its own, so a change of the
 generation and of an option is two statements there. It keeps the scope of a
 cache, `PER SESSION` or `PER NODE`, which a declared `CACHE 20` does not name.

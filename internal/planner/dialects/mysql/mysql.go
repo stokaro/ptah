@@ -2661,6 +2661,9 @@ func (p *Planner) refuseUnplannableChanges(diff *difftypes.SchemaDiff) error {
 			return err
 		}
 	}
+	if err := p.refuseIdentityCounterOutside(diff); err != nil {
+		return err
+	}
 	if err := schemaprecondition.RefuseRoleMemberships(p.targetDialect(), p.capabilities(), diff); err != nil {
 		return err
 	}

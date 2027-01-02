@@ -26,6 +26,7 @@ import (
 	"ptah.run/internal/modelast"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/objectowner"
+	"ptah.run/internal/pgidentity"
 	"ptah.run/internal/pgname"
 	"ptah.run/internal/pgsystemschema"
 	"ptah.run/internal/pgtypename"
@@ -754,6 +755,21 @@ func (p *Planner) modifyExistingTableColumns(
 		}
 	}
 	return slices.Concat(result[:columns], narrowed, result[columns:], widened), comments
+}
+
+// refuseIdentityCounterOutside refuses new bounds of an identity column that its
+// counter is surely outside of; see [pgidentity.Options.HoldsCounterOf].
+// CockroachDB takes the statement and leaves the counter outside: measured on
+// v26.4.3, a column that holds 1 to 3 and turns to counting down goes on with 2, a
+// value a row holds.
+func (p *Planner) refuseIdentityCounterOutside(diff *difftypes.SchemaDiff) error {
+	return columnchange.RefuseCounterOutside(p.targetDialect(), diff, func(column difftypes.ColumnDiff) bool {
+		heldText, _, _ := difftypes.CutChange(column.Changes["identity_options"])
+		heldType := cmp.Or(column.PreviousType, column.Desired.Type)
+		held, heldErr := pgidentity.Parse(heldType, heldText, "", "")
+		declared, declaredErr := pgidentity.Parse(column.Desired.Type, column.Desired.IdentityOptions, column.Desired.IdentityStart, column.Desired.IdentityIncrement)
+		return heldErr == nil && declaredErr == nil && !declared.HoldsCounterOf(held, column.Desired.Type, heldType)
+	})
 }
 
 // An options-only change keeps the generation mode. Pass that mode to
@@ -1783,6 +1799,9 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 		return err
 	}
 	if err := schemaprecondition.RefuseRoleMemberships(p.targetDialect(), p.capabilities(), diff); err != nil {
+		return err
+	}
+	if err := p.refuseIdentityCounterOutside(diff); err != nil {
 		return err
 	}
 	// The identity check alone. Nothing is resolved: an addition carries its

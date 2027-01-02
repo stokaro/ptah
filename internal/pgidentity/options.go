@@ -127,6 +127,31 @@ func (o Options) Changes(held Options) []string {
 	return changes
 }
 
+// HoldsCounterOf reports whether the bounds of o, over a column of columnType,
+// leave room for a counter that counted within the bounds of held, over one of
+// heldType. PostgreSQL keeps the counter at ALTER COLUMN SET and refuses a bound
+// that leaves it outside: measured on PostgreSQL 18.7 and YugabyteDB 2026.1.2.0,
+// SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE over a column that counts from
+// 1 up answers `RESTART value (1) cannot be greater than MAXVALUE (-1)` (SQLSTATE
+// 22023).
+func (o Options) HoldsCounterOf(held Options, columnType, heldType string) bool {
+	minimum, maximum := o.bounds(columnType)
+	heldMinimum, heldMaximum := held.bounds(heldType)
+	return minimum <= heldMaximum && heldMinimum <= maximum
+}
+
+// bounds is the lowest and the highest value of the sequence over columnType.
+func (o Options) bounds(columnType string) (minimum, maximum int64) {
+	minimum, maximum = DefaultBounds(columnType, o.increment)
+	if stated, err := strconv.ParseInt(o.min, 10, 64); err == nil {
+		minimum = stated
+	}
+	if stated, err := strconv.ParseInt(o.max, 10, 64); err == nil {
+		maximum = stated
+	}
+	return minimum, maximum
+}
+
 // keyword takes the words of one option off the front of tokens. The scope
 // CockroachDB writes before CACHE is recorded and left out of them.
 func (o *Options) keyword(tokens []string) (keyword string, rest []string) {
