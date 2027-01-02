@@ -76,6 +76,26 @@ func TestParse_HappyPath(t *testing.T) {
 	}
 }
 
+// Each partition of AWS has a domain of its own, and a region names the one it
+// is in.
+func TestParse_EveryPartition_HappyPath(t *testing.T) {
+	for region, suffix := range map[string]string{
+		"ap-southeast-2": "amazonaws.com", "us-gov-east-1": "amazonaws.com", "cn-northwest-1": "amazonaws.com.cn",
+		"eusc-de-east-1": "amazonaws.eu", "us-iso-east-1": "c2s.ic.gov", "us-isob-east-1": "sc2s.sgov.gov",
+		"eu-isoe-west-1": "cloud.adc-e.uk", "us-isof-south-1": "csp.hci.ic.gov",
+	} {
+		t.Run(region, func(t *testing.T) {
+			c := qt.New(t)
+			registry := "123456789012.dkr.ecr." + region + "." + suffix
+
+			got, err := ecrref.Parse("ecr://" + registry + "/app:v1")
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.SignIn, qt.Equals, ecrref.SignIn{Registry: registry, Region: region, DNSSuffix: suffix})
+		})
+	}
+}
+
 func TestParse_FailurePath(t *testing.T) {
 	tests := []struct {
 		name string

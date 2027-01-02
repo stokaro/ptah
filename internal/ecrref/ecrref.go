@@ -34,9 +34,12 @@ var ErrInvalid = errors.New("invalid ecr:// reference")
 
 var (
 	// hostPattern matches the registry host of an AWS account. The dualstack
-	// hosts under on.aws write `dkr-ecr` where the others write `dkr.ecr`.
+	// hosts under on.aws write `dkr-ecr` where the others write `dkr.ecr`. The
+	// last five domains are those of the European Sovereign Cloud and of the
+	// isolated partitions.
 	hostPattern = regexp.MustCompile(
-		`^[0-9]{12}\.dkr[.-]ecr(-fips)?\.([a-z]{2}(?:-[a-z]+)+-[0-9]+)\.(amazonaws\.com|amazonaws\.com\.cn|on\.aws|on\.amazonwebservices\.com\.cn)$`)
+		`^[0-9]{12}\.dkr[.-]ecr(-fips)?\.([a-z]{2,4}(?:-[a-z]+)+-[0-9]+)\.(amazonaws\.com|amazonaws\.com\.cn|on\.aws|on\.amazonwebservices\.com\.cn` +
+			`|amazonaws\.eu|c2s\.ic\.gov|sc2s\.sgov\.gov|cloud\.adc-e\.uk|csp\.hci\.ic\.gov)$`)
 	rolePattern = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[\w+=,.@/-]{1,512}$`)
 )
 

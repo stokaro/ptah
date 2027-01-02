@@ -109,6 +109,9 @@ func ecrEndpoint(cfg aws.Config, opts AWSECROptions) string {
 		service = "ecr-fips"
 	}
 	switch suffix {
+	case "amazonaws.eu", "c2s.ic.gov", "sc2s.sgov.gov", "cloud.adc-e.uk", "csp.hci.ic.gov":
+		// Only the commercial partition and GovCloud leave the prefix out.
+		service = "api." + strings.TrimPrefix(service, "api.")
 	case "on.aws":
 		service, suffix = strings.TrimPrefix(service, "api."), "api.aws"
 	case "on.amazonwebservices.com.cn":

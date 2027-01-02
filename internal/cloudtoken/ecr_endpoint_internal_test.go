@@ -24,6 +24,14 @@ func TestECREndpoint(t *testing.T) {
 			name: "the FIPS API", opts: AWSECROptions{Region: "us-gov-west-1", DNSSuffix: "amazonaws.com", FIPS: true},
 			want: "https://ecr-fips.us-gov-west-1.amazonaws.com",
 		},
+		{
+			name: "the European Sovereign Cloud", opts: AWSECROptions{Region: "eusc-de-east-1", DNSSuffix: "amazonaws.eu"},
+			want: "https://api.ecr.eusc-de-east-1.amazonaws.eu",
+		},
+		{
+			name: "the FIPS endpoint of an isolated partition", opts: AWSECROptions{Region: "us-iso-east-1", DNSSuffix: "c2s.ic.gov", FIPS: true},
+			want: "https://api.ecr-fips.us-iso-east-1.c2s.ic.gov",
+		},
 		{name: "a region in China", opts: AWSECROptions{Region: "cn-north-1", DNSSuffix: "amazonaws.com.cn"}, want: "https://api.ecr.cn-north-1.amazonaws.com.cn"},
 		{name: "a dualstack host", opts: AWSECROptions{Region: "eu-west-1", DNSSuffix: "on.aws"}, want: "https://ecr.eu-west-1.api.aws"},
 		{

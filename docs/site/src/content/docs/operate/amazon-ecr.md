@@ -30,6 +30,10 @@ signs in to it with the AWS credentials of the environment, so a job needs no
 ecr://<account>.dkr.ecr.<region>.amazonaws.com/<repository>[:tag][@digest]
 ```
 
+The host ends in the domain of its AWS partition, which is `amazonaws.com.cn` in China
+and `amazonaws.eu` in the European Sovereign Cloud. The domains of the isolated
+partitions are accepted too.
+
 ## Push and apply
 
 Create the repository first. ECR does not create one on a push unless the
