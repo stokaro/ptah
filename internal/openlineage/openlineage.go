@@ -116,7 +116,7 @@ type transformation struct {
 }
 
 // Write writes one event for each of views, in name order. result holds their
-// lineage. Two calls with equal arguments write the same bytes.
+// lineage and the relations they read. Two calls with equal arguments write the same bytes.
 func Write(w io.Writer, views []View, result schemalineage.Result, opts Options) error {
 	encoder := json.NewEncoder(w)
 	encoder.SetEscapeHTML(false)
@@ -134,8 +134,20 @@ func describe(view View, result schemalineage.Result, opts Options) event {
 	target := opts.dataset(view.Name)
 	lineage := columnFacet{facet: facet{Producer: producer, SchemaURL: columnSchema}, Fields: make(map[string]column)}
 	inputs := make(map[name]bool)
+	called := make(map[string]bool)
+	for _, source := range result.Sources {
+		switch {
+		case source.ByView != view.Name:
+		case source.Function:
+			called[source.Relation] = true
+		default:
+			inputs[opts.dataset(source.Relation)] = true
+		}
+	}
 	for _, edge := range result.Edges {
-		if edge.ToView != view.Name {
+		// A function is no dataset, so its output columns feed the view from
+		// nowhere that the event can name.
+		if edge.ToView != view.Name || called[edge.FromTable] {
 			continue
 		}
 		source := opts.dataset(edge.FromTable)

@@ -320,6 +320,29 @@ func TestUnresolvedSources(t *testing.T) {
 	}
 }
 
+// The relation of a view is known without an edge. A name with a parenthesis is
+// the call of a function unless the schema declares the table, as before a table
+// hint of SQL Server.
+func TestDeriveNamesTheSourceOfAView(t *testing.T) {
+	for _, test := range []struct {
+		name, body, dialect string
+		want                schemalineage.ViewSource
+	}{
+		{"no column", "SELECT count(*) AS c FROM users", "postgres", schemalineage.ViewSource{Relation: "users", ByView: "v"}},
+		{"ONLY", "SELECT count(*) AS c FROM ONLY users u", "postgres", schemalineage.ViewSource{Relation: "users", ByView: "v"}},
+		{"a table named only", "SELECT count(*) AS c FROM only AS o", "mysql", schemalineage.ViewSource{Relation: "only", ByView: "v"}},
+		{"a function", "SELECT count(*) AS c FROM pick(1)", "postgres", schemalineage.ViewSource{Relation: "pick", ByView: "v", Function: true}},
+		{"a hint", "SELECT count(*) AS c FROM users (NOLOCK)", "sqlserver", schemalineage.ViewSource{Relation: "users", ByView: "v"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			result := schemalineage.DeriveQualified(schemaWith(schemamodel.View{Name: "v", Body: test.body}), test.dialect)
+			c.Assert(result.Undecided, qt.HasLen, 0)
+			c.Assert(result.Sources, qt.DeepEquals, []schemalineage.ViewSource{test.want})
+		})
+	}
+}
+
 func TestSourcesKeepTheirSchema(t *testing.T) {
 	c := qt.New(t)
 	db := &schemamodel.Database{

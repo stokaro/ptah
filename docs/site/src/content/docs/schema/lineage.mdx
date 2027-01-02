@@ -150,8 +150,8 @@ An undecided view does not change the exit code. The run above exits `0`.
 `--format openlineage` writes [OpenLineage](https://openlineage.io) events, the
 format that catalogs such as Marquez and DataHub import. Each line of the output is
 one event, which describes one view or materialized view: the view is the output
-dataset with its column lineage, and the tables and views that it reads are the
-inputs.
+dataset with its column lineage, and the tables and views in its `FROM` clause are
+the inputs, also where the view reads no column of them, as `count(*)` does.
 
 ```bash
 ptah schema lineage \
@@ -176,10 +176,12 @@ events by it.
 
 An event cannot say that a view is undecided. Such a view has no event, and
 standard error names it with the reason. OpenLineage describes datasets, so a
-routine has no event either and is named there too:
+routine has no event either and is named there too. A view that selects from a
+function has an event without that input, and a warning says so:
 
 ```text
 warning: view customer_orders has no event, because its columns were not resolved: the FROM clause names more than one source, so an unqualified column cannot be attributed
+warning: the event of view numbers has no input for generate_series, because a function is no dataset
 ```
 
 ## Trace what a routine reads

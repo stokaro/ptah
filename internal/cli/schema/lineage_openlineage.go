@@ -149,6 +149,11 @@ func reportOmittedLineage(w io.Writer, document lineageDocument) error {
 	for _, undecided := range document.Undecided {
 		fmt.Fprintf(&report, "warning: view %s has no event, because its columns were not resolved: %s\n", undecided.View, undecided.Reason)
 	}
+	for _, source := range document.Sources {
+		if source.Function {
+			fmt.Fprintf(&report, "warning: the event of view %s has no input for %s, because a function is no dataset\n", source.ByView, source.Relation)
+		}
+	}
 	reasons := make(map[string]string)
 	for _, edge := range document.Routines.Edges {
 		reasons[edge.ToRoutine] = ""

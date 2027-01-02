@@ -57,6 +57,44 @@ func TestSchemaLineageOpenLineage_EventTime_HappyPath(t *testing.T) {
 	c.Assert(event.EventTime, qt.Equals, "2026-01-02T15:04:05Z")
 }
 
+// The inputs are the relations a view selects from, also where no column of
+// them feeds it. What is no relation is no input, and a warning names it.
+func TestSchemaLineageOpenLineage_InputsOfAView(t *testing.T) {
+	tests := []struct {
+		name, body string
+		inputs     []string
+		stderr     string
+	}{
+		{name: "a count", body: "SELECT count(*) AS c FROM users", inputs: []string{"users"}},
+		{name: "a constant", body: "SELECT 1 AS one FROM sales.orders", inputs: []string{"sales.orders"}},
+		{name: "another view", body: "SELECT count(*) AS c FROM active", inputs: []string{"active"}},
+		{name: "only the parent table", body: "SELECT id FROM ONLY users", inputs: []string{"users"}},
+		{
+			name: "a function", body: "SELECT g AS n FROM generate_series(1, 3) g",
+			stderr: "warning: the event of view v has no input for generate_series, because a function is no dataset\n",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			path := writeSchemaSQLFile(c, c.TempDir(), "schema.sql",
+				"CREATE TABLE users (id INTEGER PRIMARY KEY);\nCREATE VIEW v AS "+test.body+";\n")
+
+			stdout, stderr, code := runLineageSplit(c, "--schema-file", path, "--format", "openlineage", "--namespace", "n")
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+			c.Assert(stderr, qt.Equals, test.stderr)
+			var event struct{ Inputs []struct{ Name string } }
+			c.Assert(json.Unmarshal([]byte(stdout), &event), qt.IsNil)
+			var inputs []string
+			for _, input := range event.Inputs {
+				inputs = append(inputs, input.Name)
+			}
+			c.Assert(inputs, qt.DeepEquals, test.inputs)
+		})
+	}
+}
+
 func TestSchemaLineageOpenLineage_LiveDatabase_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	database := "sqlite://" + filepath.ToSlash(filepath.Join(c.TempDir(), "app.db"))
