@@ -47,7 +47,7 @@ var extensionOwners = map[schemaext.Kind][]string{
 	"ptah.run/mysql/alter-partitioning":                       {"mariadb/alter-table", "mysql/alter-table"},
 	"ptah.run/mysql/replace-index":                            {"mariadb/alter-table", "mysql/alter-table"},
 	"ptah.run/mysql/set-secondary-engine":                     {"mysql/alter-table"},
-	"ptah.run/pgaggregate/drop-command":                       authoredOnly,
+	"ptah.run/pgaggregate/command":                            authoredOnly,
 	"ptah.run/pgaggregate/operation":                          {"postgres/statement", "yugabytedb/statement"},
 	"ptah.run/pgdefaultprivilege/default-privilege-operation": postgresFamilyStatements,
 	"ptah.run/pgextension/extension-comment-operation":        postgresFamilyStatements,

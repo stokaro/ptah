@@ -2615,10 +2615,10 @@ words its statements use, which tell whether a saved plan writes the kind.
 `schemaext.RoleNamer` is a value that names roles, such as a settings profile or a row
 policy, and a read describes a role that such a value names.
 
-`chcollection.Command`, `chprofile.Command` and `pgaggregate.DropCommand` are the
-`ALTER` and `DROP` statements of a migration file. Lint reads the change each makes. They
-hold no state of the object and no value, a schema file refuses them, and no target
-renders them.
+`chcollection.Command`, `chprofile.Command` and `pgaggregate.Command` are the
+`ALTER`, `DROP` and `COMMENT ON AGGREGATE` statements of a migration file. Lint reads the
+change each makes. They hold no state of the object and no value, a schema file refuses
+them, and no target renders them.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and

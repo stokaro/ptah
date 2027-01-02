@@ -422,8 +422,9 @@ func (s *statement) optionValue(option option, value string, tokens []lexer.Toke
 	return value, nil
 }
 
-// comment reads COMMENT ON AGGREGATE name (arguments) IS 'text'. An aggregate
-// nothing declared before is refused by the reader of the load.
+// comment reads COMMENT ON AGGREGATE name (arguments) IS 'text'. Of an aggregate
+// nothing declared before, a migration changes the comment, and a schema document
+// is refused.
 func (s *statement) comment(known map[objectidentity.Key]schemaext.Object) (sqlext.Value, error) {
 	s.skipWords(3)
 	schema, name, err := s.name()
@@ -458,8 +459,9 @@ func (s *statement) comment(known map[objectidentity.Key]schemaext.Object) (sqle
 	held, found := known[ref.Key()]
 	declared, ok := held.Value.(*pgaggregate.Desired)
 	if !found || !ok {
-		return sqlext.Value{}, ptaherr.At(s.offset, fmt.Errorf("%w: COMMENT ON AGGREGATE %s names an aggregate this schema does not declare before it",
-			sqlext.ErrUndeclared, cmp.Or(pgaggregate.Name(ref), tableref.CanonicalExact(schema, name))))
+		return sqlext.Value{Statement: &pgaggregate.Command{Schema: schema, Name: name, Arguments: arguments},
+			UnmodeledReason: fmt.Sprintf("COMMENT ON AGGREGATE %s names an aggregate this schema does not declare before it, "+
+				"and a SQL file changes only what the SQL files of the same load declare", cmp.Or(pgaggregate.Name(ref), tableref.CanonicalExact(schema, name)))}, nil
 	}
 	commented := declared.Copy()
 	commented.Comment = text
@@ -497,6 +499,6 @@ func (s *statement) drop() (sqlext.Value, error) {
 	if s.current().Type != lexer.TokenEOF {
 		return sqlext.Value{}, s.errorf("unexpected %q after DROP AGGREGATE %s", s.current().Value, name)
 	}
-	return sqlext.Value{Statement: &pgaggregate.DropCommand{Schema: schema, Name: name, Arguments: arguments},
+	return sqlext.Value{Statement: &pgaggregate.Command{Schema: schema, Name: name, Arguments: arguments, Drop: true},
 		UnmodeledReason: "DROP AGGREGATE is a migration operation; a schema file leaves the aggregate out"}, nil
 }
