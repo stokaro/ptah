@@ -30,6 +30,8 @@ type atlasScope struct {
 	// expectations are the limits of the file's top-level `expect "profile"`
 	// blocks, by name.
 	expectations map[string]*ProfileLimits
+	// datasets are the file's top-level `dataset` blocks, by kind and name.
+	datasets map[string]*DatasetDefinition
 }
 
 // atlasIteration is one expansion of a `for_each` case: the key and value

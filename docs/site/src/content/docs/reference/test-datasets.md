@@ -1,6 +1,6 @@
 ---
 title: Datasets for tests
-description: The manifest of a dataset step, the values it accepts, its masks and generators, and the limits of a load.
+description: The manifest of a dataset step, the dataset blocks of an Atlas test file, the values they accept, masks, generators, and the limits of a load.
 type: reference
 audience:
   - "all-users"
@@ -17,7 +17,8 @@ sourceMode: command-specific
 
 A `dataset` step of a [database test](../test-cases/) loads rows into the test
 database. It accepts a YAML manifest beside its CSV files, or a ZIP snapshot of
-both. The manifest names each table, the CSV file or the generator that fills
+both. A `.test.hcl` file
+[declares its datasets itself](#datasets-in-an-atlas-test-file). The manifest names each table, the CSV file or the generator that fills
 it, the rows to keep, and the masks to apply before a row is written:
 
 ```yaml
@@ -290,3 +291,90 @@ back either way. No message quotes a value from a file. A profiled run records t
 manifest's SHA-256 digest, the seed, and for each table the source, the file
 digest, the rows read, dropped, loaded and not stored, the sample rule and the
 masks. The record carries no value and no salt.
+
+## Datasets in an Atlas test file
+
+A `*.test.hcl` file declares datasets in top-level blocks. A `dataset` step of a
+`test "migrate"` or `test "schema"` case names the one to load:
+
+```hcl
+dataset "synthetic" "shop" {
+  seed = 7
+  table "customers" {
+    rows = 50
+  }
+  table "orders" {
+    rows = 2000
+    column "amount" {
+      value = random::int(1, 500)
+    }
+    column "note" {
+      value = row.amount > 400 ? "large" : null
+    }
+  }
+}
+
+dataset "csv" "fixtures" {
+  src     = "fixtures"
+  exclude = ["audit_*"]
+}
+
+test "migrate" "orders keep their amount" {
+  migrate {
+    to = "1"
+  }
+  dataset {
+    use = dataset.synthetic.shop
+  }
+  migrate {
+    to = "2"
+  }
+}
+```
+
+The rules above hold for these datasets too: one transaction, the value checks,
+the row and file limits, and PostgreSQL only.
+
+A `synthetic` dataset generates `rows` rows for each `table`. Write a `column`
+block where the value matters. Every other column gets a value from its
+definition in the database:
+
+| Column | Value |
+| --- | --- |
+| Computed, or with a default | Left to the server |
+| A foreign key of one column whose parent table the dataset generates | A value of the parent |
+| A primary or unique key of an integer, text or UUID type | A different value in every row |
+| Integer, numeric, text, boolean, date, timestamp, UUID or enum | A random value of the type |
+| Any other nullable column | `NULL` |
+
+Ptah refuses the load when a `NOT NULL` column has none of these, and names the
+column. It does not read `CHECK` constraints, so set a value that meets them. The
+server checks the values that an expression writes into a key or a foreign key.
+
+An expression can read `row.index`, which counts from 0, `row.<column>` for
+another column of the row that the dataset writes, and `var`. It cannot read a
+foreign key column that Ptah fills from the parent. These functions draw random
+values from the `seed`, so two runs give the same rows:
+
+| Function | Value |
+| --- | --- |
+| `random::int(min, max)` | A whole number, both bounds included |
+| `random::float(min, max)` | A number below `max` |
+| `random::string(length)` | Letters and digits, up to 1,000 |
+| `random::time(from, to)` | A date and time in UTC; a `date` column keeps the date |
+| `random::uuid()` | A version 4 UUID |
+| `random::bool()` | `true` or `false` |
+| `random::element(list)` | One element of the list |
+
+A `csv` dataset loads every `*.csv` file under `src`, a local directory relative
+to the test file. A file is named `<table>.csv`, `<schema>.<table>.csv` or
+`<database>.<schema>.<table>.csv`, and the database part is not used. `include` and
+`exclude` are patterns matched against `<table>` and `<schema>.<table>`. `\N` is
+`NULL`. An empty field is `NULL` too, except in a text, enum or JSON column. A
+column the table does not have, or computes, is left out. A file whose table the
+database does not have is skipped, and the step names it. The load is refused when
+no file has a table.
+
+`batch` is accepted and changes nothing, because Ptah picks the size of its
+statements. Ptah refuses `dataset "rds_snapshot"`, `total`, `sampler` and `masks`
+by name. To sample or mask exported rows, use a manifest in a YAML test file.

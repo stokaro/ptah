@@ -268,16 +268,7 @@ func atlasReferences(attr *hclsyntax.Attribute, scope atlasScope, prefix ...stri
 	}
 	names := make([]string, 0, len(expressions))
 	for _, expression := range expressions {
-		traversal, diags := hcl.AbsTraversalForExpr(expression)
-		path := make([]string, 0, len(prefix)+1)
-		if !diags.HasErrors() {
-			path = append(path, traversal.RootName())
-			for _, part := range traversal[1:] {
-				if named, isName := part.(hcl.TraverseAttr); isName {
-					path = append(path, named.Name)
-				}
-			}
-		}
+		path := atlasReferencePath(expression)
 		if len(path) != len(prefix)+1 || !slices.Equal(path[:len(prefix)], prefix) {
 			return nil, fmt.Errorf("%s:%d: %s must name a block of this file as %s.<name>",
 				scope.filename, attr.NameRange.Start.Line, attr.Name, strings.Join(prefix, "."))
@@ -285,4 +276,22 @@ func atlasReferences(attr *hclsyntax.Attribute, scope atlasScope, prefix ...stri
 		names = append(names, path[len(prefix)])
 	}
 	return names, nil
+}
+
+// atlasReferencePath is the dotted path an expression writes, or nil when it is
+// not one.
+func atlasReferencePath(expression hcl.Expression) []string {
+	traversal, diags := hcl.AbsTraversalForExpr(expression)
+	if diags.HasErrors() {
+		return nil
+	}
+	path := []string{traversal.RootName()}
+	for _, part := range traversal[1:] {
+		named, isName := part.(hcl.TraverseAttr)
+		if !isName {
+			return nil
+		}
+		path = append(path, named.Name)
+	}
+	return path
 }

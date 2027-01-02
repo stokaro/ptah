@@ -156,6 +156,7 @@ test "schema" "users_insert_select" {
 | `cleanup` | `sql` |
 | `external` | `program`, `working_dir`, `output` or `match` |
 | `migrate` | `to`, `profile` |
+| `dataset` | `use`, a `dataset` block of the file; see [Datasets in an Atlas test file](../test-datasets/#datasets-in-an-atlas-test-file) |
 
 A `test` block takes `for_each`, `skip` and `parallel`.
 

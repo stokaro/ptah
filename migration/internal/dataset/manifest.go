@@ -65,6 +65,10 @@ type maskSpec struct {
 type generateSpec struct {
 	Rows    int          `yaml:"rows"`
 	Columns []columnSpec `yaml:"columns"`
+
+	// derive has the plan generate the columns the list leaves out. A manifest
+	// never sets it: it lists every column it writes.
+	derive bool
 }
 
 type columnSpec struct {
@@ -77,6 +81,9 @@ type columnSpec struct {
 	Text      *textSpec      `yaml:"text"`
 	UUID      *struct{}      `yaml:"uuid"`
 	Reference *referenceSpec `yaml:"reference"`
+
+	// expression writes the column of a [Definition].
+	expression *DefinedColumn
 }
 
 type sequenceSpec struct {
@@ -149,6 +156,9 @@ type Dataset struct {
 	archiveDigest string
 	seed          int64
 	tables        []*sourceTable
+	// partial marks a dataset whose files can name tables and columns the
+	// database does not have; see [Definition].
+	partial bool
 }
 
 // sourceTable is one table entry with its file read.
@@ -216,14 +226,21 @@ func openManifest(path string, data []byte, root fs.FS) (*Dataset, error) {
 		return nil, refusef("%s: a manifest is one YAML document", path)
 	}
 	sum := sha256.Sum256(data)
-	dataset := &Dataset{path: path, sha256: hex.EncodeToString(sum[:]), seed: parsed.Seed}
-	if err := parsed.validate(); err != nil {
+	return parsed.open(path, hex.EncodeToString(sum[:]), root)
+}
+
+// open reads the files the tables name, within the limits, and checks what does
+// not need the database. path names the dataset in messages, and digest
+// identifies its declaration.
+func (m *manifest) open(path, digest string, root fs.FS) (*Dataset, error) {
+	dataset := &Dataset{path: path, sha256: digest, seed: m.Seed}
+	if err := m.validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	total := 0
 	unread := MaxManifestFileBytes
-	for _, spec := range parsed.Tables {
-		table, err := parsed.openTable(root, spec, unread)
+	for _, spec := range m.Tables {
+		table, err := m.openTable(root, spec, unread)
 		if err != nil {
 			return nil, fmt.Errorf("%s: table %s: %w", path, spec.Table, err)
 		}
@@ -247,6 +264,8 @@ type Pin struct {
 	archiveDigest string
 	archiveSource string
 	files         []string
+	// definition is set for a dataset a [Definition] declares.
+	definition *Definition
 }
 
 // Pin returns the dataset's path and digests.
@@ -570,7 +589,7 @@ func (g *generateSpec) validate() error {
 	if g.Rows < 1 {
 		return refusef("generate.rows must be at least 1")
 	}
-	if len(g.Columns) == 0 {
+	if len(g.Columns) == 0 && !g.derive {
 		return refusef("generate lists no column")
 	}
 	seen := make(map[string]bool)
@@ -598,7 +617,7 @@ func (c *columnSpec) generator() (name string, count int) {
 	}{
 		{"sequence", c.Sequence != nil}, {"uniform", c.Uniform != nil}, {"normal", c.Normal != nil},
 		{"choice", c.Choice != nil}, {"text", c.Text != nil}, {"uuid", c.UUID != nil},
-		{"reference", c.Reference != nil},
+		{"reference", c.Reference != nil}, {"expression", c.expression != nil},
 	} {
 		if candidate.set {
 			name, count = candidate.name, count+1

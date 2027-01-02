@@ -120,10 +120,15 @@ type Column struct {
 	// MaxLength is the character limit of a bounded text type, and zero for
 	// an unbounded one.
 	MaxLength int
+	// Precision is the number of digits a Bounded numeric column holds in all.
+	// It means nothing for a column that is not Bounded.
+	Precision int
 	// Scale is the number of decimal digits a Bounded numeric column keeps,
 	// negative for one that rounds to tens or beyond. It means nothing for a
 	// column that is not Bounded.
 	Scale int
+	// Labels are the labels of an enum column, in the type's order.
+	Labels []string
 	// Float32 marks a single-precision column. The numeric generators
 	// write its shortest round-trip decimal before the loader checks it.
 	Float32 bool
@@ -201,6 +206,8 @@ const (
 	KindDate      Kind = "date"
 	KindTimestamp Kind = "timestamp"
 	KindUUID      Kind = "uuid"
+	KindEnum      Kind = "enum"
+	KindJSON      Kind = "json"
 )
 
 // Key is a primary key or a unique index.
@@ -339,6 +346,9 @@ type Record struct {
 	Seed int64
 	// Tables lists the tables in load order.
 	Tables []TableRecord
+	// Skipped lists the files of a directory whose table the database does not
+	// have.
+	Skipped []string
 }
 
 // TableRecord is what a load did to one table.
@@ -374,6 +384,14 @@ type MaskRecord struct {
 	Method    string
 	KeepRight int
 }
+
+// NoTableError is a table the database does not have. It matches [ErrRefused].
+type NoTableError struct{ Name string }
+
+func (e *NoTableError) Error() string { return "table " + e.Name + " does not exist" }
+
+// Is matches [ErrRefused].
+func (e *NoTableError) Is(target error) bool { return target == ErrRefused }
 
 // Refusef returns a refusal, matching [ErrRefused], with the formatted
 // reason. An engine uses it for a table it cannot load, such as one that does

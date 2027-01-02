@@ -32,6 +32,8 @@ const (
 type Plan struct {
 	dataset *Dataset
 	tables  []*plannedTable
+	// skipped lists the files of a partial dataset whose table is not there.
+	skipped []string
 }
 
 type plannedTable struct {
@@ -116,6 +118,11 @@ func Apply(ctx context.Context, db Beginner, engine Engine, d *Dataset) (record 
 	shapes := make(map[string]Table, len(d.tables))
 	for _, name := range d.TableNames() {
 		shape, err := engine.Describe(ctx, tx, name)
+		if d.partial {
+			if _, absent := errors.AsType[*NoTableError](err); absent {
+				continue
+			}
+		}
 		if err != nil {
 			return Record{}, err
 		}
@@ -153,6 +160,10 @@ func (d *Dataset) Plan(ctx context.Context, tx *sql.Tx, engine Engine, shapes ma
 	byName := make(map[string]*plannedTable)
 	for _, source := range d.tables {
 		shape, found := shapes[source.spec.Table]
+		if !found && d.partial {
+			plan.skipped = append(plan.skipped, source.spec.CSV)
+			continue
+		}
 		if !found {
 			return nil, fmt.Errorf("no shape for table %s", source.spec.Table)
 		}
@@ -163,7 +174,13 @@ func (d *Dataset) Plan(ctx context.Context, tx *sql.Tx, engine Engine, shapes ma
 		byName[shape.Name] = planned
 		plan.tables = append(plan.tables, planned)
 	}
+	if len(plan.tables) == 0 {
+		return nil, refusef("no file names a table of the database: %s", strings.Join(plan.skipped, ", "))
+	}
 	for _, table := range plan.tables {
+		if err := table.fit(d.partial, byName); err != nil {
+			return nil, fmt.Errorf("table %s: %w", table.shape.Name, err)
+		}
 		if err := table.checkColumns(); err != nil {
 			return nil, fmt.Errorf("table %s: %w", table.shape.Name, err)
 		}
@@ -199,6 +216,20 @@ func (d *Dataset) Plan(ctx context.Context, tx *sql.Tx, engine Engine, shapes ma
 	return plan, nil
 }
 
+// fit completes the source of a [Definition] against the shape of its table. A
+// manifest's source is complete as it is.
+func (t *plannedTable) fit(partial bool, byName map[string]*plannedTable) error {
+	generate := t.source.spec.Generate
+	var err error
+	switch {
+	case generate != nil && generate.derive:
+		t.source, err = t.source.derived(t.shape, func(name string) bool { return byName[name] != nil })
+	case partial:
+		t.source, err = t.source.fitted(t.shape)
+	}
+	return err
+}
+
 // Load writes the planned rows, parents first, in tx. It fills each generated
 // reference column from the rows its parent holds at that point, the rows
 // this load wrote included, and refuses a drawn value its column would store
@@ -207,7 +238,7 @@ func (d *Dataset) Plan(ctx context.Context, tx *sql.Tx, engine Engine, shapes ma
 // columns: a sequence does not roll back with the transaction, so it moves
 // last.
 func (p *Plan) Load(ctx context.Context, tx *sql.Tx, engine Engine) (Record, error) {
-	record := Record{Manifest: p.dataset.path, SHA256: p.dataset.sha256, SnapshotSHA256: p.dataset.archiveDigest, Seed: p.dataset.seed}
+	record := Record{Manifest: p.dataset.path, SHA256: p.dataset.sha256, SnapshotSHA256: p.dataset.archiveDigest, Seed: p.dataset.seed, Skipped: p.skipped}
 	for _, table := range p.tables {
 		if err := table.load(ctx, tx, engine); err != nil {
 			return Record{}, fmt.Errorf("load table %s: %w", table.shape.Name, err)
@@ -577,7 +608,7 @@ var generatorKinds = map[string][]Kind{
 	"sequence":  {KindInteger, KindText},
 	"uniform":   {KindInteger, KindNumeric, KindDate, KindTimestamp},
 	"normal":    {KindInteger, KindNumeric},
-	"choice":    {KindInteger, KindNumeric, KindText, KindBoolean, KindDate, KindTimestamp, KindUUID},
+	"choice":    {KindInteger, KindNumeric, KindText, KindBoolean, KindDate, KindTimestamp, KindUUID, KindEnum},
 	"text":      {KindText},
 	"uuid":      {KindUUID},
 	"reference": nil,
@@ -693,7 +724,8 @@ func (t *plannedTable) checkGeneratedKeys(spec *generateSpec) error {
 	for _, key := range t.shape.Keys {
 		unique := slices.ContainsFunc(key.Columns, func(name string) bool {
 			if column, found := generator[name]; found {
-				return column.Sequence != nil || column.UUID != nil
+				// The server checks the values of an expression.
+				return column.Sequence != nil || column.UUID != nil || column.expression != nil
 			}
 			column, _ := t.column(name)
 			return column.UniqueDefault
@@ -716,7 +748,7 @@ func (t *plannedTable) checkGeneratedKeys(spec *generateSpec) error {
 	for _, foreign := range t.shape.ForeignKeys {
 		for _, name := range foreign.Columns {
 			column, found := generator[name]
-			if found && (column.Reference == nil || len(foreign.Columns) > 1) {
+			if found && (column.Reference == nil && column.expression == nil || len(foreign.Columns) > 1) {
 				return refusef("column %s is in foreign key %s; generate it with reference, which draws a single column from the parent",
 					name, foreign.Name)
 			}
