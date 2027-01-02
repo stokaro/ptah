@@ -48,6 +48,12 @@ func keyRenamesOverFreedNames() []keyRename {
 			before:   []string{"a k1 p", "a q1 c"}, after: []string{"a q1 p"},
 		},
 		{
+			name:     "a created index takes the name the key gives up",
+			held:     "CREATE TABLE a (id INT NOT NULL, u INT, CONSTRAINT q1 PRIMARY KEY (id));\n",
+			declared: "CREATE TABLE a (id INT NOT NULL, u INT, CONSTRAINT k1 PRIMARY KEY (id));\nCREATE INDEX q1 ON a (u);\n",
+			before:   []string{"a q1 p"}, after: []string{"a k1 p"},
+		},
+		{
 			name: "the key of another table gives the name",
 			held: "CREATE TABLE a (id INT NOT NULL, CONSTRAINT k1 PRIMARY KEY (id));\nCREATE TABLE b (id INT NOT NULL, CONSTRAINT k2 PRIMARY KEY (id));\n",
 			declared: "CREATE TABLE a (id INT NOT NULL, CONSTRAINT k2 PRIMARY KEY (id));\n" +

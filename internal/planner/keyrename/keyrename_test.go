@@ -159,6 +159,26 @@ func TestPlace_PutsARenameWhereItsNameIsFree(t *testing.T) {
 			want:  []string{"index k1", "k1->k2"},
 		},
 		{
+			name: "before the index of the table that takes the name on CockroachDB", dialect: "cockroachdb", namespace: keyrename.TableIndexes,
+			nodes: []ast.Node{ast.NewIndex("k1", "a", "u"), rename("a", "k1", "k2")},
+			want:  []string{"k1->k2", "index k1"},
+		},
+		{
+			name: "an index of another table takes no name on CockroachDB", dialect: "cockroachdb", namespace: keyrename.TableIndexes,
+			nodes: []ast.Node{ast.NewIndex("k1", "b", "u"), createTable("c", "k1"), rename("a", "k1", "k2")},
+			want:  []string{"index k1", "create c", "k1->k2"},
+		},
+		{
+			name: "before the index of the table that takes the name on SQL Server", dialect: "sqlserver", namespace: keyrename.Constraints,
+			nodes: []ast.Node{ast.NewIndex("k1", "a", "u"), rename("a", "k1", "k2")},
+			want:  []string{"k1->k2", "index k1"},
+		},
+		{
+			name: "after the index of the table that has the name on SQL Server", dialect: "sqlserver", namespace: keyrename.Constraints,
+			nodes: []ast.Node{rename("a", "k1", "k2"), ast.NewDropIndex("k2").SetTable("a")},
+			want:  []string{"drop index k2", "k1->k2"},
+		},
+		{
 			name: "after the constraint that holds the name", dialect: "postgres", namespace: keyrename.Relations, removed: unique,
 			nodes: []ast.Node{rename("a", "k1", "k2"), dropConstraint("b", "k2")},
 			want:  []string{"drop constraint k2", "k1->k2"},

@@ -1006,7 +1006,8 @@ such as the rename of another key or the `DROP TABLE` of the table that holds it
 goes ahead of a statement that takes the old name. Ptah refuses the plan before a
 statement runs when no order works: two keys that trade names, a name that a key of
 a table `--exclude` hides keeps, and a plan that creates a table under the old name
-and drops another under the new one. CockroachDB keeps the names within each table.
+and drops another under the new one. CockroachDB keeps the names within each table, so
+there only an index of the same table waits for the rename.
 
 A column-level `UNIQUE` is compared by the name PostgreSQL gives it,
 `<table>_<column>_key`, numbered `1` and on where another relation or

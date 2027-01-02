@@ -115,6 +115,18 @@ func TestKeyRenameBesideAConstraintOfTheName(t *testing.T) {
 			down: []string{"CREATE TABLE b ( id INTEGER, CONSTRAINT k2 PRIMARY KEY (id) )", "ALTER TABLE a RENAME CONSTRAINT k2 TO k1"},
 		},
 		{
+			name: "an index of the table takes the name on CockroachDB", dialect: "cockroachdb",
+			held: withNames(namedKeyBesideU, "a", "q1"), declared: withNames(namedKeyBesideU, "a", "k1") + "CREATE INDEX q1 ON a (u);\n",
+			up:   []string{"ALTER TABLE a RENAME CONSTRAINT q1 TO k1", "CREATE INDEX q1 ON a (u)"},
+			down: []string{"DROP INDEX a@q1", "ALTER TABLE a RENAME CONSTRAINT k1 TO q1"},
+		},
+		{
+			name: "an index of the table takes the name on SQL Server", dialect: "sqlserver",
+			held: withNames(namedKeyBesideU, "a", "q1"), declared: withNames(namedKeyBesideU, "a", "k1") + "CREATE INDEX q1 ON a (u);\n",
+			up:   []string{"EXEC sp_rename N'q1', N'k1', N'OBJECT'", "CREATE INDEX q1 ON a (u)"},
+			down: []string{"DROP INDEX q1 ON a", "EXEC sp_rename N'k1', N'q1', N'OBJECT'"},
+		},
+		{
 			name: "a chain of keys on YugabyteDB", dialect: "yugabytedb",
 			held: withNames(namedKeyOnly, "a", "k1") + withNames(namedKeyOnly, "b", "k2"), declared: withNames(namedKeyOnly, "a", "k2") + withNames(namedKeyOnly, "b", "k3"),
 			up:   []string{"ALTER TABLE b RENAME CONSTRAINT k2 TO k3", "ALTER TABLE a RENAME CONSTRAINT k1 TO k2"},

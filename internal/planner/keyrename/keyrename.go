@@ -28,12 +28,13 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// Namespace is what a key's name shares its schema's namespace with.
+// Namespace says which other names the name of a primary key has to differ from.
 type Namespace uint8
 
 const (
 	// Constraints is a namespace of every constraint of the schema, whatever
-	// its type, as on SQL Server.
+	// its type, as on SQL Server. The index behind a key has the name of the key
+	// and shares it with the indexes of its table.
 	Constraints Namespace = iota
 	// ConstraintsAndTheirIndexes is a namespace of every constraint of the
 	// schema beside one of its indexes, as on Oracle. A key's index has the name
@@ -45,6 +46,9 @@ const (
 	// holds a key through its index, as on PostgreSQL and YugabyteDB. A CHECK and
 	// a foreign key have no index, and share names within their table alone.
 	Relations
+	// TableIndexes is the namespace of the indexes of one table, the ones behind
+	// its keys included, as on CockroachDB.
+	TableIndexes
 )
 
 // Place returns nodes with each in-place rename of a primary key after the
@@ -64,20 +68,20 @@ func Place(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Se
 }
 
 // names is the constraint and relation names a statement takes, and the ones it
-// frees, each keyed by [plan.key].
+// frees, each keyed by [plan.inSchema] or [plan.inTable].
 type names struct{ takes, frees []string }
 
 // rename is one key rename of a plan. at is its index among the nodes, after the
 // index of the statement that frees the name it takes, and before that of the
 // statement that takes the name it gives up. freed and taken are those two names:
 // its own, or the one of another rename of its chain that bounds it. from and to
-// are keys of names.
+// are the keys the key and its index hold the two names by.
 type rename struct {
 	at, after, before int
 	freed, taken      string
 	table             string
 	operation         *ast.RenameConstraintOperation
-	from, to          string
+	from, to          []string
 }
 
 type plan struct {
@@ -115,65 +119,96 @@ func newPlan(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.
 		}
 		p.renames = append(p.renames, &rename{
 			at: at, after: -1, before: len(nodes), freed: operation.To, taken: operation.From, table: alter.Name, operation: operation,
-			from: p.key(alter.Name, operation.From), to: p.key(alter.Name, operation.To),
+			from: p.constraint(alter.Name, operation.From, "PRIMARY KEY"), to: p.constraint(alter.Name, operation.To, "PRIMARY KEY"),
 		})
 	}
 	p.dropped = p.droppedTableNames()
 	return p
 }
 
-// droppedTableNames holds, for each table the plan drops, the names of the
-// schema's namespace that leave with it.
+// droppedTableNames holds, for each table the plan drops, the names that leave with
+// it.
 func (p *plan) droppedTableNames() map[string][]string {
 	dropped := make(map[string][]string, len(p.diff.TablesRemoved))
 	for _, removal := range p.diff.TablesRemoved {
 		var held []string
 		for _, constraint := range removal.Current.Constraints {
-			if p.holds(constraint.Type) {
-				held = append(held, p.key(removal.Name, constraint.Name))
-			}
+			held = append(held, p.constraint(removal.Name, constraint.Name, constraint.Type)...)
 		}
 		for _, index := range removal.Current.Indexes {
-			if p.namespace != Constraints {
-				held = append(held, p.key(removal.Name, index.Name))
-			}
+			held = append(held, p.index(removal.Name, index.Name)...)
 		}
 		dropped[p.semantics.QualifiedTableIdentityKey(removal.Name)] = held
 	}
 	for _, removal := range p.diff.ConstraintsRemoved {
 		table := p.semantics.QualifiedTableIdentityKey(removal.TableName)
-		if held, found := dropped[table]; found && p.holds(removal.Type) {
-			dropped[table] = append(held, p.key(removal.TableName, removal.Name))
+		if held, found := dropped[table]; found {
+			dropped[table] = append(held, p.constraint(removal.TableName, removal.Name, removal.Type)...)
 		}
 	}
 	return dropped
 }
 
-// holds reports whether a constraint of the type, as a diff writes it, holds its
-// name in the schema's namespace.
-func (p *plan) holds(constraintType string) bool {
-	if p.namespace != Relations {
-		return true
+// constraint is the keys a constraint of table holds its name by. constraintType is
+// its type as a diff writes it.
+func (p *plan) constraint(table, name, constraintType string) []string {
+	if name == "" {
+		return nil
 	}
 	kind := strings.ToUpper(strings.TrimSpace(constraintType))
-	return kind != "CHECK" && kind != "FOREIGN KEY"
+	indexed := kind != "CHECK" && kind != "FOREIGN KEY"
+	var keys []string
+	if p.namespace == Constraints || p.namespace == ConstraintsAndTheirIndexes || p.namespace == Relations && indexed {
+		keys = append(keys, p.inSchema(table, name))
+	}
+	if indexed && (p.namespace == Constraints || p.namespace == TableIndexes) {
+		keys = append(keys, p.inTable(table, name))
+	}
+	return keys
 }
 
-// key is name in the schema of table, as the target compares it.
-func (p *plan) key(table, name string) string {
+// index is the key an index of table holds its name by.
+func (p *plan) index(table, name string) []string {
+	switch {
+	case name == "":
+		return nil
+	case p.namespace == Constraints, p.namespace == TableIndexes:
+		return []string{p.inTable(table, name)}
+	default:
+		return []string{p.inSchema(table, name)}
+	}
+}
+
+// relation is the key a table, a view or a sequence holds its name by, where it
+// shares names with a key's index.
+func (p *plan) relation(name string) []string {
+	if p.namespace != Relations {
+		return nil
+	}
+	bare := name
+	if ref, ok := tableref.Parse(name); ok {
+		bare = ref.Name
+	}
+	return []string{p.inSchema(name, bare)}
+}
+
+// inSchema is name in the schema of table, as the target compares it.
+func (p *plan) inSchema(table, name string) string {
 	schema := p.semantics.DefaultSchema
 	if ref, ok := tableref.Parse(table); ok && ref.Schema != "" {
 		schema = ref.Schema
 	}
-	return p.semantics.TableIdentityKey(schema) + "\x00" + p.semantics.IndexIdentityKey(name)
+	return "schema\x00" + p.semantics.TableIdentityKey(schema) + "\x00" + p.semantics.IndexIdentityKey(name)
 }
 
-// relation is the name of a table, a view or a sequence as a key.
-func (p *plan) relation(name string) string {
-	if ref, ok := tableref.Parse(name); ok {
-		return p.key(name, ref.Name)
-	}
-	return p.key("", name)
+// inTable is name among the indexes of table, as the target compares it.
+func (p *plan) inTable(table, name string) string {
+	return "table\x00" + p.semantics.QualifiedTableIdentityKey(table) + "\x00" + p.semantics.IndexIdentityKey(name)
+}
+
+// shared reports whether two sets of keys have one in common.
+func shared(a, b []string) bool {
+	return slices.ContainsFunc(a, func(key string) bool { return slices.Contains(b, key) })
 }
 
 // bound finds, for each rename, the statements it has to stand between.
@@ -188,10 +223,10 @@ func (p *plan) bound() error {
 		}
 		written := p.names(node)
 		for _, rename := range p.renames {
-			if rename.after < 0 && slices.Contains(written.frees, rename.to) {
+			if rename.after < 0 && shared(written.frees, rename.to) {
 				rename.after = at
 			}
-			if rename.before == len(p.nodes) && slices.Contains(written.takes, rename.from) {
+			if rename.before == len(p.nodes) && shared(written.takes, rename.from) {
 				rename.before = at
 			}
 		}
@@ -211,14 +246,14 @@ func (p *plan) bound() error {
 func (p *plan) boundChains() {
 	for i, later := range p.renames {
 		for _, earlier := range p.renames[:i] {
-			if earlier.from == later.to && earlier.after > later.after {
+			if shared(earlier.from, later.to) && earlier.after > later.after {
 				later.after, later.freed = earlier.after, earlier.freed
 			}
 		}
 	}
 	for i, earlier := range slices.Backward(p.renames) {
 		for _, later := range p.renames[i+1:] {
-			if earlier.from == later.to && later.before < earlier.before {
+			if shared(earlier.from, later.to) && later.before < earlier.before {
 				earlier.before, earlier.taken = later.before, later.taken
 			}
 		}
@@ -252,17 +287,15 @@ func (p *plan) renameIndexes() {
 	if p.namespace != ConstraintsAndTheirIndexes {
 		return
 	}
-	needed := make(map[string]bool)
-	for _, node := range p.nodes {
-		for _, rename := range p.renames {
-			needed[rename.from] = needed[rename.from] || p.takesIndex(node, rename.from)
-		}
+	needed := make([]bool, len(p.renames))
+	for i, rename := range p.renames {
+		needed[i] = slices.ContainsFunc(p.nodes, func(node ast.Node) bool { return p.takesIndex(node, rename.from) })
 	}
-	for _, rename := range slices.Backward(p.renames) {
-		if needed[rename.from] {
-			rename.operation.Index = true
-			needed[rename.to] = true
+	for i, rename := range slices.Backward(p.renames) {
+		for later := i + 1; later < len(p.renames) && !needed[i]; later++ {
+			needed[i] = needed[later] && shared(rename.from, p.renames[later].to)
 		}
+		rename.operation.Index = needed[i]
 	}
 }
 
@@ -317,54 +350,36 @@ func (p *plan) names(node ast.Node) names {
 		var written names
 		for _, table := range node.TableNames() {
 			written.frees = append(written.frees, p.dropped[p.semantics.QualifiedTableIdentityKey(table)]...)
-			written.frees = append(written.frees, p.relations(table)...)
+			written.frees = append(written.frees, p.relation(table)...)
 		}
 		return written
 	case *ast.AlterTableNode:
 		return p.alteredNames(node)
 	case *ast.IndexNode:
-		return names{takes: p.indexes(node.Table, node.Name)}
+		return names{takes: p.index(node.Table, node.Name)}
 	case *ast.DropIndexNode:
-		return names{frees: p.indexes(node.Table, node.Name)}
+		return names{frees: p.index(node.Table, node.Name)}
 	case *ast.CreateViewNode:
-		return names{takes: p.relations(node.Name)}
+		return names{takes: p.relation(node.Name)}
 	case *ast.DropViewNode:
-		return names{frees: p.relations(node.Name)}
+		return names{frees: p.relation(node.Name)}
 	case *ast.CreateMaterializedViewNode:
-		return names{takes: p.relations(node.Name)}
+		return names{takes: p.relation(node.Name)}
 	case *ast.DropMaterializedViewNode:
-		return names{frees: p.relations(node.Name)}
+		return names{frees: p.relation(node.Name)}
 	case *ast.CreateSequenceNode:
-		return names{takes: p.relations(tableref.Canonical(node.Schema, node.Name))}
+		return names{takes: p.relation(tableref.Canonical(node.Schema, node.Name))}
 	case *ast.DropSequenceNode:
-		return names{frees: p.relations(tableref.Canonical(node.Schema, node.Name))}
+		return names{frees: p.relation(tableref.Canonical(node.Schema, node.Name))}
 	default:
 		return names{}
 	}
 }
 
-// relations is the key of a table, a view or a sequence, where those share a
-// namespace with a key's index.
-func (p *plan) relations(name string) []string {
-	if p.namespace != Relations {
-		return nil
-	}
-	return []string{p.relation(name)}
-}
-
-// indexes is the key of an index, where an index shares a namespace with a key
-// of the schema or with its index.
-func (p *plan) indexes(table, name string) []string {
-	if p.namespace == Constraints || name == "" {
-		return nil
-	}
-	return []string{p.key(table, name)}
-}
-
 // createdTableNames is the names a CREATE TABLE takes: the table's own, those of
 // its constraints, and the name PostgreSQL gives a key written without one.
 func (p *plan) createdTableNames(node *ast.CreateTableNode) []string {
-	taken := p.relations(node.Name)
+	taken := p.relation(node.Name)
 	for _, constraint := range node.Constraints {
 		if constraint != nil {
 			taken = append(taken, p.constraintNames(node.Name, constraint)...)
@@ -376,16 +391,13 @@ func (p *plan) createdTableNames(node *ast.CreateTableNode) []string {
 	return taken
 }
 
-// constraintNames is the key of a constraint a statement adds to table.
+// constraintNames is the keys a constraint a statement adds to table takes.
 func (p *plan) constraintNames(table string, constraint *ast.ConstraintNode) []string {
 	name := constraint.Name
 	if name == "" && p.namespace == Relations && constraint.Type == ast.PrimaryKeyConstraint {
 		name = unnamedKeyName(table)
 	}
-	if name == "" || !p.holds(constraint.Type.String()) {
-		return nil
-	}
-	return []string{p.key(table, name)}
+	return p.constraint(table, name, constraint.Type.String())
 }
 
 // unnamedKeyName is the name PostgreSQL gives the primary key of table when the
@@ -408,12 +420,11 @@ func (p *plan) alteredNames(node *ast.AlterTableNode) names {
 				written.takes = append(written.takes, p.constraintNames(node.Name, operation.Constraint)...)
 			}
 		case *ast.DropConstraintOperation:
-			if p.holds(p.removedType(node.Name, operation.ConstraintName)) {
-				written.frees = append(written.frees, p.key(node.Name, operation.ConstraintName))
-			}
+			written.frees = append(written.frees, p.constraint(node.Name, operation.ConstraintName, p.removedType(node.Name, operation.ConstraintName))...)
 		case *ast.RenameConstraintOperation:
-			written.takes = append(written.takes, p.key(node.Name, operation.To))
-			written.frees = append(written.frees, p.key(node.Name, operation.From))
+			held := p.removedType(node.Name, operation.From)
+			written.takes = append(written.takes, p.constraint(node.Name, operation.To, held)...)
+			written.frees = append(written.frees, p.constraint(node.Name, operation.From, held)...)
 		case *ast.DropColumnOperation:
 			written.frees = append(written.frees, p.namesOverColumn(node.Name, operation.ColumnName)...)
 		}
@@ -439,24 +450,24 @@ func (p *plan) namesOverColumn(table, column string) []string {
 	var held []string
 	tableKey, columnKey := p.semantics.QualifiedTableIdentityKey(table), p.semantics.ColumnIdentityKey(column)
 	for _, removal := range p.diff.ConstraintsRemoved {
-		if p.semantics.QualifiedTableIdentityKey(removal.TableName) == tableKey && p.holds(removal.Type) &&
+		if p.semantics.QualifiedTableIdentityKey(removal.TableName) == tableKey &&
 			slices.ContainsFunc(removal.Columns, func(listed string) bool { return p.semantics.ColumnIdentityKey(listed) == columnKey }) {
-			held = append(held, p.key(table, removal.Name))
+			held = append(held, p.constraint(table, removal.Name, removal.Type)...)
 		}
 	}
 	return held
 }
 
-// takesIndex reports whether a statement builds an index under the name, by
-// itself or behind a key.
-func (p *plan) takesIndex(node ast.Node, name string) bool {
+// takesIndex reports whether a statement builds an index under the name keys are of,
+// by itself or behind a key.
+func (p *plan) takesIndex(node ast.Node, keys []string) bool {
 	indexed := func(table string, constraint *ast.ConstraintNode) bool {
 		return constraint != nil && (constraint.Type == ast.PrimaryKeyConstraint || constraint.Type == ast.UniqueConstraint) &&
-			slices.Contains(p.constraintNames(table, constraint), name)
+			shared(p.constraintNames(table, constraint), keys)
 	}
 	switch node := node.(type) {
 	case *ast.IndexNode:
-		return slices.Contains(p.indexes(node.Table, node.Name), name)
+		return shared(p.index(node.Table, node.Name), keys)
 	case *ast.CreateTableNode:
 		return slices.ContainsFunc(node.Constraints, func(constraint *ast.ConstraintNode) bool { return indexed(node.Name, constraint) })
 	case *ast.AlterTableNode:

@@ -1761,10 +1761,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if err != nil {
 		return nil, err
 	}
-	if sharesKeyNames(semantics) {
-		if nodes, err = keyrename.Place(nodes, diff, semantics, keyrename.Relations); err != nil {
-			return nil, err
-		}
+	nodes, err = placeKeyRenames(nodes, diff, semantics)
+	if err != nil {
+		return nil, err
 	}
 	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
@@ -1860,6 +1859,16 @@ func diffOfEarlyForeignKeys(diff, waiting *difftypes.SchemaDiff) *difftypes.Sche
 // schema, through the key's index. CockroachDB keeps index names per table.
 func sharesKeyNames(semantics identifier.Semantics) bool {
 	return semantics.IndexNamespace == identifier.IndexNamespaceSchema
+}
+
+// placeKeyRenames puts each primary key the plan renames in place where the name it
+// takes is free; see [keyrename.Place].
+func placeKeyRenames(nodes []ast.Node, diff *difftypes.SchemaDiff, semantics identifier.Semantics) ([]ast.Node, error) {
+	namespace := keyrename.TableIndexes
+	if sharesKeyNames(semantics) {
+		namespace = keyrename.Relations
+	}
+	return keyrename.Place(nodes, diff, semantics, namespace)
 }
 
 // orderedKeyRenames is diff with the in-place renames of primary keys in an order
