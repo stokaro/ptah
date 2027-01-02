@@ -1759,6 +1759,15 @@ func walkCommonDatabase(
 		}
 	}
 
+	// 7a. Grant what the foreign keys need, where the server asks for it.
+	if lowering.KeyGrantsFirst {
+		var ahead []schemamodel.Grant
+		ahead, database.Grants = splitKeyGrants(database, targetPlatform)
+		if err := lowering.appendDeclaredGrants(visit, ahead, describe(targetPlatform)); err != nil {
+			return err
+		}
+	}
+
 	// 8. Add foreign key constraints after all tables and unique indexes exist.
 	if !describe(targetPlatform).ForeignKeysInCreateTable {
 		if err := appendForeignKeyConstraintStatements(visit, database.Tables, allFields, database.Constraints, targetPlatform); err != nil {

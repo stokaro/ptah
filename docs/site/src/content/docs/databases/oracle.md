@@ -809,6 +809,11 @@ names the same table whichever account runs it. Write the schema in the
 reference, `REFERENCES app.users (id)`, to state it in the file. A reference that
 leaves several tables of other schemas is refused, and the error names one.
 
+The owner of the referencing table needs the `REFERENCES` privilege on a table
+of another account, and Oracle answers `ORA-00942` without it. Declare it in the
+file, `GRANT REFERENCES ON users TO app;`, and the plan runs the grant before it
+adds the key.
+
 ## Unique keys
 
 A column gains its `UNIQUE` with `MODIFY (a ... UNIQUE)` and loses it with

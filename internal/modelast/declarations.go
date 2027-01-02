@@ -48,6 +48,11 @@ type Lowering struct {
 	// its grant. SQL Server removes an ordinary grant when the option revoke
 	// runs on it, so the grant must restore the declared base permission.
 	GrantOptionRevokesFirst bool
+	// KeyGrantsFirst places the grants the owner of a referencing table needs
+	// before the foreign keys ([tablelookup.IsKeyGrant]). Oracle answers
+	// ORA-00942 to a key into a table of another account while the owner of the
+	// referencing table has no REFERENCES on it.
+	KeyGrantsFirst bool
 }
 
 // grantName binds GrantPath to the lowering's database path, and is nil where

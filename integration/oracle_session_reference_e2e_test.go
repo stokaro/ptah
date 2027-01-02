@@ -65,6 +65,12 @@ func TestSchemaApplyReadsAnOracleReferenceInTheSessionE2E(t *testing.T) {
 				"  CONSTRAINT fk_pair FOREIGN KEY (a, b) REFERENCES pair (a, b), CONSTRAINT fk_named FOREIGN KEY (a, b) REFERENCES OTHER.pair (a, b));\n",
 			want: []string{"FK_NAMED OTHER.PAIR", "FK_PAIR SESSION.PAIR"},
 		},
+		{
+			name: "one plan creates both tables and the privilege the key needs",
+			declared: users + ";\n" + "GRANT REFERENCES ON users TO OTHER;\nCREATE TABLE OTHER.users (id NUMBER(10) PRIMARY KEY);\n" +
+				"CREATE TABLE OTHER.orders (id NUMBER(10) PRIMARY KEY, u NUMBER(10) CONSTRAINT fk_column REFERENCES users (id));\n",
+			want: []string{"FK_COLUMN SESSION.USERS"},
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
