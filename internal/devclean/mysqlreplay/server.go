@@ -49,7 +49,7 @@ func mysqlServerWideOperation(stmt string, tokens []lexer.Token) string {
 		if kindIndex == replay.MutationTargetNotFound {
 			return ""
 		}
-		switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+		switch replay.Keyword(tokens, kindIndex) {
 		case "USER", "ROLE", "DATABASE", "SCHEMA":
 			return first + " " + replay.NormalizedIdentifier(tokens[kindIndex])
 		}
@@ -61,7 +61,7 @@ func mysqlServerWideOperation(stmt string, tokens []lexer.Token) string {
 // SCHEMA, the whole of what [replay.Scope.Databases] lifts beyond the
 // database realm.
 func mysqlDatabaseOperation(tokens []lexer.Token) bool {
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, 0)) {
+	switch replay.Keyword(tokens, 0) {
 	case "CREATE", "ALTER", "DROP":
 	default:
 		return false
@@ -70,7 +70,7 @@ func mysqlDatabaseOperation(tokens []lexer.Token) bool {
 	if kindIndex == replay.MutationTargetNotFound {
 		return false
 	}
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "DATABASE", "SCHEMA":
 		return true
 	default:

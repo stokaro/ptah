@@ -86,7 +86,7 @@ func roleChangeOf(stmt string) (roleChange, string) {
 		return change, role
 	}
 	tokens := replay.Tokens(stmt, lexerOptions())
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, 0)) {
+	switch replay.Keyword(tokens, 0) {
 	case "SET", "RESET":
 	default:
 		return noRoleChange, ""

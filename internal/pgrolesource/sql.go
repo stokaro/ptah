@@ -117,14 +117,7 @@ type settingTokens struct {
 }
 
 func newSettingTokens(claim sqlext.Claim) *settingTokens {
-	t := &settingTokens{claim: claim}
-	scan := lexer.NewLexerWithOptions(claim.Text, dialectlexer.Options(platform.Postgres))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment && token.Type != lexer.TokenSemicolon {
-			t.tokens = append(t.tokens, token)
-		}
-	}
-	return t
+	return &settingTokens{claim: claim, tokens: lexer.WithoutSemicolons(lexer.Significant(claim.Text, dialectlexer.Options(platform.Postgres)))}
 }
 
 func (t *settingTokens) current() lexer.Token {

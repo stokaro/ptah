@@ -115,7 +115,7 @@ func (g guard) validateResolvedSchemaStatement(resolved sqlserverexec.ResolvedSc
 	if err != nil {
 		return err
 	}
-	if !sqlServerKeywordSequenceAt(tokens, 1, "SECURITY", "POLICY") ||
+	if !lexer.KeywordsAt(tokens, 1, "SECURITY", "POLICY") ||
 		!slices.Contains([]string{"CREATE", "ALTER", "DROP"}, replay.NormalizedIdentifier(tokens[0])) ||
 		!resolvedPolicyNames(tokens, resolved) {
 		return replay.Refuse(platform.SQLServer, operation)
@@ -221,21 +221,12 @@ func (g guard) validateDefaultReplace(replace sqlserverexec.DefaultReplace, scop
 // an ADD DEFAULT: no semicolon, parentheses that close in order, and no FOR
 // outside them but the one NEXT VALUE FOR writes.
 func oneSQLServerExpression(text string) bool {
-	lex := lexer.NewLexerWithOptions(text, lexerOptions())
-	var tokens []lexer.Token
-	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		switch token.Type {
-		case lexer.TokenSemicolon:
-			return false
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	tokens := lexer.Significant(text, lexerOptions())
 	depth := 0
 	for index, token := range tokens {
 		switch {
+		case token.Type == lexer.TokenSemicolon:
+			return false
 		case token.MatchOperatorValue("("):
 			depth++
 		case token.MatchOperatorValue(")"):
@@ -243,7 +234,7 @@ func oneSQLServerExpression(text string) bool {
 			if depth < 0 {
 				return false
 			}
-		case depth == 0 && replay.NormalizedIdentifier(token) == "FOR" && !nextValueFor(tokens, index):
+		case depth == 0 && lexer.KeywordsAt(tokens, index, "FOR") && !nextValueFor(tokens, index):
 			return false
 		}
 	}
@@ -252,8 +243,8 @@ func oneSQLServerExpression(text string) bool {
 
 // nextValueFor reports whether the FOR at index of tokens ends NEXT VALUE FOR.
 func nextValueFor(tokens []lexer.Token, index int) bool {
-	return index >= 2 && replay.NormalizedIdentifier(tokens[index-2]) == "NEXT" &&
-		replay.NormalizedIdentifier(tokens[index-1]) == "VALUE"
+	return index >= 2 && replay.Keyword(tokens, index-2) == "NEXT" &&
+		replay.Keyword(tokens, index-1) == "VALUE"
 }
 
 // temporaryName reports a part that starts with #, which names a temporary

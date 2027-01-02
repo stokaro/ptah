@@ -2,7 +2,6 @@ package postgresreplay
 
 import (
 	"ptah.run/core/platform"
-	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 )
 
@@ -30,7 +29,7 @@ func (p protection) transactionScopedLockRefusal(tokens []lexer.Token) string {
 		return unread
 	}
 	at := 1
-	if replay.TokenSequenceAt(tokens, at, "TABLE") {
+	if lexer.KeywordsAt(tokens, at, "TABLE") {
 		at++
 	}
 	at, namespace, ok := p.lockTargets(tokens, at)
@@ -78,14 +77,14 @@ func (p protection) lockTargets(tokens []lexer.Token, at int) (int, string, bool
 // lockTailIsRead reports whether what follows the table names is no more than
 // an optional `IN mode MODE` and an optional NOWAIT.
 func lockTailIsRead(tokens []lexer.Token, at int) bool {
-	if replay.TokenSequenceAt(tokens, at, "IN") {
+	if lexer.KeywordsAt(tokens, at, "IN") {
 		width := lockModeWidth(tokens, at+1)
-		if width == 0 || !replay.TokenSequenceAt(tokens, at+1+width, "MODE") {
+		if width == 0 || !lexer.KeywordsAt(tokens, at+1+width, "MODE") {
 			return false
 		}
 		at += 2 + width
 	}
-	if replay.TokenSequenceAt(tokens, at, "NOWAIT") {
+	if lexer.KeywordsAt(tokens, at, "NOWAIT") {
 		at++
 	}
 	return at == len(tokens)
@@ -98,7 +97,7 @@ func lockModeWidth(tokens []lexer.Token, index int) int {
 		{"SHARE", "UPDATE", "EXCLUSIVE"}, {"SHARE", "ROW", "EXCLUSIVE"},
 		{"ACCESS", "EXCLUSIVE"}, {"SHARE"}, {"EXCLUSIVE"},
 	} {
-		if replay.TokenSequenceAt(tokens, index, mode...) {
+		if lexer.KeywordsAt(tokens, index, mode...) {
 			return len(mode)
 		}
 	}

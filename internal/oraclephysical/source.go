@@ -199,12 +199,5 @@ func spanTokens(target string, claim sqlext.Claim) []lexer.Token {
 	if target != "" {
 		options = dialectlexer.Options(target)
 	}
-	scan := lexer.NewLexerWithOptions(claim.Text, options)
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(claim.Text, options)
 }

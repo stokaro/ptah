@@ -20,7 +20,7 @@ import (
 // value on each line, so [RefuseGroupedTuple] refuses it where the dialect's
 // grammar says so.
 func GroupedTuple(expression, scheme string, lexing lexer.Options) (offset int, tuple string, found bool) {
-	groups := tupleGroups(significantTokens(expression, lexing), scheme)
+	groups := tupleGroups(lexer.Significant(expression, lexing), scheme)
 	if len(groups) == 0 {
 		return 0, "", false
 	}
@@ -67,7 +67,7 @@ func RefuseGroupedTuple(expression, scheme string, lexing lexer.Options, reason 
 // next read refuses.
 func WithoutTupleGroups(expression, scheme string, lexing lexer.Options) string {
 	for {
-		groups := tupleGroups(significantTokens(expression, lexing), scheme)
+		groups := tupleGroups(lexer.Significant(expression, lexing), scheme)
 		if len(groups) == 0 {
 			return expression
 		}
@@ -107,8 +107,8 @@ func tupleGroups(tokens []lexer.Token, scheme string) []tupleGroup {
 		if i > 0 && tokens[i-1].Type == lexer.TokenIdentifier && !Keyword(scheme, tokens[i-1].Value) {
 			continue
 		}
-		inner := closing(tokens, i+1)
-		if inner < 0 || inner+1 == len(tokens) || !tokens[inner+1].MatchOperatorValue(")") {
+		inner, closed := lexer.Closing(tokens, i+1)
+		if !closed || inner+1 == len(tokens) || !tokens[inner+1].MatchOperatorValue(")") {
 			continue
 		}
 		if !listed(tokens[i+2 : inner]) {
@@ -117,24 +117,6 @@ func tupleGroups(tokens []lexer.Token, scheme string) []tupleGroup {
 		groups = append(groups, tupleGroup{open: open, close: tokens[inner+1]})
 	}
 	return groups
-}
-
-// closing answers the index of the parenthesis that closes the one at open,
-// or -1 where none does.
-func closing(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
 }
 
 // listed reports whether tokens hold a comma outside any parenthesis or
@@ -152,17 +134,4 @@ func listed(tokens []lexer.Token) bool {
 		}
 	}
 	return false
-}
-
-// significantTokens answers the tokens of expression without whitespace and
-// comments.
-func significantTokens(expression string, lexing lexer.Options) []lexer.Token {
-	scan := lexer.NewLexerWithOptions(expression, lexing)
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
 }

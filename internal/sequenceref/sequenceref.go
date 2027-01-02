@@ -60,7 +60,7 @@ type segment struct {
 // [Names] lists their names, so the names a caller asks a server about are
 // the ones the comparison keys.
 func scan(expression string, rules Rules) []segment {
-	tokens := significantTokens(expression, rules.Lexing)
+	tokens := lexer.Significant(expression, rules.Lexing)
 	segments := make([]segment, 0, len(tokens))
 	for index := 0; index < len(tokens); index++ {
 		if clause, parts := nextValueAt(tokens, index, rules.NextValue); parts > 0 {
@@ -167,23 +167,6 @@ func nextValueAt(tokens []lexer.Token, index int, clause []string) ([]lexer.Toke
 		return words, 2
 	}
 	return words, 1
-}
-
-// significantTokens reads expression into its tokens, without whitespace and
-// comments.
-func significantTokens(expression string, lexing lexer.Options) []lexer.Token {
-	scan := lexer.NewLexerWithOptions(expression, lexing)
-	var tokens []lexer.Token
-	for {
-		tok := scan.NextToken()
-		switch tok.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-		default:
-			tokens = append(tokens, tok)
-		}
-	}
 }
 
 // referenceAt returns how many name parts the reference starting at

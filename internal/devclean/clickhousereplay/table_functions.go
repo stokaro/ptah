@@ -120,18 +120,18 @@ func tableFunctionCall(tokens []lexer.Token, match func(lower string, inTableExp
 // FORMAT Values, whose rows the server reads as expressions. The format's name
 // is compared as the server reads it, decoded and in any letter case.
 func evaluatesRows(tokens []lexer.Token, end int) bool {
-	return keywordAt(tokens, end, "VALUES") || strings.EqualFold(tokenText(tokens[end]), "values")
+	return lexer.KeywordsAt(tokens, end, "VALUES") || strings.EqualFold(tokenText(tokens[end]), "values")
 }
 
 // namesSomethingElse reports a name at index that is not a table function
 // call: an index's or a projection's name, and the engine after ENGINE or
 // ENGINE =, which another check reads.
 func namesSomethingElse(tokens []lexer.Token, index int) bool {
-	if keywordAt(tokens, index-1, "ENGINE") || keywordAt(tokens, index-1, "INDEX") ||
-		keywordAt(tokens, index-1, "PROJECTION") {
+	if lexer.KeywordsAt(tokens, index-1, "ENGINE") || lexer.KeywordsAt(tokens, index-1, "INDEX") ||
+		lexer.KeywordsAt(tokens, index-1, "PROJECTION") {
 		return true
 	}
-	return index > 1 && tokens[index-1].MatchOperatorValue("=") && keywordAt(tokens, index-2, "ENGINE")
+	return index > 1 && tokens[index-1].MatchOperatorValue("=") && lexer.KeywordsAt(tokens, index-2, "ENGINE")
 }
 
 // refuseExternalTableFunction refuses a statement that calls a table function

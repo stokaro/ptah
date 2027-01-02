@@ -198,7 +198,7 @@ func (s postgresSetting) guardReading() bool {
 // of a parameter that decides how the guard reads what follows names the
 // parameter.
 func postgresSettingOperation(first string, tokens []lexer.Token) string {
-	if first == "SET" && len(tokens) >= 3 && replay.TokenSequenceAt(tokens, 1, "CONSTRAINTS") {
+	if first == "SET" && len(tokens) >= 3 && lexer.KeywordsAt(tokens, 1, "CONSTRAINTS") {
 		return ""
 	}
 	setting, ok := readPostgresSetting(tokens)
@@ -218,7 +218,7 @@ func postgresSettingOperation(first string, tokens []lexer.Token) string {
 // ROLE, SET SESSION AUTHORIZATION, SET CONSTRAINTS, SET ... FROM CURRENT, and
 // a SET with no value.
 func readPostgresSetting(tokens []lexer.Token) (postgresSetting, bool) {
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, 0)) {
+	switch replay.Keyword(tokens, 0) {
 	case "RESET":
 		return readPostgresReset(tokens)
 	case "SET":
@@ -228,36 +228,36 @@ func readPostgresSetting(tokens []lexer.Token) (postgresSetting, bool) {
 	at := 1
 	var setting postgresSetting
 	switch {
-	case replay.TokenSequenceAt(tokens, at, "LOCAL"):
+	case lexer.KeywordsAt(tokens, at, "LOCAL"):
 		setting.local = true
 		at++
-	case replay.TokenSequenceAt(tokens, at, "SESSION"):
+	case lexer.KeywordsAt(tokens, at, "SESSION"):
 		at++
 	}
 	switch {
-	case replay.TokenSequenceAt(tokens, at, "SESSION"), replay.TokenSequenceAt(tokens, at, "ROLE"),
-		replay.TokenSequenceAt(tokens, at, "TRANSACTION"), replay.TokenSequenceAt(tokens, at, "CONSTRAINTS"):
+	case lexer.KeywordsAt(tokens, at, "SESSION"), lexer.KeywordsAt(tokens, at, "ROLE"),
+		lexer.KeywordsAt(tokens, at, "TRANSACTION"), lexer.KeywordsAt(tokens, at, "CONSTRAINTS"):
 		return postgresSetting{}, false
-	case replay.TokenSequenceAt(tokens, at, "TIME", "ZONE"):
+	case lexer.KeywordsAt(tokens, at, "TIME", "ZONE"):
 		setting.name, at = "TIMEZONE", at+2
-	case replay.TokenSequenceAt(tokens, at, "XML", "OPTION"):
+	case lexer.KeywordsAt(tokens, at, "XML", "OPTION"):
 		setting.name, at = "XMLOPTION", at+2
-	case replay.TokenSequenceAt(tokens, at, "NAMES"):
+	case lexer.KeywordsAt(tokens, at, "NAMES"):
 		setting.name, at = "CLIENT_ENCODING", at+1
-	case replay.TokenSequenceAt(tokens, at, "SCHEMA"):
+	case lexer.KeywordsAt(tokens, at, "SCHEMA"):
 		setting.name, at = "SCHEMA", at+1
 	default:
 		name, next, ok := settingName(tokens, at)
 		if !ok || next >= len(tokens) {
 			return postgresSetting{}, false
 		}
-		if !tokens[next].MatchOperatorValue("=") && !replay.TokenSequenceAt(tokens, next, "TO") {
+		if !tokens[next].MatchOperatorValue("=") && !lexer.KeywordsAt(tokens, next, "TO") {
 			return postgresSetting{}, false
 		}
 		setting.name, at = name, next+1
 	}
 	value := tokens[at:]
-	if len(value) == 0 || replay.TokenSequenceAt(value, 0, "FROM", "CURRENT") {
+	if len(value) == 0 || lexer.KeywordsAt(value, 0, "FROM", "CURRENT") {
 		return postgresSetting{}, false
 	}
 	setting.value = setStatementValue(value)
@@ -270,11 +270,11 @@ func readPostgresSetting(tokens []lexer.Token) (postgresSetting, bool) {
 func readPostgresReset(tokens []lexer.Token) (postgresSetting, bool) {
 	reset := settingValue{reset: true}
 	switch {
-	case replay.TokenSequenceAt(tokens, 1, "ALL"):
+	case lexer.KeywordsAt(tokens, 1, "ALL"):
 		return postgresSetting{}, false
-	case len(tokens) == 3 && replay.TokenSequenceAt(tokens, 1, "TIME", "ZONE"):
+	case len(tokens) == 3 && lexer.KeywordsAt(tokens, 1, "TIME", "ZONE"):
 		return postgresSetting{name: "TIMEZONE", value: reset}, true
-	case len(tokens) == 3 && replay.TokenSequenceAt(tokens, 1, "SESSION", "AUTHORIZATION"):
+	case len(tokens) == 3 && lexer.KeywordsAt(tokens, 1, "SESSION", "AUTHORIZATION"):
 		return postgresSetting{name: "SESSION_AUTHORIZATION", value: reset}, true
 	}
 	name, next, ok := settingName(tokens, 1)

@@ -201,7 +201,7 @@ func (o createdObject) ownUUID(tokens []lexer.Token) bool {
 		case depth > 0:
 		case beginsQuery(tokens, index):
 			return false
-		case clickHouseKeywordSequenceAt(tokens, index, "UUID") && tokens[index+1].Type == lexer.TokenString:
+		case lexer.KeywordsAt(tokens, index, "UUID") && tokens[index+1].Type == lexer.TokenString:
 			return true
 		}
 	}
@@ -328,7 +328,7 @@ func topLevelEngineNameIndexes(tokens []lexer.Token, start int) []int {
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
 		case depth > 0:
-		case clickHouseKeywordSequenceAt(tokens, index, "ENGINE") && !followsKeyColumnList(tokens, index):
+		case lexer.KeywordsAt(tokens, index, "ENGINE") && !followsKeyColumnList(tokens, index):
 			name := index + 1
 			if name < len(tokens) && tokens[name].MatchOperatorValue("=") {
 				name++
@@ -346,8 +346,8 @@ func topLevelEngineNameIndexes(tokens []lexer.Token, start int) []int {
 // word is a name, such as a view of a DEPENDS ON list, which a statement can
 // state in front of its engine: a scan that ended there would miss the engine.
 func beginsQuery(tokens []lexer.Token, index int) bool {
-	return index > 0 && clickHouseKeywordSequenceAt(tokens, index, "SELECT") &&
-		(clickHouseKeywordSequenceAt(tokens, index-1, "AS") || tokens[index-1].MatchOperatorValue(")"))
+	return index > 0 && lexer.KeywordsAt(tokens, index, "SELECT") &&
+		(lexer.KeywordsAt(tokens, index-1, "AS") || tokens[index-1].MatchOperatorValue(")"))
 }
 
 // followsKeyColumnList reports a token at index that follows BY, KEY or a
@@ -359,7 +359,7 @@ func followsKeyColumnList(tokens []lexer.Token, index int) bool {
 	}
 	previous := tokens[index-1]
 	return previous.MatchOperatorValue(",") ||
-		clickHouseKeywordSequenceAt(tokens, index-1, "BY") || clickHouseKeywordSequenceAt(tokens, index-1, "KEY")
+		lexer.KeywordsAt(tokens, index-1, "BY") || lexer.KeywordsAt(tokens, index-1, "KEY")
 }
 
 // engineNamesPath reports an engine name followed by arguments that begin with

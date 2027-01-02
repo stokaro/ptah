@@ -183,13 +183,7 @@ func (l statementLimit) number() (float64, error) {
 // SETTINGS a = 1 UNION ALL SELECT 2 SETTINGS a = 2 the first belongs to one
 // query of the union.
 func limitsSetIn(statement string) []statementLimit {
-	scan := lexer.NewLexerWithOptions(statement, dialectlexer.Options(platform.ClickHouse))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
+	tokens := lexer.Significant(statement, dialectlexer.Options(platform.ClickHouse))
 	var clauses [][]statementLimit
 	depth, own := 0, -1
 	for at, token := range tokens {

@@ -176,19 +176,7 @@ func (i unusableIndex) quotedName() string {
 // whitespace and comments, leaving the token stream a grammar scan can walk by
 // position.
 func significantTokens(sqlText string) []lexer.Token {
-	lexr := lexer.NewLexerWithOptions(sqlText, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for {
-		token := lexr.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.Significant(sqlText, dialectlexer.Options(platform.Postgres))
 }
 
 func matchesAnyKeyword(token lexer.Token, keywords ...string) bool {

@@ -293,14 +293,7 @@ func readClaim(claim sqlext.Claim) (schemaext.Facets, error) {
 
 // significant are the tokens of text without whitespace and comments.
 func significant(text string) []lexer.Token {
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(Targets()[0]))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(text, dialectlexer.Options(Targets()[0]))
 }
 
 // engineToken is the engine a token names, a string or a quoted name without

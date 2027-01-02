@@ -164,7 +164,7 @@ type head struct {
 // readHead is [Read] without the wrapper, which also says where the head's
 // name begins and ends.
 func readHead(statement string, tokens []lexer.Token) (head, bool, error) {
-	if !isWord(tokens, 0, "CREATE") && !isWord(tokens, 0, "ALTER") {
+	if !lexer.KeywordsAt(tokens, 0, "CREATE") && !lexer.KeywordsAt(tokens, 0, "ALTER") {
 		return head{}, false, nil
 	}
 	verb := asciiUpper(tokens[0].Value)
@@ -175,14 +175,14 @@ func readHead(statement string, tokens []lexer.Token) (head, bool, error) {
 	}
 	first := at
 	at = skipAssignment(tokens, at, "ALGORITHM")
-	if isWord(tokens, at, "DEFINER") {
+	if lexer.KeywordsAt(tokens, at, "DEFINER") {
 		definer, next, err := readDefiner(statement, tokens, at+1)
 		if err != nil {
 			return head{}, false, err
 		}
 		definition.Definer, at = &definer, next
 	}
-	if isWord(tokens, at, "SQL") && isWord(tokens, at+1, "SECURITY") {
+	if lexer.KeywordsAt(tokens, at, "SQL") && lexer.KeywordsAt(tokens, at+1, "SECURITY") {
 		at += 3
 	}
 	kind, next, ok := readKind(tokens, at)
@@ -250,14 +250,14 @@ func unreadableDefinition(statement string, tokens []lexer.Token, at int, reason
 
 // readKind reads the kind of object at at.
 func readKind(tokens []lexer.Token, at int) (string, int, bool) {
-	if isWord(tokens, at, "AGGREGATE") && isWord(tokens, at+1, "FUNCTION") {
+	if lexer.KeywordsAt(tokens, at, "AGGREGATE") && lexer.KeywordsAt(tokens, at+1, "FUNCTION") {
 		return Function, at + 2, true
 	}
-	if isWord(tokens, at, "PACKAGE") && isWord(tokens, at+1, "BODY") {
+	if lexer.KeywordsAt(tokens, at, "PACKAGE") && lexer.KeywordsAt(tokens, at+1, "BODY") {
 		return PackageBody, at + 2, true
 	}
 	for _, kind := range []string{View, Function, Procedure, Trigger, Event, Package} {
-		if isWord(tokens, at, kind) {
+		if lexer.KeywordsAt(tokens, at, kind) {
 			return kind, at + 1, true
 		}
 	}
@@ -287,7 +287,7 @@ func ReadAccount(statement string, tokens []lexer.Token, at int) (Account, int, 
 	}
 	account := Account{User: tokens[at]}
 	at++
-	if isWord(tokens, at-1, "CURRENT_USER") || isWord(tokens, at-1, "CURRENT_ROLE") {
+	if lexer.KeywordsAt(tokens, at-1, "CURRENT_USER") || lexer.KeywordsAt(tokens, at-1, "CURRENT_ROLE") {
 		if at+1 < len(tokens) && tokens[at].MatchOperatorValue("(") && tokens[at+1].MatchOperatorValue(")") {
 			at += 2
 		}
@@ -373,7 +373,7 @@ func readName(tokens []lexer.Token, at int) (string, int) {
 // skipWords skips the words at at when all of them are there in order.
 func skipWords(tokens []lexer.Token, at int, words ...string) int {
 	for offset, word := range words {
-		if !isWord(tokens, at+offset, word) {
+		if !lexer.KeywordsAt(tokens, at+offset, word) {
 			return at
 		}
 	}
@@ -382,7 +382,7 @@ func skipWords(tokens []lexer.Token, at int, words ...string) int {
 
 // skipAssignment skips `word = value` at at.
 func skipAssignment(tokens []lexer.Token, at int, word string) int {
-	if isWord(tokens, at, word) && at+2 < len(tokens) && tokens[at+1].MatchOperatorValue("=") {
+	if lexer.KeywordsAt(tokens, at, word) && at+2 < len(tokens) && tokens[at+1].MatchOperatorValue("=") {
 		return at + 3
 	}
 	return at
@@ -397,19 +397,11 @@ func containsWord(tokens []lexer.Token, word string) bool {
 			depth++
 		case token.MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && isWord(tokens, index, word):
+		case depth == 0 && lexer.KeywordsAt(tokens, index, word):
 			return true
 		}
 	}
 	return false
-}
-
-// isWord reports an unquoted word at at, its ASCII letters in either case.
-// The server matches a keyword that way, so `ſET` with a long s is a name
-// there, never SET, though Unicode case folding reads the two as one.
-func isWord(tokens []lexer.Token, at int, word string) bool {
-	return at >= 0 && at < len(tokens) && tokens[at].Type == lexer.TokenIdentifier &&
-		asciiUpper(tokens[at].Value) == word
 }
 
 // asciiUpper is s with its ASCII letters in upper case and every other byte

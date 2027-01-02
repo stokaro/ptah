@@ -103,18 +103,7 @@ func (j joinedColumns) keeps(name, column string) bool {
 // viewTokens is body's tokens without white space and comments, read as
 // dialect's lexer reads them.
 func viewTokens(body, dialect string) []lexer.Token {
-	// A view body averages a token for every few bytes; sized so, the slice
-	// is rarely grown, and a body is read in a pass for each fold.
-	tokens := make([]lexer.Token, 0, len(body)/4+8)
-	l := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
-	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
-	return tokens
+	return lexer.Significant(body, dialectlexer.Options(dialect))
 }
 
 // joinFolds are the steps of [foldViewJoins] other than [usingAsOn], in the
@@ -693,19 +682,11 @@ func holdsJoin(tokens []lexer.Token, open, closing int) bool {
 // matchingParenthesis is the index of the parenthesis that closes the one at
 // open, or -1 where none does.
 func matchingParenthesis(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case isOperator(tokens, i, "("):
-			depth++
-		case isOperator(tokens, i, ")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
+	closing, closed := lexer.Closing(tokens, open)
+	if !closed {
+		return -1
 	}
-	return -1
+	return closing
 }
 
 // withoutParentheses is body without the parentheses open and closing; see
@@ -741,10 +722,7 @@ func isWordByte(b byte) bool {
 // isWord reports whether the token at index is an unquoted word among words,
 // compared in either case.
 func isWord(tokens []lexer.Token, index int, words ...string) bool {
-	if index < 0 || index >= len(tokens) || tokens[index].Type != lexer.TokenIdentifier {
-		return false
-	}
-	return slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(tokens[index].Value, word) })
+	return slices.ContainsFunc(words, func(word string) bool { return lexer.KeywordsAt(tokens, index, word) })
 }
 
 // isName reports whether the token at index names something: a word or a

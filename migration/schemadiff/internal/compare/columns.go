@@ -1051,13 +1051,7 @@ func withoutSchemaOnCalls(expression, schema, dialect string) string {
 	if schema == "" {
 		return expression
 	}
-	var tokens []lexer.Token
-	scan := lexer.NewLexerWithOptions(expression, dialectlexer.Options(dialect))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
+	tokens := lexer.Significant(expression, dialectlexer.Options(dialect))
 	for i := range slices.Backward(tokens) {
 		if !qualifiesCall(tokens, i, schema) {
 			continue

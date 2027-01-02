@@ -85,12 +85,7 @@ type tokens struct {
 
 func newTokens(claim sqlext.Claim) *tokens {
 	t := &tokens{text: claim.Text, offset: claim.Offset}
-	scan := lexer.NewLexerWithOptions(t.text, dialectlexer.Options(platform.Oracle))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			t.tokens = append(t.tokens, token)
-		}
-	}
+	t.tokens = lexer.Significant(t.text, dialectlexer.Options(platform.Oracle))
 	if len(t.tokens) > 0 && t.tokens[len(t.tokens)-1].Type == lexer.TokenSemicolon {
 		t.tokens = t.tokens[:len(t.tokens)-1]
 	}

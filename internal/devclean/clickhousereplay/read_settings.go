@@ -190,7 +190,7 @@ func readSettingAssignment(tokens []lexer.Token) (refusedSetting, bool) {
 // not read.
 func braceValueRefusal(tokens []lexer.Token, assignment settingAssignment, name string) (refusedSetting, bool) {
 	switch {
-	case assignment.value == noValue || !tokens[assignment.value].MatchOperatorValue("{"):
+	case assignment.value == noValue || assignment.value >= len(tokens) || !tokens[assignment.value].MatchOperatorValue("{"):
 		return refusedSetting{}, false
 	case placeholderAt(tokens, assignment.value):
 		return refusedSetting{name: name, everyRun: true, placeholder: true}, true

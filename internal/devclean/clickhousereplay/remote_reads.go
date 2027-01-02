@@ -175,7 +175,7 @@ func writeOutsideDevDatabase(tokens []lexer.Token, database string) (string, err
 
 // describes reports a DESCRIBE statement, which reads no row.
 func describes(tokens []lexer.Token) bool {
-	return keywordAt(tokens, 0, "DESCRIBE") || keywordAt(tokens, 0, "DESC")
+	return lexer.KeywordsAt(tokens, 0, "DESCRIBE") || lexer.KeywordsAt(tokens, 0, "DESC")
 }
 
 // remoteReads is what the session tells the guard about the reads that can run
@@ -251,7 +251,7 @@ func refuseRemoteRead(tokens []lexer.Token, reads remoteReads, database string) 
 	}
 	switch {
 	case operation == "":
-	case keywordAt(tokens, 0, "RENAME"), keywordAt(tokens, 0, "EXCHANGE"):
+	case lexer.KeywordsAt(tokens, 0, "RENAME"), lexer.KeywordsAt(tokens, 0, "EXCHANGE"):
 		return refusal(operation, reasonOfMove, remedyOfMove)
 	default:
 		return refusal(operation, reasonOfWrite, remedyOfWrite)

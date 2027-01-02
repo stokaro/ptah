@@ -956,13 +956,7 @@ func (p *Parser) withoutAtomGroup(first string) string {
 	if !strings.HasPrefix(first, "(") || !strings.HasSuffix(first, ")") {
 		return first
 	}
-	scan := lexer.NewLexerWithOptions(first[1:len(first)-1], lexerOptions(p.dialect))
-	var significant []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			significant = append(significant, token)
-		}
-	}
+	significant := lexer.Significant(first[1:len(first)-1], lexerOptions(p.dialect))
 	if len(significant) != 1 || significant[0].Type == lexer.TokenOperator || significant[0].Type == lexer.TokenUnknown {
 		return first
 	}
@@ -1040,8 +1034,8 @@ func withConcat(text string, options lexer.Options) string {
 		token := tokens[i]
 		switch {
 		case token.MatchOperatorValue("("):
-			closing := matchingParenthesis(tokens, i)
-			if closing < 0 {
+			closing, closed := lexer.Closing(tokens, i)
+			if !closed {
 				operand.WriteString(text[token.Start:])
 				i = len(tokens)
 				continue

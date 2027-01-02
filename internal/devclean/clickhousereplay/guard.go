@@ -51,7 +51,7 @@ func validateClickHouseReplayStatement(tokens []lexer.Token, scope replay.Scope,
 	if len(tokens) == 0 {
 		return nil
 	}
-	if containsClickHouseKeywordSequence(tokens, "PARALLEL", "WITH") {
+	if replay.ContainsKeywords(tokens, "PARALLEL", "WITH") {
 		return replay.Refuse(platform.ClickHouse, "PARALLEL WITH")
 	}
 	if err := refuseForeignDialect(tokens); err != nil {
@@ -188,16 +188,16 @@ func refuseUnconfinedEngines(tokens []lexer.Token, object createdObject, engines
 // query. TO INNER UUID is not that clause: it names the UUID of the table the
 // view makes for itself, which still takes an engine.
 func viewNamesTarget(tokens []lexer.Token, index int) bool {
-	if keywordAt(tokens, index, "UUID") {
+	if lexer.KeywordsAt(tokens, index, "UUID") {
 		index += 2
 	}
-	if clickHouseKeywordSequenceAt(tokens, index, "ON", "CLUSTER") {
+	if lexer.KeywordsAt(tokens, index, "ON", "CLUSTER") {
 		index += 3
 	}
-	if keywordAt(tokens, index, "REFRESH") {
+	if lexer.KeywordsAt(tokens, index, "REFRESH") {
 		index = refreshClauseEnd(tokens, index+1)
 	}
-	return keywordAt(tokens, index, "TO") && !clickHouseKeywordSequenceAt(tokens, index+1, "INNER", "UUID")
+	return lexer.KeywordsAt(tokens, index, "TO") && !lexer.KeywordsAt(tokens, index+1, "INNER", "UUID")
 }
 
 // refreshClauseEnd returns the index after the REFRESH clause that goes on at
@@ -206,12 +206,12 @@ func viewNamesTarget(tokens []lexer.Token, index int) bool {
 func refreshClauseEnd(tokens []lexer.Token, index int) int {
 	for index < len(tokens) {
 		switch {
-		case clickHouseKeywordSequenceAt(tokens, index, "DEPENDS", "ON"):
+		case lexer.KeywordsAt(tokens, index, "DEPENDS", "ON"):
 			index = dependencyListEnd(tokens, index+2)
-		case keywordAt(tokens, index, "SETTINGS"):
+		case lexer.KeywordsAt(tokens, index, "SETTINGS"):
 			_, index = settingAssignments(tokens, index+1)
-		case keywordAt(tokens, index, "EVERY"), keywordAt(tokens, index, "AFTER"), keywordAt(tokens, index, "OFFSET"),
-			keywordAt(tokens, index, "RANDOMIZE"), keywordAt(tokens, index, "FOR"), keywordAt(tokens, index, "APPEND"),
+		case lexer.KeywordsAt(tokens, index, "EVERY"), lexer.KeywordsAt(tokens, index, "AFTER"), lexer.KeywordsAt(tokens, index, "OFFSET"),
+			lexer.KeywordsAt(tokens, index, "RANDOMIZE"), lexer.KeywordsAt(tokens, index, "FOR"), lexer.KeywordsAt(tokens, index, "APPEND"),
 			tokens[index].MatchOperatorValue("+"):
 			index++
 		case beginsNumber(tokens[index]):
@@ -234,7 +234,7 @@ func beginsNumber(token lexer.Token) bool {
 func dependencyListEnd(tokens []lexer.Token, index int) int {
 	for {
 		_, index = replay.QualifiedIdentifierAt(tokens, index)
-		if keywordAt(tokens, index, "UUID") {
+		if lexer.KeywordsAt(tokens, index, "UUID") {
 			index += 2
 		}
 		if index >= len(tokens) || !tokens[index].MatchOperatorValue(",") {
@@ -248,12 +248,12 @@ func dependencyListEnd(tokens []lexer.Token, index int) int {
 // dictionary that CREATE or REPLACE DICTIONARY, or another DDL statement,
 // names, or "" when the statement gives no source but NULL.
 func unsafeClickHouseDictionarySource(tokens []lexer.Token) string {
-	if !replay.IsDDLAction(tokens) && !clickHouseKeywordSequenceAt(tokens, 0, "REPLACE") {
+	if !replay.IsDDLAction(tokens) && !lexer.KeywordsAt(tokens, 0, "REPLACE") {
 		return ""
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex == replay.MutationTargetNotFound ||
-		replay.NormalizedIdentifier(tokens[kindIndex]) != "DICTIONARY" {
+		replay.Keyword(tokens, kindIndex) != "DICTIONARY" {
 		return ""
 	}
 	_, afterName := replay.QualifiedIdentifierAt(tokens, replay.ObjectNameIndex(tokens, kindIndex))
@@ -272,7 +272,7 @@ func clickHouseDictionarySource(tokens []lexer.Token, start int) string {
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && replay.NormalizedIdentifier(tokens[index]) == "SOURCE" &&
+		case depth == 0 && replay.Keyword(tokens, index) == "SOURCE" &&
 			index+1 < len(tokens) && tokens[index+1].MatchOperatorValue("("):
 			if kind := replay.NormalizedIdentifier(replay.TokenAt(tokens, index+2)); kind != "NULL" {
 				return cmp.Or(kind, "unreadable")
@@ -352,16 +352,16 @@ func rejectClickHouseGlobalMutation(tokens []lexer.Token, scope replay.Scope) er
 			return fetchRefusal()
 		}
 	case "SET":
-		if clickHouseKeywordSequenceAt(tokens, 1, "ROLE") ||
-			clickHouseKeywordSequenceAt(tokens, 1, "DEFAULT", "ROLE") {
+		if lexer.KeywordsAt(tokens, 1, "ROLE") ||
+			lexer.KeywordsAt(tokens, 1, "DEFAULT", "ROLE") {
 			return replay.Refuse(platform.ClickHouse, "role change")
 		}
 	case "EXECUTE":
 		return identityChangeRefusal()
 	case "TRUNCATE":
-		if !scope.TrustedSQL && (clickHouseKeywordSequenceAt(tokens, 1, "DATABASE") ||
-			clickHouseKeywordSequenceAt(tokens, 1, "ALL") ||
-			clickHouseKeywordSequenceAt(tokens, 1, "TABLES")) {
+		if !scope.TrustedSQL && (lexer.KeywordsAt(tokens, 1, "DATABASE") ||
+			lexer.KeywordsAt(tokens, 1, "ALL") ||
+			lexer.KeywordsAt(tokens, 1, "TABLES")) {
 			return replay.Refuse(platform.ClickHouse, "database-wide TRUNCATE")
 		}
 	}
@@ -393,7 +393,7 @@ func fetchRefusal() error {
 func clickHouseAlterTableAction(tokens []lexer.Token, words ...string) bool {
 	for _, start := range clickHouseAlterActionStarts(tokens) {
 		for _, word := range words {
-			if clickHouseKeywordSequenceAt(tokens, start, word) {
+			if lexer.KeywordsAt(tokens, start, word) {
 				return true
 			}
 		}
@@ -416,18 +416,18 @@ func clickHouseAlterTableAction(tokens []lexer.Token, words ...string) bool {
 // That reads more actions than the server does, never fewer, so a refused word
 // there refuses a statement the server would have read as a column or a table.
 func clickHouseAlterActionStarts(tokens []lexer.Token) []int {
-	if !clickHouseKeywordSequenceAt(tokens, 0, "ALTER", "TABLE") {
+	if !lexer.KeywordsAt(tokens, 0, "ALTER", "TABLE") {
 		return nil
 	}
 	_, index := replay.QualifiedIdentifierAt(tokens, 2)
-	if clickHouseKeywordSequenceAt(tokens, index, "ON", "CLUSTER") {
+	if lexer.KeywordsAt(tokens, index, "ON", "CLUSTER") {
 		_, index = replay.QualifiedIdentifierAt(tokens, index+2)
 	}
 	var starts []int
 	for index < len(tokens) {
 		if tokens[index].MatchOperatorValue("(") {
 			starts = append(starts, index+1)
-			index = closingGroup(tokens, index) + 1
+			index = afterGroup(tokens, index)
 		} else {
 			starts = append(starts, index)
 			index = bareAlterActionEnd(tokens, index)
@@ -444,7 +444,7 @@ func clickHouseAlterActionStarts(tokens []lexer.Token) []int {
 // beginning at start, or len(tokens) when none does: the first comma outside
 // brackets, after the WHERE of an UPDATE.
 func bareAlterActionEnd(tokens []lexer.Token, start int) int {
-	seekWhere := clickHouseKeywordSequenceAt(tokens, start, "UPDATE")
+	seekWhere := lexer.KeywordsAt(tokens, start, "UPDATE")
 	depth := 0
 	for index := start; index < len(tokens); index++ {
 		token := tokens[index]
@@ -454,7 +454,7 @@ func bareAlterActionEnd(tokens []lexer.Token, start int) int {
 		case token.MatchOperatorValue(")"), token.MatchOperatorValue("]"), token.MatchOperatorValue("}"):
 			depth = max(depth-1, 0)
 		case depth == 0 && seekWhere:
-			seekWhere = !clickHouseKeywordSequenceAt(tokens, index, "WHERE")
+			seekWhere = !lexer.KeywordsAt(tokens, index, "WHERE")
 		case depth == 0 && token.MatchOperatorValue(","):
 			return index
 		}
@@ -467,16 +467,16 @@ func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error
 	if insertIndex == replay.MutationTargetNotFound {
 		return nil
 	}
-	intoIndex := findClickHouseKeyword(tokens, "INTO", insertIndex+1)
+	intoIndex := replay.FindKeyword(tokens, "INTO", insertIndex+1)
 	if intoIndex == replay.MutationTargetNotFound {
 		return nil
 	}
 
 	targetIndex := intoIndex + 1
-	if clickHouseKeywordSequenceAt(tokens, targetIndex, "TABLE") {
+	if lexer.KeywordsAt(tokens, targetIndex, "TABLE") {
 		targetIndex++
 	}
-	if clickHouseKeywordSequenceAt(tokens, targetIndex, "FUNCTION") {
+	if lexer.KeywordsAt(tokens, targetIndex, "FUNCTION") {
 		return replay.Refuse(platform.ClickHouse, "table-function write")
 	}
 	target, _ := replay.QualifiedIdentifierAt(tokens, targetIndex)
@@ -491,21 +491,21 @@ func validateClickHouseInsertTarget(database string, tokens []lexer.Token) error
 // remote(...) dials the address. So the target behind EXPLAIN is read as the
 // target of the write.
 func clickHouseInsertIndex(tokens []lexer.Token) int {
-	if clickHouseKeywordSequenceAt(tokens, 0, "INSERT") {
+	if lexer.KeywordsAt(tokens, 0, "INSERT") {
 		return 0
 	}
-	if !clickHouseKeywordSequenceAt(tokens, 0, "WITH") && !clickHouseKeywordSequenceAt(tokens, 0, "EXPLAIN") {
+	if !lexer.KeywordsAt(tokens, 0, "WITH") && !lexer.KeywordsAt(tokens, 0, "EXPLAIN") {
 		return replay.MutationTargetNotFound
 	}
 	index := findTopLevelClickHouseKeyword(tokens, "INSERT", 1)
-	for index != replay.MutationTargetNotFound && !keywordAt(tokens, index+1, "INTO") {
+	for index != replay.MutationTargetNotFound && !lexer.KeywordsAt(tokens, index+1, "INTO") {
 		index = findTopLevelClickHouseKeyword(tokens, "INSERT", index+1)
 	}
 	return index
 }
 
 func validateClickHouseSecondaryTargets(database string, tokens []lexer.Token) error {
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "RENAME", "EXCHANGE":
 		return validateClickHouseMovedTargets(database, tokens)
 	case "ALTER":
@@ -535,7 +535,7 @@ func validateClickHouseMovedTargets(database string, tokens []lexer.Token) error
 
 func validateClickHouseMovePartitionTarget(database string, tokens []lexer.Token) error {
 	for index := 1; index+2 < len(tokens); index++ {
-		if !clickHouseKeywordSequenceAt(tokens, index, "TO", "TABLE") {
+		if !lexer.KeywordsAt(tokens, index, "TO", "TABLE") {
 			continue
 		}
 		target, _ := replay.QualifiedIdentifierAt(tokens, index+2)
@@ -564,7 +564,7 @@ func validateClickHouseViewTarget(database string, tokens []lexer.Token) error {
 	// The query may begin with WITH or FROM, and its names are not targets.
 	query := sourceQueryStart(tokens, enclosing, searchStart)
 	for index := searchStart; index < query; index++ {
-		if enclosing[index] != -1 || !clickHouseKeywordSequenceAt(tokens, index, "TO") {
+		if enclosing[index] != -1 || !lexer.KeywordsAt(tokens, index, "TO") {
 			continue
 		}
 		target, _ := replay.QualifiedIdentifierAt(tokens, index+1)
@@ -600,43 +600,6 @@ func rejectClickHouseCrossDatabaseTarget(database string, target []string) error
 	)
 }
 
-func containsClickHouseKeywordSequence(tokens []lexer.Token, values ...string) bool {
-	for index := range tokens {
-		if clickHouseKeywordSequenceAt(tokens, index, values...) {
-			return true
-		}
-	}
-	return false
-}
-
-// clickHouseKeywordSequenceAt reports whether the tokens from index on are
-// the keywords values, in order. A keyword is a bare word: ClickHouse reads
-// `select`, "ENGINE" and “ENGINE” as names, so ORDER BY `select` orders by a
-// column and the clauses after it are still the statement's.
-func clickHouseKeywordSequenceAt(tokens []lexer.Token, index int, values ...string) bool {
-	if index < 0 || index+len(values) > len(tokens) {
-		return false
-	}
-	for offset, value := range values {
-		token := tokens[index+offset]
-		if token.Type != lexer.TokenIdentifier || strings.HasPrefix(token.Value, "`") ||
-			strings.HasPrefix(token.Value, `"`) || strings.HasPrefix(token.Value, "\u201c") ||
-			replay.NormalizedIdentifier(token) != value {
-			return false
-		}
-	}
-	return true
-}
-
-func findClickHouseKeyword(tokens []lexer.Token, value string, start int) int {
-	for index := max(start, 0); index < len(tokens); index++ {
-		if clickHouseKeywordSequenceAt(tokens, index, value) {
-			return index
-		}
-	}
-	return replay.MutationTargetNotFound
-}
-
 func findTopLevelClickHouseKeyword(tokens []lexer.Token, value string, start int) int {
 	depth := 0
 	for index := max(start, 0); index < len(tokens); index++ {
@@ -648,7 +611,7 @@ func findTopLevelClickHouseKeyword(tokens []lexer.Token, value string, start int
 			depth = max(depth-1, 0)
 			continue
 		}
-		if depth == 0 && clickHouseKeywordSequenceAt(tokens, index, value) {
+		if depth == 0 && lexer.KeywordsAt(tokens, index, value) {
 			return index
 		}
 	}

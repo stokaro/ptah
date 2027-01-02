@@ -241,18 +241,7 @@ func Rewrite(body, dialect, database string, names Names) string {
 func significantTokens(body, dialect string) []lexer.Token {
 	options := dialectlexer.Options(dialect)
 	options.ByteStringEscapes = true
-	lex := lexer.NewLexerWithOptions(body, options)
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.Significant(body, options)
 }
 
 // quoteLiteral is value as a string constant.

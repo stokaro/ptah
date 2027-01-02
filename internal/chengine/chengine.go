@@ -451,17 +451,5 @@ func IsEngine(name string) bool {
 // literal and also honors a backslash escape, so a settings value holding a
 // quote does not run the lexer into the rest of the statement.
 func Tokens(text string) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.ClickHouse))
-
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.Significant(text, dialectlexer.Options(platform.ClickHouse))
 }

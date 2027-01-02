@@ -30,13 +30,7 @@ type callName struct {
 // `DEFAULT 'call db.lit() later'`, calls nothing.
 func expressionCalls(text, dialect string) []expressionCall {
 	quoting := normalize.QuotingOf(dialect)
-	var tokens []lexer.Token
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(dialect))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
+	tokens := lexer.Significant(text, dialectlexer.Options(dialect))
 	var calls []expressionCall
 	for i := 0; i+1 < len(tokens); i++ {
 		name, ok := callNameOf(tokens[i], quoting)

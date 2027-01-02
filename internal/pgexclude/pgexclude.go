@@ -121,16 +121,11 @@ func exclusionSyntax(reason string) error {
 }
 
 func exclusionTokens(text string) ([]lexer.Token, error) {
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		case lexer.TokenUnknown, lexer.TokenSemicolon:
+	tokens := lexer.Significant(text, dialectlexer.Options(platform.Postgres))
+	for _, token := range tokens {
+		if token.Type == lexer.TokenUnknown || token.Type == lexer.TokenSemicolon {
 			return nil, exclusionSyntax("unexpected token " + token.Value)
 		}
-		tokens = append(tokens, token)
 	}
 	return tokens, nil
 }

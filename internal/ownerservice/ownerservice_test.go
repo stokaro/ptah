@@ -34,10 +34,16 @@ func fadingAfter(ctx context.Context, checks int) context.Context {
 	return fading{Context: ctx, checks: &checks}
 }
 
-func declared() schemaext.Value { return &synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: "s", Target: "t"}} }
-func observed() schemaext.Value { return &synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: "s", Target: "t"}} }
+func declared() schemaext.Value {
+	return &synonym.DesiredSynonym{Synonym: synonym.Synonym{Name: "s", Target: "t"}}
+}
+func observed() schemaext.Value {
+	return &synonym.ObservedSynonym{Synonym: synonym.Synonym{Name: "s", Target: "t"}}
+}
 
-func keep(_ schemaext.Representation, value schemaext.Value) (schemaext.Value, error) { return value, nil }
+func keep(_ schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+	return value, nil
+}
 
 func count(schemaext.Representation, schemaext.Value) (schemaext.ValueReport, error) {
 	return ownerservice.Count("gauge", "gauges"), nil

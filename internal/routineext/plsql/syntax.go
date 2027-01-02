@@ -196,12 +196,7 @@ func (h *header) span() string {
 // starts in the document, for the positions of a refusal.
 func parseRoutineSQL(sql, dialect string, kind ast.RoutineKind, options lexer.Options, offset int) (*ast.RoutineNode, error) {
 	h := &header{sql: sql, offset: offset}
-	scan := lexer.NewLexerWithOptions(sql, options)
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			h.tokens = append(h.tokens, token)
-		}
-	}
+	h.tokens = lexer.Significant(sql, options)
 	if err := h.refuseConditionalHeader(kind); err != nil {
 		return nil, err
 	}

@@ -45,20 +45,20 @@ func objectWord(tokens []lexer.Token) (string, bool) {
 	switch {
 	case len(tokens) == 0:
 		return "", false
-	case !replay.IsDDLAction(tokens) && !clickHouseKeywordSequenceAt(tokens, 0, "REPLACE"):
+	case !replay.IsDDLAction(tokens) && !lexer.KeywordsAt(tokens, 0, "REPLACE"):
 		return "", false
-	case clickHouseKeywordSequenceAt(tokens, 0, "RENAME"):
+	case lexer.KeywordsAt(tokens, 0, "RENAME"):
 		return "", false
 	}
 	index := 1
 	for {
 		switch {
-		case clickHouseKeywordSequenceAt(tokens, index, "OR", "REPLACE"):
+		case lexer.KeywordsAt(tokens, index, "OR", "REPLACE"):
 			index += 2
-		case keywordAt(tokens, index, "TEMPORARY"), keywordAt(tokens, index, "UNIQUE"),
-			keywordAt(tokens, index, "HYPOTHETICAL"):
+		case lexer.KeywordsAt(tokens, index, "TEMPORARY"), lexer.KeywordsAt(tokens, index, "UNIQUE"),
+			lexer.KeywordsAt(tokens, index, "HYPOTHETICAL"):
 			index++
-		case keywordAt(tokens, index, "DEFINER"), clickHouseKeywordSequenceAt(tokens, index, "SQL", "SECURITY"):
+		case lexer.KeywordsAt(tokens, index, "DEFINER"), lexer.KeywordsAt(tokens, index, "SQL", "SECURITY"):
 			return viewWord(tokens, index), true
 		default:
 			return replay.NormalizedIdentifier(replay.TokenAt(tokens, index)), true
@@ -70,7 +70,7 @@ func objectWord(tokens []lexer.Token) (string, bool) {
 func viewWord(tokens []lexer.Token, index int) string {
 	for ; index < len(tokens); index++ {
 		for _, kind := range []string{"MATERIALIZED", "LIVE", "WINDOW", "VIEW"} {
-			if keywordAt(tokens, index, kind) {
+			if lexer.KeywordsAt(tokens, index, kind) {
 				return kind
 			}
 		}
@@ -90,7 +90,7 @@ func refuseUnknownStatement(tokens []lexer.Token) error {
 	if word, ok := objectWord(tokens); ok && !knownObjects[word] {
 		operation = first + " " + word
 	}
-	if !knownStatements[first] || !keywordAt(tokens, 0, first) {
+	if !knownStatements[first] || !lexer.KeywordsAt(tokens, 0, first) {
 		operation = strings.ToUpper(tokens[0].Value) + " statement"
 	}
 	if operation == "" {
@@ -110,7 +110,7 @@ func refuseUnknownStatement(tokens []lexer.Token) error {
 // MOVE moves a user, a role or another access entity of the server to another
 // access storage. Neither is in a database, and no cleanup takes it back.
 func refuseServerWork(tokens []lexer.Token) error {
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "KILL":
 		return &replay.Refusal{
 			Dialect:   platform.ClickHouse,
@@ -143,5 +143,5 @@ func describeServerObject(tokens []lexer.Token) string {
 // usesTemporaryObject reports a statement on a TEMP or TEMPORARY object. The
 // shared reader does not list REPLACE TEMPORARY TABLE.
 func usesTemporaryObject(tokens []lexer.Token) bool {
-	return replay.UsesTemporaryObject(tokens) || clickHouseKeywordSequenceAt(tokens, 0, "REPLACE", "TEMPORARY")
+	return replay.UsesTemporaryObject(tokens) || lexer.KeywordsAt(tokens, 0, "REPLACE", "TEMPORARY")
 }

@@ -36,12 +36,9 @@ func sqlStatementSchema(statement string, opts schemaInspectSplitOptions) string
 }
 
 func splitSQLTokens(statement, dialect string) (tokens []lexer.Token, words []string) {
-	scanner := lexer.NewLexerWithOptions(statement, dialectlexer.Options(dialect))
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenComment && token.Type != lexer.TokenWhitespace {
-			tokens = append(tokens, token)
-			words = append(words, token.Value)
-		}
+	tokens = lexer.Significant(statement, dialectlexer.Options(dialect))
+	for _, token := range tokens {
+		words = append(words, token.Value)
 	}
 	return tokens, words
 }

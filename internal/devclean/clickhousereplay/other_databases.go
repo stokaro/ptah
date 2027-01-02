@@ -212,8 +212,8 @@ var targetEngines = map[string]bool{"buffer": true, "alias": true}
 // engineAt reports a name at index in an engine's place: after ENGINE or
 // ENGINE =.
 func engineAt(tokens []lexer.Token, index int) bool {
-	return keywordAt(tokens, index-1, "ENGINE") ||
-		index > 1 && tokens[index-1].MatchOperatorValue("=") && keywordAt(tokens, index-2, "ENGINE")
+	return lexer.KeywordsAt(tokens, index-1, "ENGINE") ||
+		index > 1 && tokens[index-1].MatchOperatorValue("=") && lexer.KeywordsAt(tokens, index-2, "ENGINE")
 }
 
 // tableArguments names the table a database argument and a table argument
@@ -249,14 +249,14 @@ func (r reach) qualified(argument []lexer.Token) (string, bool) {
 // index's name: a name that the token before it does not put in an object's
 // place.
 func namesATableFunction(tokens []lexer.Token, index int) bool {
-	return index == 0 || !namesAnObject(tokens[index-1]) && !keywordAt(tokens, index-1, "INDEX") &&
-		!keywordAt(tokens, index-1, "PROJECTION")
+	return index == 0 || !namesAnObject(tokens[index-1]) && !lexer.KeywordsAt(tokens, index-1, "INDEX") &&
+		!lexer.KeywordsAt(tokens, index-1, "PROJECTION")
 }
 
 // callArguments splits the arguments of the call whose parenthesis opens at
 // open at its top-level commas.
 func callArguments(tokens []lexer.Token, open int) [][]lexer.Token {
-	closing := closingGroup(tokens, open)
+	closing := afterGroup(tokens, open) - 1
 	if closing <= open+1 {
 		return nil
 	}

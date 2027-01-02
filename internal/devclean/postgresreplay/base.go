@@ -21,17 +21,17 @@ func (p protection) validateBase(tokens []lexer.Token) error {
 	if first == "COPY" && !p.trustedSQL && isExternalPostgresCopy(tokens) {
 		return replay.Refuse(dialect, "external COPY")
 	}
-	if first == "ALTER" && replay.TokenSequenceAt(tokens, 1, "SYSTEM") {
+	if first == "ALTER" && lexer.KeywordsAt(tokens, 1, "SYSTEM") {
 		return replay.Refuse(dialect, "ALTER SYSTEM")
 	}
-	if first == "SET" && replay.TokenSequenceAt(tokens, 1, "ROLE") {
+	if first == "SET" && setsRole(tokens, 1) {
 		return replay.Refuse(dialect, "SET ROLE")
 	}
-	if first == "SET" && replay.TokenSequenceAt(tokens, 1, "SESSION", "AUTHORIZATION") {
+	if first == "SET" && lexer.KeywordsAt(tokens, 1, "SESSION", "AUTHORIZATION") {
 		return replay.Refuse(dialect, "SET SESSION AUTHORIZATION")
 	}
 	if isGlobalPostgresDDL(tokens) {
-		if replay.TokenSequenceAt(tokens, 1, "EVENT", "TRIGGER") {
+		if lexer.KeywordsAt(tokens, 1, "EVENT", "TRIGGER") {
 			return replay.Refuse(dialect, first+" EVENT TRIGGER")
 		}
 		if !p.confinedPublicationDDL(tokens) {
@@ -49,11 +49,11 @@ func (p protection) validateBase(tokens []lexer.Token) error {
 }
 
 func createsTemporaryTable(tokens []lexer.Token) bool {
-	if !replay.TokenSequenceAt(tokens, 0, "CREATE") {
+	if !lexer.KeywordsAt(tokens, 0, "CREATE") {
 		return false
 	}
 	kind := replay.StatementObjectKindIndex(tokens)
-	return kind != replay.MutationTargetNotFound && replay.NormalizedIdentifier(tokens[kind]) == "TABLE"
+	return kind != replay.MutationTargetNotFound && replay.Keyword(tokens, kind) == "TABLE"
 }
 
 // confinedPublicationDDL reports CREATE, ALTER or DROP PUBLICATION on
@@ -71,7 +71,7 @@ func (p protection) confinedPublicationDDL(tokens []lexer.Token) bool {
 		return false
 	}
 	kind := replay.StatementObjectKindIndex(tokens)
-	return kind != replay.MutationTargetNotFound && replay.NormalizedIdentifier(tokens[kind]) == "PUBLICATION"
+	return kind != replay.MutationTargetNotFound && replay.Keyword(tokens, kind) == "PUBLICATION"
 }
 
 // keptPublication names the publication the claim found that an ALTER or DROP
@@ -81,7 +81,7 @@ func (p protection) confinedPublicationDDL(tokens []lexer.Token) bool {
 // it. A name is compared as the server stores it: folded to lower case unless
 // it was quoted.
 func (p protection) keptPublication(tokens []lexer.Token) string {
-	if len(p.publications.Kept) == 0 || replay.TokenSequenceAt(tokens, 0, "CREATE") {
+	if len(p.publications.Kept) == 0 || lexer.KeywordsAt(tokens, 0, "CREATE") {
 		return ""
 	}
 	kind := replay.StatementObjectKindIndex(tokens)
@@ -93,7 +93,7 @@ func (p protection) keptPublication(tokens []lexer.Token) string {
 		if name := storedName(token); slices.Contains(p.publications.Kept, name) {
 			return name
 		}
-		if !replay.TokenSequenceAt(tokens, 0, "DROP") {
+		if !lexer.KeywordsAt(tokens, 0, "DROP") {
 			return ""
 		}
 	}
@@ -158,7 +158,7 @@ func decodedUnicodeIdentifiers(stmt string, tokens []lexer.Token) ([]lexer.Token
 			continue
 		}
 		last := index + 2
-		if last+2 < len(tokens) && replay.TokenSequenceAt(tokens, last+1, "UESCAPE") {
+		if last+2 < len(tokens) && lexer.KeywordsAt(tokens, last+1, "UESCAPE") {
 			last += 2
 		}
 		text := stmt[tokens[index].Start:tokens[last].End]
@@ -213,21 +213,21 @@ func isGlobalPostgresDDL(tokens []lexer.Token) bool {
 	if kindIndex == replay.MutationTargetNotFound {
 		return false
 	}
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "DATABASE", "ROLE", "USER", "TABLESPACE", "SUBSCRIPTION",
 		"PUBLICATION", "CAST", "LANGUAGE", "TRANSFORM":
 		return true
 	case "EVENT":
-		return replay.TokenSequenceAt(tokens, kindIndex, "EVENT", "TRIGGER")
+		return lexer.KeywordsAt(tokens, kindIndex, "EVENT", "TRIGGER")
 	case "FOREIGN":
-		return replay.NormalizedIdentifier(tokens[0]) != "DROP" ||
-			!replay.TokenSequenceAt(tokens, kindIndex, "FOREIGN", "TABLE")
+		return replay.Keyword(tokens, 0) != "DROP" ||
+			!lexer.KeywordsAt(tokens, kindIndex, "FOREIGN", "TABLE")
 	case "SERVER":
 		return true
 	case "TEXT":
-		return replay.TokenSequenceAt(tokens, kindIndex, "TEXT", "SEARCH")
+		return lexer.KeywordsAt(tokens, kindIndex, "TEXT", "SEARCH")
 	case "ACCESS":
-		return replay.TokenSequenceAt(tokens, kindIndex, "ACCESS", "METHOD")
+		return lexer.KeywordsAt(tokens, kindIndex, "ACCESS", "METHOD")
 	default:
 		return false
 	}

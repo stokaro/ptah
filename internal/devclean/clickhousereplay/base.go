@@ -22,7 +22,7 @@ func validateClickHouseReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 		}
 		return nil
 	case "SET":
-		if replay.TokenSequenceAt(tokens, 1, "GLOBAL") {
+		if lexer.KeywordsAt(tokens, 1, "GLOBAL") {
 			return replay.Refuse(platform.ClickHouse, "global SET")
 		}
 	}
@@ -51,7 +51,7 @@ func validateClickHouseReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 // on every table of the server, and with ON CLUSTER on other servers too, so
 // each of those is refused with the rest of SYSTEM.
 func confinedClickHouseMergeControl(tokens []lexer.Token, database string) bool {
-	if !replay.TokenSequenceAt(tokens, 1, "STOP", "MERGES") && !replay.TokenSequenceAt(tokens, 1, "START", "MERGES") {
+	if !lexer.KeywordsAt(tokens, 1, "STOP", "MERGES") && !lexer.KeywordsAt(tokens, 1, "START", "MERGES") {
 		return false
 	}
 	target, next := replay.QualifiedIdentifierAt(tokens, 3)
@@ -81,13 +81,13 @@ func clickHouseUnconfinedServerObject(tokens []lexer.Token) bool {
 		return false
 	}
 	first := replay.NormalizedIdentifier(tokens[0])
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "FUNCTION":
 		return true
 	case "ROW":
-		return replay.TokenSequenceAt(tokens, kindIndex, "ROW", "POLICY")
+		return lexer.KeywordsAt(tokens, kindIndex, "ROW", "POLICY")
 	case "NAMED":
-		return replay.TokenSequenceAt(tokens, kindIndex, "NAMED", "COLLECTION")
+		return lexer.KeywordsAt(tokens, kindIndex, "NAMED", "COLLECTION")
 	case "DATABASE", "USER", "ROLE":
 		return first == "CREATE" || first == "DROP"
 	default:
@@ -106,15 +106,15 @@ func isGlobalClickHouseDDL(tokens []lexer.Token) bool {
 	if kindIndex == replay.MutationTargetNotFound {
 		return false
 	}
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "DATABASE", "USER", "ROLE", "QUOTA", "FUNCTION", "WORKLOAD", "RESOURCE":
 		return true
 	case "ROW":
-		return replay.TokenSequenceAt(tokens, kindIndex, "ROW", "POLICY")
+		return lexer.KeywordsAt(tokens, kindIndex, "ROW", "POLICY")
 	case "SETTINGS":
-		return replay.TokenSequenceAt(tokens, kindIndex, "SETTINGS", "PROFILE")
+		return lexer.KeywordsAt(tokens, kindIndex, "SETTINGS", "PROFILE")
 	case "NAMED":
-		return replay.TokenSequenceAt(tokens, kindIndex, "NAMED", "COLLECTION")
+		return lexer.KeywordsAt(tokens, kindIndex, "NAMED", "COLLECTION")
 	default:
 		return false
 	}
@@ -124,10 +124,10 @@ func hasClusterClause(tokens []lexer.Token) bool {
 	for i := range tokens {
 		// In the query body ON can introduce a join predicate that
 		// starts with a column or table named cluster.
-		if keywordAt(tokens, i, "SELECT") && (i == 0 || keywordAt(tokens, i-1, "AS") || keywordAt(tokens, 0, "INSERT") || keywordAt(tokens, 0, "WITH")) {
+		if lexer.KeywordsAt(tokens, i, "SELECT") && (i == 0 || lexer.KeywordsAt(tokens, i-1, "AS") || lexer.KeywordsAt(tokens, 0, "INSERT") || lexer.KeywordsAt(tokens, 0, "WITH")) {
 			return false
 		}
-		if clickHouseKeywordSequenceAt(tokens, i, "ON", "CLUSTER") {
+		if lexer.KeywordsAt(tokens, i, "ON", "CLUSTER") {
 			return true
 		}
 	}
@@ -136,10 +136,10 @@ func hasClusterClause(tokens []lexer.Token) bool {
 
 func hasOutputFile(tokens []lexer.Token) bool {
 	for i := range tokens {
-		if i == 1 && keywordAt(tokens, 0, "INSERT") {
+		if i == 1 && lexer.KeywordsAt(tokens, 0, "INSERT") {
 			continue
 		}
-		if clickHouseKeywordSequenceAt(tokens, i, "INTO", "OUTFILE") || clickHouseKeywordSequenceAt(tokens, i, "INTO", "DUMPFILE") {
+		if lexer.KeywordsAt(tokens, i, "INTO", "OUTFILE") || lexer.KeywordsAt(tokens, i, "INTO", "DUMPFILE") {
 			return true
 		}
 	}

@@ -42,7 +42,7 @@ import (
 // case prefix and refuses PARAM_x as an unknown setting; the guard refuses
 // both, since neither has a use in a replay.
 func refuseQueryParameterSet(tokens []lexer.Token) error {
-	if !clickHouseKeywordSequenceAt(tokens, 0, "SET") {
+	if !lexer.KeywordsAt(tokens, 0, "SET") {
 		return nil
 	}
 	expectName := true
@@ -125,7 +125,7 @@ func plainViewQueryStart(tokens []lexer.Token) int {
 		return -1
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
-	if kindIndex == replay.MutationTargetNotFound || replay.NormalizedIdentifier(tokens[kindIndex]) != "VIEW" {
+	if kindIndex == replay.MutationTargetNotFound || replay.Keyword(tokens, kindIndex) != "VIEW" {
 		return -1
 	}
 	nameIndex := replay.ObjectNameIndex(tokens, kindIndex)
@@ -140,7 +140,7 @@ func plainViewQueryStart(tokens []lexer.Token) int {
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && clickHouseKeywordSequenceAt(tokens, index, "AS"):
+		case depth == 0 && lexer.KeywordsAt(tokens, index, "AS"):
 			return index + 1
 		}
 	}

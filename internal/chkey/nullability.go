@@ -192,8 +192,8 @@ func (r *nullReach) walk(tokens []lexer.Token) {
 // readGroup reads the parenthesized group that opens at tokens[i], and returns
 // the index of the last token it took.
 func (r *nullReach) readGroup(tokens []lexer.Token, i int) int {
-	end := closingParenthesis(tokens, i)
-	if end < 0 {
+	end, closed := lexer.Closing(tokens, i)
+	if !closed {
 		return i
 	}
 	if last, absorbed := r.postfix(tokens, end); absorbed {
@@ -237,8 +237,8 @@ func (r *nullReach) accessChain(tokens []lexer.Token, i int) (end int, accesses 
 		next := end + 1
 		switch {
 		case tokens[next].MatchOperatorValue("["):
-			closing := closingBracket(tokens, next)
-			if closing < 0 {
+			closing, closed := lexer.Closing(tokens, next)
+			if !closed {
 				return end, accesses
 			}
 			r.read(tokens[next+1 : closing])
@@ -289,11 +289,10 @@ func (r *nullReach) element(text, typ string, accesses []chtype.Access) {
 // `tuple(n, 1)` and `[n]`.
 func (r *nullReach) readCall(tokens []lexer.Token, i int) int {
 	// A call its parenthesis does not close takes the rest of tokens.
-	end, argumentsEnd := closingParenthesis(tokens, i+1), 0
-	if end < 0 {
+	end, closed := lexer.Closing(tokens, i+1)
+	argumentsEnd := end
+	if !closed {
 		end, argumentsEnd = len(tokens)-1, len(tokens)
-	} else {
-		argumentsEnd = end
 	}
 	last, absorbed := r.postfix(tokens, end)
 	if absorbed {
@@ -492,7 +491,7 @@ func castAfter(tokens []lexer.Token, start int) (end int, typ string, found bool
 	}
 	end = start + 2
 	if end+1 < len(tokens) && tokens[end+1].MatchOperatorValue("(") {
-		if closing := closingParenthesis(tokens, end+1); closing >= 0 {
+		if closing, closed := lexer.Closing(tokens, end+1); closed {
 			end = closing
 		}
 	}
@@ -817,24 +816,6 @@ func tupleAccess(token lexer.Token) chtype.Access {
 	return chtype.Access{Name: unquote(strings.Trim(token.Value, "'"))}
 }
 
-// closingBracket returns the position of the bracket that closes the one at
-// open, or -1 when none does.
-func closingBracket(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("["):
-			depth++
-		case tokens[i].MatchOperatorValue("]"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
 // DependsOnServerNullableKey reports whether a MergeTree table whose SETTINGS
 // clause is settings and whose sorting key is orderBy needs allow_nullable_key
 // and takes it from the server's merge_tree default: settings names no
@@ -936,11 +917,10 @@ func unwrapList(tokens []lexer.Token) []lexer.Token {
 // unwrapOnce removes one wrapper, parentheses or tuple(...), around the whole
 // of tokens, and returns any other list as it is.
 func unwrapOnce(tokens []lexer.Token) []lexer.Token {
-	if len(tokens) > 2 && isIdentifier(tokens[0]) && strings.EqualFold(tokens[0].Value, "tuple") && tokens[1].MatchOperatorValue("(") &&
-		closingParenthesis(tokens, 1) == len(tokens)-1 {
+	if len(tokens) > 2 && isIdentifier(tokens[0]) && strings.EqualFold(tokens[0].Value, "tuple") && enclosesRest(tokens, 1) {
 		return tokens[2 : len(tokens)-1]
 	}
-	if len(tokens) > 1 && tokens[0].MatchOperatorValue("(") && closingParenthesis(tokens, 0) == len(tokens)-1 {
+	if enclosesRest(tokens, 0) {
 		return tokens[1 : len(tokens)-1]
 	}
 	return tokens
@@ -976,7 +956,7 @@ func bareColumn(element []lexer.Token) string {
 		(strings.EqualFold(element[n-1].Value, "ASC") || strings.EqualFold(element[n-1].Value, "DESC")) {
 		element = element[:n-1]
 	}
-	for len(element) > 2 && element[0].MatchOperatorValue("(") && closingParenthesis(element, 0) == len(element)-1 {
+	for len(element) > 2 && enclosesRest(element, 0) {
 		element = element[1 : len(element)-1]
 	}
 	if len(element) != 1 || !isIdentifier(element[0]) {
@@ -985,20 +965,12 @@ func bareColumn(element []lexer.Token) string {
 	return unquote(element[0].Value)
 }
 
-// closingParenthesis returns the position of the parenthesis that closes the
-// one at open, or -1 when none does.
-func closingParenthesis(tokens []lexer.Token, open int) int {
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
+// enclosesRest reports whether one pair of parentheses, which opens at open,
+// runs to the end of tokens.
+func enclosesRest(tokens []lexer.Token, open int) bool {
+	if open >= len(tokens) || !tokens[open].MatchOperatorValue("(") {
+		return false
 	}
-	return -1
+	closing, closed := lexer.Closing(tokens, open)
+	return closed && closing == len(tokens)-1
 }
