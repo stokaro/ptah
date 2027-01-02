@@ -10,7 +10,6 @@ import (
 
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/sourcepull"
 	"ptah.run/internal/migrationartifact"
 )
@@ -89,7 +88,7 @@ and PTAH_HTTPS_PASSWORD, a Bearer token from PTAH_HTTPS_TOKEN.`,
 
 	flags := cmd.Flags()
 	flags.StringVar(&opts.output, "output", "", "Output directory to create (required)")
-	outputformat.RegisterDocument(flags, &opts.json, "what was pulled")
+	sourcepull.RegisterDocument(cmd, &opts.json)
 	flags.BoolVar(&opts.skipValidation, skipValidationFlag, false,
 		"OCI: write the artifact without reading it as migrations; the next command that reads the directory reports what it cannot read")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)

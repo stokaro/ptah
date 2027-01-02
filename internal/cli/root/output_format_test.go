@@ -131,3 +131,22 @@ func TestNativeRunWithoutAFormatIsSilentAboutTheVariables(t *testing.T) {
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	c.Assert(stderr, qt.Not(qt.Contains), "PTAH_FORMAT")
 }
+
+// The archive words belong to --archive-format, and a pull that gets one in
+// --format names that flag.
+func TestPullFormat_FailurePath(t *testing.T) {
+	for _, command := range []string{"migrations", "schema"} {
+		for _, test := range []struct{ value, want string }{
+			{"tar.gz", `invalid --format value "tar\.gz": expected text or json; the type of an archive goes to --archive-format`},
+			{"ZIP", `invalid --format value "ZIP": expected text or json; the type of an archive goes to --archive-format`},
+			{"yaml", `invalid --format value "yaml": expected text or json`},
+		} {
+			t.Run(command+"/"+test.value, func(t *testing.T) {
+				c := qt.New(t)
+				_, stderr, code := runRoot(c, command, "pull", "https://h.example/a", "--format", test.value)
+				c.Assert(code, qt.Equals, 2)
+				c.Assert(stderr, qt.Matches, "error: "+test.want+"\n")
+			})
+		}
+	}
+}

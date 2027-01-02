@@ -14,7 +14,6 @@ import (
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
-	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/cli/internal/sourcepull"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -95,7 +94,7 @@ unwritten. ptah db verify --checks runs them from the pinned oci:// reference.`,
 
 	flags := cmd.Flags()
 	flags.StringVar(&opts.output, "output", "", "Output file to create (required)")
-	outputformat.RegisterDocument(flags, &opts.json, "what was pulled")
+	sourcepull.RegisterDocument(cmd, &opts.json)
 	flags.BoolVar(&opts.skipParse, skipParseFlag, false,
 		"OCI: write the artifact without reading its schema; the next command that reads the file reports what it cannot read")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)

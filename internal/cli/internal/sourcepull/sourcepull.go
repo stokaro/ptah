@@ -13,10 +13,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
 	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/cli/internal/outputformat"
 	"ptah.run/internal/envbinding"
+	"ptah.run/internal/flagvalue"
 	"ptah.run/internal/fsdurable"
 	"ptah.run/internal/gitsource"
 	"ptah.run/internal/httpsource"
@@ -81,6 +84,21 @@ func Register(flags *pflag.FlagSet, f *Flags, kind Kind) {
 	}
 	flags.StringVar(&f.Format, ArchiveFormatFlag, "", format)
 	flags.StringVar(&f.ExpectDownloadDigest, ExpectDownloadDigestFlag, "", "HTTPS: the sha256:... of the exact bytes the URL serves (required for HTTPS)")
+}
+
+// RegisterDocument adds the --format of a pull command. Call it after the
+// command is configured. A word that names an archive belongs to
+// --archive-format, and its refusal says so.
+func RegisterDocument(cmd *cobra.Command, document *bool) {
+	outputformat.RegisterDocument(cmd.Flags(), document, "what was pulled")
+	refuse := cmd.FlagErrorFunc()
+	cmd.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok && invalid.GetFlag().Name == outputformat.FlagName &&
+			slices.ContainsFunc(sourcearchive.Formats, func(format sourcearchive.Format) bool { return flagvalue.Is(invalid.GetValue(), format) }) {
+			err = fmt.Errorf("%v; the type of an archive goes to --%s", invalid.Unwrap(), ArchiveFormatFlag)
+		}
+		return refuse(cmd, err)
+	})
 }
 
 // Source is the kind of reference a pull reads.
