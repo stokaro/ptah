@@ -25,6 +25,11 @@ const Dialect = platform.Postgres
 // the server to cancel such a statement and closes the connection after it, both
 // in the background, so a program that exits at once can leave the statement
 // running with its locks.
+//
+// The driver is done when the server closed its side, which a server process does
+// as it ends, or when 15 seconds have passed. It does not say which, so ctx has to
+// end before that, and a wait that ends with ctx is an error. A network that breaks
+// the connection reads like a server that closed it.
 func Identify(_ context.Context, session *sql.Conn) (int, func(context.Context, *dbschema.DatabaseConnection) error, error) {
 	var conn *pgconn.PgConn
 	err := session.Raw(func(raw any) error {
@@ -42,8 +47,13 @@ func Identify(_ context.Context, session *sql.Conn) (int, func(context.Context, 
 		select {
 		case <-conn.CleanupDone():
 			return nil
+		default:
+		}
+		select {
+		case <-conn.CleanupDone():
+			return nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("the server did not close the connection: %w", ctx.Err())
 		}
 	}, nil
 }
