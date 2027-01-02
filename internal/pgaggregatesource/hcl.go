@@ -151,7 +151,7 @@ func (blocks) EncodeHCL(ctx context.Context, request hclext.EncodeRequest) (hcle
 			return hclext.EncodeResult{}, err
 		}
 		block := hclext.EncodedBlock{Type: hclBlock, Placement: hclext.AfterTables, Schema: object.Ref.Schema.Authored(),
-			Name: object.Ref.Name.Source, Object: object.Ref, Path: "aggregates." + pgaggregate.Name(object.Ref), Children: encodedArguments(declared.Arguments)}
+			Name: object.Ref.Name.Source, Object: object.Ref, Targets: pgaggregate.Targets(), Path: "aggregates." + pgaggregate.Name(object.Ref), Children: encodedArguments(declared.Arguments)}
 		for _, option := range options {
 			if text, set := option.written(&declared.Definition); set {
 				block.Attributes = append(block.Attributes, hclext.EncodedAttribute{Name: option.name, Value: encodedValue(option, text)})

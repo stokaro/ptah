@@ -264,6 +264,9 @@ func TestCaptureSQL_KeepsWhatOwnersDeclare(t *testing.T) {
 		{"mysql", "CREATE TABLE t (id int PRIMARY KEY) SECONDARY_ENGINE=RAPID;", `override "secondary_engine" {` + "\n      value = \"RAPID\""},
 		{"mysql", "CREATE TABLE t (id int PRIMARY KEY) SECONDARY_ENGINE=NULL;", `override "secondary_engine" {` + "\n      value = \"NULL\""},
 		{"mysql", "CREATE TABLE t (id int PRIMARY KEY, a int NOT SECONDARY);", `override "secondary" {` + "\n        value = \"false\""},
+		{"postgres", `CREATE AGGREGATE total("My X" int) (SFUNC = int4pl, STYPE = int);`, `arg "My X" {`},
+		{"clickhouse", "CREATE ROLE r; CREATE SETTINGS PROFILE p SETTINGS max_threads = 8 CONST TO r;", "to = [role.r]"},
+		{"clickhouse", "CREATE NAMED COLLECTION c AS password = 'hunter2';", `value = "$PTAH_SECRET_COLLECTION_C_PASSWORD"`},
 	} {
 		t.Run(tc.sql, func(t *testing.T) {
 			c := qt.New(t)
