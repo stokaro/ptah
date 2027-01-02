@@ -238,6 +238,18 @@ func TestMarks_Error(t *testing.T) {
 	c.Assert(marks.Error(nil), qt.IsNil)
 }
 
+// The error holds no statement and no value of the marks, so a log or a dump
+// that prints its fields shows none.
+func TestMarks_ErrorHoldsNoValue(t *testing.T) {
+	c := qt.New(t)
+	marks := sensitivesql.Of("-- atlas:sensitive\nALTER ROLE app PASSWORD 'Hunter2Sup3r';", "postgres")
+
+	hidden := marks.Error(fmt.Errorf("SQL: ALTER ROLE app PASSWORD 'Hunter2Sup3r'"))
+
+	c.Assert(fmt.Sprintf("%#v", hidden), qt.Contains, "ALTER ROLE app PASSWORD ***")
+	c.Assert(fmt.Sprintf("%#v", hidden), qt.Not(qt.Contains), "Hunter2")
+}
+
 type serverError struct{ text string }
 
 func (e *serverError) Error() string { return e.text }
