@@ -27,27 +27,12 @@ type ConvertService struct{}
 // values or directions wrap schemaext.ErrInvalidValue; another target wraps
 // ptaherr.ErrUnsupportedDialect. Any error returns no partial result.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	var convert func(schemaext.Value) (schemaext.Value, error)
-	switch {
-	case request.From == schemaext.Desired && request.To == schemaext.Observed:
-		convert = observed
-	case request.From == schemaext.Observed && request.To == schemaext.Desired:
-		convert = desired
-	default:
-		return nil, fmt.Errorf("%w: invalid MySQL secondary engine conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		converted, err := convert(value)
-		if err != nil {
-			return nil, err
+	return serviceOwner.Convert(ctx, request, func(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+		if from == schemaext.Desired {
+			return observed(value)
 		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+		return desired(value)
+	})
 }
 
 // observed is the observation a read of a table created from a declaration
@@ -305,28 +290,25 @@ type ReversalService struct{}
 // engine the forward change leaves as its predicted state. Errors and
 // cancellation return no partial batch.
 func (ReversalService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return serviceOwner.Reverse(ctx, request, reverseEngine)
+}
+
+func reverseEngine(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*EngineChange)
+	if !ok || record.Subject.Kind != objectidentity.KindTable {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a MySQL secondary engine change on a table", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		change, ok := record.Value.(*EngineChange)
-		if !ok || record.Subject.Kind != objectidentity.KindTable {
-			return nil, fmt.Errorf("%w: reversal requires a MySQL secondary engine change on a table", schemaext.ErrInvalidValue)
-		}
-		if err := ValidateEngineChange(change); err != nil {
-			return nil, err
-		}
-		reversal := schemaext.Reversal{
-			Change:   schemaext.ChangeRecord{Subject: record.Subject, Value: &EngineChange{Before: change.After, After: change.Before}},
-			Strategy: "name the secondary engine the table had",
-		}
-		if change.After != "" {
-			reversal.ForwardState = []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: EngineKind, Value: &ObservedEngine{Engine: change.After}}}
-		}
-		result = append(result, reversal)
+	if err := ValidateEngineChange(change); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return result, ctx.Err()
+	reversal := schemaext.Reversal{
+		Change:   schemaext.ChangeRecord{Subject: record.Subject, Value: &EngineChange{Before: change.After, After: change.Before}},
+		Strategy: "name the secondary engine the table had",
+	}
+	if change.After != "" {
+		reversal.ForwardState = []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: EngineKind, Value: &ObservedEngine{Engine: change.After}}}
+	}
+	return reversal, nil
 }
 
 // The metrics of both facets.
@@ -353,19 +335,16 @@ type ReportService struct{}
 // column that is not kept out count zero. Errors and cancellation expose no
 // partial report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportValue)
+}
+
+func reportValue(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	stated, err := reportedValue(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		stated, err := reportedValue(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		metric := map[schemaext.Kind]string{EngineKind: EngineMetric, ColumnKind: ColumnMetric}[value.Kind()]
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: metric, Value: stated}}})
-	}
-	return reports, ctx.Err()
+	metric := map[schemaext.Kind]string{EngineKind: EngineMetric, ColumnKind: ColumnMetric}[value.Kind()]
+	return schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: metric, Value: stated}}}, nil
 }
 
 // reportedValue is what one value of representation adds to its metric.

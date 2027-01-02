@@ -11,34 +11,45 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
 type Service struct{ Class string }
 
-func (s Service) ReportValues(ctx context.Context, r schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	result := make([]schemaext.ValueReport, len(r.Values))
-	for i, value := range r.Values {
-		result[i] = schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: s.Class, Value: 1}}}
-	}
-	return result, ctx.Err()
+func (s Service) owner() ownerservice.Owner {
+	return ownerservice.Owner{Label: "PostgreSQL " + s.Class + " setting"}
 }
-func (s Service) ConvertFeatures(ctx context.Context, r schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	result := make([]schemaext.Value, len(r.Values))
-	for i, v := range r.Values {
-		setting, ok := v.(*Setting)
-		if !ok || setting.Class != s.Class {
-			return nil, fmt.Errorf("expected a %s setting", s.Class)
+
+func (s Service) ReportValues(ctx context.Context, r schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
+	return ownerservice.Report(ctx, r, func(_ schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+		if _, err := s.setting(value); err != nil {
+			return schemaext.ValueReport{}, err
 		}
-		if err := setting.Validate(); err != nil {
+		return ownerservice.Count(value.Kind(), s.Class), nil
+	})
+}
+
+func (s Service) ConvertFeatures(ctx context.Context, r schemaext.ConversionRequest) ([]schemaext.Value, error) {
+	return s.owner().Convert(ctx, r, func(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+		setting, err := s.setting(value)
+		if err != nil {
 			return nil, err
 		}
-		next := setting.Copy()
-		if r.From == schemaext.Observed {
-			next.ReadOnly = false
+		converted := setting.Copy()
+		if from == schemaext.Observed {
+			converted.ReadOnly = false
 		}
-		result[i] = next
+		return converted, nil
+	})
+}
+
+// setting refuses a value that is not a valid setting of the service's class.
+func (s Service) setting(value schemaext.Value) (*Setting, error) {
+	setting, ok := value.(*Setting)
+	if !ok || setting.Class != s.Class {
+		return nil, fmt.Errorf("expected a %s setting", s.Class)
 	}
-	return result, ctx.Err()
+	return setting, setting.Validate()
 }
 
 func (s Service) CompareFacets(ctx context.Context, r schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
@@ -80,20 +91,18 @@ func (s Service) CompareFacets(ctx context.Context, r schemaext.FacetComparisonR
 }
 
 func (s Service) ReverseChanges(ctx context.Context, r schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	result := make([]schemaext.Reversal, 0, len(r.Changes))
-	for _, record := range r.Changes {
+	return s.owner().Reverse(ctx, r, func(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 		change, ok := record.Value.(*Change)
 		if !ok || change.After.Class != s.Class {
-			return nil, fmt.Errorf("expected a %s change", s.Class)
+			return schemaext.Reversal{}, fmt.Errorf("expected a %s change", s.Class)
 		}
 		if err := change.Validate(); err != nil {
-			return nil, err
+			return schemaext.Reversal{}, err
 		}
 		inverse := &Change{Before: *change.After.Copy(), After: *change.Before.Copy()}
-		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "restore the previous table setting",
-			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: Kind(s.Class), Value: change.After.Copy()}}})
-	}
-	return result, ctx.Err()
+		return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "restore the previous table setting",
+			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: Kind(s.Class), Value: change.After.Copy()}}}, nil
+	})
 }
 
 func (s Service) PlanFeatures(ctx context.Context, r featureplan.Request) (featureplan.Result, error) {

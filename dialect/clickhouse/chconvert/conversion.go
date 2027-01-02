@@ -8,11 +8,14 @@ import (
 	"context"
 	"fmt"
 
-	"ptah.run/core/ptaherr"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("ClickHouse", platform.ClickHouse)
 
 // Service preserves observed table, skipping-index, refresh-schedule,
 // view-storage, view-security and row-policy properties when reconstructing a
@@ -26,31 +29,7 @@ type Service struct{}
 // wrap ptaherr.ErrUnsupportedDialect. Nil context is invalid. Any error,
 // including cancellation, returns no partial result. An empty batch succeeds.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: conversion requires a context", schemaext.ErrInvalidValue)
-	}
-	if request.Target != "clickhouse" {
-		return nil, fmt.Errorf("%w: ClickHouse conversion on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||
-		(request.To != schemaext.Desired && request.To != schemaext.Observed) || request.From == request.To {
-		return nil, fmt.Errorf("%w: invalid ClickHouse conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convertValue(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return serviceOwner.Convert(ctx, request, convertValue)
 }
 
 func convertValue(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {

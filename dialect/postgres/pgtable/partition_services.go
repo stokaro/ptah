@@ -12,7 +12,10 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/facetindex"
 	"ptah.run/internal/mysqlpartition"
+	"ptah.run/internal/ownerservice"
 )
+
+var partitionOwner = ownerservice.On("PostgreSQL partition", PersistenceTargets()...)
 
 // PartitionService converts and compares partition facets using captured data.
 // Its zero value is ready for concurrent use and performs no database work.
@@ -21,7 +24,7 @@ type PartitionService struct{}
 // ConvertFeatures preserves partition keys across schema representations.
 // Cancellation, invalid values, or invalid directions return no partial batch.
 func (PartitionService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	return convertTableFeatures(ctx, request, "partition", convertPartition)
+	return partitionOwner.Convert(ctx, request, convertPartition)
 }
 
 func convertPartition(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
@@ -57,7 +60,7 @@ func (PartitionService) CompareFacets(ctx context.Context, request schemaext.Fac
 func compareTableOwners(ctx context.Context, request schemaext.FacetComparisonRequest, kind schemaext.Kind,
 	compare func(facetindex.Comparison, schemaext.ParentState) (string, error),
 ) (schemaext.FacetComparisonResult, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
+	if err := partitionOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{kind}) {

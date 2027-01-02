@@ -68,7 +68,7 @@ func TestLoops_ACanceledBatchHasNoResult(t *testing.T) {
 		c.Assert(err, qt.ErrorIs, context.Canceled)
 		c.Assert(reversed, qt.IsNil)
 
-		reported, err := owner.Report(fadingAfter(c.Context(), checks), schemaext.ReportingRequest{
+		reported, err := ownerservice.Report(fadingAfter(c.Context(), checks), schemaext.ReportingRequest{
 			Representation: schemaext.Desired, Values: []schemaext.Value{declared(), declared()}}, count)
 		c.Assert(err, qt.ErrorIs, context.Canceled)
 		c.Assert(reported, qt.IsNil)
@@ -90,7 +90,7 @@ func TestLoops_AnUndisturbedBatchIsWhole(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(reversed, qt.HasLen, 2)
 
-	reported, err := owner.Report(fadingAfter(c.Context(), 4), schemaext.ReportingRequest{Target: "other",
+	reported, err := ownerservice.Report(fadingAfter(c.Context(), 4), schemaext.ReportingRequest{Target: "other",
 		Representation: schemaext.Desired, Values: batch}, count)
 	c.Assert(err, qt.IsNil)
 	c.Assert(reported, qt.HasLen, 2)
@@ -148,7 +148,7 @@ func TestConvert_RefusesARequestBeforeItsValues(t *testing.T) {
 func TestReport_RequiresASchemaRepresentation(t *testing.T) {
 	c := qt.New(t)
 
-	reported, err := owner.Report(c.Context(), schemaext.ReportingRequest{}, count)
+	reported, err := ownerservice.Report(c.Context(), schemaext.ReportingRequest{}, count)
 
 	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
 	c.Assert(err, qt.ErrorMatches, `.*reporting requires a schema representation`)

@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // TableService reports captured table options. Its zero value is usable and
@@ -25,22 +26,16 @@ func TableDefinitions() []schemaext.ReportDefinition {
 // no partial report. Nil context or invalid values wrap
 // schemaext.ErrInvalidValue.
 func (TableService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportTable)
+}
+
+func reportTable(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	count, err := statedOptions(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		count, err := statedOptions(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: mysqlschema.TableKind,
-			Counts: []schemaext.MetricCount{{Name: "mysql_table_options", Value: count}}})
-	}
-	return reports, ctx.Err()
+	return schemaext.ValueReport{Kind: mysqlschema.TableKind,
+		Counts: []schemaext.MetricCount{{Name: "mysql_table_options", Value: count}}}, nil
 }
 
 func statedOptions(value schemaext.Value, representation schemaext.Representation) (int, error) {

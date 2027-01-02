@@ -9,9 +9,9 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
 // SettingsService converts, compares, plans, reverses and reports PostgreSQL
@@ -19,18 +19,7 @@ import (
 // and performs no database access.
 type SettingsService struct{}
 
-func settingsContext(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: role settings require a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !SupportsSettings(target) {
-		return fmt.Errorf("%w: PostgreSQL role settings on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var settingsOwner = ownerservice.Owner{Label: "PostgreSQL role settings", Serves: SupportsSettings}
 
 // ConvertFeatures projects declarations as observations or captures
 // observations as declarations, in order and without changing its inputs. A
@@ -39,24 +28,7 @@ func settingsContext(ctx context.Context, target string) error {
 // observed value becomes the value in SQL ([SQLValue]). Invalid values,
 // unsupported targets and cancellation return no partial result.
 func (SettingsService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := settingsContext(ctx, request.Target); err != nil {
-		return nil, err
-	}
-	if request.From == request.To || request.From != schemaext.Desired && request.From != schemaext.Observed || request.To != schemaext.Desired && request.To != schemaext.Observed {
-		return nil, fmt.Errorf("%w: invalid role settings conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convertSettings(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return completed(ctx, result)
+	return settingsOwner.Convert(ctx, request, convertSettings)
 }
 
 func convertSettings(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
@@ -101,7 +73,7 @@ func convertSettings(from schemaext.Representation, value schemaext.Value) (sche
 // dropped is not compared here: CREATE ROLE carries its settings and DROP
 // ROLE removes them. Cancellation and invalid input return a zero result.
 func (SettingsService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := settingsContext(ctx, request.Target); err != nil {
+	if err := settingsOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{SettingsKind}) {
@@ -193,7 +165,7 @@ func knowledgeLimit(request facetindex.Comparison, subject objectidentity.ID) st
 // kinds: a role is not a table. Invalid batches and cancellation return no
 // executable prefix, and inputs remain unchanged.
 func (SettingsService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := settingsContext(ctx, request.Target); err != nil {
+	if err := settingsOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -241,26 +213,20 @@ func RoleName(subject objectidentity.ID) string {
 // role held before it. It preserves order and inputs; errors and cancellation
 // return no partial batch.
 func (SettingsService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := settingsContext(ctx, request.Target); err != nil {
-		return nil, err
+	return settingsOwner.Reverse(ctx, request, reverseSettings)
+}
+
+func reverseSettings(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*SettingsChange)
+	if !ok || !HoldsSettings(record.Subject) {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a settings change on a role", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*SettingsChange)
-		if !ok || !HoldsSettings(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires a settings change on a role", schemaext.ErrInvalidValue)
-		}
-		inverse, err := change.Reverse()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", record.Subject.Path(), err)
-		}
-		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
-			Strategy: "restore the role settings the role held before"})
+	inverse, err := change.Reverse()
+	if err != nil {
+		return schemaext.Reversal{}, fmt.Errorf("%s: %w", record.Subject.Path(), err)
 	}
-	return completed(ctx, result)
+	return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
+		Strategy: "restore the role settings the role held before"}, nil
 }
 
 // metricSettings is the metric that counts the settings a role holds or a
@@ -278,27 +244,15 @@ func SettingsReports() []schemaext.ReportDefinition {
 // representations, values, nil contexts and cancellation return no partial
 // batch.
 func (SettingsService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: role settings reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportSettings)
+}
+
+func reportSettings(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	count, err := settingsCount(as, value)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if request.Representation != schemaext.Desired && request.Representation != schemaext.Observed {
-		return nil, fmt.Errorf("%w: role settings reporting requires a schema representation", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		count, err := settingsCount(request.Representation, value)
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: SettingsKind, Counts: []schemaext.MetricCount{{Name: metricSettings, Value: count}}})
-	}
-	return completed(ctx, reports)
+	return schemaext.ValueReport{Kind: SettingsKind, Counts: []schemaext.MetricCount{{Name: metricSettings, Value: count}}}, nil
 }
 
 func settingsCount(representation schemaext.Representation, value schemaext.Value) (int, error) {

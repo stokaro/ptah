@@ -17,6 +17,12 @@ import (
 
 var serviceOwner = ownerservice.On("SQLite table options", platform.SQLite)
 
+// optionsModels are the two representations of a table's options.
+var optionsModels = ownerservice.Models[*DesiredTable, *ObservedTable]{
+	Noun: "set of SQLite table options", ValidateDesired: ValidateDesiredTable, ValidateObserved: ValidateObservedTable,
+	Observed: (*DesiredTable).Observed, Desired: (*ObservedTable).Desired,
+}
+
 // PropertyService decodes and encodes table options as the string-valued
 // platform properties `strict` and `without_rowid` of the sqlite target, each
 // `true` or `false`. It performs no inspection. Its zero value is ready for
@@ -245,40 +251,7 @@ type ConvertService struct{}
 // representations. Any error, including cancellation, returns no partial
 // result.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var converted schemaext.Value
-		var err error
-		switch {
-		case request.From == schemaext.Desired && request.To == schemaext.Observed:
-			declared, ok := value.(*DesiredTable)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected desired SQLite table options, got %T", schemaext.ErrInvalidValue, value)
-			}
-			converted, err = declared.Observed()
-		case request.From == schemaext.Observed && request.To == schemaext.Desired:
-			observed, ok := value.(*ObservedTable)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected observed SQLite table options, got %T", schemaext.ErrInvalidValue, value)
-			}
-			if err = ValidateObservedTable(observed); err == nil {
-				converted = observed.Desired()
-			}
-		default:
-			return nil, fmt.Errorf("%w: invalid SQLite table options conversion direction", schemaext.ErrInvalidValue)
-		}
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return serviceOwner.Convert(ctx, request, optionsModels.Convert)
 }
 
 // ReportService reports captured table options. Its zero value is ready for
@@ -296,42 +269,31 @@ func ReportDefinitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportOptions)
+}
+
+func reportOptions(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	if err := optionsModels.Validate(as, value); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var options Options
-		switch value := value.(type) {
-		case *DesiredTable:
-			if err := ValidateDesiredTable(value); err != nil {
-				return nil, err
-			}
-			options = value.Options
-		case *ObservedTable:
-			if err := ValidateObservedTable(value); err != nil {
-				return nil, err
-			}
-			options = value.Options
-		default:
-			return nil, fmt.Errorf("%w: unexpected SQLite table options value %T", schemaext.ErrInvalidValue, value)
-		}
-		strict, withoutRowID := 0, 0
-		if options.Strict {
-			strict = 1
-		}
-		if options.WithoutRowID {
-			withoutRowID = 1
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: TableKind, Counts: []schemaext.MetricCount{
-			{Name: "sqlite_strict_tables", Value: strict},
-			{Name: "sqlite_without_rowid_tables", Value: withoutRowID},
-		}})
+	var options Options
+	switch value := value.(type) {
+	case *DesiredTable:
+		options = value.Options
+	case *ObservedTable:
+		options = value.Options
 	}
-	return reports, ctx.Err()
+	strict, withoutRowID := 0, 0
+	if options.Strict {
+		strict = 1
+	}
+	if options.WithoutRowID {
+		withoutRowID = 1
+	}
+	return schemaext.ValueReport{Kind: TableKind, Counts: []schemaext.MetricCount{
+		{Name: "sqlite_strict_tables", Value: strict},
+		{Name: "sqlite_without_rowid_tables", Value: withoutRowID},
+	}}, nil
 }
 
 // TableOptions returns the options a table's facets declare, or nil for a

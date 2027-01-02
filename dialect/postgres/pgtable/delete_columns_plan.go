@@ -22,7 +22,7 @@ import (
 // dropping the key, restoring it and restoring its comment are atomic. Missing
 // or conflicting captured state refuses the complete batch; no server is read.
 func (DeleteColumnsService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := deleteColumnsContext(ctx, request.Target); err != nil {
+	if err := checkDeleteColumns(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{DeleteColumnsKind}) {

@@ -6,10 +6,10 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
 // PersistenceService converts, compares and reverses PostgreSQL table
@@ -17,18 +17,7 @@ import (
 // performs no database access.
 type PersistenceService struct{}
 
-func persistenceContext(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: table persistence requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !slices.Contains(PersistenceTargets(), platform.NormalizeDialect(target)) {
-		return fmt.Errorf("%w: PostgreSQL table persistence on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var persistenceOwner = ownerservice.On("PostgreSQL table persistence", PersistenceTargets()...)
 
 // ConvertFeatures projects declarations as observations or captures observations
 // as declarations. It preserves order and leaves inputs unchanged. Invalid
@@ -36,29 +25,9 @@ func persistenceContext(ctx context.Context, target string) error {
 // changes the representation only; it does not establish engine support or
 // report a database observation.
 func (PersistenceService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	return convertTableFeatures(ctx, request, "table persistence", convertPersistence)
+	return persistenceOwner.Convert(ctx, request, convertPersistence)
 }
 
-func convertTableFeatures(ctx context.Context, request schemaext.ConversionRequest, label string, convert func(schemaext.Representation, schemaext.Value) (schemaext.Value, error)) ([]schemaext.Value, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
-		return nil, err
-	}
-	if request.From == request.To || request.From != schemaext.Desired && request.From != schemaext.Observed || request.To != schemaext.Desired && request.To != schemaext.Observed {
-		return nil, fmt.Errorf("%w: invalid %s conversion direction", schemaext.ErrInvalidValue, label)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convert(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return completedPersistence(ctx, result)
-}
 func convertPersistence(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
 	switch p := value.(type) {
 	case *DesiredPersistence:
@@ -84,7 +53,7 @@ func convertPersistence(from schemaext.Representation, value schemaext.Value) (s
 // leaves persistence unmanaged; explicit knowledge limits remain undecided.
 // Cancellation and invalid input return a zero result without mutation.
 func (PersistenceService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
+	if err := persistenceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{PersistenceKind}) {
@@ -165,33 +134,25 @@ func describesPersistence(coverage schemaext.Coverage, subject objectidentity.ID
 // ReverseChanges swaps each change's operands and predicts the forward state.
 // It preserves order and inputs; errors and cancellation return no partial batch.
 func (PersistenceService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
-		return nil, err
-	}
 	if !SupportsPersistence(request.Target) {
 		return nil, fmt.Errorf("%w: UNLOGGED changes require PostgreSQL", ptaherr.ErrUnsupportedDialect)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	return persistenceOwner.Reverse(ctx, request, func(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 		change, ok := record.Value.(*PersistenceChange)
 		if !ok || !HoldsPersistence(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires a persistence change on a table", schemaext.ErrInvalidValue)
+			return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a persistence change on a table", schemaext.ErrInvalidValue)
 		}
 		inverse, err := change.Reverse()
 		if err != nil {
-			return nil, err
+			return schemaext.Reversal{}, err
 		}
 		reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse}, Strategy: "restore the observed table persistence",
 			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: PersistenceKind}}}
 		if inverse.Before != nil {
 			reversal.ForwardState[0].Value = inverse.Before.Clone()
 		}
-		result = append(result, reversal)
-	}
-	return completedPersistence(ctx, result)
+		return reversal, nil
+	})
 }
 
 func persistenceKnowledgeLimit(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredPersistence) string {

@@ -50,6 +50,17 @@ func (m Models[D, O]) Convert(from schemaext.Representation, value schemaext.Val
 	return m.Desired(observed), nil
 }
 
+// CountOnce returns the report of one value for [Report]: a valid value counts
+// once under metric.
+func (m Models[D, O]) CountOnce(kind schemaext.Kind, metric string) func(schemaext.Representation, schemaext.Value) (schemaext.ValueReport, error) {
+	return func(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+		if err := m.Validate(as, value); err != nil {
+			return schemaext.ValueReport{}, err
+		}
+		return Count(kind, metric), nil
+	}
+}
+
 // checked returns value as the type V, which what names in a refusal.
 func checked[V schemaext.Value](what string, value schemaext.Value, validate func(V) error) (V, error) {
 	typed, ok := value.(V)

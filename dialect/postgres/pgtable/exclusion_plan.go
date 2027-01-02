@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
@@ -21,7 +22,7 @@ import (
 // a rebuild is refused because this service supplies no reconstruction plan.
 // Any refusal discards every contribution in the batch.
 func (ExclusionService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := exclusionContext(ctx, request.Target); err != nil {
+	if err := exclusionOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{ExclusionKind}) {
@@ -226,6 +227,8 @@ func exclusionParent(request featureplan.Request, table featureplan.Table) (stri
 		return "", fmt.Errorf("%w: EXCLUDE has no reconstruction plan for parent action %q", ptaherr.ErrUnsupportedFeature, table.Action)
 	}
 }
+
+var exclusionOwner = ownerservice.Owner{Label: "EXCLUDE", Serves: platform.IsPostgresFamily}
 
 // exclusionPlanner refuses what the service cannot plan.
 var exclusionPlanner = ownerservice.Planner{Feature: "PostgreSQL EXCLUDE constraint", Model: ExclusionKind, Change: ExclusionChangeKind}

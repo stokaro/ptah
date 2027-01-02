@@ -81,7 +81,7 @@ func (o Owner) Reverse(
 // representation the request names, and one refuses a value of the other, as
 // [Models.Validate] does. The target of a report is context and selects
 // nothing, so it is not checked.
-func (o Owner) Report(
+func Report(
 	ctx context.Context, request schemaext.ReportingRequest,
 	one func(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error),
 ) ([]schemaext.ValueReport, error) {

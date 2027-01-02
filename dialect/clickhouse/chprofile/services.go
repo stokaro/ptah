@@ -182,37 +182,31 @@ type ReverseService struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := kind.Check(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return kind.Owner().Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*Change)
+	if !ok {
+		return schemaext.Reversal{}, refused("reversal requires a settings profile change, got %T", record.Value)
 	}
-	reversals := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*Change)
-		if !ok {
-			return nil, refused("reversal requires a settings profile change, got %T", record.Value)
-		}
-		if err := ValidateChange(change); err != nil {
-			return nil, err
-		}
-		strategy := "change the profile back to the definition the server held"
-		switch {
-		case change.Before == nil:
-			strategy = "drop the created profile"
-		case change.After == nil:
-			strategy = "create the dropped profile again from its captured definition"
-		}
-		left := change.After.Observed()
-		projection := schemaext.ProjectedValue{Placement: schemaext.ObjectPlacement, Kind: Kind}
-		if left != nil {
-			projection.Value = left.Copy()
-		}
-		reversals = append(reversals, schemaext.Reversal{Strategy: strategy, ForwardState: []schemaext.ProjectedValue{projection},
-			Change: schemaext.ChangeRecord{Subject: record.Subject, Value: &Change{Before: left, After: change.Before.Desired()}}})
+	if err := ValidateChange(change); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return reversals, ctx.Err()
+	strategy := "change the profile back to the definition the server held"
+	switch {
+	case change.Before == nil:
+		strategy = "drop the created profile"
+	case change.After == nil:
+		strategy = "create the dropped profile again from its captured definition"
+	}
+	left := change.After.Observed()
+	projection := schemaext.ProjectedValue{Placement: schemaext.ObjectPlacement, Kind: Kind}
+	if left != nil {
+		projection.Value = left.Copy()
+	}
+	return schemaext.Reversal{Strategy: strategy, ForwardState: []schemaext.ProjectedValue{projection},
+		Change: schemaext.ChangeRecord{Subject: record.Subject, Value: &Change{Before: left, After: change.Before.Desired()}}}, nil
 }
 
 // ConvertService converts profiles between their representations.

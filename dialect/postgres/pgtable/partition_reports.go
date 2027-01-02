@@ -16,7 +16,7 @@ func PartitionReports() []schemaext.ReportDefinition {
 // ReportValues reports an ordered batch without inspecting a server. Invalid
 // representations, values, nil contexts and cancellation return no partial batch.
 func (PartitionService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return reportTableValues(ctx, request, PartitionKind, "partition", "postgres_partitioned_tables", func(representation schemaext.Representation, value schemaext.Value) (int, error) {
+	return reportTableValues(ctx, request, PartitionKind, "postgres_partitioned_tables", func(representation schemaext.Representation, value schemaext.Value) (int, error) {
 		_, err := convertPartition(representation, value)
 		return 1, err
 	})
@@ -32,7 +32,7 @@ func PartitionMemberReports() []schemaext.ReportDefinition {
 // ReportValues reports an ordered batch without inspecting a server. Invalid
 // representations, values, nil contexts and cancellation return no partial batch.
 func (PartitionMemberService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return reportTableValues(ctx, request, PartitionMemberKind, "partition member", "postgres_table_partitions", func(representation schemaext.Representation, value schemaext.Value) (int, error) {
+	return reportTableValues(ctx, request, PartitionMemberKind, "postgres_table_partitions", func(representation schemaext.Representation, value schemaext.Value) (int, error) {
 		_, err := convertPartitionMember(representation, value)
 		return 1, err
 	})

@@ -20,6 +20,13 @@ import (
 
 var serviceOwner = ownerservice.On("Oracle physical attributes", platform.Oracle)
 
+// models are the declaration and the observation, which state the same thing.
+var models = ownerservice.Models[*Desired, *Observed]{
+	Noun: "set of Oracle physical attributes", ValidateDesired: ValidateDesired, ValidateObserved: ValidateObserved,
+	Observed: func(declared *Desired) (*Observed, error) { return &Observed{Attributes: declared.Attributes}, nil },
+	Desired:  func(held *Observed) *Desired { return &Desired{Attributes: held.Attributes} },
+}
+
 // Service converts, compares, plans, reverses and reports the physical
 // attributes of Oracle tables and indexes. Its zero value is ready for
 // concurrent use and performs no database access.
@@ -29,36 +36,7 @@ type Service struct{}
 // representations without mutating it. Any error, including cancellation,
 // returns no partial result.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		switch typed := value.(type) {
-		case *Desired:
-			if request.From != schemaext.Desired || request.To != schemaext.Observed {
-				return nil, fmt.Errorf("%w: invalid Oracle physical attributes conversion direction", schemaext.ErrInvalidValue)
-			}
-			if err := ValidateDesired(typed); err != nil {
-				return nil, err
-			}
-			result = append(result, &Observed{Attributes: typed.Attributes})
-		case *Observed:
-			if request.From != schemaext.Observed || request.To != schemaext.Desired {
-				return nil, fmt.Errorf("%w: invalid Oracle physical attributes conversion direction", schemaext.ErrInvalidValue)
-			}
-			if err := ValidateObserved(typed); err != nil {
-				return nil, err
-			}
-			result = append(result, &Desired{Attributes: typed.Attributes})
-		default:
-			return nil, fmt.Errorf("%w: unexpected Oracle physical attributes value %T", schemaext.ErrInvalidValue, value)
-		}
-	}
-	return result, ctx.Err()
+	return serviceOwner.Convert(ctx, request, models.Convert)
 }
 
 // CompareFacets reports a change for each table or index both sides hold
@@ -309,33 +287,27 @@ func commonRecreates(request featureplan.Request, subject objectidentity.ID) (bo
 // attributes the forward change leaves as its predicted state. Errors and
 // cancellation return no partial batch, and no input operand is changed.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return serviceOwner.Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*Change)
+	if !ok || !Holds(record.Subject) {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires an Oracle physical attributes change on a table or an index", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*Change)
-		if !ok || !Holds(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires an Oracle physical attributes change on a table or an index", schemaext.ErrInvalidValue)
-		}
-		inverse, err := change.Reverse()
-		if err != nil {
-			return nil, err
-		}
-		forward := schemaext.ProjectedValue{Placement: schemaext.FacetPlacement, Kind: Kind}
-		if defaults, _ := Defaults(record.Subject.Kind); inverse.Before != defaults {
-			forward.Value = &Observed{Attributes: inverse.Before}
-		}
-		result = append(result, schemaext.Reversal{
-			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
-			ForwardState: []schemaext.ProjectedValue{forward},
-			Strategy:     "rewrite the object with the physical attributes it held",
-		})
+	inverse, err := change.Reverse()
+	if err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return result, ctx.Err()
+	forward := schemaext.ProjectedValue{Placement: schemaext.FacetPlacement, Kind: Kind}
+	if defaults, _ := Defaults(record.Subject.Kind); inverse.Before != defaults {
+		forward.Value = &Observed{Attributes: inverse.Before}
+	}
+	return schemaext.Reversal{
+		Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
+		ForwardState: []schemaext.ProjectedValue{forward},
+		Strategy:     "rewrite the object with the physical attributes it held",
+	}, nil
 }
 
 // ReportDefinitions returns independent omission labels and count metadata.
@@ -348,27 +320,5 @@ func ReportDefinitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch typed := value.(type) {
-		case *Desired:
-			err = ValidateDesired(typed)
-		case *Observed:
-			err = ValidateObserved(typed)
-		default:
-			err = fmt.Errorf("%w: unexpected Oracle physical attributes value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: "oracle_physical_attributes", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Report(ctx, request, models.CountOnce(Kind, "oracle_physical_attributes"))
 }

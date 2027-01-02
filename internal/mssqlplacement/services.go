@@ -18,6 +18,13 @@ import (
 
 var serviceOwner = ownerservice.On("SQL Server placement", platform.SQLServer)
 
+// models are the declaration and the observation, which state the same thing.
+var models = ownerservice.Models[*Desired, *Observed]{
+	Noun: "SQL Server placement", ValidateDesired: ValidateDesired, ValidateObserved: ValidateObserved,
+	Observed: func(declared *Desired) (*Observed, error) { return &Observed{Placement: declared.Placement}, nil },
+	Desired:  func(held *Observed) *Desired { return &Desired{Placement: held.Placement} },
+}
+
 // Service converts, compares, plans and reverses the placement of SQL Server
 // tables and indexes. Its zero value is ready for concurrent use and performs no
 // database access.
@@ -27,36 +34,7 @@ type Service struct{}
 // representations without mutating it. Any error, including cancellation,
 // returns no partial result.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		switch typed := value.(type) {
-		case *Desired:
-			if request.From != schemaext.Desired || request.To != schemaext.Observed {
-				return nil, fmt.Errorf("%w: invalid SQL Server placement conversion direction", schemaext.ErrInvalidValue)
-			}
-			if err := ValidateDesired(typed); err != nil {
-				return nil, err
-			}
-			result = append(result, &Observed{Placement: typed.Placement})
-		case *Observed:
-			if request.From != schemaext.Observed || request.To != schemaext.Desired {
-				return nil, fmt.Errorf("%w: invalid SQL Server placement conversion direction", schemaext.ErrInvalidValue)
-			}
-			if err := ValidateObserved(typed); err != nil {
-				return nil, err
-			}
-			result = append(result, &Desired{Placement: typed.Placement})
-		default:
-			return nil, fmt.Errorf("%w: unexpected SQL Server placement value %T", schemaext.ErrInvalidValue, value)
-		}
-	}
-	return result, ctx.Err()
+	return serviceOwner.Convert(ctx, request, models.Convert)
 }
 
 // CompareFacets reports a change for each table or index both sides hold
@@ -222,33 +200,27 @@ func recreated(request featureplan.Request, subject objectidentity.ID) bool {
 // placement the forward change leaves as its predicted state. Errors and
 // cancellation return no partial batch.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return serviceOwner.Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*Change)
+	if !ok || !Holds(record.Subject) {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a SQL Server placement change on a table or an index", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*Change)
-		if !ok || !Holds(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires a SQL Server placement change on a table or an index", schemaext.ErrInvalidValue)
-		}
-		inverse, err := change.Reverse()
-		if err != nil {
-			return nil, err
-		}
-		forward := schemaext.ProjectedValue{Placement: schemaext.FacetPlacement, Kind: Kind}
-		if inverse.Before.Column != "" || !strings.EqualFold(inverse.Before.DataSpace, Primary) {
-			forward.Value = &Observed{Placement: inverse.Before}
-		}
-		result = append(result, schemaext.Reversal{
-			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
-			ForwardState: []schemaext.ProjectedValue{forward},
-			Strategy:     "move the object back to the data space it was stored on",
-		})
+	inverse, err := change.Reverse()
+	if err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return result, ctx.Err()
+	forward := schemaext.ProjectedValue{Placement: schemaext.FacetPlacement, Kind: Kind}
+	if inverse.Before.Column != "" || !strings.EqualFold(inverse.Before.DataSpace, Primary) {
+		forward.Value = &Observed{Placement: inverse.Before}
+	}
+	return schemaext.Reversal{
+		Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
+		ForwardState: []schemaext.ProjectedValue{forward},
+		Strategy:     "move the object back to the data space it was stored on",
+	}, nil
 }
 
 // ReportDefinitions returns independent omission labels and count metadata.
@@ -261,27 +233,5 @@ func ReportDefinitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch typed := value.(type) {
-		case *Desired:
-			err = ValidateDesired(typed)
-		case *Observed:
-			err = ValidateObserved(typed)
-		default:
-			err = fmt.Errorf("%w: unexpected SQL Server placement value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: "mssql_placements", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Report(ctx, request, models.CountOnce(Kind, "mssql_placements"))
 }

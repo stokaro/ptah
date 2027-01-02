@@ -28,7 +28,7 @@ func ViewSecurityDefinitions() []schemaext.ReportDefinition {
 // representation. Invalid values, nil context, and cancellation return no
 // partial batch.
 func (ViewSecurityService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return countValues(ctx, request, "view security", chschema.ViewSecurityKind, viewsWithSecurity,
+	return countValues(ctx, request, chschema.ViewSecurityKind, viewsWithSecurity,
 		func(value schemaext.Value, representation schemaext.Representation) error {
 			return validateRepresented(value, representation, "view security", chschema.ValidateDesiredViewSecurity, chschema.ValidateObservedViewSecurity)
 		})

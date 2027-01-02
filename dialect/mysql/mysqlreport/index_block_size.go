@@ -6,6 +6,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // IndexBlockSizeMetric counts the indexes with a KEY_BLOCK_SIZE hint, a
@@ -28,22 +29,16 @@ func IndexBlockSizeDefinitions() []schemaext.ReportDefinition {
 // for every value as the runtime requires. A value of the other
 // representation is refused.
 func (IndexBlockSizeService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportBlockSizeOf)
+}
+
+func reportBlockSizeOf(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	size, err := reportedBlockSize(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		size, err := reportedBlockSize(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: mysqlschema.IndexBlockSizeKind,
-			Counts: []schemaext.MetricCount{{Name: IndexBlockSizeMetric, Value: counted[size != 0]}}})
-	}
-	return reports, ctx.Err()
+	return schemaext.ValueReport{Kind: mysqlschema.IndexBlockSizeKind,
+		Counts: []schemaext.MetricCount{{Name: IndexBlockSizeMetric, Value: counted[size != 0]}}}, nil
 }
 
 func reportedBlockSize(value schemaext.Value, representation schemaext.Representation) (uint64, error) {

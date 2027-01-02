@@ -25,7 +25,7 @@ func ColumnDefinitions() []schemaext.ReportDefinition {
 // the requested representation. Invalid values, nil context, and
 // cancellation return no partial batch.
 func (ColumnService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return countValues(ctx, request, "column storage", chschema.ColumnKind, "clickhouse_column_storage", validateColumnValue)
+	return countValues(ctx, request, chschema.ColumnKind, "clickhouse_column_storage", validateColumnValue)
 }
 
 func validateColumnValue(value schemaext.Value, representation schemaext.Representation) error {

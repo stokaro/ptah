@@ -24,7 +24,7 @@ func RowPolicyDefinitions() []schemaext.ReportDefinition {
 // representation. Invalid values, nil context, and cancellation return no
 // partial batch.
 func (RowPolicyService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return countValues(ctx, request, "row policy", chschema.RowPolicyKind, "clickhouse_row_policies", validateRowPolicyValue)
+	return countValues(ctx, request, chschema.RowPolicyKind, "clickhouse_row_policies", validateRowPolicyValue)
 }
 
 func validateRowPolicyValue(value schemaext.Value, representation schemaext.Representation) error {

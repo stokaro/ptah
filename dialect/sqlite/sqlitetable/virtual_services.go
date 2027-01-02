@@ -7,10 +7,19 @@ import (
 
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/facetindex"
 	"ptah.run/internal/ownerservice"
 )
+
+var virtualOwner = ownerservice.On("SQLite virtual table", platform.SQLite)
+
+// virtualModels are the two representations of a virtual table.
+var virtualModels = ownerservice.Models[*DesiredVirtual, *ObservedVirtual]{
+	Noun: "SQLite virtual table", ValidateDesired: ValidateDesiredVirtual, ValidateObserved: ValidateObservedVirtual,
+	Observed: (*DesiredVirtual).Observed, Desired: (*ObservedVirtual).Desired,
+}
 
 // VirtualCompareService compares what SQLite tables are: a virtual table
 // with its module declaration, or an ordinary table. Its zero value is ready
@@ -26,7 +35,7 @@ type VirtualCompareService struct{}
 // change. Each value is validated. Invalid input and cancellation return a
 // zero result.
 func (VirtualCompareService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "virtual table comparison"); err != nil {
+	if err := virtualOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{VirtualKind}) {
@@ -113,7 +122,7 @@ type VirtualPlanService struct{}
 // completed refusal of a change or of a rebuild. Errors describe invalid
 // requests or cancellation.
 func (VirtualPlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "virtual table planning"); err != nil {
+	if err := virtualOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{VirtualKind}) {
@@ -183,43 +192,7 @@ type VirtualConvertService struct{}
 // representations. Any error, including cancellation, returns no partial
 // result.
 func (VirtualConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := serviceOwner.Check(ctx, request.Target, "virtual table conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convertVirtual(value, request.From, request.To)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
-}
-
-func convertVirtual(value schemaext.Value, from, to schemaext.Representation) (schemaext.Value, error) {
-	switch {
-	case from == schemaext.Desired && to == schemaext.Observed:
-		declared, ok := value.(*DesiredVirtual)
-		if !ok {
-			return nil, fmt.Errorf("%w: expected a desired SQLite virtual table, got %T", schemaext.ErrInvalidValue, value)
-		}
-		return declared.Observed()
-	case from == schemaext.Observed && to == schemaext.Desired:
-		observed, ok := value.(*ObservedVirtual)
-		if !ok {
-			return nil, fmt.Errorf("%w: expected an observed SQLite virtual table, got %T", schemaext.ErrInvalidValue, value)
-		}
-		if err := ValidateObservedVirtual(observed); err != nil {
-			return nil, err
-		}
-		return observed.Desired(), nil
-	default:
-		return nil, fmt.Errorf("%w: invalid SQLite virtual table conversion direction", schemaext.ErrInvalidValue)
-	}
+	return virtualOwner.Convert(ctx, request, virtualModels.Convert)
 }
 
 // VirtualReportService reports captured virtual tables. Its zero value is
@@ -237,27 +210,5 @@ func VirtualReportDefinitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (VirtualReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch value := value.(type) {
-		case *DesiredVirtual:
-			err = ValidateDesiredVirtual(value)
-		case *ObservedVirtual:
-			err = ValidateObservedVirtual(value)
-		default:
-			err = fmt.Errorf("%w: unexpected SQLite virtual table value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: VirtualKind, Counts: []schemaext.MetricCount{{Name: "sqlite_virtual_tables", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Report(ctx, request, virtualModels.CountOnce(VirtualKind, "sqlite_virtual_tables"))
 }

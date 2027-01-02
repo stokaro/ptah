@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service counts captured hypertables and continuous aggregates. Its zero
@@ -30,27 +31,15 @@ func Definitions() []schemaext.ReportDefinition {
 // ReportValues validates each value in its representation and returns one
 // ordered report per value. Errors and cancellation expose no partial report.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, report)
+}
+
+func report(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	metric, err := validate(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		metric, err := validate(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: metric, Value: 1}}})
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return reports, nil
+	return ownerservice.Count(value.Kind(), metric), nil
 }
 
 func validate(value schemaext.Value, representation schemaext.Representation) (string, error) {

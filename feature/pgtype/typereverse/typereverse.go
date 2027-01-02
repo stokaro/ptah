@@ -8,10 +8,12 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL user type", Serves: platform.IsPostgresFamily}
 
 // Service reconstructs the inverse of user type changes from their operands.
 // Its zero value is ready for concurrent use.
@@ -36,27 +38,9 @@ type Service struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation. ForwardState is a prediction, never inspection evidence.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reversal requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return nil, fmt.Errorf("%w: PostgreSQL user type reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		reversed, err := reverse(request, record)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversed)
-	}
-	return result, ctx.Err()
+	return serviceOwner.Reverse(ctx, request, func(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+		return reverse(request, record)
+	})
 }
 
 func reverse(request schemaext.ReversalRequest, record schemaext.ChangeRecord) (schemaext.Reversal, error) {

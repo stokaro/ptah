@@ -5,11 +5,13 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var workloadOwner = ownerservice.On("ClickHouse workload entity", platform.ClickHouse)
 
 // WorkloadEntityService reverses changes to ClickHouse workload entities from
 // their captured operands. It performs no inspection. Its zero value is ready
@@ -30,37 +32,22 @@ type WorkloadEntityService struct{}
 // Errors and cancellation return no partial batch, and no input operand is
 // changed.
 func (WorkloadEntityService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: workload entity reversal requires a context", schemaext.ErrInvalidValue)
+	return workloadOwner.Reverse(ctx, request, reverseWorkloadChange)
+}
+
+func reverseWorkloadChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*chdiff.WorkloadEntity)
+	if !ok {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a ClickHouse workload entity change, got %T", schemaext.ErrInvalidValue, record.Value)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if err := chschema.ValidateWorkloadEntityRef(record.Subject); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	if request.Target != platform.ClickHouse {
-		return nil, fmt.Errorf("%w: ClickHouse workload entity reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
+	reversal, err := reverseWorkloadEntity(record, change)
+	if err != nil {
+		return schemaext.Reversal{}, fmt.Errorf("no reversal for ClickHouse workload entity %q: %w", record.Subject.Name.Source, err)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*chdiff.WorkloadEntity)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires a ClickHouse workload entity change, got %T", schemaext.ErrInvalidValue, record.Value)
-		}
-		if err := chschema.ValidateWorkloadEntityRef(record.Subject); err != nil {
-			return nil, err
-		}
-		reversal, err := reverseWorkloadEntity(record, change)
-		if err != nil {
-			return nil, fmt.Errorf("no reversal for ClickHouse workload entity %q: %w", record.Subject.Name.Source, err)
-		}
-		result = append(result, reversal)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return reversal, nil
 }
 
 func reverseWorkloadEntity(record schemaext.ChangeRecord, change *chdiff.WorkloadEntity) (schemaext.Reversal, error) {

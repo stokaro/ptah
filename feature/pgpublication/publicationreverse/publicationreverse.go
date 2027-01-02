@@ -8,11 +8,13 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgpublication/publicationcompare"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("PostgreSQL publication", platform.Postgres)
 
 // Service reconstructs the inverse of publication changes from their
 // operands. Its zero value is ready for concurrent use.
@@ -28,27 +30,7 @@ type Service struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation. ForwardState is a prediction, never inspection evidence.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reversal requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if platform.NormalizeDialect(request.Target) != platform.Postgres {
-		return nil, fmt.Errorf("%w: PostgreSQL publication reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		reversed, err := reverse(record)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversed)
-	}
-	return result, ctx.Err()
+	return serviceOwner.Reverse(ctx, request, reverse)
 }
 
 func reverse(record schemaext.ChangeRecord) (schemaext.Reversal, error) {

@@ -8,10 +8,10 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/normalize"
+	"ptah.run/internal/ownerservice"
 )
 
 // accessLimitation is what every row-security reversal leaves as it was: who
@@ -19,6 +19,8 @@ import (
 // reverse direction to keep saying so apart from whether the definition is
 // recoverable.
 const accessLimitation = "Restoring the previous row-security definition does not undo access the forward plan granted or withheld while it stood."
+
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL row-security", Serves: platform.IsPostgresFamily}
 
 // Service reconstructs the inverse of policy and table-switch changes from
 // their complete operands. Its zero value is ready for concurrent use.
@@ -35,30 +37,7 @@ type Service struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation. ForwardState is a prediction, never inspection evidence.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reversal requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return nil, fmt.Errorf("%w: PostgreSQL row-security reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		reversed, err := reverse(record)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversed)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return serviceOwner.Reverse(ctx, request, reverse)
 }
 
 func reverse(record schemaext.ChangeRecord) (schemaext.Reversal, error) {

@@ -267,10 +267,5 @@ func (m Model[D, O, C]) Convert(ctx context.Context, request schemaext.Conversio
 
 // Report counts each value of the requested representation once.
 func (m Model[D, O, C]) Report(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return m.Owner.Report(ctx, request, func(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
-		if err := m.Validate(as, value); err != nil {
-			return schemaext.ValueReport{}, err
-		}
-		return ownerservice.Count(m.Kind, m.Metric), nil
-	})
+	return ownerservice.Report(ctx, request, m.CountOnce(m.Kind, m.Metric))
 }
