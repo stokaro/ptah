@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/keyrelease"
 	"ptah.run/internal/sqlservercolumnchange"
 	"ptah.run/internal/tableref"
@@ -43,7 +44,7 @@ import (
 type columnChangeChecks struct {
 	drops     []ast.Node
 	readds    []ast.Node
-	dropped   map[difftypes.ConstraintIdentity]struct{}
+	dropped   constraintplan.Drops
 	renamed   map[difftypes.ConstraintIdentity]string
 	holders   []difftypes.ConstraintRemovalInfo
 	semantics identifier.Semantics
@@ -105,7 +106,7 @@ func (c columnChangeChecks) nameOf(table, name string) string {
 // on a rollback, so a rollback puts back what the forward plan left and its
 // own disables and validations restore the rest.
 func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChangeChecks {
-	plan := columnChangeChecks{dropped: make(map[difftypes.ConstraintIdentity]struct{}), renamed: make(map[difftypes.ConstraintIdentity]string)}
+	plan := columnChangeChecks{dropped: make(constraintplan.Drops), renamed: make(map[difftypes.ConstraintIdentity]string)}
 	if diff == nil || p.targetDialect() != platform.SQLServer {
 		return plan
 	}
@@ -134,7 +135,7 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 				GeneratedName:   held.GeneratedName,
 				CheckExpression: *held.CheckClause,
 			}))
-			plan.dropped[identity] = struct{}{}
+			plan.dropped.Claim(identity, "CHECK")
 			if removed[identity] {
 				continue
 			}
@@ -153,7 +154,7 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 		sqlservercolumnchange.DefaultNameHolders(p.targetDialect(), diff, semantics),
 	) {
 		identity := constraintscope.Identity(semantics, holder.TableName, holder.Name)
-		_, dropped := plan.dropped[identity]
+		dropped := plan.dropped.Has(identity, holder.Type)
 		_, listed := held[identity]
 		if !dropped && !listed {
 			held[identity] = struct{}{}
@@ -167,7 +168,7 @@ func (p *Planner) planColumnChangeChecks(diff *difftypes.SchemaDiff) columnChang
 			Name:       rename.TableName,
 			Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: rename.RenamedFrom, To: rename.Name}},
 		})
-		plan.dropped[constraintscope.Identity(semantics, rename.TableName, rename.RenamedFrom)] = struct{}{}
+		plan.dropped.Claim(constraintscope.Identity(semantics, rename.TableName, rename.RenamedFrom), rename.Type)
 	}
 	return plan
 }
@@ -330,7 +331,7 @@ func heldCheckAddition(table string, held catalog.Constraint, name string, disab
 func refuseTableColumnChangeDependents(
 	diff *difftypes.SchemaDiff,
 	table difftypes.TableDiff,
-	ahead map[difftypes.ConstraintIdentity]struct{},
+	ahead constraintplan.Drops,
 	semantics identifier.Semantics,
 ) error {
 	columns := sqlservercolumnchange.ColumnsOf(table, semantics)
@@ -396,7 +397,7 @@ func refuseDependent(table, column, kind, name string) error {
 func refuseKeyDependents(
 	table difftypes.TableDiff,
 	columns sqlservercolumnchange.Columns,
-	ahead map[difftypes.ConstraintIdentity]struct{},
+	ahead constraintplan.Drops,
 	semantics identifier.Semantics,
 ) error {
 	keyNames := make(map[string]bool)
@@ -406,7 +407,7 @@ func refuseKeyDependents(
 			continue
 		}
 		keyNames[strings.ToLower(held.Name)] = true
-		if _, dropped := ahead[constraintscope.Identity(semantics, table.TableName, held.Name)]; dropped {
+		if ahead.Has(constraintscope.Identity(semantics, table.TableName, held.Name), held.Type) {
 			continue
 		}
 		blocked := columns.IndexBlocked
@@ -562,16 +563,15 @@ func (p *Planner) releaseForeignKeysOverNameHolders(
 		}
 	}
 	for _, info := range diff.ForeignKeysRemovedWithTables {
-		if _, done := plan.dropped[info.Identity]; done || !keyed[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
+		if plan.dropped.Has(info.Identity, "FOREIGN KEY") || !keyed[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
 			continue
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
 			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
 		}))
-		plan.dropped[info.Identity] = struct{}{}
+		plan.dropped.Claim(info.Identity, "FOREIGN KEY")
 	}
 	return slices.DeleteFunc(holders, func(holder difftypes.ConstraintRemovalInfo) bool {
-		_, dropped := plan.dropped[holder.Identity]
-		return dropped
+		return plan.dropped.Has(holder.Identity, holder.Type)
 	})
 }

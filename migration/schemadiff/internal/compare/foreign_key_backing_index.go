@@ -25,7 +25,9 @@ import (
 // DROP INDEX, so a plan that removes a foreign key could not converge in one run.
 //
 // An index stays when the declaration holds it, when a foreign key the plan adds is
-// built on it, and when its table leaves anyway. A foreign key the plan keeps may
+// built on it, and when its table leaves anyway. The index of a UNIQUE constraint is
+// not the key's, whatever its name is: the constraint stays or leaves by its own
+// declaration. A foreign key the plan keeps may
 // stand on it too, and [ForeignKeyIndexesStaying] gives that key an index of its own.
 // It runs after the constraints are compared.
 func ForeignKeyBackingIndexesLeaving(
@@ -49,6 +51,7 @@ func ForeignKeyBackingIndexesLeaving(
 		removed[info.Identity] = true
 	}
 	declared := generatedIndexIdentities(desired, semantics)
+	uniques := uniqueConstraintIndexes(database, semantics)
 	for _, constraint := range database.Constraints {
 		if !strings.EqualFold(constraint.Type, "FOREIGN KEY") || !removed[constraintIdentity(constraint.QualifiedTableName(), constraint.Name, semantics)] {
 			continue
@@ -57,7 +60,7 @@ func ForeignKeyBackingIndexesLeaving(
 			ref := difftypes.IndexRef{Name: backing.Name, TableName: backing.QualifiedTableName()}
 			identity := indexscope.IdentityKeyWithSemantics(semantics, ref)
 			_, isDeclared := declared[identity]
-			if isDeclared || tableLeaves(diff, ref.TableName, semantics) || addedForeignKeyUses(diff, backing, semantics, described.IndexNaming) ||
+			if isDeclared || uniques[identity] || tableLeaves(diff, ref.TableName, semantics) || addedForeignKeyUses(diff, backing, semantics, described.IndexNaming) ||
 				columnsLeave(diff, backing, semantics) ||
 				slices.ContainsFunc(diff.IndexesRemoved, func(other difftypes.IndexRef) bool {
 					return indexscope.IdentityKeyWithSemantics(semantics, other) == identity
@@ -67,6 +70,19 @@ func ForeignKeyBackingIndexesLeaving(
 			diff.IndexesRemoved = append(diff.IndexesRemoved, ref)
 		}
 	}
+}
+
+// uniqueConstraintIndexes keys the index of each UNIQUE constraint of database,
+// which has the name of the constraint.
+func uniqueConstraintIndexes(database *catalog.Database, semantics identifier.Semantics) map[difftypes.IndexRef]bool {
+	indexes := make(map[difftypes.IndexRef]bool)
+	for _, constraint := range database.Constraints {
+		if strings.EqualFold(constraint.Type, "UNIQUE") {
+			ref := difftypes.IndexRef{Name: constraint.Name, TableName: constraint.QualifiedTableName()}
+			indexes[indexscope.IdentityKeyWithSemantics(semantics, ref)] = true
+		}
+	}
+	return indexes
 }
 
 // ForeignKeyBackingIndexesTakenOver writes the index the server built for a foreign

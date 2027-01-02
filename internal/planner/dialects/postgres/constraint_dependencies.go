@@ -13,7 +13,7 @@ func releaseRemovedForeignKeys(nodes []ast.Node, diff *difftypes.SchemaDiff) ([]
 	dropped := make(constraintplan.Drops)
 	for _, removal := range diff.ConstraintsRemoved {
 		if removal.Type == "FOREIGN KEY" && removal.TableName != "" && removal.Name != "" {
-			nodes = appendConstraintDrop(nodes, removal.TableName, removal.Name, removal.Identity, dropped)
+			nodes = appendConstraintDrop(nodes, removal.TableName, removal.Name, removal, dropped)
 		}
 	}
 	return nodes, dropped

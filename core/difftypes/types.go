@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/schemaprep"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/toposort"
@@ -4097,7 +4098,7 @@ func TableCreationFor(desired *schemamodel.Database, table schemamodel.Table, na
 		return TableCreationFrom(name, declaration, nil, nil)
 	}
 	key := table.QualifiedName()
-	graph := deporder.TableGraph(desired)
+	graph := deporder.TableGraph(desired, tablelookup.SessionScopeOf("", semantics))
 	return TableCreationFrom(name, declaration, graph.Dependencies[key], graph.SelfReferences[key])
 }
 
@@ -4150,7 +4151,7 @@ func TableCreationsFor(desired *schemamodel.Database, semantics identifier.Seman
 		}
 	}
 	members := tablemembers.New(desired, semantics)
-	graph := deporder.TableGraph(desired)
+	graph := deporder.TableGraph(desired, tablelookup.SessionScopeOf("", semantics))
 	creations := make(TableChanges, 0, len(names))
 	for _, name := range names {
 		if table := byName[name]; table != nil {

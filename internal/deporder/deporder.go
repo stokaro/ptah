@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/toposort"
 )
@@ -386,7 +387,9 @@ func StableReverseDependencySort(nodes []string, dependencies map[string][]strin
 }
 
 // TablesForCreate returns target tables in dependency order for CREATE TABLE
-// operations. It accepts either qualified or unqualified table names.
+// operations. It accepts either qualified or unqualified table names. The order
+// does not rest on how a target reads a reference; see
+// [schemamodel.TableGraph.Dependencies].
 func TablesForCreate(schema *schemamodel.Database, tableNames []string) []schemamodel.Table {
 	if schema == nil || len(tableNames) == 0 {
 		return nil
@@ -394,7 +397,7 @@ func TablesForCreate(schema *schemamodel.Database, tableNames []string) []schema
 
 	tablesByKey := mapTablesByQualifiedName(schema.Tables)
 	keys := tableKeysInInputOrder(schema.Tables, tableNames)
-	orderedKeys := toposort.Stable(keys, TableGraph(schema).Dependencies)
+	orderedKeys := toposort.Stable(keys, TableGraph(schema, tablelookup.Scope{}).Dependencies)
 
 	tables := make([]schemamodel.Table, 0, len(orderedKeys))
 	for _, key := range orderedKeys {
@@ -411,7 +414,7 @@ func TableDropOrder(tableNames []string, schema *schemamodel.Database) []string 
 	if schema == nil {
 		return append([]string(nil), tableNames...)
 	}
-	return TableDropOrderWithDependencies(tableNames, schema.Tables, TableGraph(schema).Dependencies)
+	return TableDropOrderWithDependencies(tableNames, schema.Tables, TableGraph(schema, tablelookup.Scope{}).Dependencies)
 }
 
 // TableDropOrderWithDependencies is [TableDropOrder] for a caller holding the

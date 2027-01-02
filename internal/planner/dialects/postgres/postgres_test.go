@@ -20,6 +20,7 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/planner/dialects/postgres"
+	"ptah.run/internal/tablelookup"
 )
 
 func TestPlanner_GenerateMigrationSQL_EnumsAdded(t *testing.T) {
@@ -1435,7 +1436,7 @@ func withDeclaredObjects(diff *difftypes.SchemaDiff, desired *schemamodel.Databa
 		completed.DeclaredTables = desired.Tables
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.TableGraph(desired).Dependencies
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired, tablelookup.Scope{}).Dependencies
 	}
 	if len(completed.DeclaredFunctions.Order) == 0 {
 		completed.DeclaredFunctions = difftypes.FunctionOrderingOf(desired)

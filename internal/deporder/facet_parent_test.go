@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/tablelookup"
 )
 
 // TestTableGraph_OrdersAPartitionAfterItsParent derives the edge from
@@ -34,7 +35,7 @@ func TestTableGraph_OrdersAPartitionAfterItsParent(t *testing.T) {
 				{StructName: "Events", Name: "events"},
 			}}
 
-			got := deporder.TableGraph(schema).Dependencies
+			got := deporder.TableGraph(schema, tablelookup.Scope{}).Dependencies
 
 			c.Assert(got["e1"], qt.DeepEquals, test.want)
 			c.Assert(got["events"], qt.HasLen, 0)

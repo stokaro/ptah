@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/tablelookup"
 )
 
 // TestTableGraph_OrdersASequenceCreatorFirst derives the edge
@@ -25,7 +26,7 @@ func TestTableGraph_OrdersASequenceCreatorFirst(t *testing.T) {
 		},
 	}
 
-	got := deporder.TableGraph(schema).Dependencies
+	got := deporder.TableGraph(schema, tablelookup.Scope{}).Dependencies
 
 	c.Assert(got["t_borrow"], qt.DeepEquals, []string{"app.t_owner"})
 	c.Assert(got["app.t_owner"], qt.HasLen, 0)

@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/objectlookup"
 	"ptah.run/internal/planner/columnchange"
+	"ptah.run/internal/planner/constraintplan"
 )
 
 // holdsOneKeyPerColumnList reports whether dialect's server holds one primary
@@ -50,11 +51,11 @@ var secondKeyRefusals = descriptortable.New(func(described descriptor.Dialect) s
 func (p *Planner) keyHolderDrops(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-	alreadyDropped map[difftypes.ConstraintIdentity]struct{},
-) ([]ast.Node, map[difftypes.ConstraintIdentity]struct{}) {
+	alreadyDropped constraintplan.Drops,
+) ([]ast.Node, constraintplan.Drops) {
 	holders := keyHolders{diff: diff, semantics: semantics, dropped: maps.Clone(alreadyDropped), hidden: make(map[string]bool)}
 	if holders.dropped == nil {
-		holders.dropped = make(map[difftypes.ConstraintIdentity]struct{})
+		holders.dropped = make(constraintplan.Drops)
 	}
 	if diff == nil || !holdsOneKeyPerColumnList(p.targetDialect()) {
 		return nil, holders.dropped
@@ -113,13 +114,13 @@ func (p *Planner) releaseForeignKeysOverHeldKeys(diff *difftypes.SchemaDiff, pla
 		}
 	}
 	for _, info := range diff.ForeignKeysRemovedWithTables {
-		if _, done := plan.dropped[info.Identity]; done || !keyed[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
+		if plan.dropped.Has(info.Identity, "FOREIGN KEY") || !keyed[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
 			continue
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
 			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
 		}))
-		plan.dropped[info.Identity] = struct{}{}
+		plan.dropped.Claim(info.Identity, "FOREIGN KEY")
 	}
 }
 
@@ -129,7 +130,7 @@ type keyHolders struct {
 	diff      *difftypes.SchemaDiff
 	semantics identifier.Semantics
 	// dropped are the removals a drop carries out.
-	dropped map[difftypes.ConstraintIdentity]struct{}
+	dropped constraintplan.Drops
 	// hidden are the table and column of each column key dropped by its
 	// column.
 	hidden map[string]bool
@@ -175,7 +176,7 @@ func (h keyHolders) removedOver(add difftypes.ConstraintAdditionInfo, observatio
 	var removals []difftypes.ConstraintRemovalInfo
 	for _, removal := range h.diff.ConstraintsRemoved {
 		removed := h.identity(removal.TableName, removal.Name, removal.Identity)
-		if _, done := h.dropped[removed]; done || removed == added ||
+		if h.dropped.Has(removed, removal.Type) || removed == added ||
 			!isKeyType(removal.Type) || !objectlookup.Same(add.TableName, removal.TableName, h.semantics) {
 			continue
 		}
@@ -185,7 +186,7 @@ func (h keyHolders) removedOver(add difftypes.ConstraintAdditionInfo, observatio
 		}
 		if slices.Equal(h.columnList(columns), list) {
 			removals = append(removals, removal)
-			h.dropped[removed] = struct{}{}
+			h.dropped.Claim(removed, removal.Type)
 		}
 	}
 	return removals
@@ -245,9 +246,9 @@ func (h keyHolders) columnStepDropsKey(table, column string) bool {
 func (p *Planner) columnKeysRestored(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-	alreadyDropped map[difftypes.ConstraintIdentity]struct{},
-) ([]ast.Node, map[difftypes.ConstraintIdentity]struct{}) {
-	dropped := make(map[difftypes.ConstraintIdentity]struct{})
+	alreadyDropped constraintplan.Drops,
+) ([]ast.Node, constraintplan.Drops) {
+	dropped := make(constraintplan.Drops)
 	if diff == nil || !holdsOneKeyPerColumnList(p.targetDialect()) {
 		return nil, dropped
 	}
@@ -263,7 +264,7 @@ func (p *Planner) columnKeysRestored(
 		}
 		column := semantics.ColumnIdentityKey(removal.Columns[0])
 		key := semantics.QualifiedTableIdentityKey(removal.TableName) + "\x00" + column
-		if _, done := alreadyDropped[identity]; done || seen[key] {
+		if alreadyDropped.Has(identity, removal.Type) || seen[key] {
 			continue
 		}
 		declaration, found := declaredHost(diff.DeclaredConstraintHosts, removal.TableName, semantics)
@@ -271,7 +272,7 @@ func (p *Planner) columnKeysRestored(
 			continue
 		}
 		seen[key] = true
-		dropped[identity] = struct{}{}
+		dropped.Claim(identity, removal.Type)
 		restored = append(restored, p.dropConstraintNode(removal), &ast.AlterTableNode{Name: removal.TableName, Operations: []ast.AlterOperation{
 			&ast.AddConstraintOperation{Constraint: ast.NewUniqueConstraint("", removal.Columns[0])},
 		}})

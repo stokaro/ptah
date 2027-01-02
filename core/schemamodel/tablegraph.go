@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/internal/sequenceorder"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/tablereference"
 	"ptah.run/internal/toposort"
 )
 
@@ -20,12 +21,21 @@ type TableGraph struct {
 	// create a sequence its defaults draw from. Every declared table has an
 	// entry, empty for a table that depends on none. A reference to a table the
 	// description does not declare is listed as it is written.
+	//
+	// No target is known here, so a reference without a schema is the table of
+	// that name in the schema of the table that holds the key, or else the only
+	// table of that name. A target that reads it in another schema creates the
+	// tables in the same order, because its foreign keys do not rest on it: they
+	// are added after every table, or checked first when a row is written.
 	Dependencies map[string][]string
 	// SelfReferences lists the foreign keys from a column of a table to the
 	// table itself. Such a key is no dependency, because a table cannot be
 	// created after itself, so it is planned on its own. A table-level FOREIGN
 	// KEY constraint is not listed: it keeps its own column lists, which
 	// [SelfReferencingFK] cannot hold, and is planned from the constraint.
+	//
+	// The reference is read as Dependencies reads it. [SelfReferencesOf] lists
+	// the keys as a target reads them.
 	SelfReferences map[string][]SelfReferencingFK
 }
 
@@ -36,15 +46,17 @@ type TableGraph struct {
 // and it does not change r. Both maps are the caller's. Derived twice from one
 // description they are equal, and the lists keep declaration order.
 func TableGraphOf(r *Database) TableGraph {
+	names := newTableNames(r.Tables)
 	graph := TableGraph{
 		Dependencies:   make(map[string][]string, len(r.Tables)),
-		SelfReferences: make(map[string][]SelfReferencingFK),
+		SelfReferences: selfReferences(r, names, names.referenced),
 	}
 	for _, table := range r.Tables {
 		graph.Dependencies[table.QualifiedName()] = make([]string, 0)
 	}
-	names := newTableNames(r.Tables)
-	graph.addFieldForeignKeys(r, names)
+	names.eachFieldForeignKey(r, func(table Table, field Field, reference string) {
+		graph.depend(table.QualifiedName(), names.referenced(table, reference))
+	})
 	graph.addConstraintForeignKeys(r, names)
 	graph.addFacetParents(r)
 	graph.addDeclaredDependencies(r)
@@ -63,11 +75,55 @@ func (g TableGraph) depend(table, dependency string) {
 	}
 }
 
-// addFieldForeignKeys reads the foreign keys of the fields, and of the embedded
-// columns r does not hold as fields yet.
-func (g TableGraph) addFieldForeignKeys(r *Database, names tableNames) {
+// SelfReferencesOf is [TableGraph.SelfReferences] of r for a target that reads
+// the reference of a foreign key in its own way. referenced returns the
+// qualified name of the table that reference names from table, or the reference
+// itself where it names no declared one. It does not change r, and the map is
+// the caller's.
+func SelfReferencesOf(r *Database, referenced func(table Table, reference string) string) map[string][]SelfReferencingFK {
+	return selfReferences(r, newTableNames(r.Tables), referenced)
+}
+
+func selfReferences(r *Database, names tableNames, referenced func(Table, string) string) map[string][]SelfReferencingFK {
+	references := make(map[string][]SelfReferencingFK)
+	names.eachFieldForeignKey(r, func(table Table, field Field, reference string) {
+		name := table.QualifiedName()
+		if referenced(table, reference) != name {
+			return
+		}
+		key := SelfReferencingFK{
+			FieldName:      field.Name,
+			Foreign:        field.Foreign,
+			ForeignKeyName: field.ForeignKeyName,
+			OnDelete:       field.OnDelete,
+			OnUpdate:       field.OnUpdate,
+			Deferrable:     field.Deferrable,
+			Initially:      field.Initially,
+			Match:          field.ForeignKeyMatch,
+			NotEnforced:    field.ForeignKeyNotEnforced,
+		}
+		// A column a description declares twice has one foreign key.
+		if !slices.ContainsFunc(references[name], key.SameConstraint) {
+			references[name] = append(references[name], key)
+		}
+	})
+	return references
+}
+
+// eachFieldForeignKey calls visit with each foreign key a field of r declares,
+// the table that holds the field and the table part of its reference. The
+// embedded columns r does not hold as fields yet come after its fields.
+func (n tableNames) eachFieldForeignKey(r *Database, visit func(table Table, field Field, reference string)) {
+	visitField := func(field Field) {
+		table := n.byStruct[field.StructName]
+		if field.Foreign == "" || table == nil {
+			return
+		}
+		reference, _, _ := strings.Cut(field.Foreign, "(")
+		visit(*table, field, reference)
+	}
 	for _, field := range r.Fields {
-		g.addFieldForeignKey(field, names)
+		visitField(field)
 	}
 	if len(r.EmbeddedFields) == 0 {
 		return
@@ -75,39 +131,8 @@ func (g TableGraph) addFieldForeignKeys(r *Database, names tableNames) {
 	materialized := fieldKeySet(r.Fields)
 	for _, field := range ProcessEmbeddedFields(r.EmbeddedFields, r.Fields) {
 		if _, present := materialized[fieldKeyFor(field)]; !present {
-			g.addFieldForeignKey(field, names)
+			visitField(field)
 		}
-	}
-}
-
-func (g TableGraph) addFieldForeignKey(field Field, names tableNames) {
-	if field.Foreign == "" {
-		return
-	}
-	referenced, _, _ := strings.Cut(field.Foreign, "(")
-	table := names.byStruct[field.StructName]
-	if table == nil {
-		return
-	}
-	name, target := table.QualifiedName(), names.referenced(*table, referenced)
-	if name != target {
-		g.depend(name, target)
-		return
-	}
-	reference := SelfReferencingFK{
-		FieldName:      field.Name,
-		Foreign:        field.Foreign,
-		ForeignKeyName: field.ForeignKeyName,
-		OnDelete:       field.OnDelete,
-		OnUpdate:       field.OnUpdate,
-		Deferrable:     field.Deferrable,
-		Initially:      field.Initially,
-		Match:          field.ForeignKeyMatch,
-		NotEnforced:    field.ForeignKeyNotEnforced,
-	}
-	// A column a description declares twice has one foreign key.
-	if !slices.ContainsFunc(g.SelfReferences[name], reference.SameConstraint) {
-		g.SelfReferences[name] = append(g.SelfReferences[name], reference)
 	}
 }
 
@@ -203,10 +228,9 @@ func sortTablesByDependencies(r *Database) {
 // first declaration wins for a struct and for an exact name.
 type tableNames struct {
 	byStruct, byQualifiedName map[string]*Table
-	// byBareName holds nil for a name more than one table has, which names no
-	// one of them.
-	byBareName map[string]*Table
-	owned      map[ownedTable]*Table
+	// named holds the tables of each name, whatever their schemas are.
+	named map[string][]*Table
+	owned map[ownedTable]*Table
 }
 
 // ownedTable is a table by the struct that declares it and its bare name.
@@ -216,7 +240,7 @@ func newTableNames(tables []Table) tableNames {
 	names := tableNames{
 		byStruct:        make(map[string]*Table, len(tables)),
 		byQualifiedName: make(map[string]*Table, len(tables)),
-		byBareName:      make(map[string]*Table, len(tables)),
+		named:           make(map[string][]*Table, len(tables)),
 		owned:           make(map[ownedTable]*Table, len(tables)),
 	}
 	for i := range tables {
@@ -230,11 +254,7 @@ func newTableNames(tables []Table) tableNames {
 		if owner := (ownedTable{table.StructName, table.Name}); names.owned[owner] == nil {
 			names.owned[owner] = table
 		}
-		if _, repeated := names.byBareName[table.Name]; repeated {
-			names.byBareName[table.Name] = nil
-		} else {
-			names.byBareName[table.Name] = table
-		}
+		names.named[table.Name] = append(names.named[table.Name], table)
 	}
 	return names
 }
@@ -256,13 +276,15 @@ func (n tableNames) owner(structName, tableName string) *Table {
 	if table := n.owned[ownedTable{structName, ref.Name}]; table != nil {
 		return table
 	}
-	return n.byBareName[ref.Name]
+	if tables := n.named[ref.Name]; len(tables) == 1 {
+		return tables[0]
+	}
+	return nil
 }
 
 // referenced is the qualified name of the table a foreign key of current
-// references. A name without a schema is the table of that name in current's
-// schema, or else the only table of that name in any schema. A reference no
-// table answers stays as it is written.
+// references, read with no target ([tablereference.Rules]). A reference no table
+// answers stays as it is written.
 func (n tableNames) referenced(current Table, reference string) string {
 	reference = strings.TrimSpace(reference)
 	ref, ok := tableref.Parse(reference)
@@ -272,11 +294,13 @@ func (n tableNames) referenced(current Table, reference string) string {
 	if ref.Qualified {
 		return QualifyTableName(ref.Schema, ref.Name)
 	}
-	if table := n.byQualifiedName[QualifyTableName(current.Schema, ref.Name)]; table != nil {
-		return table.QualifiedName()
+	tables := n.named[ref.Name]
+	schemas := make([]string, len(tables))
+	for i, table := range tables {
+		schemas[i] = table.Schema
 	}
-	if table := n.byBareName[ref.Name]; table != nil {
-		return table.QualifiedName()
+	if found := (tablereference.Rules{}).Resolve(schemas, current.Schema, ref); found >= 0 {
+		return tables[found].QualifiedName()
 	}
 	return reference
 }

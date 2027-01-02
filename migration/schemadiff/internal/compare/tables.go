@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/tableidentity"
+	"ptah.run/internal/tablelookup"
 	"ptah.run/internal/tablemembers"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/typechange"
@@ -138,7 +139,7 @@ func TablesAndColumnsWithTableContext(
 	diff.DeclaredForeignKeys = difftypes.ForeignKeyDeclarationsOf(desired)
 	// The declaration's dependency graph orders removals alongside tables that
 	// remain. Captured observations retain their own prior constraints.
-	graph := deporder.TableGraph(desired)
+	graph := deporder.TableGraph(desired, tablelookup.SessionScopeOf(dialect, semantics))
 	diff.DeclaredTableDependencies = graph.Dependencies
 	members := tablemembers.New(desired, semantics)
 	// The ordering inputs for creating functions: a body may call another
