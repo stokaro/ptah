@@ -2,6 +2,8 @@ package artifactstore_test
 
 import (
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -103,6 +105,25 @@ func TestReadDirectory_Limits_FailurePath(t *testing.T) {
 			c.Assert(server.Read(), qt.HasLen, 0)
 		})
 	}
+}
+
+// The objects of a directory have no checksum that Ptah asked for, which the
+// AWS client would log for each of them on standard error.
+func TestReadDirectory_LogsNothing(t *testing.T) {
+	c := qt.New(t)
+	captured, err := os.Create(filepath.Join(c.TempDir(), "stderr"))
+	c.Assert(err, qt.IsNil)
+	previous := os.Stderr
+	c.Cleanup(func() { os.Stderr = previous; c.Check(captured.Close(), qt.IsNil) })
+	os.Stderr = captured
+	server := blobtest.Start(c, blobtest.S3, map[string]string{"m/1.sql": "SELECT 1;"})
+
+	_, err = readDirectory(c, server.Reference("m"), roomy)
+
+	c.Assert(err, qt.IsNil)
+	written, err := os.ReadFile(captured.Name())
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(written), qt.Equals, "")
 }
 
 // A bucket has no empty directory, so nothing below the prefix is a mistake in

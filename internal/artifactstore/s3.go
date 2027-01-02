@@ -60,6 +60,9 @@ func openS3(ctx context.Context, ref Reference) (Bucket, error) {
 			options.BaseEndpoint = aws.String(endpoint)
 		}
 		options.UsePathStyle = pathStyle
+		// An object without a checksum is ordinary: Ptah did not write the files
+		// of a directory. The client logs a line for each one.
+		options.DisableLogOutputChecksumValidationSkipped = true
 	})
 	return &s3Bucket{client: client, bucket: ref.Bucket()}, nil
 }
