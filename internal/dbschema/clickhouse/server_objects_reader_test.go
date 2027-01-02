@@ -13,6 +13,7 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
@@ -22,6 +23,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
+	"ptah.run/internal/readscope"
 )
 
 // serverObjects is what a server answers about its settings profiles and named
@@ -214,6 +216,27 @@ func TestReaderReadSchema_ReadsNamedCollectionsOfAnOlderRelease(t *testing.T) {
 	c.Assert(schema.UnmodeledObjects[0].PropertyOf, qt.Equals, "named_collection")
 	c.Assert(schema.UnmodeledObjects[0].Reason, qt.Contains, "a configuration file of the server defines it")
 	c.Assert(schema.FeatureCoverage.Lookup(chcollection.Kind, chcollection.Ref("missing")).State, qt.Equals, schemaext.Complete)
+}
+
+// A collection the run created is none of a configuration file, whatever the
+// server shows of it.
+func TestReaderReadSchema_KnowsTheOriginOfACollectionTheRunCreated(t *testing.T) {
+	c := qt.New(t)
+	var sent []string
+	db := dbtest.Open(c, answerServerObjects(serverObjects{
+		columns: []string{"name", "collection"}, unchecked: &clickhousedriver.Exception{Code: 62, Name: "SYNTAX_ERROR"},
+		collections: func(salt string) [][]driver.Value {
+			return [][]driver.Value{{"created", "", "", []string{"k"}, []string{saltedDigestOf(salt, "v")}}, {"held", "", "", []string{"k"}, []string{saltedDigestOf(salt, "v")}}}
+		},
+	}, &sent))
+	ctx := readscope.RunCreated(c.Context(), func(subject objectidentity.ID) bool { return subject.Key() == chcollection.Ref("created").Key() })
+
+	schema, err := clickhouse.NewClickHouseReaderWithCapabilities(db.SQL, "analytics", "24.10.4.191", capability.ClickHouse24()).ReadSchemaContext(ctx)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(schema.FeatureObjects.Has(chcollection.Ref("created")), qt.IsTrue)
+	c.Assert(schema.UnmodeledObjects, qt.HasLen, 1)
+	c.Assert(schema.UnmodeledObjects[0].Name, qt.Equals, "held")
 }
 
 // The server lists only the collections an account may see and says nothing of

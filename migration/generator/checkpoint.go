@@ -616,7 +616,11 @@ func readCheckpointShadow(
 	// A snapshot describes the objects the replay built. The reader records
 	// pre-existing server objects separately from unread access catalog kinds.
 	kinds := opts.Runtime.Codecs().ServerObjectKinds()
-	readCtx, leftOut := readscope.Held(readscope.Snapshot(readscope.Authored(ctx)), heldSubjects(held, history, kinds))
+	subjects := heldSubjects(held)
+	readCtx := readscope.RunCreated(readscope.Snapshot(readscope.Authored(ctx)), func(subject objectidentity.ID) bool {
+		return !slices.ContainsFunc(subjects, func(other objectidentity.ID) bool { return other.Key() == subject.Key() })
+	})
+	readCtx, leftOut := readscope.Held(readCtx, slices.DeleteFunc(slices.Clone(subjects), func(subject objectidentity.ID) bool { return writes(history, kinds, subject) }))
 	var withheld *readscope.WithheldAccessCatalog
 	if !opts.Trust.Trusted && devclean.DevReplayRealm(conn.Info()) == devclean.ReplayRealmDatabase {
 		readCtx, withheld = readscope.AllowWithheldAccessCatalog(readCtx)
@@ -723,18 +727,21 @@ func historyText(migrations []*migrator.Migration) []string {
 
 // heldSubjects names the feature objects schema holds and the subjects its
 // coverage records, which a read describes without an object, such as a
-// ClickHouse workload entity of a form Ptah does not model. An object of the
-// whole server that history writes is none of them: a statement with IF NOT
-// EXISTS leaves the one the server held, and the schema it builds has it.
-func heldSubjects(schema *catalog.Database, history serverwide.Run, kinds []schemaext.ServerObjectKind) []objectidentity.ID {
+// ClickHouse workload entity of a form Ptah does not model.
+func heldSubjects(schema *catalog.Database) []objectidentity.ID {
 	subjects := schema.FeatureObjects.Refs()
 	for _, record := range schema.FeatureCoverage.SubjectRecords() {
 		subjects = append(subjects, record.Subject)
 	}
-	return slices.DeleteFunc(subjects, func(subject objectidentity.ID) bool {
-		index := slices.IndexFunc(kinds, func(kind schemaext.ServerObjectKind) bool { return kind.Model == schemaext.Kind(subject.Kind) })
-		return index >= 0 && history.Writes(kinds[index], subject)
-	})
+	return subjects
+}
+
+// writes reports an object of the whole server that history writes. The snapshot
+// has it even where the server held it: a statement with IF NOT EXISTS leaves
+// that one, and the schema the history builds has it.
+func writes(history serverwide.Run, kinds []schemaext.ServerObjectKind, subject objectidentity.ID) bool {
+	index := slices.IndexFunc(kinds, func(kind schemaext.ServerObjectKind) bool { return kind.Model == schemaext.Kind(subject.Kind) })
+	return index >= 0 && history.Writes(kinds[index], subject)
 }
 
 // withCarriedRows is the up body of a checkpoint carrying rows: the schema,

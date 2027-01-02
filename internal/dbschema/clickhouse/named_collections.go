@@ -36,9 +36,8 @@ const sqlSource = "SQL"
 // system.named_collections has the columns source and create_query in 26.12 and
 // not in 24.10, and only create_query shows which keys are overridable. Without
 // source nothing tells a collection of a configuration file from one a statement
-// created, so the read describes each and records that it does not know; see
-// [noteUnknownOrigin]. The
-// server lists a collection only to an account with SHOW NAMED COLLECTIONS on
+// created, so the read describes each and records that it does not know, unless
+// the run created it; see [noteUnknownOrigin]. The server lists a collection only to an account with SHOW NAMED COLLECTIONS on
 // it and gives no error for the others, so an account without that privilege on
 // every collection leaves the kind not inspected. It still describes the ones
 // it sees.
@@ -70,7 +69,7 @@ func (r *Reader) readNamedCollections(ctx context.Context, schema *catalog.Datab
 			return fmt.Errorf("clickhouse: read named collection %q: %w", row.name, err)
 		}
 		objects = append(objects, object)
-		if row.source == "" {
+		if row.source == "" && !readscope.CreatedByRun(ctx, ref) {
 			noteUnknownOrigin(schema, row.name)
 		}
 	}

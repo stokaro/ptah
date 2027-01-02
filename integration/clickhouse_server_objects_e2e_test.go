@@ -293,6 +293,28 @@ func TestReplayClickHouseNamedCollectionMigrationsE2E(t *testing.T) {
 	c.Assert(checkpoint.Stdout, qt.Contains, run.text("CREATE NAMED COLLECTION P_source AS "))
 }
 
+// TestCheckpointKnowsTheCollectionsOfItsHistoryE2E writes a checkpoint of a
+// migration that creates a collection. ClickHouse 24.10 does not show whether a
+// statement or a configuration file defines a collection, and the migration
+// answers it, so the run warns of nothing.
+func TestCheckpointKnowsTheCollectionsOfItsHistoryE2E(t *testing.T) {
+	for _, line := range clickHouseLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source")
+			run.env = append(run.env, "PTAH_SECRET_URL="+pingURL)
+			history := filepath.Dir(run.file(c, "history/0000000001_first.up.sql", "CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_URL;\n"))
+			run.file(c, "history/0000000001_first.down.sql", "DROP NAMED COLLECTION P_source;\n")
+
+			written := run.ptah(c, "migrations", "checkpoint", "--migrations-dir", history, "--shadow-db", run.url, "--trust-replay-sql", "--dry-run")
+
+			c.Assert(written.ExitCode, qt.Equals, 0, qt.Commentf("%s", written.Stderr))
+			c.Assert(written.Stdout, qt.Contains, run.text("CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_COLLECTION_"))
+			c.Assert(written.Stderr, qt.Not(qt.Contains), "is left out")
+		})
+	}
+}
+
 // TestReplayRefusesAnUnsetCollectionValueFirstE2E replays two migrations of which
 // the second reads a variable that is not set. Every command that replays them is
 // refused before the first one runs, so the dev server never holds the collection
