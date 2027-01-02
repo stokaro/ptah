@@ -6,9 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -70,11 +67,7 @@ mounted init script can create.`,
 // A container whose URL could not be written is removed, because the caller did
 // not get its password.
 func StartAndPrint(cmd *cobra.Command, rawURL, name string) error {
-	// A write to a closed pipe ends the process with SIGPIPE, and the container
-	// would stay. With a receiver for the signal the write fails instead.
-	closedPipe := make(chan os.Signal, 1)
-	signal.Notify(closedPipe, syscall.SIGPIPE)
-	defer signal.Stop(closedPipe)
+	defer failWritesToAClosedPipe()()
 	started, err := dbcontainer.Start(cmd.Context(), rawURL, name)
 	if err != nil {
 		return err
