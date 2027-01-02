@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/tablelookup"
 )
 
 func TestTablesForCreate_PreservesStructuralIdentity(t *testing.T) {
@@ -29,7 +30,7 @@ func TestTableGraph_PreservesStructuralIdentity(t *testing.T) {
 		{StructName: "Child", Name: "qualified_id", Type: "INTEGER", Foreign: "tenant.data(id)"},
 	}
 
-	dependencies := deporder.TableGraph(schema).Dependencies
+	dependencies := deporder.TableGraph(schema, tablelookup.Scope{}).Dependencies
 
 	c.Assert(dependencies["children"], qt.DeepEquals, []string{`"tenant.data"`, "tenant.data"})
 }

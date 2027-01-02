@@ -14,6 +14,7 @@ import (
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/planner/dialects/mysql"
+	"ptah.run/internal/tablelookup"
 )
 
 // mysqlFamilyDialects renders the same planner output through both renderers
@@ -833,10 +834,10 @@ func withDeclaredObjects(
 		completed.DeclaredTables = desired.Tables
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.TableGraph(desired).Dependencies
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired, tablelookup.Scope{}).Dependencies
 	}
 	if len(completed.DeclaredTableDependencies) == 0 {
-		completed.DeclaredTableDependencies = deporder.TableGraph(desired).Dependencies
+		completed.DeclaredTableDependencies = deporder.TableGraph(desired, tablelookup.Scope{}).Dependencies
 	}
 	if len(completed.DeclaredForeignKeys) == 0 {
 		completed.DeclaredForeignKeys = difftypes.ForeignKeyDeclarationsOf(desired)

@@ -211,11 +211,10 @@ comparator that produced it.
 Two kinds of temporary construct exist. Each has a condition that retires it;
 neither is permanent.
 
-**Package-local type aliases.** `compare`, `atlasfilter`, and the planners each
-alias `objectidentity.Key` under the name their call sites already used
-(`tableIdentity`, `columnIdentity`, `constraintHostKey`). They exist so the
-migration is a change of value and not a rename of several hundred lines at
-once.
+**Package-local type aliases.** `compare` and `atlasfilter` each alias
+`objectidentity.Key` under the name their call sites already used, such as
+`tableIdentity` and `columnIdentity`. They exist so the migration is a change of
+value and not a rename of several hundred lines at once.
 
 *Delete when* the package's call sites read naturally against the shared
 vocabulary — that is, when a reader of `compare` would not be surprised to see

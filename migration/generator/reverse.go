@@ -14,6 +14,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/tablelookup"
 )
 
 // reverseSchemaDiffWithPrior creates a reverse diff for generating down migrations with schema context.
@@ -313,7 +314,8 @@ func reverseSchemaDiffWithPrior(
 	// how a rollback of a DROP TABLE became unexecutable. This runs before the
 	// index-removal restorations are appended purely for readability: those are
 	// UNIQUE constraints, which the rule deliberately never drops.
-	dropReverseConstraintsRestoredByTableCreation(reversed, diff.ConstraintsRemoved, prior)
+	dropReverseConstraintsRestoredByTableCreation(reversed, diff.ConstraintsRemoved, prior,
+		tablelookup.SessionScopeOf(dialect, reversed.EffectiveIdentifierSemantics(dialect)))
 	indexAdditions, constraintRestorations := reverseIndexRemovals(diff, dbSchema, prior)
 	// The definitions come from the PRE-CHANGE database: this direction
 	// re-creates the indexes the change dropped, and an index the declaration
@@ -518,7 +520,7 @@ func priorTableDependencies(prior *schemamodel.Database) map[string][]string {
 	if prior == nil {
 		return nil
 	}
-	return deporder.TableGraph(prior).Dependencies
+	return deporder.TableGraph(prior, tablelookup.Scope{}).Dependencies
 }
 
 // priorIndexChanges pairs each reference with the declaration the pre-change

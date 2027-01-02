@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/generator"
@@ -218,11 +219,7 @@ func TestPlannerColumnLookupDoesNotGuessBetweenSchemas(t *testing.T) {
 			"postgres",
 		)
 
-		c.Assert(err, qt.IsNil)
-		c.Assert(
-			containsStatement(statements, "ADD COLUMN"),
-			qt.IsFalse,
-			qt.Commentf("plan:\n%s", strings.Join(statements, "\n")),
-		)
+		c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+		c.Assert(statements, qt.HasLen, 0)
 	})
 }

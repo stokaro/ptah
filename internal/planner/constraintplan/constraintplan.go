@@ -15,7 +15,9 @@
 package constraintplan
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
@@ -27,23 +29,40 @@ import (
 )
 
 // Drops is the constraints a plan has dropped.
-type Drops map[difftypes.ConstraintIdentity]struct{}
+type Drops map[heldConstraint]struct{}
 
-// Claim records that the plan drops the constraint, and reports whether it had
-// not dropped it before. Several steps can have a reason to drop one
-// constraint. The server refuses a second drop, or takes it for the constraint
-// the plan has added since.
-func (d Drops) Claim(constraint difftypes.ConstraintIdentity) bool {
-	if d.Has(constraint) {
+// heldConstraint is a constraint a database holds. A name of a table does not
+// say which one alone: a table of MySQL holds a foreign key, a CHECK and a key
+// under one name, and each has to be dropped.
+type heldConstraint struct {
+	identity difftypes.ConstraintIdentity
+	kind     string
+}
+
+func heldConstraintOf(identity difftypes.ConstraintIdentity, constraintType string) heldConstraint {
+	kind := strings.ToUpper(strings.TrimSpace(constraintType))
+	if kind == "PRIMARY KEY" || kind == "UNIQUE" {
+		// Both are an index under the name of the constraint.
+		kind = "KEY"
+	}
+	return heldConstraint{identity: identity, kind: kind}
+}
+
+// Claim records that the plan drops the constraint of that type, as a diff
+// writes it, and reports whether it had not dropped it before. Several steps can
+// have a reason to drop one constraint. The server refuses a second drop, or
+// takes it for the constraint the plan has added since.
+func (d Drops) Claim(identity difftypes.ConstraintIdentity, constraintType string) bool {
+	if d.Has(identity, constraintType) {
 		return false
 	}
-	d[constraint] = struct{}{}
+	d[heldConstraintOf(identity, constraintType)] = struct{}{}
 	return true
 }
 
-// Has reports whether the plan has dropped the constraint.
-func (d Drops) Has(constraint difftypes.ConstraintIdentity) bool {
-	_, dropped := d[constraint]
+// Has reports whether the plan has dropped the constraint of that type.
+func (d Drops) Has(identity difftypes.ConstraintIdentity, constraintType string) bool {
+	_, dropped := d[heldConstraintOf(identity, constraintType)]
 	return dropped
 }
 
@@ -61,13 +80,13 @@ type State struct {
 	// Dropped is the constraints the plan has dropped so far.
 	Dropped Drops
 
-	removed map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo
+	removed map[difftypes.ConstraintIdentity][]difftypes.ConstraintRemovalInfo
 	planned map[plannedName]struct{}
 }
 
 // plannedName is a constraint name folded for the target, apart for foreign
-// keys, which a plan adds after every other kind. An addition is looked up by
-// it, not by its identity: a diff can carry a record of the name alone beside
+// keys, whose names MySQL keeps apart from the others. An addition is looked up
+// by it, not by its identity: a diff can carry a record of the name alone beside
 // the one that describes the constraint.
 type plannedName struct {
 	name       string
@@ -81,27 +100,52 @@ func New(diff *difftypes.SchemaDiff, dialect string) State {
 	state := State{
 		Semantics: diff.EffectiveIdentifierSemantics(dialect),
 		Dropped:   make(Drops),
-		removed:   make(map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved)),
+		removed:   make(map[difftypes.ConstraintIdentity][]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved)),
 		planned:   make(map[plannedName]struct{}, len(diff.ConstraintsAdded)),
 	}
 	for _, removal := range diff.ConstraintsRemoved {
-		state.removed[removal.Identity] = removal
+		state.removed[removal.Identity] = append(state.removed[removal.Identity], removal)
 	}
 	return state
 }
 
-// Replaced returns the constraint addition replaces under its own name, and
-// reports whether there is one. An addition that replaces nothing has nothing
-// to drop.
-func (s State) Replaced(addition difftypes.ConstraintAdditionInfo) (difftypes.ConstraintRemovalInfo, bool) {
-	removal, found := s.removed[addition.Identity]
-	return removal, found
+// Replaced returns the removed constraints that hold the name of addition on its
+// table, the one of its own type first. The step that plans the addition drops
+// them, and the step that drops what the schema no longer has leaves them alone.
+// An addition that replaces nothing has nothing to drop.
+func (s State) Replaced(addition difftypes.ConstraintAdditionInfo) []difftypes.ConstraintRemovalInfo {
+	own := heldConstraintOf(addition.Identity, addition.Type)
+	replaced := slices.Clone(s.removed[addition.Identity])
+	slices.SortStableFunc(replaced, func(a, b difftypes.ConstraintRemovalInfo) int {
+		return cmp.Compare(otherKind(a, own), otherKind(b, own))
+	})
+	return replaced
+}
+
+// otherKind ranks a removal of another type than own behind one of its type.
+func otherKind(removal difftypes.ConstraintRemovalInfo, own heldConstraint) int {
+	if heldConstraintOf(removal.Identity, removal.Type) == own {
+		return 0
+	}
+	return 1
 }
 
 // MarkPlanned records that a step has planned addition, or has said in the plan
 // why the target cannot hold it.
 func (s State) MarkPlanned(addition difftypes.ConstraintAdditionInfo) {
 	s.planned[s.plannedName(addition)] = struct{}{}
+}
+
+// isPlanned reports whether a step planned a constraint under the name of
+// addition: one of its type, or any where addition does not state its type.
+func (s State) isPlanned(addition difftypes.ConstraintAdditionInfo) bool {
+	name := s.plannedName(addition)
+	_, planned := s.planned[name]
+	if !planned && strings.TrimSpace(addition.Type) == "" {
+		name.foreignKey = true
+		_, planned = s.planned[name]
+	}
+	return planned
 }
 
 func (s State) plannedName(addition difftypes.ConstraintAdditionInfo) plannedName {
@@ -121,7 +165,7 @@ func (s State) plannedName(addition difftypes.ConstraintAdditionInfo) plannedNam
 // (stokaro/ptah#2315).
 func (s State) RefuseUnplanned(additions difftypes.ConstraintAdditions, dialect string) error {
 	for _, addition := range additions {
-		if _, planned := s.planned[s.plannedName(addition)]; planned {
+		if s.isPlanned(addition) {
 			continue
 		}
 		message := fmt.Sprintf(

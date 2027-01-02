@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/indexscope"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/keyrelease"
 )
 
@@ -124,7 +125,7 @@ func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementK
 	return keys
 }
 
-func (k autoIncrementKeys) primaryKeysDroppedByStopping(diff *difftypes.SchemaDiff, dialect string) map[difftypes.ConstraintIdentity]struct{} {
+func (k autoIncrementKeys) primaryKeysDroppedByStopping(diff *difftypes.SchemaDiff, dialect string) constraintplan.Drops {
 	released := keyrelease.PrimaryKeysBehindAutoIncrement(diff, dialect)
 	released.Constraints = slices.DeleteFunc(released.Constraints, func(drop difftypes.ConstraintRemovalInfo) bool {
 		return k.stopsWithPrimary[k.tableKey(drop.TableName)]
@@ -414,7 +415,7 @@ func (p *Planner) droppedWithRemoval(
 		if key.primary {
 			return !ahead(key)
 		}
-		_, own := withColumn[constraintscope.Identity(keys.semantics, key.ref.TableName, key.ref.Name)]
+		own := withColumn.Has(constraintscope.Identity(keys.semantics, key.ref.TableName, key.ref.Name), "UNIQUE")
 		return own || len(keys.removalsNamed(diff, table.TableName, key.ref.Name)) == 0
 	}) {
 		return nil, true
@@ -663,11 +664,11 @@ func (k autoIncrementKeys) dropsConstraint(info difftypes.ConstraintRemovalInfo)
 
 // droppedConstraints keys the UNIQUE constraints of diff these statements drop, which the
 // constraint removals leave out.
-func (k autoIncrementKeys) droppedConstraints(diff *difftypes.SchemaDiff) map[difftypes.ConstraintIdentity]struct{} {
-	dropped := make(map[difftypes.ConstraintIdentity]struct{})
+func (k autoIncrementKeys) droppedConstraints(diff *difftypes.SchemaDiff) constraintplan.Drops {
+	dropped := make(constraintplan.Drops)
 	for _, info := range diff.ConstraintsRemoved {
 		if k.dropsConstraint(info) {
-			dropped[constraintscope.Identity(k.semantics, info.TableName, info.Name)] = struct{}{}
+			dropped.Claim(constraintscope.Identity(k.semantics, info.TableName, info.Name), info.Type)
 		}
 	}
 	return dropped

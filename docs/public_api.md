@@ -550,6 +550,9 @@ cannot order.
 is created after and which foreign keys reference their own table. It changes
 nothing and needs no `Finalize`. `BuildDependencyGraph` stores its result, and
 `SelfReferencingFK.SameConstraint` says when two such keys are one.
+It knows no target, so it reads a reference without a schema as a table of the
+same schema first. `schemamodel.SelfReferencesOf` lists the keys a table has on
+itself by the reading its caller passes, such as the one of a search path.
 
 The `Changes` maps of a `difftypes` modification hold each change as one text,
 `old -> new`. `difftypes.ChangeText` writes it and `difftypes.CutChange` reads
@@ -5852,6 +5855,8 @@ so resolving `parents` to `app.parents` needs the declared list rather than
 anything a per-entry operand could carry. A `TableCreation` carries the columns
 whose references become constraints and the self-references the declaration
 recorded for it; this is the other half.
+The PostgreSQL and MySQL planners refuse a diff that adds a column to a table
+this list does not hold with `ptaherr.ErrInvalidSchemaDiff`.
 
 `TableCreationsFor` computes dependencies once per batch. For an existing
 snapshot, `TableCreationFrom` takes ownership of the supplied table declaration

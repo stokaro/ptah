@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/feature/pgtype"
@@ -223,54 +224,41 @@ func TestPlannerWritesNoDDLForARelationTheSchemaDoesNotDeclare(t *testing.T) {
 		},
 	}
 
-	tests := []struct {
-		name        string
-		desired     *schemamodel.Database
-		diff        *difftypes.SchemaDiff
-		unwantedSQL string
-	}{
-		{
-			name:    "a column addition on a table declared in another schema",
-			desired: reportingUsers,
-			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
-				TableName:    "app.users",
-				ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "note", Type: "TEXT"}},
-			}}},
-			unwantedSQL: "ADD COLUMN",
-		},
-		{
-			name:    "a foreign key of an added column on a table declared in another schema",
-			desired: reportingUsers,
-			diff: &difftypes.SchemaDiff{DeclaredTables: reportingUsers.Tables, TablesModified: []difftypes.TableDiff{{
-				TableName:    "app.users",
-				ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "parent_id", Type: "INTEGER", Foreign: "users(id)"}},
-			}}},
-			unwantedSQL: "FOREIGN KEY",
-		},
-		{
-			name:    "a column modification on a table declared in another schema",
-			desired: reportingUsers,
-			diff: &difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
+	t.Run("a column modification on a table declared in another schema", func(t *testing.T) {
+		c := qt.New(t)
+		statements, err := planner.GenerateSchemaDiffSQLStatements(
+			context.Background(), builtintest.Runtime(),
+			&difftypes.SchemaDiff{DeclaredTables: reportingUsers.Tables, TablesModified: []difftypes.TableDiff{{
 				TableName: "app.users",
 				ColumnsModified: []difftypes.ColumnDiff{{
 					ColumnName: "note",
 					Changes:    map[string]string{"type": "varchar(10) -> TEXT"},
 				}},
-			}}},
-			unwantedSQL: "ALTER COLUMN",
-		},
-	}
+			}}}, "postgres",
+		)
+		c.Assert(err, qt.IsNil)
+		plan := strings.Join(statements, "\n")
+		c.Assert(plan, qt.Not(qt.Contains), "ALTER COLUMN", qt.Commentf("plan:\n%s", plan))
+	})
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+	// Without the column there is nothing left of the change, so the plan is
+	// refused rather than empty.
+	for name, declared := range map[string][]schemamodel.Table{
+		"an addition on a table declared in another schema": reportingUsers.Tables,
+		"an addition with no declared table":                nil,
+	} {
+		t.Run(name, func(t *testing.T) {
 			c := qt.New(t)
 			statements, err := planner.GenerateSchemaDiffSQLStatements(
 				context.Background(), builtintest.Runtime(),
-				test.diff, "postgres",
+				&difftypes.SchemaDiff{DeclaredTables: declared, TablesModified: []difftypes.TableDiff{{
+					TableName:    "app.users",
+					ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "parent_id", Type: "INTEGER", Foreign: "users(id)"}},
+				}}}, "postgres",
 			)
-			c.Assert(err, qt.IsNil)
-			plan := strings.Join(statements, "\n")
-			c.Assert(plan, qt.Not(qt.Contains), test.unwantedSQL, qt.Commentf("plan:\n%s", plan))
+			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+			c.Assert(err, qt.ErrorMatches, `.*column "parent_id" is added to table "app.users", which the diff does not declare.*`)
+			c.Assert(statements, qt.HasLen, 0)
 		})
 	}
 }

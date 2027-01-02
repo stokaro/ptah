@@ -592,10 +592,10 @@ func sequenceName(schema, name string) string {
 // that a new view reads is created ahead of the view, before the table goes.
 // A constraint ahead lists is left out: it goes ahead of the views
 // ([Planner.constraintsDroppedAhead]), so nothing has to wait for it.
-func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead map[difftypes.ConstraintIdentity]struct{}) schemaNames {
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead constraintplan.Drops) schemaNames {
 	freed := newSchemaNames(builder)
 	for _, removal := range diff.ConstraintsRemoved {
-		if _, early := ahead[removal.Identity]; !early {
+		if !ahead.Has(removal.Identity, removal.Type) {
 			freed.add(removal.TableName, removal.Name)
 		}
 	}
@@ -638,7 +638,7 @@ func listedPrimaryKey(constraint catalog.Constraint) bool {
 // read-ahead span then contradict, and the plan is refused with "no order
 // creates synonym dbo.s before its reader", for a CHECK and for a foreign key
 // alike (stokaro/ptah#7462).
-func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[difftypes.ConstraintIdentity]struct{} {
+func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) constraintplan.Drops {
 	if !p.sharesConstraintNamespace() || diff == nil {
 		return nil
 	}
@@ -651,7 +651,7 @@ func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[diffty
 	for _, name := range diff.TablesRemoved.Names() {
 		dropped[builder.Table(name).Key()] = true
 	}
-	ahead := make(map[difftypes.ConstraintIdentity]struct{})
+	ahead := make(constraintplan.Drops)
 	for _, removal := range diff.ConstraintsRemoved {
 		kind := strings.TrimSpace(removal.Type)
 		if !strings.EqualFold(kind, "CHECK") && !strings.EqualFold(kind, "FOREIGN KEY") || removal.TableName == "" ||
@@ -664,7 +664,7 @@ func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[diffty
 			may, _ := names.holds(holder)
 			return may
 		}) {
-			ahead[removal.Identity] = struct{}{}
+			ahead.Claim(removal.Identity, removal.Type)
 		}
 	}
 	return ahead
@@ -680,8 +680,8 @@ func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[diffty
 func (p *Planner) dropConstraintsAhead(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	ahead map[difftypes.ConstraintIdentity]struct{},
-	already ...map[difftypes.ConstraintIdentity]struct{},
+	ahead constraintplan.Drops,
+	already ...constraintplan.Drops,
 ) []ast.Node {
 	if len(ahead) == 0 {
 		return result
@@ -691,7 +691,7 @@ func (p *Planner) dropConstraintsAhead(
 		maps.Copy(dropped, set)
 	}
 	for _, removal := range diff.ConstraintsRemoved {
-		if _, early := ahead[removal.Identity]; early {
+		if ahead.Has(removal.Identity, removal.Type) {
 			result = p.appendConstraintDrop(result, removal, dropped)
 		}
 	}

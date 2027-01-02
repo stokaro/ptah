@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/constraintscope"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/keyrelease"
 )
 
@@ -35,7 +36,7 @@ type columnKeyHolders struct {
 func (p *Planner) columnKeyHoldersOf(
 	diff *difftypes.SchemaDiff,
 	found keyrelease.Releases,
-	dropped map[difftypes.ConstraintIdentity]struct{},
+	dropped constraintplan.Drops,
 ) columnKeyHolders {
 	holders := columnKeyHolders{
 		semantics: diff.EffectiveIdentifierSemantics(p.targetDialect()),
@@ -80,7 +81,7 @@ func (h columnKeyHolders) key(table, column string) string {
 func (h columnKeyHolders) foreignKeyStandsOn(
 	table difftypes.TableDiff,
 	name string,
-	dropped map[difftypes.ConstraintIdentity]struct{},
+	dropped constraintplan.Drops,
 ) bool {
 	columns := h.columnsOf(table, name)
 	if len(columns) == 0 {
@@ -90,7 +91,7 @@ func (h columnKeyHolders) foreignKeyStandsOn(
 		if !strings.EqualFold(constraint.Type, "FOREIGN KEY") {
 			return false
 		}
-		if _, gone := dropped[constraintscope.Identity(h.semantics, table.TableName, constraint.Name)]; gone {
+		if dropped.Has(constraintscope.Identity(h.semantics, table.TableName, constraint.Name), constraint.Type) {
 			return false
 		}
 		keyColumns := constraint.ColumnNamesOrDefault()

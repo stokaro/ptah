@@ -1061,9 +1061,10 @@ jobs:
             </users>
           </clickhouse>
           XML
+          # docker cp keeps the mode, and one of the images has no chmod.
+          chmod 0644 "$config"
           for container in "${{ job.services.clickhouse.id }}" "${{ job.services['clickhouse-legacy'].id }}"; do
             docker cp "$config" "$container:/etc/clickhouse-server/users.d/named-collections.xml"
-            docker exec "$container" chmod 0644 /etc/clickhouse-server/users.d/named-collections.xml
             for query in "SYSTEM RELOAD CONFIG" "CREATE NAMED COLLECTION ptah_probe AS k = 'v'" "DROP NAMED COLLECTION ptah_probe"; do
               docker exec "$container" clickhouse-client --user ptah_user --password ptah_password --query "$query"
             done

@@ -227,7 +227,7 @@ func respelledColumn(table, added, removed string) difftypes.SchemaDiff {
 		TableName:      table,
 		ColumnsAdded:   difftypes.ColumnChanges{{Name: added, Type: "TEXT", Nullable: true}},
 		ColumnsRemoved: difftypes.ColumnChanges{{Name: removed, Type: "TEXT", Nullable: true}},
-	}}}
+	}}, DeclaredTables: []schemamodel.Table{{Name: table}}}
 }
 
 // A database an older Ptah built from `CREATE TABLE été` holds the quoted

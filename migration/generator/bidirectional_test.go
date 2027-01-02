@@ -1011,6 +1011,8 @@ func planMySQLBidirectional(
 	desired *schemamodel.Database,
 	current *catalog.Database,
 ) (*generator.BidirectionalSchemaPlan, error) {
+	// A comparison carries the declared tables with the diff.
+	diff.DeclaredTables = desired.Tables
 	return generator.PlanBidirectionalSchemaDiff(context.Background(),
 		generator.BidirectionalSchemaPlanOptions{Runtime: builtintest.Runtime(), Diff: diff,
 			DesiredSchema: desired,

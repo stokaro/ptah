@@ -77,6 +77,9 @@ type Planner struct {
 	// it, which the renderer writes and a descriptive comment node cannot
 	// stand in for.
 	statements planext.StatementStyle
+	// namesakeChecks is the CHECKs of the plan that share their name on their
+	// table with a constraint of another kind; see [checksWithNamesakes].
+	namesakeChecks map[difftypes.ConstraintIdentity]bool
 }
 
 // WithStatementStyle returns a copy of the planner that spells its statements
@@ -1608,7 +1611,7 @@ type affectedForeignKey struct {
 type columnTypeForeignKeyPlan struct {
 	drops   []ast.Node
 	readds  []ast.Node
-	dropped map[difftypes.ConstraintIdentity]struct{}
+	dropped constraintplan.Drops
 }
 
 // planColumnTypeForeignKeyChanges determines which foreign keys a column change
@@ -1636,7 +1639,7 @@ type columnTypeForeignKeyPlan struct {
 //     on an unchanged key. This planner owns both the pre-drop and the
 //     post-MODIFY re-add.
 func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) columnTypeForeignKeyPlan {
-	plan := columnTypeForeignKeyPlan{dropped: make(map[difftypes.ConstraintIdentity]struct{})}
+	plan := columnTypeForeignKeyPlan{dropped: make(constraintplan.Drops)}
 	if diff == nil {
 		return plan
 	}
@@ -1662,7 +1665,7 @@ func (p *Planner) planColumnTypeForeignKeyChanges(diff *difftypes.SchemaDiff) co
 			drop = serverNamed.removal(fk.table, held)
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(drop))
-		plan.dropped[constraintscope.Identity(semantics, fk.table, fk.name)] = struct{}{}
+		plan.dropped.Claim(constraintscope.Identity(semantics, fk.table, fk.name), drop.Type)
 	}
 	heldDisabled := p.heldDisabledConstraints(diff, semantics)
 	scope := tablelookup.ScopeOf(p.targetDialect(), semantics.DefaultSchema)
@@ -1897,14 +1900,14 @@ func (p *Planner) releaseForeignKeysOverMovedKeys(diff *difftypes.SchemaDiff, pl
 	for _, info := range diff.ForeignKeysRemovedWithTables {
 		foreign := semantics.QualifiedTableIdentityKey(info.ForeignTable)
 		host := semantics.QualifiedTableIdentityKey(info.TableName)
-		if _, done := plan.dropped[info.Identity]; done ||
+		if plan.dropped.Has(info.Identity, "FOREIGN KEY") ||
 			(!losesKey[foreign] && !losesColumn[foreign] && !losesColumn[host] && !dropsKeyIndexEarly[host]) {
 			continue
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
 			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
 		}))
-		plan.dropped[info.Identity] = struct{}{}
+		plan.dropped.Claim(info.Identity, "FOREIGN KEY")
 	}
 }
 
@@ -1937,13 +1940,13 @@ func (p *Planner) releaseForeignKeysOverDroppedKeys(diff *difftypes.SchemaDiff, 
 		}
 	}
 	for _, info := range diff.ForeignKeysRemovedWithTables {
-		if _, done := plan.dropped[info.Identity]; done || !losesKey[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
+		if plan.dropped.Has(info.Identity, "FOREIGN KEY") || !losesKey[semantics.QualifiedTableIdentityKey(info.ForeignTable)] {
 			continue
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
 			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
 		}))
-		plan.dropped[info.Identity] = struct{}{}
+		plan.dropped.Claim(info.Identity, "FOREIGN KEY")
 	}
 }
 
@@ -1974,14 +1977,14 @@ func (p *Planner) releaseForeignKeysOverColumnKeyDrops(diff *difftypes.SchemaDif
 		}
 	}
 	for _, info := range diff.ForeignKeysRemovedWithTables {
-		if _, done := plan.dropped[info.Identity]; done || len(info.ForeignColumns) != 1 ||
+		if plan.dropped.Has(info.Identity, "FOREIGN KEY") || len(info.ForeignColumns) != 1 ||
 			!losesKey[semantics.QualifiedTableIdentityKey(info.ForeignTable)][semantics.ColumnIdentityKey(info.ForeignColumns[0])] {
 			continue
 		}
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
 			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
 		}))
-		plan.dropped[info.Identity] = struct{}{}
+		plan.dropped.Claim(info.Identity, "FOREIGN KEY")
 	}
 }
 
@@ -2752,6 +2755,12 @@ func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseDropWithoutCreate(diff); err != nil {
 		return err
 	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	if err := columnchange.RefuseUndeclared(diff, p.targetDialect(), func(table string) bool {
+		return findGeneratedTable(diff.DeclaredTables, table, semantics) != nil
+	}); err != nil {
+		return err
+	}
 	return p.validateSequenceChanges(diff)
 }
 
@@ -2784,6 +2793,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if err != nil {
 		return nil, err
 	}
+	planning := *p
+	planning.namesakeChecks = checksWithNamesakes(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
+	p = &planning
 	var result []ast.Node
 
 	if err := p.refuseUnplannable(diff); err != nil {
@@ -2969,7 +2981,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	// pre-MODIFY drop was already emitted at step 4, and the keys
 	// DroppedWithColumns finds the drop of a key step 4.7 took with its column, and
 	// released the drop of a key step 4a took ahead of the column changes.
-	alreadyDropped := make(map[difftypes.ConstraintIdentity]struct{}, len(fkPlan.dropped))
+	alreadyDropped := make(constraintplan.Drops, len(fkPlan.dropped))
 	maps.Copy(alreadyDropped, fkPlan.dropped)
 	maps.Copy(alreadyDropped, checks.dropped)
 	maps.Copy(alreadyDropped, constraintsAhead)
@@ -3001,7 +3013,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		return nil, err
 	}
 	for _, leftover := range leftovers {
-		alreadyDropped[leftover.Identity] = struct{}{}
+		alreadyDropped.Claim(leftover.Identity, leftover.Type)
 	}
 	validated := len(result)
 	result = validateConstraints(result, diff)
@@ -3338,7 +3350,7 @@ func (p *Planner) removeMaterializedViews(result []ast.Node, diff *difftypes.Sch
 func (p *Planner) addNewConstraints(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	bracketDropped map[difftypes.ConstraintIdentity]struct{},
+	bracketDropped constraintplan.Drops,
 	leftovers []difftypes.ConstraintRemovalInfo,
 	releasedIndexes map[difftypes.IndexRef]struct{},
 	taken *takeoverLedger,
@@ -3464,7 +3476,7 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		// name's removal to this step.
 		// A key renamed ahead of the column changes, where it held the name a
 		// CHECK comes back under, is renamed once ([Planner.planColumnChangeChecks]).
-		if add.RenamedFrom != "" && state.Dropped.Has(constraintscope.Identity(state.Semantics, add.TableName, add.RenamedFrom)) {
+		if add.RenamedFrom != "" && state.Dropped.Has(constraintscope.Identity(state.Semantics, add.TableName, add.RenamedFrom), add.Type) {
 			state.MarkPlanned(add)
 			continue
 		}
@@ -3479,7 +3491,7 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 		alter := withTakeovers(add.TableName, state.taken.drops(add.Replaces), &ast.AddConstraintOperation{
 			Constraint: p.primaryKeyAdditionNode(diff, add),
 		})
-		if info, modified := state.Replaced(add); modified {
+		for _, info := range state.Replaced(add) {
 			result = p.dropReplacedPrimaryKey(result, alter, info, state)
 		}
 		if len(alter.OneStatement) > 0 {
@@ -3529,7 +3541,7 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 		// For a modification, emit the DROP FOREIGN KEY from this exact host
 		// table before its re-add — only when this host's (table, name) is in
 		// the removal set; a pure-add host gets no phantom drop.
-		if info, modified := state.Replaced(add); modified {
+		for _, info := range state.Replaced(add) {
 			result = p.appendConstraintDrop(result, info, state.Dropped)
 		}
 		ref := difftypes.IndexRef{Name: add.Name, TableName: add.TableName}
@@ -3548,7 +3560,7 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 				result = append(result, ast.NewDropIndex(add.Name).SetTable(add.TableName))
 			}
 		}
-		foreignKey := constraintplan.ForeignKeyAddition(add)
+		foreignKey := constraintplan.ForeignKeyAddition(add, constraintplan.WrittenName(add))
 		result = append(result, withTakeovers(add.TableName, state.taken.drops(add.Replaces), foreignKey.Operations[0]))
 		state.MarkPlanned(add)
 	}
@@ -3578,7 +3590,7 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		// One a SQL Server column change dropped out of its way has no old
 		// name left to rename, so it is added under the name the author wrote.
 		if add.Type == "CHECK" && add.RenamedFrom != "" &&
-			!state.Dropped.Has(constraintscope.Identity(state.Semantics, add.TableName, add.RenamedFrom)) {
+			!state.Dropped.Has(constraintscope.Identity(state.Semantics, add.TableName, add.RenamedFrom), add.Type) {
 			result = append(result, &ast.AlterTableNode{
 				Name:       add.TableName,
 				Operations: []ast.AlterOperation{&ast.RenameConstraintOperation{From: add.RenamedFrom, To: add.Name}},
@@ -3605,25 +3617,23 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		if constraint == nil {
 			continue
 		}
-		info, modified := state.Replaced(add)
-		if !state.Dropped.Has(add.Identity) && p.addsCheckFirst(add, modified) {
-			state.Dropped.Claim(add.Identity)
-			result = append(result, p.replacedCheck(add, constraint, p.dropConstraintNode(info))...)
+		replaced := state.Replaced(add)
+		if p.addsCheckFirst(add, len(replaced) > 0) && state.Dropped.Claim(add.Identity, replaced[0].Type) {
+			result = append(result, p.replacedCheck(add, constraint, p.dropConstraintNode(replaced[0]))...)
 			state.MarkPlanned(add)
 			continue
 		}
-		if p.isMySQLFamily() && add.Type == "UNIQUE" && state.autoIncrement.replacesCounterKey(state.diff, add) {
-			ref := difftypes.IndexRef{Name: add.Name, TableName: add.TableName}
-			_, index := rebuiltIndexes[ref]
-			if (modified && !state.Dropped.Has(add.Identity)) || index {
-				state.Dropped.Claim(add.Identity)
-				drops := state.taken.drops(append(slices.Clone(add.Replaces), ref))
-				result = append(result, withTakeovers(add.TableName, drops, &ast.AddConstraintOperation{Constraint: constraint}))
-				continue
-			}
+		inPlace := p.replacesCounterKeyInPlace(add, replaced, rebuiltIndexes, state)
+		if inPlace {
+			state.Dropped.Claim(add.Identity, add.Type)
 		}
-		if modified {
+		for _, info := range replaced {
 			result = p.appendConstraintDrop(result, info, state.Dropped)
+		}
+		if inPlace {
+			drops := state.taken.drops(append(slices.Clone(add.Replaces), difftypes.IndexRef{Name: add.Name, TableName: add.TableName}))
+			result = append(result, withTakeovers(add.TableName, drops, &ast.AddConstraintOperation{Constraint: constraint}))
+			continue
 		}
 		if drop := constraintplan.RebuiltIndexDrop(add, rebuiltIndexes, p.capabilities()); drop != nil {
 			result = append(result, drop)
@@ -3632,6 +3642,23 @@ func (p *Planner) addNonForeignKeyConstraintsWithTables(
 		state.MarkPlanned(add)
 	}
 	return result
+}
+
+// replacesCounterKeyInPlace reports whether the UNIQUE add takes the place of the
+// key an AUTO_INCREMENT column stands on. One statement then drops the old key,
+// among replaced or a rebuilt index, and adds the new one, as the server refuses
+// a table whose counter column has no key.
+func (p *Planner) replacesCounterKeyInPlace(
+	add difftypes.ConstraintAdditionInfo, replaced []difftypes.ConstraintRemovalInfo, rebuiltIndexes map[difftypes.IndexRef]struct{}, state constraintPlanState,
+) bool {
+	if !p.isMySQLFamily() || add.Type != "UNIQUE" || !state.autoIncrement.replacesCounterKey(state.diff, add) {
+		return false
+	}
+	if _, rebuilt := rebuiltIndexes[difftypes.IndexRef{Name: add.Name, TableName: add.TableName}]; rebuilt {
+		return true
+	}
+	return !state.Dropped.Has(add.Identity, add.Type) &&
+		slices.ContainsFunc(replaced, func(info difftypes.ConstraintRemovalInfo) bool { return isKeyType(info.Type) })
 }
 
 // foreignKeyNamings holds each descriptor's ForeignKeyNaming, which the planner
@@ -3719,7 +3746,7 @@ func (p *Planner) constraintAdditionNode(add difftypes.ConstraintAdditionInfo) *
 func (p *Planner) appendConstraintDrop(
 	result []ast.Node, info difftypes.ConstraintRemovalInfo, dropped constraintplan.Drops,
 ) []ast.Node {
-	if !dropped.Claim(info.Identity) {
+	if !dropped.Claim(info.Identity, info.Type) {
 		return result
 	}
 	return append(result, p.dropConstraintNode(info))
@@ -3785,7 +3812,7 @@ func (p *Planner) checkNotEnforcedMessage() string {
 func (p *Planner) removeConstraints(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	bracketDropped map[difftypes.ConstraintIdentity]struct{},
+	bracketDropped constraintplan.Drops,
 ) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	// (table, name) pairs being re-added: modifications addNewConstraints owns.
@@ -3817,7 +3844,7 @@ func (p *Planner) removeConstraints(
 			// The key addition step renamed it.
 			continue
 		}
-		if _, preDropped := bracketDropped[key]; preDropped {
+		if bracketDropped.Has(key, info.Type) {
 			// An earlier step dropped it: a foreign key ahead of a column-type
 			// change (issue #694), or a CHECK a stopped replacement left, ahead
 			// of the additions. Do not drop it a second time.
@@ -3884,7 +3911,8 @@ func foreignKeyRank(info difftypes.ConstraintRemovalInfo) int {
 //   - CHECK uses DROP CHECK when the target lacks the generic DROP CONSTRAINT
 //     clause (capability.DropConstraintGeneric absent — MySQL 8.0.16–8.0.18);
 //     a target with NEITHER spelling (capability.MySQLLegacy) gets a loud
-//     WARNING comment instead of invalid SQL;
+//     WARNING comment instead of invalid SQL. It also uses it, where the target
+//     has it, for a CHECK whose name another constraint of the table holds;
 //   - everything else uses DROP CONSTRAINT (MySQL 8.0.19+ / MariaDB);
 //   - the IF EXISTS guard is requested when the target accepts guarded drops
 //     (capability.DropConstraintIfExists — MariaDB; MySQL rejects it). The
@@ -3925,6 +3953,10 @@ func (p *Planner) dropConstraintNode(info difftypes.ConstraintRemovalInfo) ast.N
 		op.IfExists = caps.Has(capability.DropIndexIfExists)
 	case strings.EqualFold(info.Type, "PRIMARY KEY"):
 		op.PrimaryKey = true
+	case strings.EqualFold(info.Type, "CHECK") && caps.Has(capability.DropCheckClause) && p.namesakeChecks[info.Identity]:
+		// MySQL answers DROP CONSTRAINT with Error 3939 where the table has a
+		// foreign key or a key under the name too.
+		op.Check = true
 	case strings.EqualFold(info.Type, "CHECK") && !caps.Has(capability.DropConstraintGeneric):
 		if !caps.Has(capability.DropCheckClause) {
 			// No generic clause and no DROP CHECK either (MySQLLegacy):
@@ -3978,7 +4010,7 @@ func (p *Planner) dropReplacedPrimaryKey(result []ast.Node, alter *ast.AlterTabl
 	if p.targetDialect() != platform.MySQL && p.targetDialect() != platform.MariaDB {
 		return p.appendConstraintDrop(result, info, state.Dropped)
 	}
-	if !state.Dropped.Claim(info.Identity) {
+	if !state.Dropped.Claim(info.Identity, info.Type) {
 		return result
 	}
 	alter.Operations = append([]ast.AlterOperation{dropPrimaryKeyOperation(info, p.capabilities())}, alter.Operations...)
