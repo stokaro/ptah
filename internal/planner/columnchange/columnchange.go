@@ -11,10 +11,13 @@
 package columnchange
 
 import (
+	"fmt"
 	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemavalidation"
 )
 
 // Properties names the properties colDiff changes that an ALTER COLUMN clause
@@ -105,4 +108,25 @@ func PreviousIdentity(colDiff difftypes.ColumnDiff) string {
 func WasTrue(change string) bool {
 	before, _, changed := difftypes.CutChange(change)
 	return changed && strings.TrimSpace(before) == "true"
+}
+
+// RefuseUndeclared refuses a diff that adds columns to a table declared does not
+// find. A planner takes the table a reference of the column is read from, and
+// the names it builds, from the declaration the diff carries. Without it there
+// is no statement to write, and a plan that leaves the column out reports
+// success for a change it does not make.
+func RefuseUndeclared(diff *difftypes.SchemaDiff, dialect string, declared func(table string) bool) error {
+	for _, table := range diff.TablesModified {
+		if len(table.ColumnsAdded) == 0 || declared(table.TableName) {
+			continue
+		}
+		column := table.ColumnsAdded[0].Name
+		message := fmt.Sprintf("%s: column %q is added to table %q, which the diff does not declare; "+
+			"a diff has to carry the declaration of each table it adds a column to",
+			ptaherr.ErrInvalidSchemaDiff, column, table.TableName)
+		return (schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{{
+			Code: schemavalidation.InvalidSchema, Kind: "table", Object: table.TableName, Message: message,
+		}}}).Err(dialect)
+	}
+	return nil
 }

@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/builtintest"
 	"ptah.run/migration/planner"
@@ -129,7 +130,8 @@ func TestColumnDDLResolvesTheTableAcrossSchemaSpellings(t *testing.T) {
 // not swallow. A table declared in one schema is not the table a diff names in
 // another, and the statement would be rendered against the DIFF's name -- so a
 // lookup that crossed schemas writes the column onto a relation the desired
-// schema never declared.
+// schema never declared. The plan is refused, as it could only leave the column
+// out.
 func TestColumnDDLDoesNotGuessBetweenSchemas(t *testing.T) {
 	c := qt.New(t)
 
@@ -138,13 +140,13 @@ func TestColumnDDLDoesNotGuessBetweenSchemas(t *testing.T) {
 		&difftypes.SchemaDiff{TablesModified: []difftypes.TableDiff{{
 			TableName:    "app.orders",
 			ColumnsAdded: difftypes.ColumnChanges{{StructName: "Order", Name: "note", Type: "TEXT"}},
-		}}},
-
+		}}, DeclaredTables: []schemamodel.Table{{StructName: "Order", Schema: "reporting", Name: "orders"}}},
 		"mysql",
 	)
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(strings.Join(statements, "\n"), qt.Not(qt.Contains), "ADD COLUMN")
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(err, qt.ErrorMatches, `.*column "note" is added to table "app.orders", which the diff does not declare.*`)
+	c.Assert(statements, qt.HasLen, 0)
 }
 
 // TestPrimaryKeyIsPlannedOnceAcrossSchemaSpellings pins

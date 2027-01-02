@@ -3,8 +3,6 @@
 package postgres_test
 
 import (
-	"context"
-	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -17,94 +15,38 @@ import (
 	"ptah.run/migration/planner"
 )
 
-// TestPlannerDoesNotWriteToARelationTheSchemaNeverDeclaredLive is blocker 1
-// asserted where it is observable.
+// TestPlannerAddsAColumnToATableDeclaredWithoutASchemaLive: the declaration
+// states no schema, the database holds a `users` in two, and the diff names the
+// one of `app`. The column has to land there, and only the catalog says which
+// relation the statement reached.
 //
-// The statement the third resolution tier produced is one perfectly valid
-// `ALTER TABLE "app"."users" ADD COLUMN "note" TEXT NOT NULL`. It exits 0. No
-// assertion on the SQL text can distinguish it from a correct migration, and no
-// error surfaces: the only place that says the column landed on a relation the
-// desired schema never declared is information_schema.columns.
-//
-// The database carries BOTH `app.users` and `reporting.users`, which is what
-// makes the wrong answer apply cleanly rather than fail. The desired schema
-// declares exactly one `users` table, in `reporting`.
-func TestPlannerDoesNotWriteToARelationTheSchemaNeverDeclaredLive(t *testing.T) {
-	tests := []struct {
-		name string
-		// declaredSchema is the schema the desired `users` table declares.
-		// Empty means the declaration leaves the schema to the search path.
-		declaredSchema string
-		// wantAppColumns is what app.users holds after the plan runs.
-		wantAppColumns []string
-	}{
-		{
-			// The measured defect. `reporting` is not `app`, both are stated,
-			// and the planner must produce nothing rather than write the
-			// reporting definition onto the app relation.
-			name:           "a table declared in reporting gets no column DDL on app",
-			declaredSchema: "reporting",
-			wantAppColumns: []string{"id"},
-		},
-		{
-			// The control the gate must not swallow: a declaration that states
-			// no schema at all is the case tier 3 exists for (stokaro/ptah#1287),
-			// and the column has to land.
-			name:           "a table declared without a schema still gets its column",
-			declaredSchema: "",
-			wantAppColumns: []string{"id", "note"},
-		},
+// A diff that names `app.users` beside a declaration of `reporting.users` is
+// refused before a statement exists, as the column would land on a relation
+// nobody declared; TestPlannerWritesNoDDLForARelationTheSchemaDoesNotDeclare in
+// internal/planner/dialects/postgres holds that.
+func TestPlannerAddsAColumnToATableDeclaredWithoutASchemaLive(t *testing.T) {
+	c := qt.New(t)
+	dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
+	executeSQL(c, dbURL, []string{
+		`CREATE SCHEMA app`,
+		`CREATE SCHEMA reporting`,
+		`CREATE TABLE app.users (id integer PRIMARY KEY)`,
+		`CREATE TABLE reporting.users (id integer PRIMARY KEY)`,
+	})
+	diff := &difftypes.SchemaDiff{
+		TablesModified: []difftypes.TableDiff{{
+			TableName:    "app.users",
+			ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "note", Type: "TEXT"}},
+		}},
+		DeclaredTables: []schemamodel.Table{{StructName: "User", Name: "users"}},
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			dbURL := dbtarget.Scratch(c, dbtarget.PostgreSQL)
-			executeSQL(c, dbURL, []string{
-				`CREATE SCHEMA app`,
-				`CREATE SCHEMA reporting`,
-				`CREATE TABLE app.users (id integer PRIMARY KEY)`,
-				`CREATE TABLE reporting.users (id integer PRIMARY KEY, note text)`,
-			})
-			c.Assert(schemaTableColumns(c, dbURL, "app", "users"), qt.DeepEquals, []string{"id"})
+	statements, err := planner.GenerateSchemaDiffSQLStatements(c.Context(), must.Must(builtin.New()), diff, "postgres")
+	c.Assert(err, qt.IsNil)
+	executeSQL(c, dbURL, statements)
 
-			desired := &schemamodel.Database{
-				Tables: []schemamodel.Table{{
-					StructName: "User",
-					Name:       "users",
-					Schema:     test.declaredSchema,
-				}},
-				Fields: []schemamodel.Field{
-					{StructName: "User", Name: "id", Type: "INTEGER", Primary: true},
-					{StructName: "User", Name: "note", Type: "TEXT"},
-				},
-			}
-			diff := &difftypes.SchemaDiff{
-				TablesModified: []difftypes.TableDiff{{
-					TableName:    "app.users",
-					ColumnsAdded: difftypes.ColumnChanges{{StructName: "User", Name: "note", Type: "TEXT"}},
-				}},
-				// The declared tables a comparison fills. The planner asks this list
-				// whether `app.users` is declared at all, which is the whole subject
-				// of this test: one row declares it and one declares `reporting.users`
-				// instead.
-				DeclaredTables: desired.Tables,
-			}
-
-			statements, err := planner.GenerateSchemaDiffSQLStatements(
-				context.Background(), must.Must(builtin.New()),
-				diff, "postgres",
-			)
-			c.Assert(err, qt.IsNil)
-			c.Logf("plan:\n%s", strings.Join(statements, "\n"))
-			executeSQL(c, dbURL, statements)
-
-			c.Assert(schemaTableColumns(c, dbURL, "app", "users"), qt.DeepEquals, test.wantAppColumns)
-			// reporting.users is the table the desired schema actually declares
-			// and nothing in this plan touches it.
-			c.Assert(schemaTableColumns(c, dbURL, "reporting", "users"), qt.DeepEquals, []string{"id", "note"})
-		})
-	}
+	c.Assert(schemaTableColumns(c, dbURL, "app", "users"), qt.DeepEquals, []string{"id", "note"})
+	c.Assert(schemaTableColumns(c, dbURL, "reporting", "users"), qt.DeepEquals, []string{"id"})
 }
 
 // schemaTableColumns reports the columns one relation holds, sorted by name.

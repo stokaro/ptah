@@ -5779,6 +5779,8 @@ so resolving `parents` to `app.parents` needs the declared list rather than
 anything a per-entry operand could carry. A `TableCreation` carries the columns
 whose references become constraints and the self-references the declaration
 recorded for it; this is the other half.
+The PostgreSQL and MySQL planners refuse a diff that adds a column to a table
+this list does not hold with `ptaherr.ErrInvalidSchemaDiff`.
 
 `TableCreationsFor` computes dependencies once per batch. For an existing
 snapshot, `TableCreationFrom` takes ownership of the supplied table declaration

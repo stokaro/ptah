@@ -1857,6 +1857,11 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	// Hand-built diffs may lack identities. Resolve them before either the
 	// early dependency releases or the later replacement pairing uses them.
 	constraintscope.Normalize(diff, semantics)
+	if err := columnchange.RefuseUndeclared(diff, p.targetDialect(), func(table string) bool {
+		return findGeneratedTableByDiffName(diff.DeclaredTables, table, semantics) != nil
+	}); err != nil {
+		return nil, err
+	}
 	enumReaders := planEnumReleases(diff, generatedRebuilds, semantics)
 	earlyConstraints, lateConstraints := p.constraintsAroundColumnRemoval(diff, semantics)
 	earlyForeignKeys := diff

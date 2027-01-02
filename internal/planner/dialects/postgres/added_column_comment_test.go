@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/planext"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
@@ -119,13 +120,16 @@ ALTER TABLE "tasks" ADD COLUMN "note" text;
 
 // The control for the comments above: a table the declaration does not hold
 // gets no statement, and no comment either. A COMMENT ON COLUMN there would
-// apply to a relation nobody declared.
-func TestPlanner_AddedColumnCommentOfAnUndeclaredTable_HappyPath(t *testing.T) {
+// apply to a relation nobody declared, so the plan is refused.
+func TestPlanner_AddedColumnCommentOfAnUndeclaredTable_FailurePath(t *testing.T) {
 	c := qt.New(t)
 	diff := addedColumnsDiff(commentedNote())
 	diff.DeclaredTables = []schemamodel.Table{{StructName: "Task", Name: "reporting.tasks"}}
 
-	c.Assert(renderStyledPlan(c, planext.StatementStyleExact, diff), qt.Equals, "")
+	nodes, err := postgres.New().WithStatementStyle(planext.StatementStyleExact).GenerateMigrationAST(c.Context(), builtintest.Runtime(), diff)
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
+	c.Assert(nodes, qt.HasLen, 0)
 }
 
 // generatedColumnChange changes the expression and the comment of the stored

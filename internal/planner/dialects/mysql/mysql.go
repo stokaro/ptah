@@ -2755,6 +2755,12 @@ func (p *Planner) refuseUnplannable(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseDropWithoutCreate(diff); err != nil {
 		return err
 	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	if err := columnchange.RefuseUndeclared(diff, p.targetDialect(), func(table string) bool {
+		return findGeneratedTable(diff.DeclaredTables, table, semantics) != nil
+	}); err != nil {
+		return err
+	}
 	return p.validateSequenceChanges(diff)
 }
 
