@@ -267,10 +267,6 @@ func planInputs(
 		RowsUncountedReason:  uncountedReason(spec, measured, options),
 		Capabilities:         measured.Capabilities,
 		Refusals:             refusals,
-		// Planning reads. The permission a plan needs is the one it has by
-		// being able to open the database at all, and pretending otherwise
-		// would be a check with nothing behind it.
-		Permissions: map[string]bool{"inference:plan": true},
 	}, nil
 }
 

@@ -359,9 +359,8 @@ func BuildCutoverPlan(
 	// answer to a question with one.
 	return plan, embedcutover.Observed{
 		ActivePointer: active, DifferentEmbedding: different, ConsistencyWatermark: run.CatchUpWatermark,
-		IndexReady:  ready,
-		Permissions: []embedcutover.Permission{embedcutover.PermissionCutover},
-		Now:         now.UTC(),
+		IndexReady: ready,
+		Now:        now.UTC(),
 	}, nil
 }
 

@@ -28,7 +28,6 @@ func resolved() embedplan.Inputs {
 		ConsistencyMode:      "outbox",
 		EstimatedRows:        120_000,
 		Capabilities:         map[string]bool{"vector_type": true, "vector_index": true},
-		Permissions:          map[string]bool{"inference:plan": true},
 	}
 }
 
@@ -268,19 +267,6 @@ func TestBuild_AFirstGenerationRetiresNothing(t *testing.T) {
 		qt.HasLen, 0)
 	c.Assert(stepSummaries(plan), qt.Contains,
 		"point queries at generation gen-new, which nothing currently reads")
-}
-
-// TestBuild_ThePlannerNeedsPermissionToPlan keeps a read-only caller from
-// producing a plan that reads as authorization.
-func TestBuild_ThePlannerNeedsPermissionToPlan(t *testing.T) {
-	c := qt.New(t)
-	inputs := resolved()
-	inputs.Permissions = nil
-
-	plan := embedplan.Build(inputs)
-
-	c.Assert(plan.Runnable(), qt.IsFalse)
-	c.Assert(plan.Blockers, qt.Contains, "the caller does not hold inference:plan")
 }
 
 // TestBuild_TheUncertainListReadsWorstLast orders what an operator has to

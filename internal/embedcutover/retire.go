@@ -8,10 +8,10 @@ import (
 
 // RetirementPlan is a proposal to destroy a generation.
 //
-// It is a separate plan with a separate digest and a separate permission,
-// because retirement is the one operation here that cannot be undone. A cutover
-// that was wrong is a cutover back; a retirement that was wrong is a backfill
-// that has to run again from nothing.
+// It is a separate plan with a digest of its own, so an approval given for a
+// cutover never authorizes it. Retirement is the one operation here that cannot
+// be undone. A cutover that was wrong is a cutover back; a retirement that was
+// wrong is a backfill that has to run again from nothing.
 type RetirementPlan struct {
 	// Generation is what would be destroyed.
 	Generation string
@@ -112,9 +112,6 @@ func DecideRetirement(
 			"the plan destroys nothing, so it would record a retirement that did not happen; " +
 				"a retirement has to drop the generation's index, and its column or the " +
 				"table its vectors are in")
-	}
-	if !observed.holds(PermissionRetire) {
-		decision.refusef("the caller does not hold %s", PermissionRetire)
 	}
 	DecideApproval(&decision, policy, approval, digest)
 

@@ -9,7 +9,6 @@
 package embedcutover
 
 import (
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,18 +265,6 @@ type Approval struct {
 	GrantedAt time.Time
 }
 
-// Permission is a capability the caller holds.
-type Permission string
-
-const (
-	// PermissionCutover allows moving the pointer queries read.
-	PermissionCutover Permission = "inference:cutover"
-	// PermissionRollback allows moving it back.
-	PermissionRollback Permission = "inference:rollback"
-	// PermissionRetire allows destroying a generation.
-	PermissionRetire Permission = "inference:retire"
-)
-
 // Policy is what the environment requires before a pointer moves.
 type Policy struct {
 	// RequireExactApproval requires an approval bound to this plan's digest.
@@ -330,15 +317,8 @@ type Observed struct {
 	ConsistencyWatermark string
 	// IndexReady reports the index as the catalog reports it now.
 	IndexReady bool
-	// Permissions are what the caller holds.
-	Permissions []Permission
 	// Now is the current time.
 	Now time.Time
-}
-
-// holds reports whether the caller holds a permission.
-func (o Observed) holds(permission Permission) bool {
-	return slices.Contains(o.Permissions, permission)
 }
 
 // normalizeMode folds a consistency mode for comparison.

@@ -44,16 +44,16 @@ func (d *Decision) settle() Decision {
 // the wrong one looks in the wrong place.
 func Decide(plan Plan, policy Policy, observed Observed, approval *Approval) Decision {
 	decision := decideState(plan, policy, observed)
-	decideAuthority(&decision, policy, observed, approval, decision.PlanDigest)
+	DecideApproval(&decision, policy, approval, decision.PlanDigest)
 	return decision.settle()
 }
 
 // Readiness is what a caller that is not cutting over can establish.
 //
-// It is the same answer [Decide] gives, minus the half about the caller: what
-// the state proves, without asking whether whoever is looking may act on it.
+// It is the same answer [Decide] gives without the approval: what the state
+// proves, whether or not somebody has authorized the move.
 type Readiness struct {
-	// Ready reports whether the state satisfies everything except authority.
+	// Ready reports whether the state satisfies everything except the approval.
 	Ready bool
 	// Blockers are what it does not satisfy, empty when it does.
 	Blockers []string
@@ -89,7 +89,7 @@ func AssessReadiness(plan Plan, policy Policy, observed Observed) Readiness {
 }
 
 // decideState is everything a decision says about the world rather than about
-// the caller. It is deliberately unsettled, so [Decide] can add to it.
+// the approval. It is deliberately unsettled, so [Decide] can add to it.
 func decideState(plan Plan, policy Policy, observed Observed) Decision {
 	decision := Decision{PlanDigest: plan.Digest()}
 	if plan.Generation != "" && plan.Generation == observed.ActivePointer {
@@ -201,15 +201,10 @@ func decideStaleness(decision *Decision, plan Plan, policy Policy, observed Obse
 	}
 }
 
-// decideAuthority answers whether the caller may do this.
-func decideAuthority(decision *Decision, policy Policy, observed Observed, approval *Approval, digest string) {
-	if !observed.holds(PermissionCutover) {
-		decision.refusef("the caller does not hold %s", PermissionCutover)
-	}
-	DecideApproval(decision, policy, approval, digest)
-}
-
-// DecideApproval answers whether one approval authorizes one exact plan.
+// DecideApproval answers whether one approval authorizes one exact plan. The
+// approval is the only authority a cutover or a retirement has beyond the
+// database credential: a policy that requires none leaves the decision to
+// whoever can write to the database.
 //
 // It is shared by the cutover and the retirement rather than written twice,
 // and the duplication it replaces is the reason to have it: the signed-approval

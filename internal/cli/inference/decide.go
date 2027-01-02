@@ -861,7 +861,6 @@ func retirementFacts(
 		state: state,
 		observed: embedcutover.Observed{
 			ActivePointer: pointer.Active,
-			Permissions:   []embedcutover.Permission{embedcutover.PermissionRetire},
 			Now:           time.Now().UTC(),
 		},
 		pointer: pointer,
