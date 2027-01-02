@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 )
@@ -22,6 +23,32 @@ var keptFixtures struct {
 	sync.Mutex
 	dir   string
 	built map[fixtureBuild]string
+}
+
+const (
+	// fixtureDirPrefix starts the name of a directory [KeepFixtureProviders]
+	// creates.
+	fixtureDirPrefix = "ptah-fixture-providers-"
+	// abandonedFixtureAge is longer than any test timeout in this repository, so
+	// a directory of a run that still builds is not taken.
+	abandonedFixtureAge = 6 * time.Hour
+)
+
+// removeAbandonedFixtures removes the fixture directories below tempDir whose run
+// ended without removing them. One that cannot be read or removed is left for
+// the next run.
+func removeAbandonedFixtures(tempDir string, now time.Time) {
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || !entry.IsDir() || !strings.HasPrefix(entry.Name(), fixtureDirPrefix) || now.Sub(info.ModTime()) < abandonedFixtureAge {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(tempDir, entry.Name()))
+	}
 }
 
 // fixtureBuild is what decides the bytes of a fixture executable.
@@ -43,8 +70,11 @@ type fixtureBuild struct {
 // Each pair of command and [FixtureRelease] is built once per test binary. The
 // executables of all fixtures take about 2 GB. A directory that cannot be
 // removed, because a provider still runs on Windows, is named on standard error.
+// An interrupted run leaves its directory, and the next one removes it once it
+// is older than any test run.
 func KeepFixtureProviders() (remove func()) {
-	dir, err := os.MkdirTemp("", "ptah-fixture-providers-")
+	removeAbandonedFixtures(os.TempDir(), time.Now())
+	dir, err := os.MkdirTemp("", fixtureDirPrefix)
 	if err != nil {
 		panic(fmt.Sprintf("create a directory for the fixture providers: %v", err))
 	}

@@ -238,8 +238,9 @@ func TestMarks_Error(t *testing.T) {
 	c.Assert(marks.Error(nil), qt.IsNil)
 }
 
-// The error holds no statement and no value of the marks, so a log or a dump
-// that prints its fields shows none.
+// The error holds no statement and no value of the marks, so a dump that prints
+// its fields shows none of them. The error it hides stays in it for errors.As,
+// and a dump still prints one that the driver returned by value.
 func TestMarks_ErrorHoldsNoValue(t *testing.T) {
 	c := qt.New(t)
 	marks := sensitivesql.Of("-- atlas:sensitive\nALTER ROLE app PASSWORD 'Hunter2Sup3r';", "postgres")

@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/dbschema"
 	"ptah.run/internal/providerhost/statementargs"
+	"ptah.run/internal/providerpage"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -163,7 +164,11 @@ func (c *statementConn) QueryContext(ctx context.Context, query string, args []d
 	if err != nil {
 		return nil, err
 	}
-	return &statementRows{ctx: ctx, conn: c, result: result, maxRows: request.GetMaxRows(), next: result.GetNextPageToken()}, nil
+	rows := &statementRows{ctx: ctx, conn: c, result: result, maxRows: request.GetMaxRows(), next: result.GetNextPageToken()}
+	if err := rows.advance(len(result.GetRows())); err != nil {
+		return nil, errors.Join(err, rows.Close())
+	}
+	return rows, nil
 }
 
 // ExecContext runs a statement for its effect. A statement that returned rows
@@ -342,6 +347,9 @@ type statementRows struct {
 	index   int
 	maxRows uint32
 	next    string
+	// pages refuses a page sequence that never ends: a token that comes back,
+	// and too many pages in a row without a row.
+	pages   providerpage.Progress
 	started bool
 	once    sync.Once
 	err     error
@@ -370,6 +378,15 @@ func (r *statementRows) Close() error {
 	return r.err
 }
 
+// advance checks the page of rows the provider has just returned, unless it is
+// the last one.
+func (r *statementRows) advance(rows int) error {
+	if r.next == "" {
+		return nil
+	}
+	return r.pages.Advance("row", rows, r.next)
+}
+
 func (r *statementRows) Next(dest []driver.Value) error {
 	if !r.started {
 		r.started, r.rows = true, r.result.GetRows()
@@ -384,6 +401,9 @@ func (r *statementRows) Next(dest []driver.Value) error {
 			return err
 		}
 		r.rows, r.index, r.next = page.GetRows(), 0, page.GetNextPageToken()
+		if err := r.advance(len(r.rows)); err != nil {
+			return err
+		}
 	}
 	for i, value := range r.rows[r.index].GetValues() {
 		converted, err := driverValueOf(value)

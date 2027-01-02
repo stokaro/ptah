@@ -8,13 +8,16 @@ package providerhost
 
 import (
 	"database/sql/driver"
+	"strconv"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/core/ptaherr"
+	"ptah.run/internal/providerpage"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 )
 
 func TestDriverValueOf_HappyPath(t *testing.T) {
@@ -71,4 +74,25 @@ func TestStatementConnReadOnlyBeginsNoTransaction_FailurePath(t *testing.T) {
 	tx, err := (&statementConn{readOnly: true}).BeginTx(c.Context(), driver.TxOptions{})
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(tx, qt.IsNil)
+}
+
+// A result whose pages never end is refused: one that repeats a token, and one
+// that goes on without a row.
+func TestStatementRowsAdvance_FailurePath(t *testing.T) {
+	t.Run("a repeated token", func(t *testing.T) {
+		c := qt.New(t)
+		rows := &statementRows{next: "a"}
+		c.Assert(rows.advance(1), qt.IsNil)
+		c.Assert(rows.advance(1), qt.ErrorIs, provider.ErrProtocol)
+	})
+	t.Run("no row", func(t *testing.T) {
+		c := qt.New(t)
+		rows := &statementRows{}
+		for page := range providerpage.MaxEmptyPages {
+			rows.next = strconv.Itoa(page)
+			c.Assert(rows.advance(0), qt.IsNil)
+		}
+		rows.next = "last"
+		c.Assert(rows.advance(0), qt.ErrorIs, provider.ErrProtocol)
+	})
 }
