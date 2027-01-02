@@ -6,6 +6,8 @@
 package tablereference
 
 import (
+	"slices"
+
 	"ptah.run/internal/tableref"
 )
 
@@ -19,7 +21,12 @@ type Rules struct {
 	// Path is the schemas a name without a schema is looked for in, in order,
 	// whichever schema holds the referencing table. Nil looks in the
 	// referencing table's own schema, and then for the only table of the name.
+	// An empty schema on the path is one whose name is not known: it holds the
+	// tables declared without a schema.
 	Path []string
+	// BeyondPath looks for a name without a schema that no schema of Path
+	// holds as a nil Path does.
+	BeyondPath bool
 	// Same reports whether two names of schemas are one. Nil compares them as
 	// written.
 	Same func(a, b string) bool
@@ -46,7 +53,9 @@ func (r Rules) Resolve(schemas []string, current string, reference tableref.Ref)
 				return found
 			}
 		}
-		return -1
+		if !r.BeyondPath {
+			return -1
+		}
 	}
 	for i, schema := range schemas {
 		if r.own(schema, current) {
@@ -60,10 +69,11 @@ func (r Rules) Resolve(schemas []string, current string, reference tableref.Ref)
 }
 
 // inSchema is the position of the table in schema, or else of the one without a
-// schema where schema is the default one, or -1.
+// schema where schema is the default one, or -1. An empty schema is a default one
+// whose name is not known.
 func (r Rules) inSchema(schemas []string, schema string) int {
 	if schema == "" {
-		return -1
+		return slices.Index(schemas, "")
 	}
 	isDefault := r.DefaultSchema != "" && r.same(schema, r.DefaultSchema)
 	unqualified := -1

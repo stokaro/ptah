@@ -60,6 +60,14 @@ type Scope struct {
 	// holds the referencing table
 	// ([descriptor.Schemas.BareReferenceInSessionSchema]).
 	BareInSession bool
+	// BeyondSession reports that a reference written without a schema that no
+	// schema of the search path answers is resolved as where BareInSession does
+	// not hold: in the referencing table's own schema, and then as the only
+	// table of its name. It holds where the session's schema is the connected
+	// user's, as on Oracle, so a document cannot know it. A document that
+	// declares app.users alone means that table in REFERENCES users, and runs
+	// as it is written for the user app.
+	BeyondSession bool
 	// SearchPath is the schemas the session resolves a name without a schema
 	// in, in the order it tries them ([identifier.Semantics.SearchPath]).
 	// Empty takes DefaultSchema alone.
@@ -81,6 +89,7 @@ func ScopeOf(dialect, defaultSchema string) Scope {
 	return Scope{
 		DefaultSchema:   cmp.Or(defaultSchema, offline.DefaultSchema),
 		BareInSession:   bareInSession.Get(dialect),
+		BeyondSession:   bareInSession.Get(dialect) && offline.DefaultSchema == "",
 		CaseInsensitive: caseInsensitiveCatalog(offline),
 		comparison:      offline.TableNames,
 	}
@@ -175,9 +184,9 @@ func (s Scope) path() []string {
 // path that declares the table, a table declared without a schema being of
 // the default schema, and no other: SQL Server reads REFERENCES u from a
 // table of s1 as dbo.u beside a table s1.u, and a session whose default
-// schema is app and holds no u reads it as dbo.u too. Elsewhere the
-// referencing table's own schema is looked in first, and then any single
-// table of that name.
+// schema is app and holds no u reads it as dbo.u too. Elsewhere, and past the
+// session's schemas where scope.BeyondSession holds, the referencing table's
+// own schema is looked in first, and then any single table of that name.
 func ResolveReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
 	ref, ok := tableref.Parse(reference)
 	if !ok {
@@ -209,7 +218,7 @@ func ReferencesItself(tables []schemamodel.Table, table schemamodel.Table, refer
 func (s Scope) rules() tablereference.Rules {
 	rules := tablereference.Rules{DefaultSchema: s.DefaultSchema, Same: s.sameName}
 	if s.BareInSession {
-		rules.Path = s.path()
+		rules.Path, rules.BeyondPath = s.path(), s.BeyondSession
 	}
 	return rules
 }
@@ -269,19 +278,27 @@ func (s Scope) finds(declared tableref.Ref, name string) bool {
 }
 
 // WrittenReference is the reference a plan writes for the table reference
-// names from current. Where scope.BareInSession holds, it is the reference
-// as declared: written without a schema, the target reads it in the
+// names from current. Where scope keeps references ([Scope.KeepsReference]), it
+// is the reference as declared: written without a schema, the target reads it in the
 // session's default schema, as it reads the declaration, and written with
 // one, it names that schema whatever the session's default is. REFERENCES
 // dbo.u stays dbo.u for a table u declared without a schema, since a session
 // whose default schema is not dbo creates u elsewhere. Elsewhere it is the
-// declared table [ResolveReference] finds.
+// declared table [ResolveReference] finds: on Oracle a table declared with a
+// schema is named with it, and answers any user the plan runs as, and one
+// declared without is named bare, and is the session's own.
 func WrittenReference(tables []schemamodel.Table, current schemamodel.Table, reference string, scope Scope) string {
 	ref, ok := tableref.Parse(reference)
-	if !ok || !scope.BareInSession {
+	if !ok || !scope.KeepsReference() {
 		return ResolveReference(tables, current, reference, scope)
 	}
 	return schemamodel.QualifyTableName(ref.Schema, ref.Name)
+}
+
+// KeepsReference reports whether a plan writes a reference as it is declared,
+// for the target to read along the session's search path.
+func (s Scope) KeepsReference() bool {
+	return s.BareInSession && !s.BeyondSession
 }
 
 // SessionSchemaHint is the clause a refusal of reference as naming no
@@ -304,7 +321,7 @@ func SessionSchemaHint(tables []schemamodel.Table, reference string, scope Scope
 			slices.ContainsFunc(path, func(schema string) bool { return scope.sameName(schema, table.Schema) }) {
 			continue
 		}
-		where := fmt.Sprintf("in the session's default schema %s", cmp.Or(scope.DefaultSchema, "of the connection"))
+		where := strings.TrimSpace("in the session's default schema " + scope.DefaultSchema)
 		if len(path) > 1 {
 			where = "in the schemas of the session's search path, " + strings.Join(path, ", ") + ", in that order"
 		}

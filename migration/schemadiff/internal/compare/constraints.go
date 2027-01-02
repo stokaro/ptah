@@ -207,7 +207,7 @@ func resolveReferencesInTheirTablesSchema(
 ) {
 	scope := tablelookup.SessionScopeOf(dialect, semantics)
 	for key, constraint := range constraints {
-		if constraint.ForeignTable == "" || scope.BareInSession && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) &&
+		if constraint.ForeignTable == "" || scope.KeepsReference() && !resolvedPastTheDefaultSchema(desired.Tables, constraint.ForeignTable, scope) &&
 			!resolvedInAnotherSpelling(desired.Tables, constraint.ForeignTable, scope) {
 			continue
 		}

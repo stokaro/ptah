@@ -2987,6 +2987,9 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	result = p.addNewIndexes(result, diff, otherIndexes, uniquesRebuilt, autoIncrement, separated)
 	result = changenode.AppendIndexVisibility(result, diff.IndexVisibilityChanged)
 
+	// 5.3. On Oracle, grant what the foreign keys below need.
+	result, diff = p.grantKeysFirst(result, diff)
+
 	// 5.5. Add new constraints (must be done after tables and columns exist).
 	// fkPlan.dropped suppresses the drop half of any FK modification whose
 	// pre-MODIFY drop was already emitted at step 4, and the keys

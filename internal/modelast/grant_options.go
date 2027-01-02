@@ -2,10 +2,12 @@ package modelast
 
 import (
 	"slices"
+	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/tablelookup"
 )
 
 // appendDeclaredGrants writes whole-object grants before column grants. A
@@ -34,6 +36,28 @@ func (l Lowering) appendDeclaredGrants(
 		return appendObjectGrantOptionRevokes(visit, grants, names)
 	}
 	return nil
+}
+
+// splitKeyGrants divides the declared grants into the ones a foreign key needs
+// ([tablelookup.IsKeyGrant]) and the rest, each in declaration order. A grant
+// on a table the schema also declares a REVOKE on for its role stays, since the
+// REVOKE runs first.
+func splitKeyGrants(database schemamodel.Database, target string) (ahead, later []schemamodel.Grant) {
+	scope := tablelookup.ScopeOf(target, "")
+	for _, grant := range database.Grants {
+		needed := slices.ContainsFunc(grant.Privileges, func(privilege string) bool {
+			return tablelookup.IsKeyGrant(database.Tables, grant.Role, privilege, grant.OnTable, scope)
+		})
+		revoked := slices.ContainsFunc(database.RevokedGrants, func(other schemamodel.Grant) bool {
+			return strings.EqualFold(other.Role, grant.Role) && strings.EqualFold(other.OnTable, grant.OnTable)
+		})
+		if needed && !revoked {
+			ahead = append(ahead, grant)
+			continue
+		}
+		later = append(later, grant)
+	}
+	return ahead, later
 }
 
 // appendGrantStatements keeps an explicit option revoke beside its grant.

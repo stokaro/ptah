@@ -795,6 +795,30 @@ view's check option, so a second plan is empty. A name given to the option,
 `WITH CHECK OPTION CONSTRAINT name`, is not in that text: Ptah reads it from
 `ALL_CONSTRAINTS` and keeps it. `WITH READ ONLY` is kept as part of the query.
 
+## Foreign keys between accounts
+
+Oracle reads a referenced table written without a schema in the schema of the
+session, the connected user's, whichever account the referencing table is of.
+Measured on 23.26 as `PTAH`, `REFERENCES users` in `CREATE TABLE app.orders`
+is a key to `PTAH.USERS`, also beside an `APP.USERS`. Ptah reads the reference
+the same way: a table declared without a schema is in that schema, so the key
+goes to the declared `users` and not to `app.users`. On a connection, a table
+declared as `ptah.users` is found too. Without one, as in `ptah schema render`,
+Ptah does not know the account, and only a table declared without a schema is
+known to be in it.
+
+Where the session's schema declares no such table, the server answers
+`ORA-00942`. Ptah then takes the table of the referencing table's own schema, or
+the only declared table of that name, and the plan writes its schema, so it
+names the same table whichever account runs it. Write the schema in the
+reference, `REFERENCES app.users (id)`, to state it in the file. A reference that
+leaves several tables of other schemas is refused, and the error names one.
+
+The owner of the referencing table needs the `REFERENCES` privilege on a table
+of another account, and Oracle answers `ORA-00942` without it. Declare it in the
+file, `GRANT REFERENCES ON users TO app;`, and the plan runs the grant before it
+adds the key.
+
 ## Unique keys
 
 A column gains its `UNIQUE` with `MODIFY (a ... UNIQUE)` and loses it with

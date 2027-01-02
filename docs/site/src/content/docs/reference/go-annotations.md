@@ -417,7 +417,7 @@ use the columns of the existing table named by `//ptah:schema:data`.
 | `default` | No | Literal column default. On a text column it is a string: `default="now()"` stores the five characters, and plans a change against a column whose default is the call. |
 | `default_expr` | No | SQL default expression. Cannot be combined with `default`. |
 | `enum` | No | Values for `ENUM`. For a named enum, supply the complete list in declaration order or omit it. |
-| `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
+| `foreign` | No | Foreign key reference in table(column) form. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB, SQL Server and Oracle read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `foreign_key_name` | No | Explicit foreign key constraint name. If omitted, Ptah derives a name from the database definition. A Go struct rename leaves shortened names unchanged. |
 | `collate` | No | Column collation. |
 | `generated` | No | Generated column expression. |
@@ -580,7 +580,7 @@ Declares a table constraint.
 | `comment` | No | Constraint comment. |
 | `foreign_column` | No | Single referenced column for FOREIGN KEY constraints. |
 | `foreign_columns` | No | Comma-separated referenced columns for composite FOREIGN KEY constraints. |
-| `foreign_table` | No | Referenced table for FOREIGN KEY constraints. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB and SQL Server read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
+| `foreign_table` | No | Referenced table for FOREIGN KEY constraints. A table written without a schema is read as the engine reads one in SQL: PostgreSQL, CockroachDB, YugabyteDB, SQL Server and Oracle read it in the session's default schema, so a key to a table of another schema names it, `app.users`. |
 | `include` | No | Comma-separated INCLUDE columns for a covering UNIQUE or PRIMARY KEY constraint. Order is preserved. |
 | `key_block_size` | No | Block-size hint for a MySQL-family `PRIMARY KEY`. Any other constraint type refuses it when the source is read. Declare a unique index to give a `UNIQUE` key this option. |
 | `name` | No | Constraint name. |
