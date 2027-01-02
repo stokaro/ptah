@@ -61,7 +61,7 @@ func Expand(statement string, lookup func(string) (string, bool)) (Expanded, err
 		return Expanded{Text: statement}, nil
 	}
 	tokens := significant(statement)
-	positions := valuePositions(tokens)
+	positions := valuePositions(statement, tokens)
 	var b strings.Builder
 	var values []string
 	last := 0
@@ -106,22 +106,41 @@ func spellings(value, literal string) []string {
 	return slices.DeleteFunc(slices.Compact(written), func(text string) bool { return text == "" })
 }
 
-// Literals are the tokens of sql that hold a value of a named collection: the
-// literals after the = of a key in CREATE and ALTER NAMED COLLECTION. A
-// reference to a variable is none.
+// Literals are the values of a named collection that sql holds as text: what
+// follows the = of a key in CREATE and ALTER NAMED COLLECTION. A value of several
+// tokens, such as a number with its sign, is one of them. Where the text is no
+// value the server takes, the rest of the statement belongs to it, because a
+// secret without quotes can hold a comma or a word of the statement. A reference
+// to a variable is none.
 func Literals(sql string) []lexer.Token {
 	if !strings.Contains(strings.ToUpper(sql), "COLLECTION") {
 		return nil
 	}
 	tokens := significant(sql)
-	positions := valuePositions(tokens)
 	var literals []lexer.Token
-	for i, token := range tokens {
-		if _, reference := rolepassword.Named(token.Value); positions[i] && !reference {
-			literals = append(literals, token)
+	for _, value := range valuesOf(sql, tokens) {
+		if _, reference := rolepassword.Named(spelled(tokens[value.first : value.last+1])); value.taken && reference {
+			continue
 		}
+		literals = append(literals, lexer.Token{Type: lexer.TokenString, Value: sql[value.start:value.end], Start: value.start, End: value.end})
 	}
 	return literals
+}
+
+// Words are the texts a message can quote of the values [Literals] returns: each
+// value, and each word of one that has several.
+func Words(sql string) []string {
+	var words []string
+	for _, literal := range Literals(sql) {
+		words = append(words, literal.Value)
+		inner := significant(literal.Value)
+		for _, token := range inner {
+			if len(inner) > 1 && token.Type != lexer.TokenOperator {
+				words = append(words, token.Value)
+			}
+		}
+	}
+	return slices.DeleteFunc(words, func(word string) bool { return word == "" })
 }
 
 // literal is a literal the server takes as a value, in the spelling [spelled] gives
@@ -154,41 +173,33 @@ const (
 // named collection, a reference to a variable among them. It is for a question
 // about the statement, such as how the server reads it: the server refuses a
 // reference as a syntax error, and keeps the text of a question in its query log.
-// The server refuses the result where it refuses the statement: a value that is no
-// literal, such as 'a' 'b' or an unquoted word, gets a text that is none either.
+// A text that is no value, such as 'a' 'b' or an unquoted word, becomes a word, and
+// the rest of its statement goes with it ([Literals]). The server refuses the
+// result as it refuses the statement.
 func WithoutValues(statement string) string {
 	if !strings.Contains(strings.ToUpper(statement), "COLLECTION") {
 		return statement
 	}
 	tokens := significant(statement)
-	positions := valuePositions(tokens)
 	var b strings.Builder
 	last := 0
-	for i := 0; i < len(tokens); i++ {
-		if !positions[i] {
-			continue
+	for _, value := range valuesOf(statement, tokens) {
+		b.WriteString(statement[last:value.start])
+		if value.taken {
+			b.WriteString("'value'")
+		} else {
+			b.WriteString("value")
 		}
-		first := i
-		for positions[i+1] {
-			i++
-		}
-		b.WriteString(statement[last:tokens[first].Start] + standIn(tokens[first:i+1]))
-		last = tokens[i].End
+		last = value.end
 	}
 	return b.String() + statement[last:]
 }
 
-// standIn is the text [WithoutValues] writes for one value.
-func standIn(value []lexer.Token) string {
+// takes reports whether the server takes value as the value of a key.
+func takes(value []lexer.Token) bool {
 	text := spelled(value)
 	_, reference := MeantReference(text)
-	switch {
-	case reference, literal.MatchString(text), isHeredoc(value), callsDisk(value):
-		return "'value'"
-	case len(value) == 1:
-		return "value"
-	}
-	return strings.TrimSuffix(strings.Repeat("'value' ", len(value)), " ")
+	return reference || literal.MatchString(text) || isHeredoc(value) || callsDisk(value)
 }
 
 // spelled is the text of tokens, with one space where anything stands between two
@@ -269,37 +280,121 @@ func MeantReference(text string) (variable string, ok bool) {
 	return rolepassword.ReferenceVariable(text)
 }
 
-// valuePositions reports the tokens that stand where a statement that starts
-// CREATE or ALTER NAMED COLLECTION gives a key its value: every token from the
-// one after an = up to the next comma, DELETE, NOT, OVERRIDABLE or the end that no
-// parenthesis holds. An unquoted secret may read as several tokens.
-func valuePositions(tokens []lexer.Token) map[int]bool {
+// valuePositions reports the tokens that belong to a value of statement.
+func valuePositions(statement string, tokens []lexer.Token) map[int]bool {
 	positions := make(map[int]bool)
+	for _, value := range valuesOf(statement, tokens) {
+		for i := value.first; i <= value.last; i++ {
+			positions[i] = true
+		}
+	}
+	return positions
+}
+
+// keyValue is the text a statement gives to one key of a named collection.
+type keyValue struct {
+	// first and last are the tokens of the text, and start and end its offsets.
+	first, last, start, end int
+	// taken reports a value the server takes, in a statement that goes on as one
+	// does after a value. Anything else reaches to the end of the statement.
+	taken bool
+}
+
+// valuesOf returns the values of every statement of sql that starts CREATE or ALTER
+// NAMED COLLECTION. tokens are the significant ones of sql.
+func valuesOf(sql string, tokens []lexer.Token) []keyValue {
+	var values []keyValue
+	glued := gluedHashes(sql)
 	for start := 0; start < len(tokens); {
-		end := start
+		end, textEnd := start, len(sql)
 		for end < len(tokens) && tokens[end].Type != lexer.TokenSemicolon {
 			end++
 		}
+		if end < len(tokens) {
+			textEnd = tokens[end].Start
+		}
 		if definesCollection(tokens[start:end]) {
-			inValue, depth := false, 0
-			for i := start; i < end; i++ {
-				token := tokens[i]
-				depth = nested(depth, token)
-				switch {
-				case token.MatchOperatorValue("=") && !inValue:
-					inValue = true
-				case inValue && depth > 0:
-					positions[i] = true
-				case token.MatchOperatorValue(","), token.MatchIdentifierValue("DELETE"), token.MatchIdentifierValue("NOT"), token.MatchIdentifierValue("OVERRIDABLE"):
-					inValue = false
-				case inValue:
-					positions[i] = true
+			// startOf is the offset of a token, and the end of the statement after
+			// its last one.
+			startOf := func(token int) int {
+				if token < end {
+					return tokens[token].Start
 				}
+				return textEnd
+			}
+			for i := start; i < end; i++ {
+				if !tokens[i].MatchOperatorValue("=") {
+					continue
+				}
+				first := i + 1
+				after := first + valueLength(tokens[first:end])
+				text, hash := startOf(first), false
+				if at := slices.IndexFunc(glued, func(offset int) bool { return offset > tokens[i].Start && offset < startOf(after) }); at >= 0 {
+					text, hash = min(text, glued[at]), true
+				}
+				if hash || !takes(tokens[first:after]) || !goesOn(tokens[after:end]) {
+					values = append(values, keyValue{first: first, last: end - 1, start: text, end: textEnd})
+					break
+				}
+				values = append(values, keyValue{first: first, last: after - 1, start: text, end: tokens[after-1].End, taken: true})
+				i = after - 1
 			}
 		}
 		start = end + 1
 	}
-	return positions
+	return values
+}
+
+// valueLength is the number of tokens up to the next comma, DELETE, NOT or
+// OVERRIDABLE that no parenthesis holds.
+func valueLength(tokens []lexer.Token) int {
+	depth := 0
+	for i, token := range tokens {
+		if depth == 0 && (token.MatchOperatorValue(",") || token.MatchIdentifierValue("DELETE") ||
+			token.MatchIdentifierValue("NOT") || token.MatchIdentifierValue("OVERRIDABLE")) {
+			return i
+		}
+		depth = nested(depth, token)
+	}
+	return len(tokens)
+}
+
+// goesOn reports whether tokens can follow a value: nothing, OVERRIDABLE or NOT
+// OVERRIDABLE, and then the next key with its = or the keys to delete.
+func goesOn(tokens []lexer.Token) bool {
+	if len(tokens) > 1 && tokens[0].MatchIdentifierValue("NOT") && tokens[1].MatchIdentifierValue("OVERRIDABLE") {
+		tokens = tokens[2:]
+	} else if len(tokens) > 0 && tokens[0].MatchIdentifierValue("OVERRIDABLE") {
+		tokens = tokens[1:]
+	}
+	switch {
+	case len(tokens) == 0:
+		return true
+	case tokens[0].MatchOperatorValue(","):
+		return len(tokens) > 2 && tokens[2].MatchOperatorValue("=")
+	case tokens[0].MatchIdentifierValue("DELETE"):
+		for i, token := range tokens[1:] {
+			if token.MatchOperatorValue(",") != (i%2 == 1) {
+				return false
+			}
+		}
+		return len(tokens)%2 == 0
+	}
+	return false
+}
+
+// gluedHashes are the offsets of each # of sql that the lexer reads as the start of
+// a comment and ClickHouse does not: a space or ! has to follow it there.
+func gluedHashes(sql string) []int {
+	var offsets []int
+	lex := lexer.NewLexerWithOptions(sql, dialectlexer.Options(platform.ClickHouse))
+	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
+		if after, hash := strings.CutPrefix(token.Value, "#"); hash && token.Type == lexer.TokenComment &&
+			!strings.HasPrefix(after, " ") && !strings.HasPrefix(after, "!") {
+			offsets = append(offsets, token.Start)
+		}
+	}
+	return offsets
 }
 
 // definesCollection reports a statement that creates a named collection or

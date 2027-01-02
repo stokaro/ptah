@@ -61,10 +61,10 @@ func Values(sql string) []string {
 		}
 		values = append(values, text)
 	}
-	for _, literal := range chnamedcollection.Literals(sql) {
-		written := strings.Trim(literal.Value, "'")
+	for _, word := range chnamedcollection.Words(sql) {
+		written := strings.Trim(word, "'")
 		values = append(values, written)
-		if text, quoted := chddl.Text(literal.Value); quoted && text != written {
+		if text, quoted := chddl.Text(word); quoted && text != written {
 			values = append(values, text)
 		}
 	}
@@ -89,11 +89,7 @@ func Cuttable(dialect, statement string) []string {
 	if !served(dialect) {
 		return nil
 	}
-	var values []string
-	for _, literal := range chnamedcollection.Literals(statement) {
-		values = append(values, literal.Value)
-	}
-	return values
+	return chnamedcollection.Words(statement)
 }
 
 // served reports whether the package reads statements for dialect.

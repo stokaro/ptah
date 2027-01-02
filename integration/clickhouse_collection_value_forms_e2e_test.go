@@ -93,14 +93,17 @@ func TestRefusedCollectionValueIsNotLoggedE2E(t *testing.T) {
 			run := newServerObjectRun(c, line.engine)
 			run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1")
 			secret := run.text("P_hunter2")
-			run.file(c, "migrations/0000000001_init.up.sql", "CREATE NAMED COLLECTION P_source AS password = "+secret+";\n")
 			run.file(c, "migrations/0000000001_init.down.sql", "DROP NAMED COLLECTION P_source;\n")
+			// A # and a word of the statement are part of a secret nobody quoted.
+			for _, before := range []string{"", "ab#", "ab,", "ab--", "ab NOT ", "1 OVERRIDABLE "} {
+				run.file(c, "migrations/0000000001_init.up.sql", "CREATE NAMED COLLECTION P_source AS password = "+before+secret+";\n")
 
-			squashed := run.ptah(c, "migrations", "checkpoint", "--migrations-dir", "migrations", "--shadow-db", run.url, "--dry-run")
+				squashed := run.ptah(c, "migrations", "checkpoint", "--migrations-dir", "migrations", "--shadow-db", run.url, "--dry-run")
 
-			c.Assert(squashed.ExitCode, qt.Equals, 2, qt.Commentf("%s\n%s", squashed.Stdout, squashed.Stderr))
-			c.Assert(squashed.Stderr, qt.Contains, "ClickHouse could not print the statement back")
-			c.Assert(squashed.Stdout+squashed.Stderr, qt.Not(qt.Contains), secret)
+				c.Assert(squashed.ExitCode, qt.Equals, 2, qt.Commentf("%s\n%s\n%s", before, squashed.Stdout, squashed.Stderr))
+				c.Assert(squashed.Stderr, qt.Contains, "ClickHouse could not print the statement back")
+				c.Assert(squashed.Stdout+squashed.Stderr, qt.Not(qt.Contains), secret)
+			}
 			conn := connectDevDialect(c, run.url)
 			rebuildExec(c, conn, "SYSTEM FLUSH LOGS")
 			var logged, asked uint64
