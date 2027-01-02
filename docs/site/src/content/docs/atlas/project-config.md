@@ -1622,7 +1622,8 @@ Error: checksum mismatch
 
 Ptah reads the migration files and their sum, and leaves every other object in the
 bucket. A prefix that holds no object is an error, since a bucket has no empty
-directory. A directory may have 10,000 files, 64 MiB in one file and 512 MiB
+directory. One that holds objects and no migration file is an empty history, as a local
+directory is, and a warning on standard error says so. A directory may have 10,000 files, 64 MiB in one file and 512 MiB
 together. A larger one is refused before a file is read.
 
 The directory is read-only, so `migrate new`, `migrate diff` and `migrate hash`

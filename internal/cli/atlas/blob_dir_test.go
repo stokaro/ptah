@@ -1,6 +1,8 @@
 package atlas_test
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,6 +72,22 @@ func TestCompatBlobDir_HappyPath(t *testing.T) {
 			c.Assert(server.Read(), qt.Not(qt.Contains), "team/migrations/README.md")
 		})
 	}
+}
+
+// Objects that are no migrations are an empty history, as in a local directory,
+// and the run says so: a wrong prefix looks the same.
+func TestCompatBlobDir_WarnsAboutAPrefixWithoutMigrations(t *testing.T) {
+	c := qt.New(t)
+	server := blobtest.Start(c, blobtest.S3, map[string]string{"m/README.md": "notes", "m/atlas.sum": "h1:x\n"})
+	blobProject(c, server.Reference("m"))
+	var log bytes.Buffer
+	previous := slog.Default()
+	c.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+
+	runTree(atlas.NewCompatCommand("atlas"), "migrate", "status", "-c", "file://blob.hcl", "--env", "p")
+
+	c.Assert(log.String(), qt.Contains, `level=WARN msg="no object below the prefix is a migration file, so the directory reads as an empty history" directory="s3://`)
 }
 
 // A project file is read by every verb. One whose env does not use the

@@ -13,6 +13,9 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -64,11 +67,17 @@ var bucketLimits = artifactstore.DirectoryLimits{
 // directory of them would hold, `atlas.sum` included, and every other object is
 // left in the bucket. Like [Open], it reads nothing until the filesystem is
 // read, and reads the bucket once.
+//
+// A prefix that holds objects and no migration reads as an empty history, which
+// every command accepts, and the log says that it is one.
 func OpenBucket(ctx context.Context, ref artifactstore.Reference) fs.FS {
 	return &lazyFS{fetch: func() (fs.FS, []byte, error) {
 		files, err := artifactstore.ReadDirectory(ctx, ref, migrationsnapshot.Covers, bucketLimits)
 		if err != nil {
 			return nil, nil, err
+		}
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(files)), migrationsnapshot.MayBeMigration) {
+			slog.WarnContext(ctx, "no object below the prefix is a migration file, so the directory reads as an empty history", "directory", ref.String())
 		}
 		snapshot, err := fsnapshot.TakeFiles(files)
 		if err != nil {

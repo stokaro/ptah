@@ -654,7 +654,8 @@ describes it.
 
 A referenced `blob_dir` is a read-only migration directory of the plain files below
 a bucket prefix, `atlas.sum` included. Its `url` takes the object-storage schemes,
-parameters and credentials of an artifact reference, and no tag or digest. Strict
+parameters and credentials of an artifact reference, and no tag or digest. A prefix
+that holds objects and no migration file is an empty history, with a warning. Strict
 CE mode refuses the block, referenced or not.
 
 A referenced `remote_schema` names the OCI artifact holding a desired schema.
