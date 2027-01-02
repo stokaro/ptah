@@ -658,7 +658,7 @@ created, even with no file to run: `description` becomes `varchar(255)` and
 `type` becomes `bigint unsigned`. Each binary continues the history either way,
 and resumes a file the other left partly applied under `--tx-mode none`.
 `ptah-compat` needs `--allow-dirty` for that; see
-[A dirty revision left by a non-transactional body](/atlas/retained-divergences/#a-dirty-revision-left-by-a-non-transactional-body).
+[A dirty revision left by a non-transactional body](../retained-divergences/#a-dirty-revision-left-by-a-non-transactional-body).
 
 ```bash
 ptah-compat migrate apply 2 \
