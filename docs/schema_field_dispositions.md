@@ -108,61 +108,57 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-44 known gaps: a conversion or the comparison drops each one on the dialects named.
+3 known gaps, each recorded against the issue that tracks the repair. A change
+of the field on the dialects named is reported as in sync.
 
-| Field | Dialects | Directions | Why |
-| --- | --- | --- | --- |
-| `mssqlproperty.Property.Column` | `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `mssqlproperty.Property.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mssqlproperty.Property.Schema` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mssqlproperty.Property.Table` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mssqlstorage.DesiredFilegroup.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mssqlstorage.DesiredFunction.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mssqlstorage.DesiredScheme.Name` | `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mysqlschema.DesiredColumnSettings.Charset` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mysqlschema.DesiredIndexBlockSize.KeyBlockSize` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `mysqlschema.DesiredTable.AutoIncrement` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `mysqlschema.DesiredTable.Charset` | `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `mysqlschema.DesiredTable.Engine` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Constraint.Facets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Constraint.UsingMethod` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Database.Schemas` | `clickhouse`, `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.EmbeddedField.Type` | `sqlite` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.GeneratedExpression` | `oracle` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.TypeIsDeclaredText` | `clickhouse`, `sqlite` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Field.TypeRawSQL` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Function.Dialects` | `clickhouse`, `sqlite` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Function.Dialects` | `oracle` | to-catalog | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Function.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `postgres`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Grant.Dialects` | `cockroachdb`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.MaterializedView.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite`, `sqlserver` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.PrimaryKeyPart.Desc` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.PrimaryKeyPart.Name` | `clickhouse` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.PrimaryKeyPart.Name` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.PrimaryKeyPart.Prefix` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Schema.Name` | `clickhouse`, `mariadb`, `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Sequence.Dialects` | `cockroachdb`, `mariadb`, `oracle`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Table.Engine` | `mariadb`, `mysql` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Table.Overrides` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Table.PrimaryKeyFacets` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Table.PrimaryKeyMethod` | `mysql` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Table.PrimaryKeyName` | `sqlite` | from-catalog | dbschematogo drops it: the converted-back declaration is the same with and without it |
-| `schemamodel.Table.PrimaryKeyName` | `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Table.PrimaryKeyParts` | `mariadb`, `mysql`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Trigger.Dialects` | `clickhouse` | both | goschematodb drops it: the catalog is the same with and without it |
-| `schemamodel.Trigger.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `schemamodel.Trigger.FunctionReference` | `postgres` | both | it says where and under which name a read found the function Ptah generates for a trigger, not what the function should be: the comparison plans no move or rename, and a replacement or removal reads it from the database side |
-| `schemamodel.View.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite` | to-catalog | both conversions carry it, and the comparison plans nothing when it changes |
-| `synonym.Synonym.Name` | `oracle`, `sqlserver` | both | goschematodb drops it: the catalog is the same with and without it |
-| `synonym.Synonym.Schema` | `oracle`, `sqlserver` | both | both conversions carry it, and the comparison plans nothing when it changes |
-| `tsschema.DesiredContinuousAggregate.Body` | `cockroachdb`, `postgres`, `yugabytedb` | both | goschematodb drops it: the catalog is the same with and without it |
+| Field | Dialects | Directions | Issue | Why |
+| --- | --- | --- | --- | --- |
+| `schemamodel.Constraint.UsingMethod` | `mysql` | both | https://github.com/stokaro/ptah/issues/2834 | MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison does not know the table's engine, so it takes whatever the server reports |
+| `schemamodel.Table.Engine` | `mariadb`, `mysql` | both | https://github.com/stokaro/ptah/issues/8002 | the engine a YAML or Go declaration gives its table for every target reaches CREATE TABLE and no comparison, so another one is reported as synced; an engine stated for the target, or in a SQL file, is compared, and the run warns that it cannot plan the change |
+| `schemamodel.Table.PrimaryKeyMethod` | `mysql` | both | https://github.com/stokaro/ptah/issues/2834 | MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison does not know the table's engine, so it takes whatever the server reports |
 
 ### Compared fields that do not reach a plan by design
 
-99 exemptions, each with the reason it is right.
+135 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
+| `mssqlproperty.Property.Column` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mssqlproperty.Property.Name` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mssqlproperty.Property.Schema` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mssqlproperty.Property.Table` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mssqlstorage.DesiredFilegroup.Name` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mssqlstorage.DesiredFunction.Name` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mssqlstorage.DesiredScheme.Name` | `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `synonym.Synonym.Name` | `oracle`, `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `synonym.Synonym.Schema` | `oracle`, `sqlserver` | both | an object is known by its reference, which carries its name, its schema and what it stands on, and the value repeats them: a source that writes another one declares another object, which the plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject) |
+| `mysqlschema.DesiredIndexBlockSize.KeyBlockSize` | `mysql` | both | MySQL takes KEY_BLOCK_SIZE on any table and keeps it on one with ROW_FORMAT=COMPRESSED alone, so a change elsewhere would be planned on every run and never applied (mysqlcompare.TestIndexBlockSizeService_CompareFacets) |
+| `schemamodel.Constraint.Facets` | `mysql` | both | MySQL takes KEY_BLOCK_SIZE on any table and keeps it on one with ROW_FORMAT=COMPRESSED alone, so a change elsewhere would be planned on every run and never applied (mysqlcompare.TestIndexBlockSizeService_CompareFacets) |
+| `schemamodel.Table.PrimaryKeyFacets` | `mysql` | both | MySQL takes KEY_BLOCK_SIZE on any table and keeps it on one with ROW_FORMAT=COMPRESSED alone, so a change elsewhere would be planned on every run and never applied (mysqlcompare.TestIndexBlockSizeService_CompareFacets) |
+| `mysqlschema.DesiredTable.AutoIncrement` | `mariadb`, `mysql` | both | it is the first value a new table's counter gives, and every row moves the counter, so the value a live table holds says nothing about the one declared |
+| `mysqlschema.DesiredTable.Engine` | `mariadb`, `mysql` | both | the plan has no statement that moves an existing table to another storage engine, so the comparison reports the table undecided, naming the engine, rather than in sync |
+| `schemamodel.Table.Overrides` | `mysql` | both | the plan has no statement that moves an existing table to another storage engine, so the comparison reports the table undecided, naming the engine, rather than in sync |
+| `schemamodel.Database.Schemas` | `clickhouse`, `mariadb`, `mysql` | both | a schema of this engine is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
+| `schemamodel.Schema.Name` | `clickhouse`, `mariadb`, `mysql` | both | a schema of this engine is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
+| `schemamodel.Field.GeneratedExpression` | `oracle` | both | Oracle stores its own spelling of a generated column's expression, so without a server to ask, the comparison names the column and warns that its expression was not compared |
+| `schemamodel.Field.TypeIsDeclaredText` | `clickhouse`, `sqlite` | both | it says whether a writer takes the type's name as it stands, and the comparison reads the type the name stands for |
+| `schemamodel.Field.TypeRawSQL` | `clickhouse` | both | it says whether a writer takes the type's name as it stands, and the comparison reads the type the name stands for |
+| `schemamodel.Function.Dialects` | `clickhouse`, `sqlite` | both | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.Function.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlserver`, `yugabytedb` | to-catalog | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.Grant.Dialects` | `cockroachdb`, `yugabytedb` | to-catalog | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.MaterializedView.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite`, `sqlserver` | to-catalog | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.Sequence.Dialects` | `cockroachdb`, `mariadb`, `oracle`, `sqlserver`, `yugabytedb` | to-catalog | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.Trigger.Dialects` | `clickhouse` | both | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.Trigger.Dialects` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | to-catalog | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.View.Dialects` | `clickhouse`, `mariadb`, `mysql`, `oracle`, `sqlite` | to-catalog | a declaration scoped to other targets does not describe this one, so an object of its identity is compared in neither direction, and its drop is not planned (schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval) |
+| `schemamodel.Trigger.FunctionReference` | `postgres` | both | it says where and under which name a read found the function Ptah generates for a trigger, not what the function should be: the comparison plans no move or rename, and a replacement or removal reads it from the database side |
+| `schemamodel.PrimaryKeyPart.Desc` | `mariadb`, `mysql`, `sqlserver` | both | no plan replaces a primary key for a prefix length or a direction, so the comparison refuses the change, naming the key the database holds |
+| `schemamodel.PrimaryKeyPart.Prefix` | `mariadb`, `mysql` | both | no plan replaces a primary key for a prefix length or a direction, so the comparison refuses the change, naming the key the database holds |
+| `schemamodel.Table.PrimaryKeyParts` | `mariadb`, `mysql`, `sqlserver` | both | no plan replaces a primary key for a prefix length or a direction, so the comparison refuses the change, naming the key the database holds |
+| `schemamodel.PrimaryKeyPart.Name` | `clickhouse` | to-catalog | a source that names a key's columns in parts names them in PrimaryKey too, and the comparison reads them there |
+| `schemamodel.PrimaryKeyPart.Name` | `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | both | a source that names a key's columns in parts names them in PrimaryKey too, and the comparison reads them there |
+| `schemamodel.Table.PrimaryKeyName` | `sqlite` | both | SQLite keeps the name in the text of the table alone: no pragma reports it, no error names it and no statement addresses the key by it, so a rename would rebuild the table for nothing |
+| `tsschema.DesiredContinuousAggregate.Body` | `cockroachdb`, `postgres`, `yugabytedb` | both | an offline comparison leaves an aggregate's query uncompared where both sides have one, and compares it once a server has normalized the declared one |
 | `schemamodel.Role.BypassRLSStated` | `postgres` | both | an omitted option and NOBYPASSRLS give a new role the same access. TestRoleBypassOptionPresence compares both with an existing role that has BYPASSRLS |
 | `schemaext.FullTextCatalog.Default` | `sqlserver` | both | changing the default full-text catalog requires an explicit migration |
 | `schemaext.SystemPeriod.End` | `sqlserver` | both | SQL Server requires an explicit migration to change a system period, its history or its retention |
@@ -252,8 +248,8 @@ migration nobody asked for.
 | `schemamodel.RLSPolicy.Comment` | any | both | a shared row-level security declaration reaches no catalog: each target converts it to its owner's model or skips it, so only the dialect-free comparison of two declarations reads it |
 | `schemamodel.Role.Dialects` | `clickhouse`, `cockroachdb`, `mariadb`, `mysql`, `oracle`, `postgres`, `sqlite`, `sqlserver`, `yugabytedb` | both | removing the selection either changes nothing, on a target the role is selected for, or puts on the converted side a role the declaration does not name, and the comparison never removes such a role (compare.TestRolesComparison) |
 | `schemamodel.Role.Password` | `cockroachdb`, `postgres`, `yugabytedb` | from-catalog | a catalog holds no readable password, so a declaration converted back from one has none |
-| `schemamodel.Schema.Charset` | `mariadb`, `mysql` | both | a MySQL-family schema is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
-| `schemamodel.Schema.Collate` | `mariadb`, `mysql` | both | a MySQL-family schema is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
+| `schemamodel.Schema.Charset` | `mariadb`, `mysql` | both | a schema of this engine is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
+| `schemamodel.Schema.Collate` | `mariadb`, `mysql` | both | a schema of this engine is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
 | `schemamodel.Schema.Comment` | `clickhouse` | both | no plan changes the engine or the comment of a ClickHouse database: the comparison reports that the database has another |
 | `schemamodel.Schema.Engine` | `clickhouse` | both | no plan changes the engine or the comment of a ClickHouse database: the comparison reports that the database has another |
 | `schemamodel.Sequence.IfNotExists` | `cockroachdb`, `mariadb`, `oracle`, `postgres`, `sqlserver`, `yugabytedb` | both | IF NOT EXISTS says how a statement behaves when the object exists; no catalog records it |
