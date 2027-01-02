@@ -328,7 +328,7 @@ func (v *Desired) ComposeDeclaration(other schemaext.Value) (schemaext.Value, er
 		return nil, refused("incompatible named collection declaration")
 	}
 	if !slices.EqualFunc(v.Items, right.Items, Item.equal) {
-		return nil, schemaext.ErrDuplicate
+		return nil, fmt.Errorf("%w: conflicting definitions", schemaext.ErrDuplicate)
 	}
 	return v.Copy(), nil
 }

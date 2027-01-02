@@ -2,6 +2,7 @@ package chprofile
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -379,7 +380,7 @@ func (v *Desired) ComposeDeclaration(other schemaext.Value) (schemaext.Value, er
 		return nil, refused("incompatible settings profile declaration")
 	}
 	if !v.Definition.equal(right.Definition) {
-		return nil, schemaext.ErrDuplicate
+		return nil, fmt.Errorf("%w: conflicting definitions", schemaext.ErrDuplicate)
 	}
 	return v.Copy(), nil
 }
