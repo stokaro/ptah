@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 )
 
 // domainDefaultDocument declares a domain with the DEFAULT %[2]s and a table
@@ -59,12 +60,12 @@ func TestPostgresLiveDomainDefaultSpellingsCompareClean(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 			_, err := conn.ExecContext(c.Context(), fmt.Sprintf(domainDefaultDocument, schemaName, test.domain))
 			c.Assert(err, qt.IsNil)
 			c.Assert(domainDefaultInUse(c, conn, schemaName), qt.Equals, test.want)
 
-			statements := planFormsDocument(c, conn, schemaName, map[string]string{
+			statements := planDocument(c, conn, schemaName, map[string]string{
 				"schema.sql": fmt.Sprintf(domainDefaultDocument, "%[1]s", test.domain),
 			})
 
@@ -78,28 +79,28 @@ func TestPostgresLiveDomainDefaultSpellingsCompareClean(t *testing.T) {
 // declared text rather than to the text with its quotes.
 func TestPostgresLiveDomainDefaultChangeAppliesTheText(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	_, err := conn.ExecContext(c.Context(), fmt.Sprintf(domainDefaultDocument, schemaName, "text DEFAULT 'ab'"))
 	c.Assert(err, qt.IsNil)
 	document := map[string]string{"schema.sql": fmt.Sprintf(domainDefaultDocument, "%[1]s", "text DEFAULT 'it''s'")}
 
-	statements := planFormsDocument(c, conn, schemaName, document)
+	statements := planDocument(c, conn, schemaName, document)
 
 	c.Assert(statements, qt.HasLen, 1)
 	c.Assert(statements[0], qt.Matches, `(?s).*ALTER DOMAIN "[^"]+"\."dm" SET DEFAULT 'it''s';?`)
 	_, err = conn.ExecContext(c.Context(), statements[0])
 	c.Assert(err, qt.IsNil)
 	c.Assert(domainDefaultInUse(c, conn, schemaName), qt.Equals, sql.NullString{String: "it's", Valid: true})
-	c.Assert(planFormsDocument(c, conn, schemaName, document), qt.HasLen, 0)
+	c.Assert(planDocument(c, conn, schemaName, document), qt.HasLen, 0)
 }
 
 // A domain the plan creates takes the declared text as its default, and the
 // document then compares clean against it.
 func TestPostgresLiveDomainDefaultCreatedFromTheDocument(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": fmt.Sprintf(domainDefaultDocument, "%[1]s", "text DEFAULT $q$it's$q$"),
 	})
 

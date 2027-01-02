@@ -125,6 +125,10 @@ type Comparison struct {
 	// RestrictIsNoAction reports that a RESTRICT referential action means
 	// what NO ACTION does, as InnoDB implements both.
 	RestrictIsNoAction bool `json:"restrict_is_no_action,omitempty"`
+	// PrimaryKeyParts reports that a read says which columns of a primary key
+	// are descending or indexed by a prefix. No plan replaces a key for a
+	// difference in them alone, so the comparison refuses one by name.
+	PrimaryKeyParts bool `json:"primary_key_parts,omitempty"`
 	// PrimaryKeyRenames reports that a statement renames a primary key in place,
 	// so a declared name over the columns the key holds is a rename, with no
 	// rebuild of the key and nothing to do for a foreign key over it.
@@ -141,6 +145,21 @@ type Comparison struct {
 	// IdentitySequenceOptions reports that identity columns support changes
 	// to their sequence properties through ALTER COLUMN SET.
 	IdentitySequenceOptions bool `json:"identity_sequence_options,omitempty"`
+	// IdentityOptionsOracle reports that the option list of an identity column
+	// is Oracle's, and that MODIFY changes the options it names and keeps the
+	// others. A start is not compared: given to an existing identity it
+	// restarts the counter over the values the column holds.
+	IdentityOptionsOracle bool `json:"identity_options_oracle,omitempty"`
+	// IdentityCacheFloor is the fewest values the sequence behind an identity
+	// column caches: the server raises a smaller cache to it and reports the
+	// raised value, so a declared smaller cache is no difference. Zero means
+	// the server keeps what is declared.
+	IdentityCacheFloor int64 `json:"identity_cache_floor,omitempty"`
+	// FixedIdentitySeed reports that an identity column keeps the start and the
+	// increment it was created with: a read says both, and no statement
+	// changes either. A declaration that states others is then a difference
+	// the planner refuses by name.
+	FixedIdentitySeed bool `json:"fixed_identity_seed,omitempty"`
 	// AutoIncrementIdentity reports that the target builds every
 	// auto-increment column as an identity column and that a read says which
 	// generation each holds, so a column's identity is compared with the one

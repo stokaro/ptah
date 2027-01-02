@@ -24,7 +24,7 @@ func buildTablePrimaryKeyColumnSets(
 	for _, table := range desired.Tables {
 		columns := make(map[string]struct{})
 		for _, column := range tablePrimaryKeyColumns(table) {
-			columns[column] = struct{}{}
+			columns[semantics.ColumnIdentityKey(column)] = struct{}{}
 		}
 		result[newQualifiedTableIdentity(table.QualifiedName(), semantics)] = columns
 	}
@@ -119,7 +119,7 @@ func (f fieldLevelConstraints) has(dbConstraint catalog.Constraint) bool {
 		key := newTableMemberKey(dbConstraint.QualifiedTableName(), column, semantics)
 		if field, exists := fieldMap[key]; exists && field.Primary && !keyOutgrowsTheColumnFlag(dbConstraint) {
 			pkKey := newQualifiedTableIdentity(dbConstraint.QualifiedTableName(), semantics)
-			if _, synthesized := tablePKColumns[pkKey][column]; !synthesized &&
+			if _, synthesized := tablePKColumns[pkKey][semantics.ColumnIdentityKey(column)]; !synthesized &&
 				!declaresPrimaryKeyConstraint(desired, pkKey, semantics) {
 				return true
 			}

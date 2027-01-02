@@ -8,6 +8,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/internal/dbtarget"
 )
 
 // commentedDocument declares each object with CREATE and describes it with a
@@ -47,9 +48,9 @@ func liveColumnComment(live *catalog.Database, table, column string) string {
 // from the desired schema and a plan removed every one the database had.
 func TestPostgresLiveSQLDocumentCommentOnConverges(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-	live := settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": commentedDocument})
+	live := settleDocument(c, conn, schemaName, map[string]string{"schema.sql": commentedDocument})
 
 	c.Assert(liveTableComment(live, "notes"), qt.Equals, "what users wrote")
 	c.Assert(liveColumnComment(live, "notes", "body"), qt.Equals, "the text, as typed")
@@ -77,10 +78,10 @@ func TestPostgresLiveSQLDocumentCommentOnConverges(t *testing.T) {
 // plan is empty; a document that changes one plans it.
 func TestPostgresLiveSQLDocumentCommentOnChangePlans(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": commentedDocument})
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{"schema.sql": commentedDocument})
 
-	statements := planFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": commentedDocument +
+	statements := planDocument(c, conn, schemaName, map[string]string{"schema.sql": commentedDocument +
 		`COMMENT ON COLUMN "%[1]s".notes.body IS 'the text, trimmed';`})
 
 	c.Assert(statements, qt.Not(qt.HasLen), 0)

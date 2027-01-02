@@ -3,7 +3,6 @@
 package dbschema_test
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,20 +11,15 @@ import (
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
 	"ptah.run/dialect/mssql/mssqlproperty"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/schemafile"
-	"ptah.run/migration/planner"
-	"ptah.run/migration/schemadiff"
 )
 
 // TestSQLServerLiveDocumentAppliesEveryPropertyScope is stokaro/ptah#1999 on a
@@ -79,7 +73,7 @@ func TestSQLServerLiveDocumentAppliesEveryPropertyScope(t *testing.T) {
 	// pass as agreement.
 	c.Assert(declared.FeatureObjects.Len(), qt.Equals, 4)
 
-	statements := planDocumentAgainstLive(c, conn, declared, schemaName)
+	statements := planDeclared(c, conn, declared, schemaName)
 	c.Assert(statements, qt.Not(qt.HasLen), 0)
 	for _, statement := range statements {
 		_, execErr := conn.ExecContext(ctx, statement)
@@ -96,7 +90,7 @@ func TestSQLServerLiveDocumentAppliesEveryPropertyScope(t *testing.T) {
 		[]string{"ptah_column", databaseProperty, "ptah_schema", "ptah_table"})
 
 	// And the same document is now a no-op.
-	c.Assert(planDocumentAgainstLive(c, conn, declared, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, declared, schemaName), qt.HasLen, 0)
 }
 
 // extendedPropertyNames is the read's property names, sorted, so the assertion
@@ -110,29 +104,6 @@ func extendedPropertyNames(c *qt.C, objects schemaext.Objects) []string {
 	}
 	slices.Sort(names)
 	return names
-}
-
-// planDocumentAgainstLive plans the loaded document against the live database
-// through the shipping reader, comparator and planner.
-func planDocumentAgainstLive(
-	c *qt.C,
-	conn *dbschema.DatabaseConnection,
-	declared *schemamodel.Database,
-	schemaName string,
-) []string {
-	c.Helper()
-	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{schemaName})
-	c.Assert(err, qt.IsNil)
-
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, declared, live, nil, must.Must(builtin.New()))
-	c.Assert(err, qt.IsNil)
-
-	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
-		diff, conn.Info().Dialect,
-	)
-	c.Assert(err, qt.IsNil)
-	return statements
 }
 
 // writeFourScopeDocument writes one table and a property at each of the four

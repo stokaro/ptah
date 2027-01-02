@@ -814,7 +814,7 @@ func (r *Reader) readConstraints(ctx context.Context) ([]catalog.Constraint, err
 // its own.
 func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, error) {
 	query := `
-		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, i.type_desc, c.name, ic.key_ordinal
+		SELECT s.name, t.name, kc.name, kc.type_desc, kc.is_system_named, i.type_desc, c.name, ic.key_ordinal, ic.is_descending_key
 		FROM sys.key_constraints AS kc
 		JOIN sys.tables AS t ON t.object_id = kc.parent_object_id
 		JOIN sys.schemas AS s ON s.schema_id = t.schema_id
@@ -835,9 +835,9 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 	var order []catalogObjectKey
 	for rows.Next() {
 		var schemaName, tableName, name, typeDesc, layout, column string
-		var systemNamed bool
+		var systemNamed, descending bool
 		var ordinal int
-		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &layout, &column, &ordinal); err != nil {
+		if err := rows.Scan(&schemaName, &tableName, &name, &typeDesc, &systemNamed, &layout, &column, &ordinal, &descending); err != nil {
 			return nil, err
 		}
 		key := catalogObjectKey{
@@ -862,6 +862,9 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 		if constraint.ColumnName == "" {
 			constraint.ColumnName = column
 		}
+		if constraint.Type == "PRIMARY KEY" {
+			constraint.PrimaryKeyParts = append(constraint.PrimaryKeyParts, catalog.IndexPart{Name: column, Desc: descending})
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -869,7 +872,12 @@ func (r *Reader) readKeyConstraints(ctx context.Context) ([]catalog.Constraint, 
 
 	constraints := make([]catalog.Constraint, 0, len(order))
 	for _, key := range order {
-		constraints = append(constraints, *byKey[key])
+		constraint := byKey[key]
+		// The parts say more than the columns only where one is descending.
+		if !slices.ContainsFunc(constraint.PrimaryKeyParts, func(part catalog.IndexPart) bool { return part.Desc }) {
+			constraint.PrimaryKeyParts = nil
+		}
+		constraints = append(constraints, *constraint)
 	}
 	return constraints, nil
 }

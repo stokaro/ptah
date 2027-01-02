@@ -3,21 +3,16 @@
 package dbschema_test
 
 import (
-	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	qt "github.com/frankban/quicktest"
-	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dbschema"
-	"ptah.run/engine/builtin"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/migration/planner"
-	"ptah.run/migration/schemadiff"
 )
 
 // TestSQLServerLiveSchemaPrecondition is stokaro/ptah#1996 on the server that
@@ -63,7 +58,7 @@ func TestSQLServerLiveSchemaPrecondition(t *testing.T) {
 	}
 
 	// The schema does not exist yet, so this is the plan the issue reported.
-	statements := planSQLServerAgainstLive(c, conn, declared, schemaName)
+	statements := planDeclared(c, conn, declared, schemaName)
 	c.Assert(statements, qt.Not(qt.HasLen), 0)
 	for _, statement := range statements {
 		_, execErr := conn.ExecContext(ctx, statement)
@@ -77,7 +72,7 @@ func TestSQLServerLiveSchemaPrecondition(t *testing.T) {
 	c.Assert(sqlServerTableNames(live.Tables), qt.DeepEquals, []string{"widget"})
 
 	// And the same declaration is now a no-op.
-	c.Assert(planSQLServerAgainstLive(c, conn, declared, schemaName), qt.HasLen, 0)
+	c.Assert(planDeclared(c, conn, declared, schemaName), qt.HasLen, 0)
 
 	// A SECOND object in the schema that now exists is where the guard earns
 	// its place. SQL Server has no CREATE SCHEMA IF NOT EXISTS, and repeating
@@ -92,7 +87,7 @@ func TestSQLServerLiveSchemaPrecondition(t *testing.T) {
 		_, _ = conn.ExecContext(ctx, "DROP TABLE IF EXISTS "+quoted+".[gadget]")
 	}()
 
-	second := planSQLServerAgainstLive(c, conn, declared, schemaName)
+	second := planDeclared(c, conn, declared, schemaName)
 	c.Assert(second, qt.Not(qt.HasLen), 0)
 	for _, statement := range second {
 		_, execErr := conn.ExecContext(ctx, statement)
@@ -102,33 +97,6 @@ func TestSQLServerLiveSchemaPrecondition(t *testing.T) {
 	final, err := dbschema.ReadSchemaWithSchemasContext(ctx, conn, []string{schemaName})
 	c.Assert(err, qt.IsNil)
 	c.Assert(sqlServerTableNames(final.Tables), qt.DeepEquals, []string{"gadget", "widget"})
-}
-
-// planSQLServerAgainstLive reads the schema and plans the declaration against
-// it, through the shipping reader, comparator and planner.
-func planSQLServerAgainstLive(
-	c *qt.C,
-	conn *dbschema.DatabaseConnection,
-	declared *schemamodel.Database,
-	schemaName string,
-) []string {
-	c.Helper()
-	live, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{schemaName})
-	c.Assert(err, qt.IsNil)
-
-	// CompareWithDatabase, not CompareWithDatabaseInfo: SQL Server compares
-	// names under the live catalog collation, and a snapshot that has not
-	// resolved them shares one conservative conflict key the planner refuses to
-	// act on.
-	diff, err := schemadiff.CompareWithDatabase(c.Context(), conn, declared, live, nil, must.Must(builtin.New()))
-	c.Assert(err, qt.IsNil)
-
-	statements, err := planner.GenerateSchemaDiffSQLStatements(
-		context.Background(), must.Must(builtin.New()),
-		diff, conn.Info().Dialect,
-	)
-	c.Assert(err, qt.IsNil)
-	return statements
 }
 
 // sqlServerTableNames is the read's table list, for an assertion that says

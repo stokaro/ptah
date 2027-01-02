@@ -208,8 +208,13 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	}
 
 	lines := make([]string, 0, len(node.Columns)+len(node.Constraints))
+	keyed := tableKeyColumns(node)
 	for _, column := range node.Columns {
-		line, err := renderColumn(namedColumnCheck(node.Name, column), r.capabilities())
+		column = namedColumnCheck(node.Name, column)
+		if keyed[storedColumnName(column.Name)] {
+			column = leftToItsKey(column)
+		}
+		line, err := renderColumn(column, r.capabilities())
 		if err != nil {
 			return fmt.Errorf("render column %s: %w", column.Name, err)
 		}

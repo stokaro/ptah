@@ -571,6 +571,9 @@ func (r *Renderer) renderIndex(node *ast.IndexNode) error {
 		r.w.WriteLinef("%s%s;", sql, clause)
 		return nil
 	}
+	if err := refuseExpressionKey(node); err != nil {
+		return err
+	}
 	parts := []string{"CREATE"}
 	if node.Unique {
 		parts = append(parts, "UNIQUE")
@@ -1893,6 +1896,19 @@ func renderInlineForeignKey(ref *ast.ForeignKeyRef) string {
 
 func renderNamedForeignKey(name string, columns []string, ref *ast.ForeignKeyRef) string {
 	return ddlparts.ForeignKey(name, columns, ref, escapeIdentifier, escapeQualifiedIdentifier, ddlparts.Actions(ref))
+}
+
+// refuseExpressionKey refuses an index with an expression among its keys.
+// Measured on SQL Server 2025, CREATE INDEX i ON t (UPPER(s)) answers Msg 16216,
+// "Expressions are not allowed in the index definition".
+func refuseExpressionKey(node *ast.IndexNode) error {
+	for _, part := range node.EffectiveParts() {
+		if expression := strings.TrimSpace(part.Expr); expression != "" {
+			return unsupportedFeaturef("index %q has the key %s, and SQL Server indexes columns alone; "+
+				"declare a computed column AS (%s) and index that column", node.Name, expression, expression)
+		}
+	}
+	return nil
 }
 
 func renderIndexParts(parts []ast.IndexPart) []string {

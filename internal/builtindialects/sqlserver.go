@@ -273,11 +273,7 @@ END`,
 		// the server makes up, PK__rich__3213E83F2B3A1E5C, which differs
 		// from one database to the next. A description that names neither
 		// creates the key as rich_pkey.
-		Conversion: descriptor.Conversion{
-			TinyIntUnsigned: true,
-			PrimaryKeyNames: true,
-			PortableTypes:   sqlserverPortableTypes(),
-		},
+		Conversion: descriptor.Conversion{TinyIntUnsigned: true, PrimaryKeyNames: true, PortableTypes: sqlserverPortableTypes()},
 		// Comparison: what comparing a declaration with a catalog reads.
 		// A UNIQUE constraint and a unique index are separate objects, so
 		// neither backs the other.
@@ -332,6 +328,8 @@ END`,
 			// it, and the key keeps its columns. A server-named key renamed
 			// that way reads is_system_named 0.
 			PrimaryKeyRenames: true,
+			PrimaryKeyParts:   true,
+			FixedIdentitySeed: true,
 			// Measured on SQL Server 2025: EXEC sp_rename
 			// N'[dbo].[CK__items__n__4AB81AF0]', N'items_n_check', N'OBJECT'
 			// renames a CHECK the server named, which then reads

@@ -56,8 +56,6 @@ CREATE TRIGGER t_upd BEFORE UPDATE OF ` + longUpdateOfColumn + ` ON ` + q + `t F
 	c.Assert(err, qt.IsNil)
 	c.Assert(live.Triggers, qt.HasLen, 1)
 	c.Assert(live.Triggers[0].Event, qt.Equals, "UPDATE OF "+longUpdateOfColumn[:63])
-	c.Assert(diff.TriggersModified, qt.HasLen, 0)
-	c.Assert(diff.TriggersAdded, qt.HasLen, 0)
-	c.Assert(diff.TriggersRemoved, qt.HasLen, 0)
+	c.Assert(diff.HasChanges(), qt.IsFalse, qt.Commentf("%+v", diff))
 	c.Assert(declared.Triggers[0].Event, qt.Not(qt.Contains), longUpdateOfColumn)
 }

@@ -82,6 +82,7 @@ func oracle() descriptor.Dialect {
 		// and ALL_TAB_PRIVS reports the grant on an object of type SEQUENCE,
 		// measured on 23.26.3.
 		Conversion: descriptor.Conversion{
+			PrimaryKeyNames:      true,
 			SequenceGrantsByName: true,
 			PortableTypes:        oraclePortableTypes(),
 			CurrentTimeWords:     []string{"CURRENT_TIMESTAMP", "SYSDATE", "SYSTIMESTAMP"},
@@ -253,7 +254,10 @@ END;`,
 			// Oracle has no word for RESTRICT (ORA-02000) and reports the rule
 			// of a key without a clause as NO ACTION, which is what a declared
 			// RESTRICT renders as.
-			RestrictIsNoAction:           true,
+			RestrictIsNoAction: true,
+			// ALTER TABLE RENAME CONSTRAINT renames a key a foreign key
+			// references too, measured on Oracle Free 23.26.
+			PrimaryKeyRenames:            true,
 			TimePrecision:                descriptor.TimePrecision{Compared: true, Default: 6},
 			BareTypes:                    descriptor.BareTypes{Stated: true, FloatBits: 126, FloatKeepsPrecision: true, IntervalLeading: 2},
 			RewritesGeneratedExpressions: true,
@@ -289,6 +293,7 @@ END;`,
 			// MODIFY (id DROP IDENTITY) leaves the column nullable unless it
 			// is a primary key column. An existing column takes no identity:
 			// ORA-30673, column to be modified is not an identity column.
+			IdentityOptionsOracle: true,
 			AutoIncrementIdentity: true,
 		},
 

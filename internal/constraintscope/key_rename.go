@@ -51,7 +51,7 @@ func OrderPrimaryKeyRenames(additions difftypes.ConstraintAdditions, semantics i
 		case placed:
 			return nil
 		case visiting:
-			return fmt.Errorf("%w: SQL Server primary key rename %q to %q on table %q is part of a name cycle; rename one key to an unused name in a separate migration first",
+			return fmt.Errorf("%w: primary key rename %q to %q on table %q is part of a name cycle; rename one key to an unused name in a separate migration first",
 				ptaherr.ErrInvalidSchemaDiff, add.RenamedFrom, add.Name, add.TableName)
 		}
 		state[i] = visiting

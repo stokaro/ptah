@@ -16,8 +16,11 @@ import (
 // Empty bounds select the type's defaults in the direction of the increment.
 type Options struct {
 	start, min, max, cache string
-	increment              int64
-	cycle                  bool
+	// cacheScope is what stands before CACHE on CockroachDB, PER SESSION or
+	// PER NODE, and empty where the source names none.
+	cacheScope string
+	increment  int64
+	cycle      bool
 }
 
 // Parse reads the full option list or the separate start and increment
@@ -40,12 +43,8 @@ func Parse(columnType, options, start, increment string) (Options, error) {
 	o.cache = "1"
 	tokens := strings.Fields(strings.ToUpper(options))
 	for len(tokens) > 0 {
-		keyword := tokens[0]
-		tokens = tokens[1:]
-		if keyword == "NO" && len(tokens) > 0 {
-			keyword += " " + tokens[0]
-			tokens = tokens[1:]
-		}
+		var keyword string
+		keyword, tokens = o.keyword(tokens)
 		switch keyword {
 		case "CYCLE", "NO CYCLE":
 			o.cycle = keyword == "CYCLE"
@@ -77,6 +76,22 @@ func Parse(columnType, options, start, increment string) (Options, error) {
 	return o, nil
 }
 
+// Over is o as it stands over the sequence held: a declaration names no scope
+// for its cache, and the cache keeps the one the sequence has.
+func (o Options) Over(held Options) Options {
+	o.cacheScope = cmp.Or(o.cacheScope, held.cacheScope)
+	return o
+}
+
+// CachingAtLeast is o on a server that raises a smaller cache to floor and
+// reports the raised value.
+func (o Options) CachingAtLeast(floor int64) Options {
+	if cache, err := strconv.ParseInt(o.cache, 10, 64); err == nil && cache < floor {
+		o.cache = strconv.FormatInt(floor, 10)
+	}
+	return o
+}
+
 // String spells every option, including the defaults that clear an old value.
 func (o Options) String() string {
 	return strings.Join(o.clauses(), " ")
@@ -93,7 +108,8 @@ func (o Options) clauses() []string {
 	if o.cycle {
 		cycle = "CYCLE"
 	}
-	return []string{"START WITH " + o.start, "INCREMENT BY " + strconv.FormatInt(o.increment, 10), minimum, maximum, "CACHE " + o.cache, cycle}
+	cache := strings.TrimSpace(o.cacheScope + " CACHE " + o.cache)
+	return []string{"START WITH " + o.start, "INCREMENT BY " + strconv.FormatInt(o.increment, 10), minimum, maximum, cache, cycle}
 }
 
 // Changes returns the SET clauses that change held into desired. START
@@ -109,6 +125,21 @@ func (o Options) Changes(held Options) []string {
 		}
 	}
 	return changes
+}
+
+// keyword takes the words of one option off the front of tokens. The scope
+// CockroachDB writes before CACHE is recorded and left out of them.
+func (o *Options) keyword(tokens []string) (keyword string, rest []string) {
+	keyword, rest = tokens[0], tokens[1:]
+	switch {
+	case keyword == "NO" && len(rest) > 0:
+		return keyword + " " + rest[0], rest[1:]
+	case keyword == "PER" && len(rest) > 1 && (rest[0] == "SESSION" || rest[0] == "NODE") && rest[1] == "CACHE":
+		o.cacheScope = keyword + " " + rest[0]
+		return rest[1], rest[2:]
+	default:
+		return keyword, rest
+	}
 }
 
 func (o *Options) numericOption(keyword string, tokens []string) ([]string, error) {

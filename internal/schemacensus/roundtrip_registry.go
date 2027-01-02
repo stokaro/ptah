@@ -24,14 +24,18 @@ type RecordedLoss struct {
 // on the named dialects and directions, and why.
 //
 // Dialects nil means the dialect-free requirement of a [Comparison] field.
-// Directions nil means both. [RoundTripGaps] holds the entries to repair or
-// to prove deliberate, and [RoundTripExemptions] the ones that are right; the
-// gate requires the measured set to be exactly their union.
+// Directions nil means both. [RoundTripGaps] holds the defects, each with the
+// Issue that tracks its repair, and [RoundTripExemptions] the entries that are
+// right, which name none. The gate requires the measured set to be exactly
+// their union.
 type Unreached struct {
 	Field      string
 	Dialects   []string
 	Directions []Direction
-	Reason     string
+	// Issue is the URL of the issue that owns the repair of a gap. One issue
+	// can own several gaps of one cause.
+	Issue  string
+	Reason string
 }
 
 // UnmeasuredEntry is a compared field the round trip cannot ask about, and
@@ -50,11 +54,20 @@ const (
 		"and no reader of one reports a NOT VALID constraint"
 )
 
-// The reasons a compared field is known not to reach the plan.
+// The reasons a compared field is known not to reach the plan. Each one is a
+// change `ptah schema diff` answers with "Schemas are synced".
 const (
-	gapToCatalog   = "goschematodb drops it: the catalog is the same with and without it"
-	gapFromCatalog = "dbschematogo drops it: the converted-back declaration is the same with and without it"
-	gapComparison  = "both conversions carry it, and the comparison plans nothing when it changes"
+	gapCommonEngine = "the engine a YAML or Go declaration gives its table for every target reaches CREATE TABLE and " +
+		"no comparison, so another one is reported as synced; an engine stated for the target, or in a SQL file, is " +
+		"compared, and the run warns that it cannot plan the change"
+	gapMemoryIndexMethod = "MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison " +
+		"does not know the table's engine, so it takes whatever the server reports"
+)
+
+// The issues that own the gaps.
+const (
+	issueTableEngine  = "https://github.com/stokaro/ptah/issues/8002"
+	issueMemoryMethod = "https://github.com/stokaro/ptah/issues/2834"
 )
 
 // viewOwnerDialects are the targets that manage the owner of a view.
@@ -62,6 +75,31 @@ var viewOwnerDialects = []string{"cockroachdb", "postgres", "yugabytedb"}
 
 // The reasons a compared field does not reach the plan by design.
 const (
+	exemptReferenceIdentity = "an object is known by its reference, which carries its name, its schema and what it " +
+		"stands on, and the value repeats them: a source that writes another one declares another object, which the " +
+		"plan creates (TestRoundTrip_AnotherIdentityIsAnotherObject)"
+	exemptDialectScope = "a declaration scoped to other targets does not describe this one, so an object of its " +
+		"identity is compared in neither direction, and its drop is not planned " +
+		"(schemadiff.TestCompare_AScopedObjectAlreadyInTheDatabaseIsNotPlannedForRemoval)"
+	exemptTableEngineChange = "the plan has no statement that moves an existing table to another storage engine, so " +
+		"the comparison reports the table undecided, naming the engine, rather than in sync"
+	exemptFirstCounterValue = "it is the first value a new table's counter gives, and every row moves the counter, so " +
+		"the value a live table holds says nothing about the one declared"
+	exemptDiscardedBlockSize = "MySQL takes KEY_BLOCK_SIZE on any table and keeps it on one with ROW_FORMAT=COMPRESSED " +
+		"alone, so a change elsewhere would be planned on every run and never applied " +
+		"(mysqlcompare.TestIndexBlockSizeService_CompareFacets)"
+	exemptKeyPartRefusal = "no plan replaces a primary key for a prefix length or a direction, so the comparison " +
+		"refuses the change, naming the key the database holds"
+	exemptKeyPartName = "a source that names a key's columns in parts names them in PrimaryKey too, and the " +
+		"comparison reads them there"
+	exemptUnqueriedQuery = "an offline comparison leaves an aggregate's query uncompared where both sides have one, " +
+		"and compares it once a server has normalized the declared one"
+	exemptOracleGenerated = "Oracle stores its own spelling of a generated column's expression, so without a server to " +
+		"ask, the comparison names the column and warns that its expression was not compared"
+	exemptTypeSpelling = "it says whether a writer takes the type's name as it stands, and the comparison reads the " +
+		"type the name stands for"
+	exemptSQLiteKeyName = "SQLite keeps the name in the text of the table alone: no pragma reports it, no error names " +
+		"it and no statement addresses the key by it, so a rename would rebuild the table for nothing"
 	exemptObservedOwner = "the owner a read reports is an observation, never a declaration, so the converted-back " +
 		"declaration leaves the owner unmanaged and a change of it plans nothing"
 	exemptCoupledGranularity = "a granularity's state changes only with its value: an explicit one carries a value and no " +
@@ -110,7 +148,7 @@ const (
 		"(compare.TestRolesComparison)"
 	exemptPassword       = "a catalog holds no readable password, so a declaration converted back from one has none"
 	exemptDatabaseEngine = "no plan changes the engine or the comment of a ClickHouse database: the comparison reports that the database has another"
-	exemptWholeServer    = "a MySQL-family schema is a database, and only a whole-server comparison compares databases " +
+	exemptWholeServer    = "a schema of this engine is a database, and only a whole-server comparison compares databases " +
 		"(stokaro/ptah#3789); this comparison reads one database"
 	exemptVirtualTable = "the comparison refuses any change of a SQLite virtual table, because rebuilding it destroys " +
 		"the module's storage (stokaro/ptah#1028); the refusal names the table, which is the comparison reading it"
@@ -242,7 +280,14 @@ func alternates() map[string][]any {
 		// Another host string names no table, so the index moves to the other
 		// table of the two-table fixtures instead.
 		"schemamodel.Index.StructName": {"A"},
-		"schemamodel.Index.TableName":  {"a"},
+		// A suffix makes a character set no server knows, whose default
+		// collation nothing can say; another known one is a change.
+		"mysqlschema.DesiredColumnSettings.Charset": {"utf8mb4"},
+		"mysqlschema.DesiredTable.Charset":          {"utf8mb4"},
+		// Several integer types are one type on some engines; a text type is
+		// another type on each.
+		"schemamodel.EmbeddedField.Type": {"TEXT"},
+		"schemamodel.Index.TableName":    {"a"},
 	}
 }
 
@@ -274,139 +319,13 @@ var roundTripLosses = []RecordedLoss{
 }
 
 // RoundTripGaps is every compared field a conversion or the comparison is
-// known to drop.
+// known to drop, with the issue that owns the repair.
 func RoundTripGaps() []Unreached { return slices.Clone(roundTripGaps) }
 
 var roundTripGaps = []Unreached{
-	{Field: "mssqlproperty.Property.Column", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
-	{Field: "mssqlproperty.Property.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mssqlproperty.Property.Schema", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mssqlproperty.Property.Table", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	// A storage object's identity is its reference, which a conversion keeps
-	// and the name in the value follows.
-	{Field: "mssqlstorage.DesiredFilegroup.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mssqlstorage.DesiredFunction.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mssqlstorage.DesiredScheme.Name", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mysqlschema.DesiredColumnSettings.Charset", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mysqlschema.DesiredIndexBlockSize.KeyBlockSize", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	{Field: "mysqlschema.DesiredTable.AutoIncrement", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "mysqlschema.DesiredTable.Charset", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapComparison},
-	{Field: "mysqlschema.DesiredTable.Engine", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.Constraint.Facets", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	// MySQL access-method comparison needs the storage engine (#2834), as
-	// the table-level PrimaryKeyMethod entry records for the same key.
-	{Field: "schemamodel.Constraint.UsingMethod", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	{
-		Field:      "schemamodel.Database.Schemas",
-		Dialects:   []string{"clickhouse", "mariadb", "mysql"},
-		Directions: nil,
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.EmbeddedField.Type", Dialects: []string{"sqlite"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.GeneratedExpression", Dialects: []string{"oracle"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.IdentityIncrement", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
-	{
-		Field:      "schemamodel.Field.IdentityOptions",
-		Dialects:   []string{"cockroachdb", "oracle", "yugabytedb"},
-		Directions: nil,
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.Field.IdentityStart", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.TypeIsDeclaredText", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.TypeRawSQL", Dialects: []string{"clickhouse"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.Function.Dialects", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.Function.Dialects", Dialects: []string{"oracle"}, Directions: []Direction{ToCatalog}, Reason: gapToCatalog},
-	{
-		Field:      "schemamodel.Function.Dialects",
-		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "postgres", "sqlserver", "yugabytedb"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{
-		Field:      "schemamodel.Grant.Dialects",
-		Dialects:   []string{"cockroachdb", "yugabytedb"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{
-		Field:      "schemamodel.IndexPart.Expr",
-		Dialects:   []string{"sqlserver"},
-		Directions: nil,
-		Reason:     gapComparison,
-	},
-	{
-		Field:      "schemamodel.MaterializedView.Dialects",
-		Dialects:   []string{"clickhouse", "mariadb", "mysql", "oracle", "sqlite", "sqlserver"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.PrimaryKeyPart.Desc", Dialects: []string{"mariadb", "mysql", "sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.PrimaryKeyPart.Name", Dialects: []string{"clickhouse"}, Directions: []Direction{ToCatalog}, Reason: gapComparison},
-	{
-		Field:      "schemamodel.PrimaryKeyPart.Name",
-		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "sqlserver", "yugabytedb"},
-		Directions: nil,
-		Reason:     gapToCatalog,
-	},
-	{Field: "schemamodel.PrimaryKeyPart.Prefix", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-
-	{
-		Field:      "schemamodel.Schema.Name",
-		Dialects:   []string{"clickhouse", "mariadb", "mysql"},
-		Directions: nil,
-		Reason:     gapComparison,
-	},
-	{
-		Field:      "schemamodel.Sequence.Dialects",
-		Dialects:   []string{"cockroachdb", "mariadb", "oracle", "sqlserver", "yugabytedb"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.Table.Engine", Dialects: []string{"mariadb", "mysql"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.Table.Overrides", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Table.PrimaryKeyFacets", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	{
-		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"oracle", "yugabytedb"},
-		Directions: nil,
-		Reason:     gapToCatalog,
-	},
-	{
-		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"sqlite"},
-		Directions: []Direction{FromCatalog},
-		Reason:     gapFromCatalog,
-	},
-	{
-		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"sqlite"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.Table.PrimaryKeyParts", Dialects: []string{"mariadb", "mysql", "sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "schemamodel.Trigger.Dialects", Dialects: []string{"clickhouse"}, Directions: nil, Reason: gapToCatalog},
-	{
-		Field:      "schemamodel.Trigger.Dialects",
-		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "sqlserver", "yugabytedb"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.Trigger.FunctionReference", Dialects: []string{"postgres"}, Directions: nil, Reason: exemptGeneratedFunctionReference},
-	{
-		Field:      "schemamodel.View.Dialects",
-		Dialects:   []string{"clickhouse", "mariadb", "mysql", "oracle", "sqlite"},
-		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{Field: "synonym.Synonym.Name", Dialects: []string{"oracle", "sqlserver"}, Directions: nil, Reason: gapToCatalog},
-	{Field: "synonym.Synonym.Schema", Dialects: []string{"oracle", "sqlserver"}, Directions: nil, Reason: gapComparison},
-	{
-		Field:      "tsschema.DesiredContinuousAggregate.Body",
-		Dialects:   []string{"cockroachdb", "postgres", "yugabytedb"},
-		Directions: nil,
-		Reason:     gapToCatalog,
-	},
+	{Field: "schemamodel.Constraint.UsingMethod", Dialects: []string{"mysql"}, Issue: issueMemoryMethod, Reason: gapMemoryIndexMethod},
+	{Field: "schemamodel.Table.Engine", Dialects: []string{"mariadb", "mysql"}, Issue: issueTableEngine, Reason: gapCommonEngine},
+	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Issue: issueMemoryMethod, Reason: gapMemoryIndexMethod},
 }
 
 // RoundTripExemptions is every compared field that does not reach a plan by
@@ -414,6 +333,83 @@ var roundTripGaps = []Unreached{
 func RoundTripExemptions() []Unreached { return slices.Clone(roundTripExemptions) }
 
 var roundTripExemptions = []Unreached{
+	{Field: "mssqlproperty.Property.Column", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mssqlproperty.Property.Name", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mssqlproperty.Property.Schema", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mssqlproperty.Property.Table", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mssqlstorage.DesiredFilegroup.Name", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mssqlstorage.DesiredFunction.Name", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mssqlstorage.DesiredScheme.Name", Dialects: []string{"sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "synonym.Synonym.Name", Dialects: []string{"oracle", "sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "synonym.Synonym.Schema", Dialects: []string{"oracle", "sqlserver"}, Reason: exemptReferenceIdentity},
+	{Field: "mysqlschema.DesiredIndexBlockSize.KeyBlockSize", Dialects: []string{"mysql"}, Reason: exemptDiscardedBlockSize},
+	{Field: "schemamodel.Constraint.Facets", Dialects: []string{"mysql"}, Reason: exemptDiscardedBlockSize},
+	{Field: "schemamodel.Table.PrimaryKeyFacets", Dialects: []string{"mysql"}, Reason: exemptDiscardedBlockSize},
+	{Field: "mysqlschema.DesiredTable.AutoIncrement", Dialects: []string{"mariadb", "mysql"}, Reason: exemptFirstCounterValue},
+	{Field: "mysqlschema.DesiredTable.Engine", Dialects: []string{"mariadb", "mysql"}, Reason: exemptTableEngineChange},
+	{Field: "schemamodel.Table.Overrides", Dialects: []string{"mysql"}, Reason: exemptTableEngineChange},
+	{Field: "schemamodel.Database.Schemas", Dialects: []string{"clickhouse", "mariadb", "mysql"}, Reason: exemptWholeServer},
+	{Field: "schemamodel.Schema.Name", Dialects: []string{"clickhouse", "mariadb", "mysql"}, Reason: exemptWholeServer},
+	{Field: "schemamodel.Field.GeneratedExpression", Dialects: []string{"oracle"}, Reason: exemptOracleGenerated},
+	{Field: "schemamodel.Field.TypeIsDeclaredText", Dialects: []string{"clickhouse", "sqlite"}, Reason: exemptTypeSpelling},
+	{Field: "schemamodel.Field.TypeRawSQL", Dialects: []string{"clickhouse"}, Reason: exemptTypeSpelling},
+	{Field: "schemamodel.Function.Dialects", Dialects: []string{"clickhouse", "sqlite"}, Reason: exemptDialectScope},
+	{
+		Field:      "schemamodel.Function.Dialects",
+		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlserver", "yugabytedb"},
+		Directions: []Direction{ToCatalog},
+		Reason:     exemptDialectScope,
+	},
+	{
+		Field:      "schemamodel.Grant.Dialects",
+		Dialects:   []string{"cockroachdb", "yugabytedb"},
+		Directions: []Direction{ToCatalog},
+		Reason:     exemptDialectScope,
+	},
+	{
+		Field:      "schemamodel.MaterializedView.Dialects",
+		Dialects:   []string{"clickhouse", "mariadb", "mysql", "oracle", "sqlite", "sqlserver"},
+		Directions: []Direction{ToCatalog},
+		Reason:     exemptDialectScope,
+	},
+	{
+		Field:      "schemamodel.Sequence.Dialects",
+		Dialects:   []string{"cockroachdb", "mariadb", "oracle", "sqlserver", "yugabytedb"},
+		Directions: []Direction{ToCatalog},
+		Reason:     exemptDialectScope,
+	},
+	{Field: "schemamodel.Trigger.Dialects", Dialects: []string{"clickhouse"}, Reason: exemptDialectScope},
+	{
+		Field:      "schemamodel.Trigger.Dialects",
+		Dialects:   []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "sqlserver", "yugabytedb"},
+		Directions: []Direction{ToCatalog},
+		Reason:     exemptDialectScope,
+	},
+	{
+		Field:      "schemamodel.View.Dialects",
+		Dialects:   []string{"clickhouse", "mariadb", "mysql", "oracle", "sqlite"},
+		Directions: []Direction{ToCatalog},
+		Reason:     exemptDialectScope,
+	},
+	{Field: "schemamodel.Trigger.FunctionReference", Dialects: []string{"postgres"}, Reason: exemptGeneratedFunctionReference},
+	{Field: "schemamodel.PrimaryKeyPart.Desc", Dialects: []string{"mariadb", "mysql", "sqlserver"}, Reason: exemptKeyPartRefusal},
+	{Field: "schemamodel.PrimaryKeyPart.Prefix", Dialects: []string{"mariadb", "mysql"}, Reason: exemptKeyPartRefusal},
+	{Field: "schemamodel.Table.PrimaryKeyParts", Dialects: []string{"mariadb", "mysql", "sqlserver"}, Reason: exemptKeyPartRefusal},
+	{
+		Field: "schemamodel.PrimaryKeyPart.Name", Dialects: []string{"clickhouse"}, Directions: []Direction{ToCatalog},
+		Reason: exemptKeyPartName,
+	},
+	{
+		Field:    "schemamodel.PrimaryKeyPart.Name",
+		Dialects: []string{"cockroachdb", "mariadb", "mysql", "oracle", "postgres", "sqlite", "sqlserver", "yugabytedb"},
+		Reason:   exemptKeyPartName,
+	},
+	{Field: "schemamodel.Table.PrimaryKeyName", Dialects: []string{"sqlite"}, Reason: exemptSQLiteKeyName},
+	{
+		Field:    "tsschema.DesiredContinuousAggregate.Body",
+		Dialects: []string{"cockroachdb", "postgres", "yugabytedb"},
+		Reason:   exemptUnqueriedQuery,
+	},
 	{
 		Field: "schemamodel.Role.BypassRLSStated", Dialects: []string{"postgres"},
 		Reason: "an omitted option and NOBYPASSRLS give a new role the same access. TestRoleBypassOptionPresence compares both with an existing role that has BYPASSRLS",

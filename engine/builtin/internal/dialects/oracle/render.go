@@ -100,6 +100,45 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 	return strings.Join(parts, " "), nil
 }
 
+// tableKeyColumns is the columns of the primary key node declares for the
+// whole table, as the server stores their names. A key that defers its check
+// is not among them: it accepts a NULL until the transaction ends, so a NOT
+// NULL beside it says more than the key does.
+func tableKeyColumns(node *ast.CreateTableNode) map[string]bool {
+	keyed := make(map[string]bool)
+	for _, constraint := range node.Constraints {
+		if constraint.Type != ast.PrimaryKeyConstraint || constraint.Deferrable {
+			continue
+		}
+		for _, column := range constraint.Columns {
+			keyed[storedColumnName(column)] = true
+		}
+	}
+	return keyed
+}
+
+// storedColumnName is the name Oracle stores for a column written name: a name
+// that needs no quotes is stored in upper case.
+func storedColumnName(name string) string {
+	escaped := escapeIdentifier(name)
+	if quotedOnce(escaped) {
+		return escaped
+	}
+	return strings.ToUpper(escaped)
+}
+
+// leftToItsKey is column without a NOT NULL of its own. A key of the table makes
+// its columns NOT NULL as a key on one column does, so the same rule holds: a
+// NOT NULL beside it is a second constraint, which the server names.
+func leftToItsKey(column *ast.ColumnNode) *ast.ColumnNode {
+	if column.Nullable {
+		return column
+	}
+	left := *column
+	left.Nullable = true
+	return &left
+}
+
 // mapColumnType is [oracletype.Map], which the schema comparison calls too.
 //
 // One implementation rather than two: the comparison has to fold a declared

@@ -16,6 +16,7 @@ import (
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/schemafile"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
@@ -69,7 +70,7 @@ func TestPostgresLiveSQLDocumentQualifiedColumnTypesConverge(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 			c.Cleanup(func() {
 				_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`_types" CASCADE`)
 			})
@@ -92,7 +93,7 @@ func TestPostgresLiveSQLDocumentQualifiedColumnTypesConverge(t *testing.T) {
 // a different type, and the plan changes it.
 func TestPostgresLiveSQLDocumentQualifiedColumnTypeChangePlans(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	c.Cleanup(func() {
 		_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`_types" CASCADE`)
 	})

@@ -100,6 +100,7 @@ func corpus() []Fixture {
 		{Name: "column-enum", Schema: columnEnumFixture()},
 		{Name: "column-enum-foreign-key", Schema: columnEnumForeignKeyFixture()},
 		{Name: "column-mysql", Schema: columnMySQLFixture()},
+		{Name: "column-mysql-charset", Schema: columnMySQLCharsetFixture()},
 		{Name: "column-clickhouse-storage", Schema: columnClickHouseStorageFixture()},
 		{Name: "column-declared-text", Schema: columnDeclaredTextFixture()},
 		{Name: "column-raw-type", Schema: columnRawTypeFixture()},
@@ -119,6 +120,7 @@ func corpus() []Fixture {
 		{Name: "table-partition", Schema: tablePartitionFixture()},
 		{Name: "table-partition-member", Schema: tablePartitionMemberFixture()},
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
+		{Name: "table-mysql-charset", Schema: tableMySQLCharsetFixture()},
 		{Name: "table-mysql-partition-range", Schema: tableMySQLPartitionRangeFixture()},
 		{Name: "table-mysql-partition-key", Schema: tableMySQLPartitionKeyFixture()},
 		{Name: "table-mysql-secondary-engine", Schema: tableMySQLSecondaryEngineFixture()},
@@ -833,6 +835,17 @@ func columnMySQLFixture() schemamodel.Database {
 	)
 }
 
+// columnMySQLCharsetFixture names a column's character set alone. Beside a
+// collation, which belongs to one character set, the name decides nothing.
+func columnMySQLCharsetFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{Name: "t"},
+		schemamodel.Field{
+			StructName: "T", FieldName: "S", Name: "s", Type: "VARCHAR(32)", Nullable: true,
+			Facets: must.Must(mysqlschema.WithColumnSettings(schemaext.Facets{}, mysqlschema.ColumnSettings{Charset: "latin1"})),
+		},
+	)
+}
+
 func columnDeclaredTextFixture() schemamodel.Database {
 	return oneTable("T", schemamodel.Table{Name: "t"},
 		schemamodel.Field{
@@ -1001,6 +1014,14 @@ func tableMySQLFixture() schemamodel.Database {
 	return oneTable("T", schemamodel.Table{
 		Name: "t", Collate: "utf8mb4_bin",
 		Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredTable{Engine: "InnoDB", AutoIncrement: "100", Charset: "utf8mb4"})),
+	})
+}
+
+// tableMySQLCharsetFixture names a table's character set without a collation,
+// as [columnMySQLCharsetFixture] does a column's.
+func tableMySQLCharsetFixture() schemamodel.Database {
+	return oneTable("T", schemamodel.Table{
+		Name: "t", Facets: must.Must(schemaext.NewFacets(&mysqlschema.DesiredTable{Charset: "latin1"})),
 	})
 }
 

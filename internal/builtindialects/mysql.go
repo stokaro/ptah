@@ -463,6 +463,15 @@ const mysqlCreateRepeatables = `CREATE TABLE IF NOT EXISTS {table} (
 // being InnoDB: it records that a migration was applied even when the
 // statement around it fails. The Atlas version column is binary-collated, so
 // two tokens that differ only in case stay two revisions.
+//
+// The Atlas table states utf8mb4_bin, the collation the community binary gives
+// its own. That binary sees only a table whose collation is a COLLATION_NAME of
+// COLLATION_CHARACTER_SET_APPLICABILITY, and MariaDB lists a UCA 14 collation
+// there without its character set: uca1400_ai_ci for utf8mb4_uca1400_ai_ci,
+// the server's default from MariaDB 11.5 on. A table under that default is
+// invisible to it, and its apply stops at a CREATE TABLE of its own with
+// `Error 1050: Table 'atlas_schema_revisions' already exists` (measured on
+// MariaDB 12.3.3).
 func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
 	return descriptor.RevisionTable{
 		// An explicit default prevents ON UPDATE when explicit_defaults_for_timestamp is off.
@@ -480,7 +489,7 @@ func mysqlFamilyRevisionTable(logInsertPrefix string) descriptor.RevisionTable {
     hash VARCHAR(255) NOT NULL,
     partial_hashes JSON NULL,
     operator_version VARCHAR(255) NOT NULL
-){engine} DEFAULT CHARSET=utf8mb4`,
+){engine} DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`,
 		CreateTags: `CREATE TABLE IF NOT EXISTS {table} (
     tag VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL PRIMARY KEY,
     version BIGINT NOT NULL,
@@ -787,6 +796,7 @@ func mysqlComparison() descriptor.Comparison {
 		DoubleQuotedStrings:            true,
 		RestrictIsNoAction:             true,
 		PrimaryKeyName:                 "PRIMARY",
+		PrimaryKeyParts:                true,
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             descriptor.RoutineTypeAliasesMySQL,

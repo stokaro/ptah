@@ -409,6 +409,9 @@ func (r *Reader) readTables(ctx context.Context) ([]catalog.Table, tableKinds, e
 	if err != nil {
 		return nil, tableKinds{}, err
 	}
+	if err := r.readIdentityOptions(ctx, columns); err != nil {
+		return nil, tableKinds{}, err
+	}
 	for i := range tables {
 		tables[i].Columns = columns[tables[i].Name]
 	}

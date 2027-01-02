@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 )
 
 // objectCommentsDocument declares a view, a sequence, a domain, a composite
@@ -97,9 +98,9 @@ func wantObjectComments(text, extension string) map[string]string {
 // nothing at all, and the second plan was just as empty.
 func TestPostgresLiveObjectCommentsAreWrittenWithTheObject(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": objectCommentsDocument + objectComments("first"),
 	})
 
@@ -110,19 +111,19 @@ func TestPostgresLiveObjectCommentsAreWrittenWithTheObject(t *testing.T) {
 // create, and the plan converges.
 func TestPostgresLiveObjectCommentsChangeInPlace(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": objectCommentsDocument + objectComments("first"),
 	})
 	changed := map[string]string{"schema.sql": objectCommentsDocument + objectComments("second")}
 
-	statements := planFormsDocument(c, conn, schemaName, changed)
+	statements := planDocument(c, conn, schemaName, changed)
 
 	c.Assert(statements, qt.HasLen, 6, qt.Commentf("statements:\n%s", strings.Join(statements, "\n")))
 	for _, statement := range statements {
 		c.Assert(statement, qt.Matches, `(?s)COMMENT ON (VIEW|SEQUENCE|DOMAIN|TYPE|EXTENSION) .* IS 'second \w+';?\s*`)
 	}
-	settleFormsDocument(c, conn, schemaName, changed)
+	settleDocument(c, conn, schemaName, changed)
 	c.Assert(liveObjectComments(c, conn, schemaName), qt.DeepEquals, wantObjectComments("second", "second extension"))
 }
 
@@ -132,19 +133,19 @@ func TestPostgresLiveObjectCommentsChangeInPlace(t *testing.T) {
 // for none.
 func TestPostgresLiveObjectCommentsRemovedFromTheDocument(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": objectCommentsDocument + objectComments("first"),
 	})
 	uncommented := map[string]string{"schema.sql": objectCommentsDocument}
 
-	statements := planFormsDocument(c, conn, schemaName, uncommented)
+	statements := planDocument(c, conn, schemaName, uncommented)
 
 	c.Assert(statements, qt.HasLen, 5, qt.Commentf("statements:\n%s", strings.Join(statements, "\n")))
 	for _, statement := range statements {
 		c.Assert(statement, qt.Matches, `(?s)COMMENT ON (VIEW|SEQUENCE|DOMAIN|TYPE) .* IS NULL;?\s*`)
 	}
-	settleFormsDocument(c, conn, schemaName, uncommented)
+	settleDocument(c, conn, schemaName, uncommented)
 	c.Assert(liveObjectComments(c, conn, schemaName), qt.DeepEquals, wantObjectComments("", "first extension"))
 }
 
@@ -164,8 +165,8 @@ func TestPostgresLiveObjectCommentsSurviveReplaceAndRecreate(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
-			settleFormsDocument(c, conn, schemaName, map[string]string{
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+			settleDocument(c, conn, schemaName, map[string]string{
 				"schema.sql": objectCommentsDocument + objectComments("first"),
 			})
 			// The view gains a column, which PostgreSQL replaces in place,
@@ -175,7 +176,7 @@ func TestPostgresLiveObjectCommentsSurviveReplaceAndRecreate(t *testing.T) {
 				`positive AS integer`, `positive AS bigint`,
 			).Replace(objectCommentsDocument)
 
-			settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": reshaped + test.comments})
+			settleDocument(c, conn, schemaName, map[string]string{"schema.sql": reshaped + test.comments})
 
 			comments := liveObjectComments(c, conn, schemaName)
 			c.Assert(comments["recent"], qt.Equals, wantObjectComments(test.want, "")["recent"])

@@ -2277,6 +2277,13 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 		if err != nil {
 			return err
 		}
+		// CockroachDB v26.4.3 takes SET GENERATED alone: a sequence option after
+		// it is a syntax error, and one in a second action of the statement an
+		// internal error.
+		if r.dialect == platform.CockroachDB && len(clauses) > 1 && strings.HasPrefix(clauses[0], setGenerated) {
+			r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s %s;", table, name, clauses[0])
+			clauses = clauses[1:]
+		}
 		if len(clauses) > 0 {
 			r.w.WriteLinef("ALTER TABLE %s ALTER COLUMN %s %s;", table, name, strings.Join(clauses, " "))
 		}
@@ -2299,6 +2306,9 @@ func (r *Renderer) writeColumnIdentityChange(tableName string, op *ast.ModifyCol
 	return nil
 }
 
+// setGenerated opens the clause that changes an identity column's generation.
+const setGenerated = "SET GENERATED "
+
 // identityAlterClauses changes the generation mode and sequence options
 // together so the sequence keeps its current value.
 func identityAlterClauses(op *ast.ModifyColumnOperation) ([]string, error) {
@@ -2313,7 +2323,7 @@ func identityAlterClauses(op *ast.ModifyColumnOperation) ([]string, error) {
 		return nil, err
 	}
 	if previous != generation {
-		clauses = append(clauses, "SET GENERATED "+generation)
+		clauses = append(clauses, setGenerated+generation)
 	}
 	if op.PreviousIdentityOptions != "" {
 		held, err := pgidentity.Parse(cmp.Or(op.PreviousType, column.Type), op.PreviousIdentityOptions, "", "")
@@ -2324,7 +2334,7 @@ func identityAlterClauses(op *ast.ModifyColumnOperation) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		clauses = append(clauses, desired.Changes(held)...)
+		clauses = append(clauses, desired.Over(held).Changes(held)...)
 	}
 	return clauses, nil
 }

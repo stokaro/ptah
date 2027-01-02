@@ -3,45 +3,22 @@
 package dbschema_test
 
 import (
-	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
-	"ptah.run/core/platform"
 	"ptah.run/dbschema"
 	"ptah.run/dialect/postgres/pgtable"
-	"ptah.run/internal/builtintest"
 	"ptah.run/internal/dbtarget"
-	"ptah.run/internal/schemafile"
 )
 
 // These tests read a SQL schema document whose composite foreign key limits
 // ON DELETE SET NULL to one column, the PostgreSQL 15 form stokaro/ptah#3562
 // found refused. They apply what the document plans, plan again, and read the
 // key back from the server.
-
-// newDeleteListSchema creates a schema of its own on the PostgreSQL target and
-// drops it when the test ends.
-func newDeleteListSchema(c *qt.C) (*dbschema.DatabaseConnection, string) {
-	c.Helper()
-	conn, err := dbschema.ConnectToDatabase(c.Context(), dbtarget.URL(c, dbtarget.PostgreSQL))
-	c.Assert(err, qt.IsNil)
-	schemaName := fmt.Sprintf("ptah_fk_delete_list_%d", time.Now().UnixNano())
-	_, err = conn.ExecContext(c.Context(), `CREATE SCHEMA "`+schemaName+`"`)
-	c.Assert(err, qt.IsNil)
-	c.Cleanup(func() {
-		_, _ = conn.ExecContext(context.Background(), `DROP SCHEMA IF EXISTS "`+schemaName+`" CASCADE`)
-		dbschema.CloseAndWarn(conn)
-	})
-	return conn, schemaName
-}
 
 const (
 	notNullTenant  = "tenant integer NOT NULL"
@@ -51,8 +28,8 @@ const (
 // deleteListDocument is a parent and a child whose key covers (tenant,
 // parent_id). tenant declares the child's tenant column, and action is the
 // ON DELETE clause, list included.
-func deleteListDocument(tenant, action string) string {
-	return `
+func deleteListDocument(tenant, action string) map[string]string {
+	return map[string]string{"schema.sql": `
 CREATE TABLE "%[1]s".parents (tenant integer, id integer, PRIMARY KEY (tenant, id));
 CREATE TABLE "%[1]s".children (
     id        integer PRIMARY KEY,
@@ -62,39 +39,7 @@ CREATE TABLE "%[1]s".children (
         REFERENCES "%[1]s".parents (tenant, id) ` + action + ` DEFERRABLE INITIALLY DEFERRED
 );
 COMMENT ON CONSTRAINT children_parent_fk ON "%[1]s".children IS 'Parent key comment';
-`
-}
-
-// planDeleteListDocument loads the document the way every CLI verb does and
-// plans it against the live schema.
-func planDeleteListDocument(c *qt.C, conn *dbschema.DatabaseConnection, schemaName, document string) []string {
-	c.Helper()
-	path := filepath.Join(c.TempDir(), "schema.sql")
-	c.Assert(os.WriteFile(path, []byte(fmt.Sprintf(document, schemaName)), 0o600), qt.IsNil)
-	declared, err := schemafile.LoadSources(c.Context(), []schemafile.Source{{URL: path}},
-		schemafile.Options{YAML: builtintest.Runtime().YAML(), SQL: builtintest.Runtime().SQL(), HCL: builtintest.Runtime().HCL(), Dialect: platform.Postgres},
-	)
-	c.Assert(err, qt.IsNil)
-	return planDocumentAgainstLive(c, conn, declared, schemaName)
-}
-
-// settleDeleteListDocument applies what the document plans and checks that
-// planning it again finds nothing to do.
-func settleDeleteListDocument(c *qt.C, conn *dbschema.DatabaseConnection, schemaName, document string) {
-	c.Helper()
-	statements := planDeleteListDocument(c, conn, schemaName, document)
-	c.Assert(statements, qt.Not(qt.HasLen), 0)
-	execDeleteListStatements(c, conn, statements)
-	c.Assert(planDeleteListDocument(c, conn, schemaName, document), qt.HasLen, 0,
-		qt.Commentf("the document plans again after its own statements ran"))
-}
-
-func execDeleteListStatements(c *qt.C, conn *dbschema.DatabaseConnection, statements []string) {
-	c.Helper()
-	for _, statement := range statements {
-		_, err := conn.ExecContext(c.Context(), statement)
-		c.Assert(err, qt.IsNil, qt.Commentf("statement:\n%s", statement))
-	}
+`}
 }
 
 // liveDeleteColumns reads back the ON DELETE column list of the child's key.
@@ -119,12 +64,12 @@ func liveDeleteColumns(c *qt.C, conn *dbschema.DatabaseConnection, schemaName st
 // parent clears parent_id and keeps tenant.
 func TestPostgresLiveForeignKeyDeleteColumnListConverges(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newDeleteListSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-	settleDeleteListDocument(c, conn, schemaName, deleteListDocument(notNullTenant, "ON DELETE SET NULL (parent_id)"))
+	settleDocument(c, conn, schemaName, deleteListDocument(notNullTenant, "ON DELETE SET NULL (parent_id)"))
 
 	c.Assert(liveDeleteColumns(c, conn, schemaName), qt.DeepEquals, []string{"parent_id"})
-	execDeleteListStatements(c, conn, []string{
+	execStatements(c, conn, []string{
 		fmt.Sprintf(`INSERT INTO "%s".parents VALUES (1, 1)`, schemaName),
 		fmt.Sprintf(`INSERT INTO "%s".children VALUES (10, 1, 1)`, schemaName),
 		fmt.Sprintf(`DELETE FROM "%s".parents`, schemaName),
@@ -167,14 +112,14 @@ func TestPostgresLiveForeignKeyDeleteColumnListChangePlans(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newDeleteListSchema(c)
-			settleDeleteListDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.from))
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+			settleDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.from))
 
-			statements := planDeleteListDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.to))
+			statements := planDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.to))
 
 			c.Assert(strings.Join(statements, "\n"), qt.Contains, test.wantInPlan)
-			execDeleteListStatements(c, conn, statements)
-			c.Assert(planDeleteListDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.to)), qt.HasLen, 0)
+			execStatements(c, conn, statements)
+			c.Assert(planDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.to)), qt.HasLen, 0)
 			c.Assert(liveDeleteColumns(c, conn, schemaName), qt.DeepEquals, test.wantColumns)
 			var comment string
 			var deferrable, deferred bool
@@ -203,10 +148,10 @@ func TestPostgresLiveForeignKeyFullDeleteColumnListIsNoList(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newDeleteListSchema(c)
-			settleDeleteListDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.from))
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+			settleDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.from))
 
-			statements := planDeleteListDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.to))
+			statements := planDocument(c, conn, schemaName, deleteListDocument(nullableTenant, test.to))
 
 			c.Assert(statements, qt.HasLen, 0)
 		})

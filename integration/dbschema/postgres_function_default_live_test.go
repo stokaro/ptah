@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/dbtarget"
 )
 
 // A default that calls a function with arguments reads, applies, and plans
@@ -41,9 +43,9 @@ CREATE TABLE "%[1]s".counted (id integer NOT NULL DEFAULT nextval('"%[1]s".count
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-			live := settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": test.document})
+			live := settleDocument(c, conn, schemaName, map[string]string{"schema.sql": test.document})
 
 			c.Assert(liveColumnNames(c, live, "counted"), qt.Not(qt.HasLen), 0)
 		})
@@ -54,10 +56,10 @@ CREATE TABLE "%[1]s".counted (id integer NOT NULL DEFAULT nextval('"%[1]s".count
 // the change.
 func TestPostgresLiveSQLDocumentFunctionDefaultChangePlans(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `CREATE TABLE "%[1]s".counted (id integer PRIMARY KEY, label text DEFAULT lower('A'));`})
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{"schema.sql": `CREATE TABLE "%[1]s".counted (id integer PRIMARY KEY, label text DEFAULT lower('A'));`})
 
-	statements := planFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": `CREATE TABLE "%[1]s".counted (id integer PRIMARY KEY, label text DEFAULT lower('B'));`})
+	statements := planDocument(c, conn, schemaName, map[string]string{"schema.sql": `CREATE TABLE "%[1]s".counted (id integer PRIMARY KEY, label text DEFAULT lower('B'));`})
 
 	c.Assert(statements, qt.Not(qt.HasLen), 0)
 }

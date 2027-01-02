@@ -54,6 +54,11 @@ func TestParse_AlterColumnAddIdentity_HappyPath(t *testing.T) {
 			want: &ast.AlterColumnOperation{ColumnName: "id", Action: ast.AlterColumnAddIdentity, IdentityGeneration: "ALWAYS"},
 		},
 		{
+			name: "YugabyteDB", dialect: "yugabytedb",
+			sql:  "ALTER TABLE t ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;",
+			want: &ast.AlterColumnOperation{ColumnName: "id", Action: ast.AlterColumnAddIdentity, IdentityGeneration: "ALWAYS"},
+		},
+		{
 			name: "no dialect",
 			sql:  "ALTER TABLE t ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY;",
 			want: &ast.AlterColumnOperation{ColumnName: "id", Action: ast.AlterColumnAddIdentity, IdentityGeneration: "ALWAYS"},
@@ -84,11 +89,6 @@ func TestParse_AlterColumnAddIdentity_FailurePath(t *testing.T) {
 			name: "a generation PostgreSQL does not have", dialect: "postgres",
 			sql:     "ALTER TABLE t ALTER COLUMN a ADD GENERATED SOMETIMES AS IDENTITY;",
 			wantErr: `line 1, column 44: expected ALWAYS or BY after GENERATED: got "SOMETIMES"`,
-		},
-		{
-			name: "YugabyteDB", dialect: "yugabytedb",
-			sql:     "ALTER TABLE t ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY;",
-			wantErr: `line 1, column 30: unsupported ALTER COLUMN a ADD GENERATED: .*`,
 		},
 		{
 			name: "MySQL", dialect: "mysql",

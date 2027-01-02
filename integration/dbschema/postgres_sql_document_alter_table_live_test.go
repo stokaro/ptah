@@ -10,6 +10,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 )
 
 // alterTablesScript creates two tables with CREATE TABLE and then shapes them
@@ -78,10 +79,10 @@ func TestPostgresLiveSQLDocumentAlterTableDescribesWhatTheServerBuilds(t *testin
 	for _, document := range alterTablesDocuments {
 		t.Run(document.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 			runDocumentOnServer(c, conn, schemaName, document.files)
 
-			statements := planFormsDocument(c, conn, schemaName, document.files)
+			statements := planDocument(c, conn, schemaName, document.files)
 
 			c.Assert(statements, qt.HasLen, 0)
 		})
@@ -94,13 +95,13 @@ func TestPostgresLiveSQLDocumentAlterTableApplies(t *testing.T) {
 	for _, document := range alterTablesDocuments {
 		t.Run(document.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
-			_, expectedSchema := newFormsSchema(c)
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+			_, expectedSchema := newDocumentSchema(c, dbtarget.PostgreSQL)
 			runDocumentOnServer(c, conn, expectedSchema, document.files)
 			expected, err := dbschema.ReadSchemaWithSchemasContext(c.Context(), conn, []string{expectedSchema})
 			c.Assert(err, qt.IsNil)
 
-			live := settleFormsDocument(c, conn, schemaName, document.files)
+			live := settleDocument(c, conn, schemaName, document.files)
 
 			c.Assert(liveColumnNames(c, live, "items"), qt.DeepEquals, liveColumnNames(c, expected, "items"))
 			c.Assert(liveColumnDefault(c, live, "items", "qty"), qt.Equals, liveColumnDefault(c, expected, "items", "qty"))

@@ -917,12 +917,11 @@ stays.
 An identity column is the column, `NOT NULL`, and an `ALTER TABLE ... ALTER
 COLUMN ... ADD GENERATED ... AS IDENTITY` after it. The reader reads the
 statement as the same clause written on the column, with the generation and
-the options as the dump writes them. As for the clause on the column, a plan
-compares the generation with the database and not the options. It refuses the statement where the server
+the options as the dump writes them, and a plan compares both with the
+database. It refuses the statement where the server
 refuses it: on a column that is an identity already, one with a default, a
 nullable one outside the primary key, and one of a type other than `smallint`,
-`integer` or `bigint`. CockroachDB reads the statement too; YugabyteDB refuses
-it.
+`integer` or `bigint`. CockroachDB and YugabyteDB read the statement too.
 
 A table whose default draws from the sequence another table's `serial` or
 identity column creates is created after that table, by `schema render`,

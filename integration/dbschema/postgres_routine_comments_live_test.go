@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/dbschema"
+	"ptah.run/internal/dbtarget"
 )
 
 // routineCommentsDocument declares a function, a procedure, a materialized
@@ -98,9 +99,9 @@ var noRoutineComments = map[string]string{
 // enum's comment has nowhere to live, so the second plan is never empty.
 func TestPostgresLiveRoutineCommentsAreWrittenWithTheObject(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": routineCommentsDocument + routineComments("first"),
 	})
 
@@ -111,39 +112,39 @@ func TestPostgresLiveRoutineCommentsAreWrittenWithTheObject(t *testing.T) {
 // create, and the plan converges.
 func TestPostgresLiveRoutineCommentsChangeInPlace(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": routineCommentsDocument + routineComments("first"),
 	})
 	changed := map[string]string{"schema.sql": routineCommentsDocument + routineComments("second")}
 
-	statements := planFormsDocument(c, conn, schemaName, changed)
+	statements := planDocument(c, conn, schemaName, changed)
 
 	c.Assert(statements, qt.HasLen, 6, qt.Commentf("statements:\n%s", strings.Join(statements, "\n")))
 	for _, statement := range statements {
 		c.Assert(statement, qt.Matches,
 			`(?s)COMMENT ON (FUNCTION|PROCEDURE|MATERIALIZED VIEW|TRIGGER|POLICY|TYPE) .* IS 'second \w+';?\s*`)
 	}
-	settleFormsDocument(c, conn, schemaName, changed)
+	settleDocument(c, conn, schemaName, changed)
 	c.Assert(liveRoutineComments(c, conn, schemaName), qt.DeepEquals, wantRoutineComments("second"))
 }
 
 // A comment the document no longer states is removed.
 func TestPostgresLiveRoutineCommentsRemovedFromTheDocument(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
-	settleFormsDocument(c, conn, schemaName, map[string]string{
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+	settleDocument(c, conn, schemaName, map[string]string{
 		"schema.sql": routineCommentsDocument + routineComments("first"),
 	})
 	uncommented := map[string]string{"schema.sql": routineCommentsDocument}
 
-	statements := planFormsDocument(c, conn, schemaName, uncommented)
+	statements := planDocument(c, conn, schemaName, uncommented)
 
 	c.Assert(statements, qt.HasLen, 6, qt.Commentf("statements:\n%s", strings.Join(statements, "\n")))
 	for _, statement := range statements {
 		c.Assert(statement, qt.Matches, `(?s)COMMENT ON .* IS NULL;?\s*`)
 	}
-	settleFormsDocument(c, conn, schemaName, uncommented)
+	settleDocument(c, conn, schemaName, uncommented)
 	c.Assert(liveRoutineComments(c, conn, schemaName), qt.DeepEquals, noRoutineComments)
 }
 
@@ -164,8 +165,8 @@ func TestPostgresLiveRoutineCommentsSurviveTheirObjectBeingWrittenAgain(t *testi
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			conn, schemaName := newFormsSchema(c)
-			settleFormsDocument(c, conn, schemaName, map[string]string{
+			conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
+			settleDocument(c, conn, schemaName, map[string]string{
 				"schema.sql": routineCommentsDocument + routineComments("first"),
 			})
 			reshaped := strings.NewReplacer(
@@ -178,7 +179,7 @@ CREATE PROCEDURE`,
 				`('ok', 'bad')`, `('ok')`,
 			).Replace(routineCommentsDocument)
 
-			settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": reshaped + test.comments})
+			settleDocument(c, conn, schemaName, map[string]string{"schema.sql": reshaped + test.comments})
 
 			c.Assert(liveRoutineComments(c, conn, schemaName), qt.DeepEquals, test.want)
 		})
@@ -190,7 +191,7 @@ CREATE PROCEDURE`,
 // removed, and the document plans nothing after each apply.
 func TestPostgresLiveConstraintCommentFollowsTheDocument(t *testing.T) {
 	c := qt.New(t)
-	conn, schemaName := newFormsSchema(c)
+	conn, schemaName := newDocumentSchema(c, dbtarget.PostgreSQL)
 	table := `
 CREATE TABLE "%[1]s".notes (id integer PRIMARY KEY, CONSTRAINT positive CHECK (id > 0));
 `
@@ -203,7 +204,7 @@ CREATE TABLE "%[1]s".notes (id integer PRIMARY KEY, CONSTRAINT positive CHECK (i
 		{comment: "", want: ""},
 	}
 	for _, step := range steps {
-		settleFormsDocument(c, conn, schemaName, map[string]string{"schema.sql": table + step.comment + "\n"})
+		settleDocument(c, conn, schemaName, map[string]string{"schema.sql": table + step.comment + "\n"})
 
 		var comment string
 		c.Assert(conn.QueryRowContext(c.Context(), `
