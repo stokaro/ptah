@@ -63,12 +63,13 @@ func createsSQLiteTemporaryTable(tokens []lexer.Token) bool {
 // dev connection: foreign_keys, which a table rebuild turns off, and
 // legacy_alter_table, which a rebuild turns on around its rename while a view
 // or a trigger names the table. A setting the file keeps, such as
-// user_version or journal_mode, is not one.
+// user_version or journal_mode, is not one. SQLite takes the name in quotes as
+// well, so the quotes are not read.
 func isRestorableSQLitePragma(tokens []lexer.Token) bool {
 	if len(tokens) < 2 {
 		return true
 	}
-	switch replay.Keyword(tokens, 1) {
+	switch replay.NormalizedIdentifier(tokens[1]) {
 	case "FOREIGN_KEYS", "LEGACY_ALTER_TABLE":
 		return true
 	default:
