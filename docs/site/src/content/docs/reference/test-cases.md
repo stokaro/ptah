@@ -337,8 +337,9 @@ the `variable` blocks of a `.test.hcl` document. A supplied value wins over a
 
 ### What an interrupt leaves
 
-When you interrupt a run, Ptah runs the cleanup steps of the current case that can
-still act on what the case made, for up to 30 seconds in all.
+When you interrupt a run, Ptah starts no further case. It runs the cleanup steps of
+the current case that can still act on what the case made, for up to 30 seconds in
+all.
 
 An `exec`, `assert` or `script` step needs the session of the case. An interrupt
 usually ends that session, because the driver closes the connection under a statement

@@ -93,6 +93,66 @@ func TestRunCaseCleanup_LeavesAnUncanceledContextAlone(t *testing.T) {
 	c.Assert(ctx.Err(), qt.IsNil)
 }
 
+// leftovers says which of the tables a and b are there.
+func leftovers(c *qt.C, r *runner) (tables []string) {
+	c.Helper()
+	for _, name := range []string{"a", "b"} {
+		if found, _ := r.execStep(context.Background(), Step{Assert: &Assertion{Query: "SELECT * FROM " + name, RowCount: new(0)}}); found {
+			tables = append(tables, name)
+		}
+	}
+	return tables
+}
+
+// A cancellation that arrives during the cleanup leaves the other steps to run on a
+// context of their own, and ends the run, so no case after this one starts.
+func TestRunCase_ACancellationDuringTheCleanup(t *testing.T) {
+	c := qt.New(t)
+	database, err := shadowdb.Open(context.Background(), "", "ptah-dbtest-cleanup-*")
+	c.Assert(err, qt.IsNil)
+	defer database.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := &runner{conn: database.Connection(), migrateTo: func(context.Context, string) (bool, string) {
+		cancel()
+		return false, "interrupted"
+	}}
+
+	result, err := r.runCase(ctx, Case{
+		Name:    "canceled late",
+		Steps:   []Step{{Exec: "CREATE TABLE a (x integer)"}, {Exec: "CREATE TABLE b (x integer)"}},
+		Cleanup: []Step{{Exec: "DROP TABLE a"}, {Name: "undo", MigrateTo: "0"}, {Exec: "DROP TABLE b"}},
+	})
+
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(err, qt.ErrorMatches, `clean up test case "canceled late": context canceled`)
+	c.Assert(result.Warnings, qt.DeepEquals, []string{`cleanup step 2 "undo" failed: interrupted`})
+	c.Assert(leftovers(c, &runner{conn: database.Connection()}), qt.HasLen, 0)
+}
+
+// A case that never started made nothing, and what its cleanup names belongs to
+// somebody else.
+func TestRunCase_ACaseThatNeverStartedIsNotCleanedUp(t *testing.T) {
+	c := qt.New(t)
+	database, err := shadowdb.Open(context.Background(), "", "ptah-dbtest-cleanup-*")
+	c.Assert(err, qt.IsNil)
+	defer database.Close()
+	r := &runner{conn: database.Connection()}
+	passed, detail := r.execStep(context.Background(), Step{Exec: "CREATE TABLE a (x integer)"})
+	c.Assert(passed, qt.IsTrue, qt.Commentf("setup: %s", detail))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	result, err := r.runCase(ctx, Case{
+		Name:  "never started",
+		Steps: []Step{{Exec: "CREATE TABLE b (x integer)"}}, Cleanup: []Step{{Exec: "DROP TABLE a"}},
+	})
+
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(result.Warnings, qt.HasLen, 0)
+	c.Assert(leftovers(c, &runner{conn: database.Connection()}), qt.DeepEquals, []string{"a"})
+}
+
 // TestExpectedFailure_AnInterruptionIsNotACaughtRefusal is the misclassification
 // #2866 names, and it cannot be reached through the public API for the reason
 // this file already gives: a context canceled before the run fails at connect,

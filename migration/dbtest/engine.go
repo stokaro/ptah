@@ -959,8 +959,16 @@ func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, u
 
 func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 	result := CaseResult{Name: c.Name, Passed: true, Steps: make([]StepResult, 0, len(c.Steps))}
+	started := ctx.Err() == nil
 	bodyErr := r.runCaseBody(ctx, c, &result)
-	r.runCaseCleanup(ctx, c, &result)
+	// A case that the run was canceled before has made nothing to clean up, and
+	// its cleanup would remove what it finds under the same names.
+	if started {
+		r.runCaseCleanup(ctx, c, &result)
+	}
+	if err := ctx.Err(); err != nil && bodyErr == nil {
+		bodyErr = fmt.Errorf("clean up test case %q: %w", c.Name, err)
+	}
 	r.finishSQL(ctx, &result)
 	result.Warnings = append(result.Warnings, r.warnings...)
 	if err := errors.Join(bodyErr, r.releaseStatements()); err != nil {
@@ -1139,16 +1147,19 @@ const cleanupGrace = 30 * time.Second
 // the database and the temporary tables the case had set, and DROP TABLE orders
 // would reach a table the case never made. A warning names them instead.
 func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult) {
-	if ctx.Err() != nil {
-		r.cleanUpCanceled(ctx, c.Cleanup, result)
-		return
-	}
 	for index, step := range slices.Backward(c.Cleanup) {
-		r.cleanUp(ctx, index, step, result)
+		// The cancellation can also arrive between two cleanup steps.
+		if ctx.Err() != nil {
+			r.cleanUpCanceled(ctx, c.Cleanup[:index+1], result)
+			return
+		}
+		if failure := r.cleanUp(ctx, index, step, result); failure != "" && ctx.Err() != nil {
+			r.warnings = append(r.warnings, failure)
+		}
 	}
 }
 
-// cleanUpCanceled runs the cleanup steps of a canceled run.
+// cleanUpCanceled runs the cleanup steps that are left when the run is canceled.
 func (r *runner) cleanUpCanceled(ctx context.Context, steps []Step, result *CaseResult) {
 	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
 	defer cancel()
