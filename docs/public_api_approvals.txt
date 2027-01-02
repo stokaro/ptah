@@ -1271,3 +1271,9 @@ v0.47.2 ptah.run/migration/migrator 2e9199f64324c0b4a8554f96abb70b9beb4cb3137ff5
 # As text, a list variable of a schema file had no value (stokaro/ptah#8225).
 # The break is intentional before v1.
 v0.47.2 ptah.run/config/projectconfig d3802f2c684430774923bfa109c9353b5467af24ec2e4fb62cee2c535bb7eade
+
+# DefaultGateRules is a function that returns a new list. As a variable, a
+# caller that shortened its own copy of the list could take a data-safety rule
+# out of every later gate (stokaro/ptah#8218). The break is intentional before
+# v1.
+v0.47.2 ptah.run/migration/lint 694fa8386b9cfe9137361033bab501580981adb7ffb87ed8b6a3d01df1e0ce0c

@@ -36,7 +36,7 @@ import (
 // so the default stays a data-safety stop (stokaro/ptah#2942). The slice is a
 // copy.
 func ReportedRules() []string {
-	return slices.Clone(lint.DefaultGateRules)
+	return lint.DefaultGateRules()
 }
 
 // disabledRules are the rules the gate turns off before analysis, by name.

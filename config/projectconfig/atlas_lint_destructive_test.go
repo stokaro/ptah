@@ -21,7 +21,7 @@ func TestParseAtlas_DestructiveBlockExcludesConstraintDrops(t *testing.T) {
 		t.Run(test.value, func(t *testing.T) {
 			c := qt.New(t)
 			want := make(map[string]string)
-			for _, rule := range lint.DefaultGateRules {
+			for _, rule := range lint.DefaultGateRules() {
 				want[rule] = test.severity
 			}
 

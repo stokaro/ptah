@@ -34,7 +34,7 @@ func lintBlocks(c *qt.C, dialect, second string) lint.Analysis {
 
 // gateFindings are the rules of [lint.DefaultGateRules] that analysis reports.
 func gateFindings(analysis lint.Analysis) []string {
-	return slices.DeleteFunc(rulesOf(analysis.Findings()), func(rule string) bool { return !slices.Contains(lint.DefaultGateRules, rule) })
+	return slices.DeleteFunc(rulesOf(analysis.Findings()), func(rule string) bool { return !slices.Contains(lint.DefaultGateRules(), rule) })
 }
 
 // TestAnalyzeFS_DropInABlockOfAnAbsentObject puts the drop of an object the

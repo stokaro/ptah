@@ -288,7 +288,7 @@ func (e *expansion) repeats(finding Finding, reported map[reportedOn]bool) bool 
 // decide it.
 func (f *File) approximate(finding Finding) bool {
 	return finding.Context != nil && f.Statements[finding.Context.StatementIndex].partial &&
-		!slices.Contains(DefaultGateRules, finding.Rule)
+		!slices.Contains(defaultGateRules, finding.Rule)
 }
 
 // conditional reports a statement the server may not run although the file

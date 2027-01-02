@@ -39,7 +39,7 @@ func findingSites(findings []lint.Finding) []string {
 // dsSites keeps the sites of the DS family.
 func dsSites(sites []string) []string {
 	return slices.DeleteFunc(slices.Clone(sites), func(site string) bool {
-		return !slices.ContainsFunc(lint.DefaultGateRules, func(rule string) bool { return strings.HasSuffix(site, ":"+rule) })
+		return !slices.ContainsFunc(lint.DefaultGateRules(), func(rule string) bool { return strings.HasSuffix(site, ":"+rule) })
 	})
 }
 
