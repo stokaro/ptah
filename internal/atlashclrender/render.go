@@ -1006,7 +1006,11 @@ func (r *renderer) renderTable(
 		r.renderColumn(r.ownerSlot(hclext.Slot{Kind: hclext.SlotColumn, Table: owner, Name: field.Name}, field.Facets), field, table.Mode)
 	}
 	r.renderPrimaryKey(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Primary: true}, table.PrimaryKeyFacets), table, fields)
-	r.renderFieldForeignKeys(table, fields, constraints)
+	if r.canonical {
+		constraints = keysAsReadBack(table, fields, constraints)
+	} else {
+		r.renderFieldForeignKeys(table, fields, constraints)
+	}
 	for _, constraint := range constraints {
 		r.renderConstraint(r.ownerSlot(hclext.Slot{Kind: hclext.SlotKey, Table: owner, Name: constraint.Name}, constraint.Facets), constraint)
 	}
@@ -1128,7 +1132,22 @@ func (r *renderer) renderFieldForeignKeys(
 	fields []schemamodel.Field,
 	constraints []schemamodel.Constraint,
 ) {
+	for _, key := range fieldForeignKeys(table, fields, constraints) {
+		r.renderForeignKey(key.Name, key.Columns, key.ForeignTable, key.ForeignColumns, key.OnDelete, key.OnUpdate,
+			foreignKeyDeferral{deferrable: key.Deferrable, initially: key.Initially})
+	}
+}
+
+// fieldForeignKeys returns the foreign keys that stand on a column, in the
+// order of the columns. A key that constraints holds under its name is left to
+// them.
+func fieldForeignKeys(
+	table schemamodel.Table,
+	fields []schemamodel.Field,
+	constraints []schemamodel.Constraint,
+) []schemamodel.Constraint {
 	constraintNames := foreignKeyConstraintNames(constraints)
+	var keys []schemamodel.Constraint
 	for _, field := range fields {
 		if field.Foreign == "" {
 			continue
@@ -1141,9 +1160,80 @@ func (r *renderer) renderFieldForeignKeys(
 			continue
 		}
 		foreignTable, foreignColumns := parseForeignReference(field.Foreign)
-		r.renderForeignKey(name, []string{field.Name}, foreignTable, foreignColumns, field.OnDelete, field.OnUpdate,
-			foreignKeyDeferral{deferrable: field.Deferrable, initially: field.Initially})
+		keys = append(keys, schemamodel.Constraint{
+			Name: name, Type: "FOREIGN KEY", Columns: []string{field.Name},
+			ForeignTable: foreignTable, ForeignColumns: foreignColumns,
+			OnDelete: field.OnDelete, OnUpdate: field.OnUpdate, Deferrable: field.Deferrable, Initially: field.Initially,
+		})
 	}
+	return keys
+}
+
+// keysAsReadBack returns the constraints of table with the foreign keys of its
+// columns, in an order that the document keeps when it is read and written
+// again. The frontend puts the first key by name that covers one column on this
+// column, and every other foreign key behind the constraints of other kinds. It
+// numbers the names of the CHECK blocks without a label, so these stand in
+// front, in the order of their numbers. A canonical document is compared with
+// the one written from what was read, and any other order refuses a schema for
+// the place of its constraints alone.
+func keysAsReadBack(
+	table schemamodel.Table,
+	fields []schemamodel.Field,
+	constraints []schemamodel.Constraint,
+) []schemamodel.Constraint {
+	foreign := fieldForeignKeys(table, fields, constraints)
+	var unlabeled, labeled []schemamodel.Constraint
+	for _, constraint := range constraints {
+		switch {
+		case strings.EqualFold(constraint.Type, "FOREIGN KEY") && atlasForeignKeyConstraint(constraint):
+			foreign = append(foreign, constraint)
+		case strings.EqualFold(constraint.Type, "CHECK") && atlasCheckConstraint(constraint) && checkWithoutLabel(constraint):
+			unlabeled = append(unlabeled, constraint)
+		default:
+			labeled = append(labeled, constraint)
+		}
+	}
+	slices.SortStableFunc(foreign, func(a, b schemamodel.Constraint) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortStableFunc(unlabeled, func(a, b schemamodel.Constraint) int { return compareNumberedNames(a.Name, b.Name) })
+
+	ofColumn := make(map[string]schemamodel.Constraint, len(foreign))
+	var behind []schemamodel.Constraint
+	for _, key := range foreign {
+		onColumn := len(key.Columns) == 1 && !key.Disabled && key.Name != "" &&
+			slices.ContainsFunc(fields, func(field schemamodel.Field) bool { return field.Name == key.Columns[0] })
+		if _, taken := ofColumn[strings.Join(key.Columns, ",")]; taken || !onColumn {
+			behind = append(behind, key)
+			continue
+		}
+		ofColumn[key.Columns[0]] = key
+	}
+	ordered := make([]schemamodel.Constraint, 0, len(ofColumn))
+	for _, field := range fields {
+		if key, found := ofColumn[field.Name]; found {
+			ordered = append(ordered, key)
+		}
+	}
+	return slices.Concat(ordered, unlabeled, labeled, behind)
+}
+
+// checkWithoutLabel reports whether a CHECK is written as a block without a
+// label, because its author gave it no name.
+func checkWithoutLabel(constraint schemamodel.Constraint) bool {
+	return constraint.Name == "" || constraint.NameDerived
+}
+
+// compareNumberedNames orders names by their text and then by the number at
+// their end, so t_check_10 follows t_check_9.
+func compareNumberedNames(a, b string) int {
+	const digits = "0123456789"
+	textA, textB := strings.TrimRight(a, digits), strings.TrimRight(b, digits)
+	numberA, numberB := a[len(textA):], b[len(textB):]
+	return cmp.Or(
+		strings.Compare(textA, textB),
+		cmp.Compare(len(numberA), len(numberB)),
+		strings.Compare(numberA, numberB),
+	)
 }
 
 func foreignKeyConstraintNames(constraints []schemamodel.Constraint) map[string]bool {
@@ -1251,7 +1341,7 @@ func (r *renderer) renderAtlasConstraint(slot ownerSlot, constraint schemamodel.
 		if !atlasCheckConstraint(constraint) {
 			return false
 		}
-		if constraint.Name == "" || constraint.NameDerived {
+		if checkWithoutLabel(constraint) {
 			r.line("  check {")
 		} else {
 			r.linef(`  check %s {`, quote(constraint.Name))
@@ -1637,9 +1727,9 @@ func groupTableObjects[T any](
 		result[table.QualifiedName()] = append(result[table.QualifiedName()], object)
 	}
 	for key := range result {
-		slices.SortFunc(result[key], compare)
+		slices.SortStableFunc(result[key], compare)
 	}
-	slices.SortFunc(orphan, compare)
+	slices.SortStableFunc(orphan, compare)
 	return result, orphan
 }
 

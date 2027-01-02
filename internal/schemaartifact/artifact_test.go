@@ -2,9 +2,11 @@ package schemaartifact_test
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,6 +256,42 @@ func TestCaptureSQLSettings(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Assert(snapshot, qt.IsNotNil)
 		})
+	}
+}
+
+// The order in which a file states the constraints of a table decides nothing
+// about its schema, so each order is published: the frontend reads a foreign key
+// of one column onto the column, and numbers the names of CHECKs without one.
+func TestCaptureSQL_TakesConstraintsInEveryOrder(t *testing.T) {
+	checks := make([]string, 12)
+	for i := range checks {
+		checks[i] = fmt.Sprintf("CHECK (a > %d)", i)
+	}
+	for name, constraints := range map[string]string{
+		"a check before a key of one column":  "CONSTRAINT ck CHECK (a > 0), CONSTRAINT fk FOREIGN KEY (a) REFERENCES p (id)",
+		"a check before a key of two columns": "CONSTRAINT zk CHECK (a > 0), CONSTRAINT fk FOREIGN KEY (a, b) REFERENCES p (x, y)",
+		"two keys on one column":              "CONSTRAINT f2 FOREIGN KEY (a) REFERENCES p (id), CONSTRAINT f1 FOREIGN KEY (a) REFERENCES p (id)",
+		"keys without a name":                 "FOREIGN KEY (b) REFERENCES p (id), CHECK (b > 0), FOREIGN KEY (a) REFERENCES p (id)",
+		"checks without a name":               "CONSTRAINT t_b CHECK (b > 0), CHECK (a > 5), CONSTRAINT ck CHECK (b > 1), CHECK (a < 9)",
+		"many checks without a name":          strings.Join(checks, ", "),
+	} {
+		for _, dialect := range []string{"postgres", "mysql", "mariadb", "sqlite", "sqlserver", "oracle"} {
+			t.Run(name+" on "+dialect, func(t *testing.T) {
+				c := qt.New(t)
+				runtime := builtintest.Runtime()
+				sql := "CREATE TABLE p (id INT PRIMARY KEY, x INT NOT NULL, y INT NOT NULL, CONSTRAINT up UNIQUE (x, y));\n" +
+					"CREATE TABLE t (a INT, b INT, " + constraints + ");"
+				db, _, err := sqlschema.ReadWith(t.Context(), []byte(sql), dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
+				c.Assert(err, qt.IsNil)
+
+				snapshot, err := schemaartifact.Capture(t.Context(), &db, nil, coverage.Vocabulary{}, runtime.HCL())
+
+				c.Assert(err, qt.IsNil)
+				data := string(must.Must(fs.ReadFile(snapshot, schemaartifact.FileName)))
+				c.Assert(strings.Count(data, "check ")+strings.Count(data, "foreign_key "), qt.Equals,
+					strings.Count(constraints, "CHECK")+strings.Count(constraints, "FOREIGN KEY"))
+			})
+		}
 	}
 }
 
