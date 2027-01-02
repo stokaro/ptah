@@ -64,7 +64,7 @@ type checks struct{}
 
 // Validate refuses an assertion that advances a sequence, which no
 // transaction rolls back.
-func (checks) Validate(assertion string) error {
+func (checks) Validate(assertion, _ string) error {
 	if linkedServer(assertion) {
 		return errors.New("check assertion must not name a linked server in a four-part SQL Server name")
 	}

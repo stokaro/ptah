@@ -163,7 +163,7 @@ type checks struct{}
 
 // Validate refuses an assertion that takes a NEXTVAL, which no transaction
 // rolls back anywhere, so the text is the only place it can be refused.
-func (checks) Validate(assertion string) error {
+func (checks) Validate(assertion, _ string) error {
 	lex := lexer.NewLexerWithOptions(assertion, dialectlexer.Options(platform.Oracle))
 	for {
 		token := lex.NextToken()

@@ -118,7 +118,7 @@ type Timeouts interface {
 type Checks interface {
 	// Validate refuses an assertion whose text the shared rules accept and
 	// the engine cannot run read-only.
-	Validate(assertion string) error
+	Validate(assertion, serverVersion string) error
 }
 
 // RollbackEvidence is what the migrator saw of a migration body whose

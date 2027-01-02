@@ -3725,8 +3725,9 @@ generated columns. These rules differ from MySQL:
 - TiDB stores some definitions in another form than the one you write, and each
   plan then changes the object again. Write the stored form in the schema: a key
   part without `DESC`, an integer without `ZEROFILL`, and in a view an explicit
-  `JOIN` in place of a comma, `CAST(a AS CHAR)` with its character set, and no
-  hexadecimal or exponent literal and no `LIKE ... ESCAPE`.
+  `JOIN` in place of a comma, `CAST(a AS CHAR(20) CHARSET utf8mb4)` in place of
+  `CAST(a AS CHAR)`, and no hexadecimal or exponent literal and no `LIKE ...
+  ESCAPE`.
 - A change of a table's collation needs two runs. The first one changes the
   table, and the second one its columns.
 - `AUTO_RANDOM`, TTL, placement policies, `NONCLUSTERED` keys and sequences are
@@ -3737,7 +3738,8 @@ generated columns. These rules differ from MySQL:
   TABLES`. Stop other sessions that change the schema before you run it, and turn
   off `CACHE` on a cached table, which TiDB does not drop.
 - A check before a migration runs in an ordinary transaction that is rolled back,
-  because TiDB has no read-only one.
+  because TiDB has no read-only one. A check that calls `NEXTVAL` or `SETVAL` is
+  refused, because a rollback does not take a sequence back.
 - Run one migration or plan at a time on a server. TiDB keeps the advisory locks
   in a table, and two runs can end with `pessimistic lock retry limit reached`,
   also on different databases.

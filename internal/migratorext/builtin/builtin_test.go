@@ -182,8 +182,8 @@ func TestChecks_ValidateRefusesASequenceAdvance(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.dialect, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(builtin.Lookup(test.dialect).Checks.Validate(test.assertion), qt.ErrorMatches, test.wantErr)
-			c.Assert(builtin.Lookup(test.dialect).Checks.Validate("SELECT 1"), qt.IsNil)
+			c.Assert(builtin.Lookup(test.dialect).Checks.Validate(test.assertion, ""), qt.ErrorMatches, test.wantErr)
+			c.Assert(builtin.Lookup(test.dialect).Checks.Validate("SELECT 1", ""), qt.IsNil)
 		})
 	}
 }
@@ -233,7 +233,7 @@ func TestCheckObjectScope(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			err := builtin.Lookup(tc.dialect).Checks.Validate(tc.sql)
+			err := builtin.Lookup(tc.dialect).Checks.Validate(tc.sql, "")
 			c.Assert(err == nil, qt.Equals, tc.want == "", qt.Commentf("%v", err))
 			c.Assert(fmt.Sprint(err), qt.Contains, tc.want)
 		})

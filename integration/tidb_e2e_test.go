@@ -213,6 +213,30 @@ func TestTiDBMigrationsE2E(t *testing.T) {
 		qt.Contains, "No schema drift detected.")
 }
 
+// TestTiDBCheckKeepsSequencesE2E refuses a check that moves a sequence before
+// it runs: TiDB has no read-only transaction, and a rollback does not take the
+// sequence back.
+func TestTiDBCheckKeepsSequencesE2E(t *testing.T) {
+	c := qt.New(t)
+	run := newTiDBRun(c)
+	database, _ := tidbDatabases(c)
+	conn := connectDevDialect(c, database)
+	rebuildExec(c, conn, "CREATE SEQUENCE s NOCACHE")
+	migrations := filepath.Join(run.dir, "migrations")
+	c.Assert(os.Mkdir(migrations, 0o755), qt.IsNil)
+	run.file(c, "migrations/0000000001_t.up.sql",
+		"-- +ptah check name=\"moves\" assert=\"SELECT NEXTVAL(s) > 0\"\nCREATE TABLE t (id INT PRIMARY KEY);\n")
+	run.file(c, "migrations/0000000001_t.down.sql", "DROP TABLE t;\n")
+	run.succeed(c, clirun.Ptah, "migrations", "hash", "--migrations-dir", migrations)
+
+	result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: run.dir, Env: run.env},
+		"migrations", "up", "--db-url", database, "--migrations-dir", migrations)
+
+	c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(result.Stderr, qt.Contains, "check assertion must not move a TiDB sequence")
+	c.Assert(tidbRows(c, conn, "SELECT CAST(NEXTVAL(s) AS CHAR)"), qt.DeepEquals, []string{"1"})
+}
+
 // TestTiDBCheckConstraintsE2E holds Ptah to what the server does with a CHECK,
 // which a global variable decides. With tidb_enable_check_constraint off, the
 // default, TiDB drops the clause, and Ptah leaves it out and says so. With the

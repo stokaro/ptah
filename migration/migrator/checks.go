@@ -614,8 +614,8 @@ func runCheckAssertion(
 // opaque literal on the other.
 //
 // The second is a sequence, which is a side effect inside the database rather
-// than reach outside it: SQL Server's NEXT VALUE FOR and Oracle's NEXTVAL
-// advance a counter no rollback restores.
+// than reach outside it: SQL Server's NEXT VALUE FOR, Oracle's NEXTVAL and the
+// sequence functions of TiDB advance a counter no rollback restores.
 //
 // Every rule reads the effective SQL rather than the text as written, for the
 // reason the effective form exists: a MySQL-family executable comment carries
@@ -635,7 +635,7 @@ func validateCheckAssertionStatically(assertion, dialect, serverVersion string) 
 		return err
 	}
 	for _, effective := range forms {
-		if err := validateEffectiveCheckAssertion(effective, dialect); err != nil {
+		if err := validateEffectiveCheckAssertion(effective, dialect, serverVersion); err != nil {
 			return err
 		}
 	}
@@ -643,7 +643,7 @@ func validateCheckAssertionStatically(assertion, dialect, serverVersion string) 
 }
 
 // validateEffectiveCheckAssertion applies every rule to one effective form.
-func validateEffectiveCheckAssertion(effective, dialect string) error {
+func validateEffectiveCheckAssertion(effective, dialect, serverVersion string) error {
 	if err := validateCheckAssertion(effective, dialect); err != nil {
 		return err
 	}
@@ -658,7 +658,7 @@ func validateEffectiveCheckAssertion(effective, dialect string) error {
 		)
 	}
 	if checks := builtin.Lookup(dialect).Checks; checks != nil {
-		if err := checks.Validate(effective); err != nil {
+		if err := checks.Validate(effective, serverVersion); err != nil {
 			return err
 		}
 	}

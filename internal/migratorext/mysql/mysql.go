@@ -34,6 +34,7 @@ func MySQL() migratorext.Services {
 		// With autocommit on, each statement of the procedure commits.
 		ProcedureCommits:  true,
 		Refusals:          refusals{},
+		Checks:            checks{},
 		ReadOnlyChecks:    true,
 		AutocommitControl: true,
 		// See [migratorext.Services.AlterRunsNoUserCode].
