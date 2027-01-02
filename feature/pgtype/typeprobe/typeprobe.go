@@ -13,10 +13,10 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/dbexprprobe"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgtypename"
 	"ptah.run/internal/sqlident"
 )
@@ -46,19 +46,15 @@ type probe struct {
 	value  *pgtype.DesiredDomain
 }
 
+var domainOwner = ownerservice.Owner{Label: "PostgreSQL domain", Serves: platform.IsPostgresFamily}
+
 // NormalizeObjects returns every declared domain, with Normalized attached to
 // those the server answered for. A session that could not open an isolated
 // transaction answers nothing, and the declarations come back unchanged, as
 // does a declaration whose answer the model cannot hold.
 func (Service) NormalizeObjects(ctx context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := domainOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.NormalizationResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: PostgreSQL domain normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if request.Session == nil {
 		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a probe session", schemaext.ErrInvalidValue)

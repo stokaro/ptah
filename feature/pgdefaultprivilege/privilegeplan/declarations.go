@@ -16,7 +16,7 @@ import (
 // scoped revoke contributes no creation statement: a fresh scope has no added
 // rights. Comments remain source documentation and prefix the first statement.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}

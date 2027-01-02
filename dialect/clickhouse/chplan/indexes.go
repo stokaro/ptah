@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chast"
@@ -22,8 +21,11 @@ import (
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chindexkey"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/schemaprep"
 )
+
+var indexOwner = ownerservice.On("ClickHouse index", platform.ClickHouse)
 
 // IndexService plans changes to the type and granularity of surviving
 // data-skipping indexes and accounts for captured index settings through
@@ -40,14 +42,8 @@ type IndexService struct{}
 // prefix. Errors describe invalid requests or cancellation. A successful reply
 // must join the host graph before any operation is rendered or executed.
 func (IndexService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: index planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := indexOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse index planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{chschema.IndexKind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported ClickHouse index parent kinds", schemaext.ErrInvalidValue)
@@ -62,7 +58,7 @@ func (IndexService) PlanFeatures(ctx context.Context, request featureplan.Reques
 			if canceled := ctx.Err(); canceled != nil {
 				return featureplan.Result{}, canceled
 			}
-			return indexRefusal(chdiff.IndexKind, err, new(i), nil), nil
+			return indexPlanner.RefuseChange(i, err), nil
 		}
 		if len(contribution.Steps) > 0 {
 			result.Contributions = append(result.Contributions, contribution)
@@ -78,7 +74,7 @@ func (IndexService) PlanFeatures(ctx context.Context, request featureplan.Reques
 		}
 		strategy, err := assessIndexParent(request, table)
 		if err != nil {
-			return indexRefusal(chschema.IndexKind, err, nil, new(i)), nil
+			return indexPlanner.RefuseParent(i, err), nil
 		}
 		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: chschema.IndexKind, Action: table.Action, Strategy: strategy})
 	}
@@ -88,11 +84,8 @@ func (IndexService) PlanFeatures(ctx context.Context, request featureplan.Reques
 	return result, nil
 }
 
-func indexRefusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	result := refusal(kind, err, change, parent)
-	result.Diagnostics[0].Problem.Feature = "ClickHouse skipping-index planning"
-	return result
-}
+// indexPlanner refuses what the service cannot plan.
+var indexPlanner = ownerservice.Planner{Feature: "ClickHouse skipping-index planning", Model: chschema.IndexKind, Change: chdiff.IndexKind}
 
 // capturedIndex is one index as both captured sides state it.
 type capturedIndex struct {

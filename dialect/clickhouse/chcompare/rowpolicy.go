@@ -8,12 +8,12 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/objectpairs"
+	"ptah.run/internal/ownerservice"
 )
 
 // RowPolicyService compares ClickHouse row policies by database, table and
@@ -44,6 +44,8 @@ type rowPolicyPair struct {
 	current                *chschema.ObservedRowPolicy
 }
 
+var rowPolicyOwner = ownerservice.On("ClickHouse row policy", platform.ClickHouse)
+
 // CompareObjects preserves observed policies a source cannot describe and
 // never treats an unread namespace as empty: a declared policy whose presence
 // was not established is undecided, and a policy the desired source could not
@@ -53,14 +55,8 @@ type rowPolicyPair struct {
 // to its table's transition is counted on neither side. Inputs remain
 // unchanged.
 func (RowPolicyService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: row policy comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := rowPolicyOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: ClickHouse row policy comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.RowPolicyKind}) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse row policy comparison kinds", schemaext.ErrInvalidValue)

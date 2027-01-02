@@ -15,20 +15,10 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !supported(target) {
-		return fmt.Errorf("%w: aggregate %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "aggregate", Serves: supported}
 
 // CompareService compares declared and read aggregates without database
 // access. Its zero value is ready for concurrent use.
@@ -52,7 +42,7 @@ type entry[V any] struct {
 // sides hold, the creations and the drops. Invalid input and cancellation
 // return a zero result.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) || len(request.Requests) != 0 {
@@ -222,7 +212,7 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 // checkPlanning refuses a target, and a release of one, that cannot create an
 // aggregate. An empty set is that of a caller that resolved none.
 func checkPlanning(ctx context.Context, target string, caps capability.Capabilities) error {
-	if err := checkTarget(ctx, target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, target, "planning"); err != nil {
 		return err
 	}
 	if caps.Len() > 0 && !caps.Has(capability.UserAggregates) {
@@ -411,7 +401,7 @@ type ReverseService struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Reversal, 0, len(request.Changes))
@@ -448,7 +438,7 @@ type ConvertService struct{}
 
 // ConvertFeatures converts an ordered batch without mutating inputs.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Values))

@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 // FacetComparison assigns attached models and their directional change codecs
@@ -212,12 +213,13 @@ func facetInputSubjects(request schemaext.FacetComparisonRequest, owners map[obj
 }
 
 func (r *Runtime) facetComparisonBatches(request schemaext.FacetComparisonRequest) ([][]schemaext.Kind, []schemaext.Kind, error) {
+	indexed := facetindex.New(request)
 	kinds, required := make(map[schemaext.Kind]bool), make(map[schemaext.Kind]bool)
 	for _, kind := range request.Kinds {
 		if !kind.Valid() || kinds[kind] {
 			return nil, nil, fmt.Errorf("%w: invalid or duplicate facet comparison kind %q", schemaext.ErrInvalidValue, kind)
 		}
-		kinds[kind], required[kind] = true, !r.facetKindExcluded(request, kind)
+		kinds[kind], required[kind] = true, !r.facetKindExcluded(indexed, kind)
 	}
 	for _, state := range []schemaext.FacetState{request.Desired, request.Current} {
 		for _, record := range state.Records {
@@ -233,7 +235,7 @@ func (r *Runtime) facetComparisonBatches(request schemaext.FacetComparisonReques
 	batches := make([][]schemaext.Kind, len(r.facetServices))
 	var inactive []schemaext.Kind
 	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
-		if r.facetKindExcluded(request, kind) {
+		if r.facetKindExcluded(indexed, kind) {
 			inactive = append(inactive, kind)
 			continue
 		}
@@ -248,15 +250,6 @@ func (r *Runtime) facetComparisonBatches(request schemaext.FacetComparisonReques
 		batches[service] = append(batches[service], kind)
 	}
 	return batches, inactive, nil
-}
-
-func facetOwner(owners []schemaext.ParentState, subject objectidentity.ID) (schemaext.ParentState, bool) {
-	for _, owner := range owners {
-		if owner.Subject.Key() == subject.Key() {
-			return owner, true
-		}
-	}
-	return schemaext.ParentState{}, false
 }
 
 func selectFacetState(state schemaext.FacetState, kinds []schemaext.Kind) schemaext.FacetState {

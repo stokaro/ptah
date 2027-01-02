@@ -2,7 +2,6 @@ package oraclephysical
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -15,32 +14,22 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("Oracle physical attributes", platform.Oracle)
 
 // Service converts, compares, plans, reverses and reports the physical
 // attributes of Oracle tables and indexes. Its zero value is ready for
 // concurrent use and performs no database access.
 type Service struct{}
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: Oracle physical attributes %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.Oracle {
-		return fmt.Errorf("%w: Oracle physical attributes %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
-
 // ConvertFeatures converts an ordered batch between the desired and observed
 // representations without mutating it. Any error, including cancellation,
 // returns no partial result.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Values))
@@ -82,7 +71,7 @@ func (Service) ConvertFeatures(ctx context.Context, request schemaext.Conversion
 // knowledge limit on either side is reported as undecided. Invalid input and
 // cancellation return a zero result.
 func (Service) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) {
@@ -90,6 +79,7 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -97,7 +87,7 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 		if !Holds(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: Oracle physical attributes attach to a table or an index, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, undecided, err := compare(request, owner)
+		change, undecided, err := compare(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -111,12 +101,12 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 	return result, ctx.Err()
 }
 
-func compare(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*Change, string, error) {
-	desired, declared, err := Of(facetsOf(request.Desired, owner.Subject), owner.Subject.Kind)
+func compare(request facetindex.Comparison, owner schemaext.ParentState) (*Change, string, error) {
+	desired, declared, err := Of(request.DesiredValues(owner.Subject), owner.Subject.Kind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, held, err := Of(facetsOf(request.Current, owner.Subject), owner.Subject.Kind)
+	current, held, err := Of(request.CurrentValues(owner.Subject), owner.Subject.Kind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -156,15 +146,6 @@ func limited(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	return found && (knowledge.State == schemaext.Uninspected || knowledge.State == schemaext.Unrepresentable)
 }
 
-func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
-}
-
 // PlanFeatures plans each change of a table that survives as `ALTER TABLE ...
 // MOVE ONLINE` and of an index as `ALTER INDEX ... REBUILD ONLINE`, each with
 // a note that the statement rewrites the object. An index the common plan
@@ -176,52 +157,25 @@ func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.F
 // return no executable prefix; a change it cannot plan is a completed
 // refusal.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{Kind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported Oracle physical attributes parent kinds", schemaext.ErrInvalidValue)
 	}
-	result := featureplan.Result{Complete: true}
-	for i, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return featureplan.Result{}, err
-		}
-		contribution, plan, err := planChange(request, record, i)
-		if err != nil {
-			return refusal(ChangeKind, err, new(i), nil), nil
-		}
-		if len(contribution.Steps) > 0 {
-			result.Contributions = append(result.Contributions, contribution)
-		}
-		result.Changes = append(result.Changes, plan)
-	}
-	for i, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		strategy, err := parentStrategy(table.Action)
-		if err != nil {
-			return refusal(Kind, err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: Kind, Action: table.Action, Strategy: strategy})
-	}
-	return result, ctx.Err()
+	return planner.Plan(ctx, request, strategies, planChange)
 }
 
-func parentStrategy(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE and CREATE INDEX write the declared Oracle physical attributes", nil
-	case featureplan.AlterTable:
-		return "the table and its indexes keep the physical attributes they hold unless a planned change rewrites them", nil
-	case featureplan.DropTable:
-		return "remove the Oracle physical attributes with the table", nil
-	case featureplan.RebuildTable:
-		return "the rebuilt table and its indexes are created with their declared Oracle physical attributes", nil
-	default:
-		return "", fmt.Errorf("Oracle physical attributes have no plan for parent action %q", action)
-	}
+// planner refuses what the service cannot plan.
+var planner = ownerservice.Planner{Feature: "Oracle physical attributes planning", Model: Kind, Change: ChangeKind}
+
+// strategies says what the common table operations do with the physical attributes.
+var strategies = ownerservice.Strategies{
+	Subject: "Oracle physical attributes have",
+	Create:  "CREATE TABLE and CREATE INDEX write the declared Oracle physical attributes",
+	Alter:   "the table and its indexes keep the physical attributes they hold unless a planned change rewrites them",
+	Drop:    "remove the Oracle physical attributes with the table",
+	Rebuild: "the rebuilt table and its indexes are created with their declared Oracle physical attributes",
 }
 
 func planChange(request featureplan.Request, record schemaext.ChangeRecord, position int) (plangraph.Contribution[featureplan.Operation], featureplan.ChangePlan, error) {
@@ -351,22 +305,11 @@ func commonRecreates(request featureplan.Request, subject objectidentity.ID) (bo
 	return dropped, nil
 }
 
-func refusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: code, Kind: string(kind), Feature: "Oracle physical attributes planning", Message: err.Error()},
-		Change:  change, Parent: parent,
-	}}}
-}
-
 // ReverseChanges returns the inverse of each change, in order, with the
 // attributes the forward change leaves as its predicted state. Errors and
 // cancellation return no partial batch, and no input operand is changed.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Reversal, 0, len(request.Changes))

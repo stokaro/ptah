@@ -14,10 +14,10 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service plans policy and table-switch changes. Its zero value is ready for
@@ -70,7 +70,7 @@ type planned struct {
 // refusal with no usable prefix. A successful reply must join the host graph
 // before any operation is rendered or executed.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if !request.Policy.Statements.Valid() {
@@ -194,7 +194,7 @@ func dropRemovedTablePolicies(roles objectidentity.Builder, index int, table fea
 // render creates reads a policy. A policy is always a table's child, so the
 // request declares its table.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	roles := objectidentity.NewBuilder(request.Identifiers)
@@ -229,18 +229,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !platform.IsPostgresFamily(target) {
-		return fmt.Errorf("%w: PostgreSQL row-security planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL row-security", Serves: platform.IsPostgresFamily}
 
 func planChange(roles objectidentity.Builder, index int, record schemaext.ChangeRecord) (planned, error) {
 	cloned, err := record.Clone()

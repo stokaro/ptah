@@ -11,7 +11,9 @@ package ownerservice
 import (
 	"context"
 	"fmt"
+	"slices"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 )
@@ -25,6 +27,12 @@ type Owner struct {
 	// Serves reports whether a target has the owner's values. Nil serves every
 	// target, for an owner the runtime registers on its own targets alone.
 	Serves func(target string) bool
+}
+
+// On is the owner of the values label names, which each of targets has. A target
+// counts under its canonical name and under its aliases.
+func On(label string, targets ...string) Owner {
+	return Owner{Label: label, Serves: func(target string) bool { return slices.Contains(targets, platform.NormalizeDialect(target)) }}
 }
 
 // Check refuses a request without a context, a canceled one, and one for a

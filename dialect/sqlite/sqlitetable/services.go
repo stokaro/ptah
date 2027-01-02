@@ -11,21 +11,11 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: SQLite table options %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.SQLite {
-		return fmt.Errorf("%w: SQLite table options %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.On("SQLite table options", platform.SQLite)
 
 // PropertyService decodes and encodes table options as the string-valued
 // platform properties `strict` and `without_rowid` of the sqlite target, each
@@ -54,7 +44,7 @@ func PropertyDefinitions() []schemaext.PropertyDefinition {
 // schemaext.ErrInvalidValue. Any failure or cancellation returns no partial
 // batch.
 func (PropertyService) DecodeProperties(ctx context.Context, request schemaext.PropertyDecodeRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "decoding"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "decoding"); err != nil {
 		return nil, err
 	}
 	if request.Format != schemaext.TablePlatformProperties {
@@ -91,7 +81,7 @@ func (PropertyService) DecodeProperties(ctx context.Context, request schemaext.P
 // schemaext.ErrInvalidValue. Returned maps do not alias inputs. Any failure
 // or cancellation returns no partial batch.
 func (PropertyService) EncodeProperties(ctx context.Context, request schemaext.PropertyEncodeRequest) ([]schemaext.PropertyFragment, error) {
-	if err := checkTarget(ctx, request.Target, "encoding"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "encoding"); err != nil {
 		return nil, err
 	}
 	if request.Format != schemaext.TablePlatformProperties {
@@ -132,7 +122,7 @@ type CompareService struct{}
 // nothing, and its tables are left with the options they hold. Each value is
 // validated. Invalid input and cancellation return a zero result.
 func (CompareService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{TableKind}) {
@@ -165,8 +155,9 @@ func (CompareService) CompareFacets(ctx context.Context, request schemaext.Facet
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
-		if !owner.Desired || !owner.Current || !request.Includes(TableKind, owner.Subject) {
+		if !owner.Desired || !owner.Current || !indexed.Includes(TableKind, owner.Subject) {
 			continue
 		}
 		change, changed := optionsChange(declared[owner.Subject.Key()], held[owner.Subject.Key()], request, owner.Subject)
@@ -214,7 +205,7 @@ type PlanService struct{}
 // completed refusal of a change. Errors describe invalid requests or
 // cancellation.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{TableKind}) {
@@ -222,42 +213,27 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 	}
 	result := featureplan.Result{Complete: true}
 	if len(request.Changes) > 0 {
-		return refusal(fmt.Errorf("SQLite table options change only when their table is created"), new(0), nil), nil
+		return optionsPlanner.RefuseChange(0, fmt.Errorf("SQLite table options change only when their table is created")), nil
 	}
-	for i, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		strategy, err := parentStrategy(table.Action)
-		if err != nil {
-			return refusal(err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: TableKind, Action: table.Action, Strategy: strategy})
+	receipts, refused := optionsPlanner.Receipts(request, optionsStrategies)
+	if refused != nil {
+		return *refused, nil
 	}
+	result.Parents = receipts
 	return result, ctx.Err()
 }
 
-func parentStrategy(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE writes the declared SQLite table options", nil
-	case featureplan.AlterTable:
-		return "the SQLite table options stay as they are held; they change only when the table is created", nil
-	case featureplan.DropTable:
-		return "remove the SQLite table options with the table", nil
-	case featureplan.RebuildTable:
-		return "the rebuilt table is created with the declared SQLite table options", nil
-	default:
-		return "", fmt.Errorf("SQLite table options have no plan for parent action %q", action)
-	}
-}
+// optionsPlanner refuses what the service cannot plan. The options have no
+// change a plan carries out, so a refusal of one names their own kind.
+var optionsPlanner = ownerservice.Planner{Feature: "SQLite table options planning", Model: TableKind, Change: TableKind}
 
-func refusal(err error, change, parent *int) featureplan.Result {
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(TableKind),
-			Feature: "SQLite table options planning", Message: err.Error()},
-		Change: change, Parent: parent,
-	}}}
+// optionsStrategies says what the common table operations do with the options.
+var optionsStrategies = ownerservice.Strategies{
+	Subject: "SQLite table options have",
+	Create:  "CREATE TABLE writes the declared SQLite table options",
+	Alter:   "the SQLite table options stay as they are held; they change only when the table is created",
+	Drop:    "remove the SQLite table options with the table",
+	Rebuild: "the rebuilt table is created with the declared SQLite table options",
 }
 
 // ConvertService converts table options between their representations. Its
@@ -269,7 +245,7 @@ type ConvertService struct{}
 // representations. Any error, including cancellation, returns no partial
 // result.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Values))

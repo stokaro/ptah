@@ -4,7 +4,6 @@ package crdbplan
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -13,14 +12,15 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/cockroachdb/crdbast"
 	"ptah.run/dialect/cockroachdb/crdbdiff"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/cockroachdb/internal/ttlsql"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("CockroachDB", platform.CockroachDB)
 
 // Service plans row-level TTL changes in place and accounts for the policy
 // through table removal. Its zero value supports concurrent use without
@@ -37,14 +37,8 @@ type Service struct{}
 // added in the same plan, and the column the current expression names cannot be
 // dropped while the policy still refers to it.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.CockroachDB {
-		return featureplan.Result{}, fmt.Errorf("%w: CockroachDB planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{crdbschema.RowTTLKind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported CockroachDB parent kinds", schemaext.ErrInvalidValue)
@@ -56,7 +50,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 		}
 		contribution, err := planChange(request, record, i)
 		if err != nil {
-			return refusal(crdbdiff.RowTTLKind, err, new(i), nil), nil
+			return planner.RefuseChange(i, err), nil
 		}
 		result.Contributions = append(result.Contributions, contribution)
 		result.Changes = append(result.Changes, featureplan.ChangePlan{
@@ -65,37 +59,15 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 			Steps:    []plangraph.StepID{contribution.Steps[0].ID},
 		})
 	}
-	if len(request.ParentKinds) == 0 {
-		if err := ctx.Err(); err != nil {
-			return featureplan.Result{}, err
-		}
-		return result, nil
+	receipts, refused := planner.Receipts(request, strategies)
+	if refused != nil {
+		return *refused, nil
 	}
-	for i, table := range request.Tables {
-		if table.Action == "" {
-			continue
-		}
-		strategy, err := assessParent(table)
-		if err != nil {
-			return refusal(crdbschema.RowTTLKind, err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: crdbschema.RowTTLKind, Action: table.Action, Strategy: strategy})
-	}
+	result.Parents = receipts
 	if err := ctx.Err(); err != nil {
 		return featureplan.Result{}, err
 	}
 	return result, nil
-}
-
-func refusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: code, Kind: string(kind), Feature: "CockroachDB row-level TTL planning", Message: err.Error()},
-		Change:  change, Parent: parent,
-	}}}
 }
 
 func planChange(request featureplan.Request, record schemaext.ChangeRecord, index int) (plangraph.Contribution[featureplan.Operation], error) {
@@ -133,21 +105,18 @@ func planChange(request featureplan.Request, record schemaext.ChangeRecord, inde
 	return result, nil
 }
 
-// assessParent accounts for the policy through a table operation. Dropping a
-// table removes its policy with it. A table that survives keeps its policy
-// unless a change in the same plan replaces it, and a created table's CREATE
-// TABLE carries it. A rebuild has no plan here.
-func assessParent(table featureplan.Table) (string, error) {
-	switch table.Action {
-	case featureplan.DropTable:
-		return "remove the row-level TTL with the table", nil
-	case featureplan.AlterTable:
-		return "retain the row-level TTL unless a planned change in this plan replaces it", nil
-	case featureplan.CreateTable:
-		return "create the row-level TTL with the table; its CREATE TABLE carries the storage parameters", nil
-	default:
-		return "", fmt.Errorf("%w: CockroachDB row-level TTL has no plan for parent action %q", ptaherr.ErrUnsupportedFeature, table.Action)
-	}
+// planner refuses what the service cannot plan.
+var planner = ownerservice.Planner{Feature: "CockroachDB row-level TTL planning", Model: crdbschema.RowTTLKind, Change: crdbdiff.RowTTLKind}
+
+// strategies says what the common table operations do with the policy. A dropped
+// table takes it along, a surviving one keeps it unless a change in the same
+// plan replaces it, and the CREATE TABLE of a created one carries it. A rebuild
+// has no plan here.
+var strategies = ownerservice.Strategies{
+	Subject: "CockroachDB row-level TTL has",
+	Create:  "create the row-level TTL with the table; its CREATE TABLE carries the storage parameters",
+	Alter:   "retain the row-level TTL unless a planned change in this plan replaces it",
+	Drop:    "remove the row-level TTL with the table",
 }
 
 func displayName(subject objectidentity.ID) string {

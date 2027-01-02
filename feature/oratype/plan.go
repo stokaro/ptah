@@ -51,7 +51,7 @@ type PlanService struct{}
 // refusal with no usable prefix. A user type belongs to no table, so a request
 // that names parent kinds is refused.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -94,7 +94,7 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 // domains and then the object types, each kind by qualified name, except
 // that a type another one names comes first.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	changes := make([]*planned, 0, len(request.Objects))

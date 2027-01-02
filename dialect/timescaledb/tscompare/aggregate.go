@@ -15,6 +15,7 @@ import (
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/internal/objectpairs"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/tableref"
 )
 
@@ -42,6 +43,8 @@ type aggregatePair struct {
 	current                *tsschema.ObservedContinuousAggregate
 }
 
+var serviceOwner = ownerservice.Owner{Label: "TimescaleDB", Serves: platform.IsPostgresFamily}
+
 // CompareObjects preserves observed aggregates a source cannot describe and
 // never treats an unread namespace as empty: a declared aggregate whose
 // presence was not established is undecided, and an unread namespace plans no
@@ -50,14 +53,8 @@ type aggregatePair struct {
 // and the drops. An aggregate it keeps or leaves undecided is counted on
 // neither side. Inputs remain unchanged.
 func (AggregateService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: TimescaleDB comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{tsschema.ContinuousAggregateKind}) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported continuous aggregate comparison kinds", schemaext.ErrInvalidValue)

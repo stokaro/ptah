@@ -13,9 +13,9 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpublication"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service compares publications. Its zero value is ready for concurrent use.
@@ -57,18 +57,14 @@ type pair struct {
 	observed *pgpublication.ObservedPublication
 }
 
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL publication", Serves: platform.IsPostgresFamily}
+
 // CompareObjects returns one change per publication that differs, and counts
 // the publications it compared: the ones both sides hold, the creations and
 // the drops. Inputs remain unchanged.
 func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: PostgreSQL publication comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{pgpublication.PublicationKind}) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported publication comparison kinds", schemaext.ErrInvalidValue)

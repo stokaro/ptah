@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 // PersistenceService converts, compares and reverses PostgreSQL table
@@ -91,6 +92,7 @@ func (PersistenceService) CompareFacets(ctx context.Context, request schemaext.F
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -98,7 +100,7 @@ func (PersistenceService) CompareFacets(ctx context.Context, request schemaext.F
 		if !HoldsPersistence(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: table persistence requires a table, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, reason, err := comparePersistence(request, owner)
+		change, reason, err := comparePersistence(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -111,12 +113,12 @@ func (PersistenceService) CompareFacets(ctx context.Context, request schemaext.F
 	}
 	return completedPersistence(ctx, result)
 }
-func comparePersistence(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*PersistenceChange, string, error) {
-	desired, _, err := schemaext.FacetAs[*DesiredPersistence](tableFacets(request.Desired, owner.Subject), PersistenceKind)
+func comparePersistence(request facetindex.Comparison, owner schemaext.ParentState) (*PersistenceChange, string, error) {
+	desired, _, err := schemaext.FacetAs[*DesiredPersistence](request.DesiredValues(owner.Subject), PersistenceKind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedPersistence](tableFacets(request.Current, owner.Subject), PersistenceKind)
+	current, _, err := schemaext.FacetAs[*ObservedPersistence](request.CurrentValues(owner.Subject), PersistenceKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -150,14 +152,7 @@ func comparePersistence(request schemaext.FacetComparisonRequest, owner schemaex
 	}
 	return (&PersistenceChange{Before: current, After: desired}).Copy(), "", nil
 }
-func tableFacets(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
-}
+
 func describesPersistence(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	switch coverage.Lookup(PersistenceKind, subject).State {
 	case schemaext.Complete, schemaext.Absent, schemaext.Defaulted:
@@ -199,7 +194,7 @@ func (PersistenceService) ReverseChanges(ctx context.Context, request schemaext.
 	return completedPersistence(ctx, result)
 }
 
-func persistenceKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredPersistence) string {
+func persistenceKnowledgeLimit(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredPersistence) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(PersistenceKind, subject)
 		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {

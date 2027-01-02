@@ -11,7 +11,11 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var viewSecurityOwner = ownerservice.On("ClickHouse view security", platform.ClickHouse)
 
 // ViewSecurityService compares whose rights the plain and materialized views
 // both sides hold run with: the mode, and the definer where the declaration
@@ -41,20 +45,15 @@ type ViewSecurityService struct{}
 // declarations carrying each adopted clause. Errors and cancellation return no
 // partial result. Inputs remain unchanged.
 func (ViewSecurityService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: view security comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := viewSecurityOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse view security comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.ViewSecurityKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse view security comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
@@ -65,20 +64,20 @@ func (ViewSecurityService) CompareFacets(ctx context.Context, request schemaext.
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse view owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !owner.Desired || !request.Includes(chschema.ViewSecurityKind, owner.Subject) {
+		if !owner.Desired || !indexed.Includes(chschema.ViewSecurityKind, owner.Subject) {
 			continue
 		}
 		if !owner.Current {
-			if err := adoptFromOtherKind(request, owner.Subject, &result); err != nil {
+			if err := adoptFromOtherKind(indexed, owner.Subject, &result); err != nil {
 				return schemaext.FacetComparisonResult{}, err
 			}
 			continue
 		}
-		if undecided, found := undescribed(request, chschema.ViewSecurityKind, owner.Subject, "the security clause of the ClickHouse view"); found {
+		if undecided, found := undescribed(indexed, chschema.ViewSecurityKind, owner.Subject, "the security clause of the ClickHouse view"); found {
 			result.Undecided = append(result.Undecided, undecided)
 			continue
 		}
-		if err := compareViewSecurity(request, owner.Subject, &result); err != nil {
+		if err := compareViewSecurity(indexed, owner.Subject, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -89,12 +88,12 @@ func (ViewSecurityService) CompareFacets(ctx context.Context, request schemaext.
 }
 
 // compareViewSecurity compares the clause of one view both sides describe.
-func compareViewSecurity(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
-	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](values(request.Desired, subject), chschema.ViewSecurityKind)
+func compareViewSecurity(request facetindex.Comparison, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
+	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](request.DesiredValues(subject), chschema.ViewSecurityKind)
 	if err != nil {
 		return err
 	}
-	current, held, err := schemaext.FacetAs[*chschema.ObservedViewSecurity](values(request.Current, subject), chschema.ViewSecurityKind)
+	current, held, err := schemaext.FacetAs[*chschema.ObservedViewSecurity](request.CurrentValues(subject), chschema.ViewSecurityKind)
 	if err != nil {
 		return err
 	}
@@ -112,11 +111,11 @@ func compareViewSecurity(request schemaext.FacetComparisonRequest, subject objec
 		if !held {
 			return nil
 		}
-		return adoptFacet(result, subject, current.Desired())
+		return request.Adopt(result, subject, current.Desired())
 	}
 	if sameSecurity(subject.Kind, desired, current) {
 		if declared && desired.Mode == chschema.SecurityDefiner && desired.Definer == "" {
-			return nameDefiner(result, subject, current.Desired())
+			return nameDefiner(request, result, subject, current.Desired())
 		}
 		return nil
 	}
@@ -127,7 +126,7 @@ func compareViewSecurity(request schemaext.FacetComparisonRequest, subject objec
 				"ClickHouse has no ALTER that takes the clause away, so the view keeps it, also where the plan creates the view again; " +
 				"state the clause in the source, or drop the view and apply again",
 		})
-		return adoptFacet(result, subject, current.Desired())
+		return request.Adopt(result, subject, current.Desired())
 	}
 	result.Changes = append(result.Changes, schemaext.FacetChange{
 		Kind:   chschema.ViewSecurityKind,
@@ -138,19 +137,8 @@ func compareViewSecurity(request schemaext.FacetComparisonRequest, subject objec
 
 // nameDefiner replaces the declared clause of subject, which names no account,
 // with held, which names the one the database has.
-func nameDefiner(result *schemaext.FacetComparisonResult, subject objectidentity.ID, held *chschema.DesiredViewSecurity) error {
-	for i := range result.Desired.Records {
-		if result.Desired.Records[i].Subject.Key() != subject.Key() {
-			continue
-		}
-		named, err := result.Desired.Records[i].Values.Replace(held)
-		if err != nil {
-			return err
-		}
-		result.Desired.Records[i].Values = named
-		return nil
-	}
-	return nil
+func nameDefiner(request facetindex.Comparison, result *schemaext.FacetComparisonResult, subject objectidentity.ID, held *chschema.DesiredViewSecurity) error {
+	return request.Edit(result, subject, func(values schemaext.Facets) (schemaext.Facets, error) { return values.Replace(held) })
 }
 
 // adoptFromOtherKind gives the desired view subject, which the database does
@@ -161,13 +149,13 @@ func nameDefiner(result *schemaext.FacetComparisonResult, subject objectidentity
 // that keeps its kind. A clause the read could not describe is refused where the
 // source states none, because the view would run with other rights and nothing
 // would say so.
-func adoptFromOtherKind(request schemaext.FacetComparisonRequest, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
+func adoptFromOtherKind(request facetindex.Comparison, subject objectidentity.ID, result *schemaext.FacetComparisonResult) error {
 	other := subject
 	other.Kind = objectidentity.KindMatView
 	if subject.Kind == objectidentity.KindMatView {
 		other.Kind = objectidentity.KindView
 	}
-	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](values(request.Desired, subject), chschema.ViewSecurityKind)
+	desired, declared, err := schemaext.FacetAs[*chschema.DesiredViewSecurity](request.DesiredValues(subject), chschema.ViewSecurityKind)
 	if err != nil {
 		return err
 	}
@@ -177,7 +165,7 @@ func adoptFromOtherKind(request schemaext.FacetComparisonRequest, subject object
 		return fmt.Errorf("%w: %s takes the place of %s, whose security clause the read could not describe (%s); state the clause in the source",
 			ptaherr.ErrUnsupportedFeature, subject, other, unread.Reason)
 	}
-	current, held, err := schemaext.FacetAs[*chschema.ObservedViewSecurity](values(request.Current, other), chschema.ViewSecurityKind)
+	current, held, err := schemaext.FacetAs[*chschema.ObservedViewSecurity](request.CurrentValues(other), chschema.ViewSecurityKind)
 	if err != nil || !held {
 		return err
 	}
@@ -191,12 +179,12 @@ func adoptFromOtherKind(request schemaext.FacetComparisonRequest, subject object
 		if desired.Mode != chschema.SecurityDefiner || desired.Definer != "" || current.Mode != chschema.SecurityDefiner {
 			return nil
 		}
-		return nameDefiner(result, subject, current.Desired())
+		return nameDefiner(request, result, subject, current.Desired())
 	}
 	if complete || current.Mode == chschema.SecurityInvoker {
 		return nil
 	}
-	return adoptFacet(result, subject, current.Desired())
+	return request.Adopt(result, subject, current.Desired())
 }
 
 // sameSecurity reports whether a view of kind held with current runs the way

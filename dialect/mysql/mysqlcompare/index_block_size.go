@@ -7,11 +7,14 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqldiff"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var blockSizeOwner = ownerservice.On("MySQL index block size", platform.MySQL, platform.MariaDB)
 
 // IndexBlockSizeService compares the KEY_BLOCK_SIZE hint of MySQL and
 // MariaDB indexes and primary keys. Its zero value is ready for concurrent
@@ -32,20 +35,15 @@ type IndexBlockSizeService struct{}
 // undecided. The declarations are returned as they were. Invalid input and
 // cancellation return a zero result.
 func (IndexBlockSizeService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := blockSizeOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: MySQL index block size comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{mysqlschema.IndexBlockSizeKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported MySQL index block size comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -53,7 +51,7 @@ func (IndexBlockSizeService) CompareFacets(ctx context.Context, request schemaex
 		if !mysqlschema.HoldsBlockSize(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: a MySQL index block size attaches to a table's index or primary key, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, undecided, err := compareBlockSize(request, owner)
+		change, undecided, err := compareBlockSize(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -71,8 +69,8 @@ func (IndexBlockSizeService) CompareFacets(ctx context.Context, request schemaex
 // compareBlockSize returns the change one index needs, or the reason it
 // cannot be decided. Each value is validated, an owner on one side only
 // included.
-func compareBlockSize(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*mysqldiff.IndexBlockSize, string, error) {
-	desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredIndexBlockSize](facetsOf(request.Desired, owner.Subject), mysqlschema.IndexBlockSizeKind)
+func compareBlockSize(request facetindex.Comparison, owner schemaext.ParentState) (*mysqldiff.IndexBlockSize, string, error) {
+	desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredIndexBlockSize](request.DesiredValues(owner.Subject), mysqlschema.IndexBlockSizeKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -81,7 +79,7 @@ func compareBlockSize(request schemaext.FacetComparisonRequest, owner schemaext.
 			return nil, "", err
 		}
 	}
-	current, _, err := schemaext.FacetAs[*mysqlschema.ObservedIndexBlockSize](facetsOf(request.Current, owner.Subject), mysqlschema.IndexBlockSizeKind)
+	current, _, err := schemaext.FacetAs[*mysqlschema.ObservedIndexBlockSize](request.CurrentValues(owner.Subject), mysqlschema.IndexBlockSizeKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -138,13 +136,4 @@ func describes(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 func limited(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	knowledge, found := coverage.SubjectKnowledge(mysqlschema.IndexBlockSizeKind, subject)
 	return found && (knowledge.State == schemaext.Uninspected || knowledge.State == schemaext.Unrepresentable)
-}
-
-func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }

@@ -6,10 +6,9 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/facetindex"
 )
 
 // TableStateService compares the ENABLE and FORCE ROW LEVEL SECURITY switches
@@ -35,14 +34,8 @@ type TableStateService struct{}
 // declaration names is undecided, never an empty successful diff. Inputs remain
 // unchanged.
 func (TableStateService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: PostgreSQL row-security comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{pgpolicy.TableStateKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported row-security facet comparison kinds", schemaext.ErrInvalidValue)
@@ -50,6 +43,7 @@ func (TableStateService) CompareFacets(ctx context.Context, request schemaext.Fa
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired,
 		Counts: []schemaext.ObjectCount{{Kind: pgpolicy.TableStateChangeKind}}}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
@@ -59,10 +53,10 @@ func (TableStateService) CompareFacets(ctx context.Context, request schemaext.Fa
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate row-security table %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
 		seen[owner.Subject.Key()] = true
-		if !request.Includes(pgpolicy.TableStateKind, owner.Subject) {
+		if !indexed.Includes(pgpolicy.TableStateKind, owner.Subject) {
 			continue
 		}
-		if err := compareTableState(request, owner, &result); err != nil {
+		if err := compareTableState(indexed, owner, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -72,7 +66,7 @@ func (TableStateService) CompareFacets(ctx context.Context, request schemaext.Fa
 	return result, nil
 }
 
-func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
+func compareTableState(request facetindex.Comparison, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
 	desired, current, err := tableStateValues(request, owner.Subject)
 	if err != nil {
 		return err
@@ -109,7 +103,7 @@ func compareTableState(request schemaext.FacetComparisonRequest, owner schemaext
 		if current == nil {
 			return nil
 		}
-		return adoptTableState(result, owner.Subject, current)
+		return adoptTableState(request, result, owner.Subject, current)
 	}
 	appendTableStateChange(result, owner.Subject, desired, current)
 	return nil
@@ -151,7 +145,7 @@ func countTableState(count *schemaext.ObjectCount, desired, current bool) {
 // keepDefaultedState answers a declaration that requests the owner's default
 // for a table's switches: the table keeps the switches it has, where they
 // were read.
-func keepDefaultedState(request schemaext.FacetComparisonRequest, subject objectidentity.ID, current *pgpolicy.ObservedTableState,
+func keepDefaultedState(request facetindex.Comparison, subject objectidentity.ID, current *pgpolicy.ObservedTableState,
 	currentKnowledge schemaext.Knowledge, result *schemaext.FacetComparisonResult,
 ) error {
 	if stateLimited(request.Current.Coverage, subject) || current == nil && unknown(currentKnowledge) {
@@ -163,41 +157,25 @@ func keepDefaultedState(request schemaext.FacetComparisonRequest, subject object
 	if !current.Enabled {
 		undecidedState(result, subject, "row-level security is off, so the declared policies do not filter rows. Declare ENABLE ROW LEVEL SECURITY to turn it on")
 	}
-	return adoptTableState(result, subject, current)
+	return adoptTableState(request, result, subject, current)
 }
 
 // adoptTableState keeps the switches the server holds in the effective
 // declaration of a source that cannot describe them.
-func adoptTableState(result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *pgpolicy.ObservedTableState) error {
+func adoptTableState(request facetindex.Comparison, result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *pgpolicy.ObservedTableState) error {
 	declared, err := current.Desired()
 	if err != nil {
 		return err
 	}
-	for i, record := range result.Desired.Records {
-		if record.Subject.Key() != subject.Key() {
-			continue
-		}
-		values, err := record.Values.With(declared)
-		if err != nil {
-			return err
-		}
-		result.Desired.Records[i].Values = values
-		return nil
-	}
-	facets, err := schemaext.NewFacets(declared)
-	if err != nil {
-		return err
-	}
-	result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: subject, Values: facets})
-	return nil
+	return request.Adopt(result, subject, declared)
 }
 
-func tableStateValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*pgpolicy.DesiredTableState, *pgpolicy.ObservedTableState, error) {
-	desired, _, err := schemaext.FacetAs[*pgpolicy.DesiredTableState](facetValues(request.Desired, subject), pgpolicy.TableStateKind)
+func tableStateValues(request facetindex.Comparison, subject objectidentity.ID) (*pgpolicy.DesiredTableState, *pgpolicy.ObservedTableState, error) {
+	desired, _, err := schemaext.FacetAs[*pgpolicy.DesiredTableState](request.DesiredValues(subject), pgpolicy.TableStateKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*pgpolicy.ObservedTableState](facetValues(request.Current, subject), pgpolicy.TableStateKind)
+	current, _, err := schemaext.FacetAs[*pgpolicy.ObservedTableState](request.CurrentValues(subject), pgpolicy.TableStateKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -212,15 +190,6 @@ func tableStateValues(request schemaext.FacetComparisonRequest, subject objectid
 		}
 	}
 	return desired, current, nil
-}
-
-func facetValues(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }
 
 func stateLimited(coverage schemaext.Coverage, subject objectidentity.ID) bool {

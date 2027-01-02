@@ -10,12 +10,14 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var workloadOwner = ownerservice.On("ClickHouse workload entity", platform.ClickHouse)
 
 // WorkloadEntityService plans changes to ClickHouse workload entities. Every
 // change is one statement: CREATE, CREATE OR REPLACE, or DROP, run outside a
@@ -37,18 +39,12 @@ type WorkloadEntityService struct{}
 // PlanFeatures returns complete receipts or a completed refusal with no usable
 // prefix. Errors describe invalid requests or cancellation.
 func (WorkloadEntityService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: workload entity planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := workloadOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse workload entity planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	planned, err := planWorkloadEntities(ctx, request.Changes)
 	if refused, ok := errors.AsType[*workloadRefusal](err); ok {
-		return workloadEntityRefusal(refused.err, refused.index), nil
+		return workloadPlanner.RefuseChange(refused.index, refused.err), nil
 	}
 	if err != nil {
 		return featureplan.Result{}, err
@@ -67,14 +63,8 @@ func (WorkloadEntityService) PlanFeatures(ctx context.Context, request featurepl
 // ordered as [WorkloadEntityService.PlanFeatures] orders creations: a parent
 // and the resources a workload names before the workload.
 func (WorkloadEntityService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if ctx == nil {
-		return featureplan.DeclarationResult{}, fmt.Errorf("%w: workload entity planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := workloadOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.DeclarationResult{}, fmt.Errorf("%w: ClickHouse workload entity planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	records := make([]schemaext.ChangeRecord, len(request.Objects))
 	for i, object := range request.Objects {
@@ -87,7 +77,7 @@ func (WorkloadEntityService) PlanDeclarations(ctx context.Context, request featu
 	planned, err := planWorkloadEntities(ctx, records)
 	if refused, ok := errors.AsType[*workloadRefusal](err); ok {
 		return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{Object: new(refused.index),
-			Problem: workloadEntityRefusal(refused.err, refused.index).Diagnostics[0].Problem}}}, nil
+			Problem: workloadPlanner.Problem(workloadPlanner.Change, refused.err)}}}, nil
 	}
 	if err != nil {
 		return featureplan.DeclarationResult{}, err
@@ -169,11 +159,8 @@ func workloadChangeIndex(records []schemaext.ChangeRecord, name string) int {
 	return -1
 }
 
-func workloadEntityRefusal(err error, change int) featureplan.Result {
-	refused := refusal(chdiff.WorkloadEntityKind, err, new(change), nil)
-	refused.Diagnostics[0].Problem.Feature = "ClickHouse workload entity planning"
-	return refused
-}
+// workloadPlanner refuses what the service cannot plan.
+var workloadPlanner = ownerservice.Planner{Feature: "ClickHouse workload entity planning", Model: chschema.WorkloadEntityKind, Change: chdiff.WorkloadEntityKind}
 
 // plannedEntity is one change's step, its receipt and the change itself.
 type plannedEntity struct {

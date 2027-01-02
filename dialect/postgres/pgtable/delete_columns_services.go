@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 // DeleteColumnsService converts, compares and reverses ON DELETE column
@@ -66,11 +67,12 @@ func (DeleteColumnsService) CompareFacets(ctx context.Context, request schemaext
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ON DELETE comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		change, reason, err := compareDeleteColumns(request, owner)
+		change, reason, err := compareDeleteColumns(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -84,15 +86,15 @@ func (DeleteColumnsService) CompareFacets(ctx context.Context, request schemaext
 	return completedPersistence(ctx, result)
 }
 
-func compareDeleteColumns(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*DeleteColumnsChange, string, error) {
+func compareDeleteColumns(request facetindex.Comparison, owner schemaext.ParentState) (*DeleteColumnsChange, string, error) {
 	if !HoldsDeleteColumns(owner.Subject) {
 		return nil, "", fmt.Errorf("%w: ON DELETE column selection requires a named constraint, not %s", schemaext.ErrInvalidValue, owner.Subject)
 	}
-	desired, _, err := schemaext.FacetAs[*DesiredDeleteColumns](tableFacets(request.Desired, owner.Subject), DeleteColumnsKind)
+	desired, _, err := schemaext.FacetAs[*DesiredDeleteColumns](request.DesiredValues(owner.Subject), DeleteColumnsKind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedDeleteColumns](tableFacets(request.Current, owner.Subject), DeleteColumnsKind)
+	current, _, err := schemaext.FacetAs[*ObservedDeleteColumns](request.CurrentValues(owner.Subject), DeleteColumnsKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -112,7 +114,7 @@ func compareDeleteColumns(request schemaext.FacetComparisonRequest, owner schema
 	return compareKnownDeleteColumns(request, owner.Subject, desired, current, declared, observed)
 }
 
-func compareKnownDeleteColumns(request schemaext.FacetComparisonRequest, subject objectidentity.ID,
+func compareKnownDeleteColumns(request facetindex.Comparison, subject objectidentity.ID,
 	desired *DesiredDeleteColumns, current *ObservedDeleteColumns, declared, observed *schemaext.ConstraintContext,
 ) (*DeleteColumnsChange, string, error) {
 	if reason := deleteColumnsKnowledgeLimit(request, subject, desired); reason != "" {
@@ -204,7 +206,7 @@ func describesDeleteColumns(coverage schemaext.Coverage, subject objectidentity.
 		return false
 	}
 }
-func deleteColumnsKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredDeleteColumns) string {
+func deleteColumnsKnowledgeLimit(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredDeleteColumns) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(DeleteColumnsKind, subject)
 		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {

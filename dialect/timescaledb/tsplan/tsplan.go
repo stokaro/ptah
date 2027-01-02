@@ -16,13 +16,13 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/timescaledb/internal/aggregatereads"
 	"ptah.run/dialect/timescaledb/tsast"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/tableref"
 )
 
@@ -61,7 +61,7 @@ type planned struct {
 // prefix. A successful reply must join the host graph before any operation is
 // rendered or executed.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{tsschema.HypertableKind}) {
@@ -153,7 +153,7 @@ func assessParent(index int, table featureplan.Table) (string, *featureplan.Diag
 // and precedes that view: an aggregate reads hypertables, which reach the
 // script with their tables, and a view may read an aggregate.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -201,18 +201,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !platform.IsPostgresFamily(target) {
-		return fmt.Errorf("%w: TimescaleDB planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "TimescaleDB", Serves: platform.IsPostgresFamily}
 
 func planChange(request featureplan.Request, index int, record schemaext.ChangeRecord) (planned, *featureplan.Diagnostic, error) {
 	cloned, err := record.Clone()

@@ -2,7 +2,6 @@ package pgtable
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/ownerservice"
 )
 
 // PlanFeatures plans exclusion changes against captured table state. Replacing
@@ -35,7 +34,7 @@ func (ExclusionService) PlanFeatures(ctx context.Context, request featureplan.Re
 		}
 		contribution, err := planExclusion(request, record, i)
 		if err != nil {
-			return completedExclusionPlan(ctx, exclusionRefusal(err, new(i), nil))
+			return completedExclusionPlan(ctx, exclusionPlanner.RefuseChange(i, err))
 		}
 		steps := make([]plangraph.StepID, 0, len(contribution.Steps))
 		for _, step := range contribution.Steps {
@@ -54,7 +53,7 @@ func (ExclusionService) PlanFeatures(ctx context.Context, request featureplan.Re
 			}
 			receipt, contribution, err := planExclusionParent(request, table, i)
 			if err != nil {
-				return completedExclusionPlan(ctx, exclusionRefusal(err, nil, new(i)))
+				return completedExclusionPlan(ctx, exclusionPlanner.RefuseParent(i, err))
 			}
 			result.Parents = append(result.Parents, receipt)
 			if len(contribution.Steps) > 0 {
@@ -228,18 +227,8 @@ func exclusionParent(request featureplan.Request, table featureplan.Table) (stri
 	}
 }
 
-func exclusionRefusal(err error, change, parent *int) featureplan.Result {
-	kind := ExclusionKind
-	if change != nil {
-		kind = ExclusionChangeKind
-	}
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{Problem: schemavalidation.Diagnostic{Code: code, Kind: string(kind), Feature: "PostgreSQL EXCLUDE constraint", Message: err.Error()},
-		Change: change, Parent: parent}}}
-}
+// exclusionPlanner refuses what the service cannot plan.
+var exclusionPlanner = ownerservice.Planner{Feature: "PostgreSQL EXCLUDE constraint", Model: ExclusionKind, Change: ExclusionChangeKind}
 
 func completedExclusionPlan(ctx context.Context, result featureplan.Result) (featureplan.Result, error) {
 	if err := ctx.Err(); err != nil {

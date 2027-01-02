@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 // SettingsService converts, compares, plans, reverses and reports PostgreSQL
@@ -108,6 +109,7 @@ func (SettingsService) CompareFacets(ctx context.Context, request schemaext.Face
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -115,7 +117,7 @@ func (SettingsService) CompareFacets(ctx context.Context, request schemaext.Face
 		if !HoldsSettings(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: role settings require a role, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, reason, err := compareRole(request, owner)
+		change, reason, err := compareRole(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -129,12 +131,12 @@ func (SettingsService) CompareFacets(ctx context.Context, request schemaext.Face
 	return completed(ctx, result)
 }
 
-func compareRole(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*SettingsChange, string, error) {
-	desired, _, err := schemaext.FacetAs[*DesiredSettings](recordFacets(request.Desired, owner.Subject), SettingsKind)
+func compareRole(request facetindex.Comparison, owner schemaext.ParentState) (*SettingsChange, string, error) {
+	desired, _, err := schemaext.FacetAs[*DesiredSettings](request.DesiredValues(owner.Subject), SettingsKind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedSettings](recordFacets(request.Current, owner.Subject), SettingsKind)
+	current, _, err := schemaext.FacetAs[*ObservedSettings](request.CurrentValues(owner.Subject), SettingsKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -163,15 +165,6 @@ func compareRole(request schemaext.FacetComparisonRequest, owner schemaext.Paren
 	return Changes(desired.Settings, held), "", nil
 }
 
-func recordFacets(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
-}
-
 func describes(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	switch coverage.Lookup(SettingsKind, subject).State {
 	case schemaext.Complete, schemaext.Absent, schemaext.Defaulted:
@@ -181,7 +174,7 @@ func describes(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	}
 }
 
-func knowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID) string {
+func knowledgeLimit(request facetindex.Comparison, subject objectidentity.ID) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(SettingsKind, subject)
 		if i == 0 && knowledge.State == schemaext.Uninspected {

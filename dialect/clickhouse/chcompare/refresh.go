@@ -7,12 +7,15 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chrefresh"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var refreshOwner = ownerservice.On("ClickHouse refresh", platform.ClickHouse)
 
 // RefreshService compares the refresh schedules of materialized views both
 // sides hold. Common view creation, removal and body changes remain
@@ -31,20 +34,15 @@ type RefreshService struct{}
 // it could not read.
 // Errors and cancellation return no partial result. Inputs remain unchanged.
 func (RefreshService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: refresh comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := refreshOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse refresh comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.RefreshKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse refresh comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
@@ -55,10 +53,10 @@ func (RefreshService) CompareFacets(ctx context.Context, request schemaext.Facet
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse materialized view owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !request.Includes(chschema.RefreshKind, owner.Subject) {
+		if !indexed.Includes(chschema.RefreshKind, owner.Subject) {
 			continue
 		}
-		if err := compareRefresh(request, owner, &result); err != nil {
+		if err := compareRefresh(indexed, owner, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -70,7 +68,7 @@ func (RefreshService) CompareFacets(ctx context.Context, request schemaext.Facet
 
 // compareRefresh compares one view both sides hold. A new view is created
 // with its declared schedule and a removed one takes its schedule with it.
-func compareRefresh(request schemaext.FacetComparisonRequest, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
+func compareRefresh(request facetindex.Comparison, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
 	if !owner.Desired || !owner.Current {
 		return nil
 	}
@@ -84,7 +82,7 @@ func compareRefresh(request schemaext.FacetComparisonRequest, owner schemaext.Pa
 	}
 	declaresNone := request.Desired.Coverage.Lookup(chschema.RefreshKind, owner.Subject).State == schemaext.Complete
 	if desired == nil && !declaresNone {
-		return adoptRefresh(result, owner.Subject, current)
+		return adoptRefresh(request, result, owner.Subject, current)
 	}
 	if !refreshKnown(request.Current.Coverage, owner.Subject) {
 		// A declared plain view is only in doubt when the current side says a
@@ -143,19 +141,19 @@ func compareRefresh(request schemaext.FacetComparisonRequest, owner schemaext.Pa
 // adoptRefresh keeps the observed schedule of a view whose source leaves it
 // unmanaged, so a later replacement recreates the view with it. A view the
 // server reports without one adopts nothing.
-func adoptRefresh(result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedRefresh) error {
+func adoptRefresh(request facetindex.Comparison, result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedRefresh) error {
 	if current == nil {
 		return nil
 	}
-	return adoptFacet(result, subject, current.Desired())
+	return request.Adopt(result, subject, current.Desired())
 }
 
-func refreshValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*chschema.DesiredRefresh, *chschema.ObservedRefresh, error) {
-	desired, _, err := schemaext.FacetAs[*chschema.DesiredRefresh](values(request.Desired, subject), chschema.RefreshKind)
+func refreshValues(request facetindex.Comparison, subject objectidentity.ID) (*chschema.DesiredRefresh, *chschema.ObservedRefresh, error) {
+	desired, _, err := schemaext.FacetAs[*chschema.DesiredRefresh](request.DesiredValues(subject), chschema.RefreshKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*chschema.ObservedRefresh](values(request.Current, subject), chschema.RefreshKind)
+	current, _, err := schemaext.FacetAs[*chschema.ObservedRefresh](request.CurrentValues(subject), chschema.RefreshKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -175,11 +173,9 @@ func refreshValues(request schemaext.FacetComparisonRequest, subject objectident
 // refreshSchema is the schema a declared dependency is qualified with: the
 // one the server reports the view under, or the view's resolved schema when
 // the server reports no schedule to take it from.
-func refreshSchema(request schemaext.FacetComparisonRequest, subject objectidentity.ID) string {
-	for _, record := range request.Current.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Subject.Schema.Source
-		}
+func refreshSchema(request facetindex.Comparison, subject objectidentity.ID) string {
+	if record, found := request.CurrentRecord(subject); found {
+		return record.Subject.Schema.Source
 	}
 	return subject.Schema.Source
 }

@@ -8,12 +8,14 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/postgres/pgtable"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/sqlident"
 )
+
+var boundOwner = ownerservice.Owner{Label: "partition bound", Serves: pgtable.SupportsPartition}
 
 // PartitionMemberService normalizes the declared bound of a partition the database
 // holds. PostgreSQL stores a bound as values of the parent's key types and prints
@@ -28,14 +30,8 @@ type PartitionMemberService struct{}
 // Missing sessions, unavailable transactions and refused declarations leave no fact.
 // Provider errors and cancellation discard the whole result.
 func (PartitionMemberService) NormalizeFacets(ctx context.Context, request schemaext.FacetNormalizationRequest) (schemaext.FacetNormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.FacetNormalizationResult{}, fmt.Errorf("%w: partition bound normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := boundOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.FacetNormalizationResult{}, err
-	}
-	if !pgtable.SupportsPartition(request.Target) {
-		return schemaext.FacetNormalizationResult{}, fmt.Errorf("%w: partition bound normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	result := schemaext.FacetNormalizationResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(request.Desired.Records)

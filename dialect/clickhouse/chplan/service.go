@@ -16,13 +16,15 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/chkey"
+	"ptah.run/internal/ownerservice"
 )
+
+var tableOwner = ownerservice.On("ClickHouse", platform.ClickHouse)
 
 // Service plans changes to the sorting key, sampling key, TTL rules and
 // settings of a surviving MergeTree table in place, and checks the storage
@@ -40,14 +42,8 @@ type Service struct{}
 // prefix. Errors describe invalid requests or cancellation. A successful reply
 // must join the host graph before any operation is rendered or executed.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := tableOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{chschema.TableKind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported ClickHouse parent kinds", schemaext.ErrInvalidValue)
@@ -62,7 +58,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 			if canceled := ctx.Err(); canceled != nil {
 				return featureplan.Result{}, canceled
 			}
-			return refusal(chdiff.TableKind, err, new(i), nil), nil
+			return tablePlanner.RefuseChange(i, err), nil
 		}
 		result.Contributions = append(result.Contributions, planned.contribution)
 		result.Rewrites = append(result.Rewrites, planned.rewrites...)
@@ -83,7 +79,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 			if canceled := ctx.Err(); canceled != nil {
 				return featureplan.Result{}, canceled
 			}
-			return refusal(chschema.TableKind, err, nil, new(i)), nil
+			return tablePlanner.RefuseParent(i, err), nil
 		}
 		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: chschema.TableKind, Action: table.Action, Strategy: strategy})
 	}
@@ -133,16 +129,8 @@ func RecreationReason(change *chdiff.Table, existing, declared []string) (string
 	return "", false
 }
 
-func refusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: code, Kind: string(kind), Feature: "ClickHouse storage planning", Message: err.Error()},
-		Change:  change, Parent: parent,
-	}}}
-}
+// tablePlanner refuses what the service cannot plan.
+var tablePlanner = ownerservice.Planner{Feature: "ClickHouse storage planning", Model: chschema.TableKind, Change: chdiff.TableKind}
 
 // plannedChange is one table's storage operation, the common column additions
 // it takes over, and the strategy its receipt states.

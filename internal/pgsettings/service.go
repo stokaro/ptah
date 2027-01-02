@@ -10,6 +10,7 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 type Service struct{ Class string }
@@ -40,31 +41,22 @@ func (s Service) ConvertFeatures(ctx context.Context, r schemaext.ConversionRequ
 	return result, ctx.Err()
 }
 
-func index(state schemaext.FacetState) map[objectidentity.Key]schemaext.Facets {
-	result := make(map[objectidentity.Key]schemaext.Facets, len(state.Records))
-	for _, record := range state.Records {
-		result[record.Subject.Key()] = record.Values
-	}
-	return result
-}
-
 func (s Service) CompareFacets(ctx context.Context, r schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: r.Desired}
 	kind := Kind(s.Class)
-	current, desired := index(r.Current), index(r.Desired)
+	indexed := facetindex.New(r)
 	for _, owner := range r.Owners {
-		if !owner.Desired || !owner.Current || !r.Includes(kind, owner.Subject) {
+		if !owner.Desired || !owner.Current || !indexed.Includes(kind, owner.Subject) {
 			continue
 		}
-		key := owner.Subject.Key()
-		after, found, err := schemaext.FacetAs[*Setting](desired[key], kind)
+		after, found, err := schemaext.FacetAs[*Setting](indexed.DesiredValues(owner.Subject), kind)
 		if err != nil {
 			return result, err
 		}
 		if !found {
 			continue
 		}
-		before, found, err := schemaext.FacetAs[*Setting](current[key], kind)
+		before, found, err := schemaext.FacetAs[*Setting](indexed.CurrentValues(owner.Subject), kind)
 		if err != nil {
 			return result, err
 		}

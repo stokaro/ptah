@@ -124,7 +124,7 @@ func createdExclusionStep(target string, caps capability.Capabilities, parent ob
 }
 
 func exclusionDeclarationRefusal(err error, index int) featureplan.DeclarationResult {
-	refusal := exclusionRefusal(err, nil, nil).Diagnostics[0].Problem
-	refusal.Kind = string(ExclusionKind)
-	return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{Object: new(index), Problem: refusal}}}
+	return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{
+		Object: new(index), Problem: exclusionPlanner.Problem(ExclusionKind, err),
+	}}}
 }

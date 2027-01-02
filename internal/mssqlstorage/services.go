@@ -14,20 +14,10 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.SQLServer {
-		return fmt.Errorf("%w: SQL Server storage %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.On("SQL Server storage", platform.SQLServer)
 
 // side is the objects of one side of a comparison, keyed by kind and by
 // [RefWith] under the target's identifier rules.
@@ -119,7 +109,7 @@ type CompareService struct{}
 // CompareObjects returns a complete comparison, and counts the objects it
 // compares. Invalid input and cancellation return a zero result.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	if len(request.Kinds) == 0 || slices.ContainsFunc(request.Kinds, func(kind schemaext.Kind) bool { return !slices.Contains(Kinds(), kind) }) ||
@@ -398,7 +388,7 @@ type PlanService struct{}
 // PlanFeatures returns complete receipts. Errors describe invalid requests,
 // refused changes or cancellation.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -529,7 +519,7 @@ func operationsOf(semantics identifier.Semantics, value *Change) ([]*Operation, 
 // render, before every common step, in [Kinds] order: a filegroup, then a
 // function, then the scheme that names both.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -622,7 +612,7 @@ type ReverseService struct{}
 // error or cancellation. An added object is dropped, a dropped one created
 // again as the read found it, and a changed one set back to what it was.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Reversal, 0, len(request.Changes))
@@ -676,7 +666,7 @@ type ConvertService struct{}
 
 // ConvertFeatures converts an ordered batch without mutating inputs.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Values))
@@ -710,7 +700,7 @@ type RelationService struct{}
 
 // DescribeRelations returns one record per value, in input order.
 func (RelationService) DescribeRelations(ctx context.Context, request schemaext.RelationRequest) (schemaext.RelationResult, error) {
-	if err := checkTarget(ctx, request.Target, "relation discovery"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "relation discovery"); err != nil {
 		return schemaext.RelationResult{}, err
 	}
 	result := schemaext.RelationResult{Complete: true, Values: make([]schemaext.ValueRelations, 0, len(request.Values))}

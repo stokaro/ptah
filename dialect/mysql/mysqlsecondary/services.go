@@ -11,23 +11,12 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: MySQL secondary engine %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.MySQL {
-		return fmt.Errorf("%w: MySQL secondary engine %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.On("MySQL secondary engine", platform.MySQL)
 
 // ConvertService converts both facets between a declaration and an
 // observation, which state the same thing. Its zero value is ready for
@@ -38,7 +27,7 @@ type ConvertService struct{}
 // values or directions wrap schemaext.ErrInvalidValue; another target wraps
 // ptaherr.ErrUnsupportedDialect. Any error returns no partial result.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	var convert func(schemaext.Value) (schemaext.Value, error)
@@ -110,12 +99,13 @@ func (EngineCompareService) CompareFacets(ctx context.Context, request schemaext
 	if err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
-	for _, owner := range comparedOwners(request, EngineKind) {
-		declared, stated, err := Engine(facetsOf(request.Desired, owner.Subject))
+	indexed := facetindex.New(request)
+	for _, owner := range comparedOwners(indexed, EngineKind) {
+		declared, stated, err := Engine(indexed.DesiredValues(owner.Subject))
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		held, read, err := Engine(facetsOf(request.Current, owner.Subject))
+		held, read, err := Engine(indexed.CurrentValues(owner.Subject))
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -154,23 +144,22 @@ func (ColumnCompareService) CompareFacets(ctx context.Context, request schemaext
 	if err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
-	for _, owner := range comparedOwners(request, ColumnKind) {
-		_, stated, err := Column(facetsOf(request.Desired, owner.Subject))
+	indexed := facetindex.New(request)
+	for _, owner := range comparedOwners(indexed, ColumnKind) {
+		_, stated, err := Column(indexed.DesiredValues(owner.Subject))
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		excluded, _, err := Column(facetsOf(request.Current, owner.Subject))
+		excluded, _, err := Column(indexed.CurrentValues(owner.Subject))
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 		if stated || !excluded {
 			continue
 		}
-		facets, err := schemaext.NewFacets(&DesiredColumn{Excluded: true})
-		if err != nil {
+		if err := indexed.Adopt(&result, owner.Subject, &DesiredColumn{Excluded: true}); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: owner.Subject, Values: facets})
 	}
 	return result, ctx.Err()
 }
@@ -180,7 +169,7 @@ func (ColumnCompareService) CompareFacets(ctx context.Context, request schemaext
 func beginComparison(
 	ctx context.Context, request schemaext.FacetComparisonRequest, kind schemaext.Kind, ownerKind objectidentity.Kind,
 ) (schemaext.FacetComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{kind}) {
@@ -198,20 +187,10 @@ func beginComparison(
 
 // comparedOwners are the owners both sides hold that the request compares
 // kind on.
-func comparedOwners(request schemaext.FacetComparisonRequest, kind schemaext.Kind) []schemaext.ParentState {
+func comparedOwners(request facetindex.Comparison, kind schemaext.Kind) []schemaext.ParentState {
 	return slices.DeleteFunc(slices.Clone(request.Owners), func(owner schemaext.ParentState) bool {
 		return !owner.Desired || !owner.Current || !request.Includes(kind, owner.Subject)
 	})
-}
-
-// facetsOf are the values state holds for subject, empty for none.
-func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }
 
 // PlanService plans a change of a surviving table's secondary engine, and
@@ -228,49 +207,49 @@ type PlanService struct{}
 // PlanFeatures returns complete receipts or a completed refusal with no
 // usable prefix. Errors describe invalid requests or cancellation.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	result := featureplan.Result{Complete: true}
 	for i, record := range request.Changes {
 		contribution, plan, err := planEngineChange(request, record, i)
 		if err != nil {
-			return refusal(EngineChangeKind, err, new(i), nil), nil
+			return planner.RefuseChange(i, err), nil
 		}
 		if len(contribution.Steps) > 0 {
 			result.Contributions = append(result.Contributions, contribution)
 		}
 		result.Changes = append(result.Changes, plan)
 	}
-	for i, table := range request.Tables {
-		if table.Action == "" {
-			continue
+	for _, kind := range request.ParentKinds {
+		receipts, refused := ownerservice.Planner{Feature: planner.Feature, Model: kind}.Receipts(request, parentStrategies(kind))
+		if refused != nil {
+			return *refused, nil
 		}
-		for _, kind := range request.ParentKinds {
-			strategy, err := parentStrategy(kind, table.Action)
-			if err != nil {
-				return refusal(kind, err, nil, new(i)), nil
-			}
-			result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: kind, Action: table.Action, Strategy: strategy})
-		}
+		result.Parents = append(result.Parents, receipts...)
 	}
 	return result, ctx.Err()
 }
 
-func parentStrategy(kind schemaext.Kind, action featureplan.ParentAction) (string, error) {
-	known := kind == EngineKind || kind == ColumnKind
-	switch {
-	case known && (action == featureplan.CreateTable || action == featureplan.RebuildTable):
-		return "the table is created with the declared SECONDARY_ENGINE and NOT SECONDARY clauses, and is not loaded into the engine", nil
-	case kind == EngineKind && action == featureplan.AlterTable:
-		return "the table keeps the secondary engine it names unless a planned change names another", nil
-	case kind == ColumnKind && action == featureplan.AlterTable:
-		return "a column the plan writes again keeps NOT SECONDARY", nil
-	case known && action == featureplan.DropTable:
-		return "remove the secondary engine settings with the table", nil
+// planner refuses what the service cannot plan.
+var planner = ownerservice.Planner{Feature: "MySQL secondary engine planning", Change: EngineChangeKind}
+
+// parentStrategies says what the common table operations do with the settings of
+// kind.
+func parentStrategies(kind schemaext.Kind) ownerservice.Strategies {
+	const created = "the table is created with the declared SECONDARY_ENGINE and NOT SECONDARY clauses, and is not loaded into the engine"
+	strategies := ownerservice.Strategies{Subject: fmt.Sprintf("MySQL secondary engine, for %q, has", kind)}
+	switch kind {
+	case EngineKind:
+		strategies.Alter = "the table keeps the secondary engine it names unless a planned change names another"
+	case ColumnKind:
+		strategies.Alter = "a column the plan writes again keeps NOT SECONDARY"
 	default:
-		return "", fmt.Errorf("MySQL secondary engine has no plan for %q under parent action %q", kind, action)
+		return strategies
 	}
+	strategies.Create, strategies.Rebuild = created, created
+	strategies.Drop = "remove the secondary engine settings with the table"
+	return strategies
 }
 
 func planEngineChange(
@@ -318,14 +297,6 @@ func planEngineChange(
 	return contribution, plan, nil
 }
 
-func refusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(kind),
-			Feature: "MySQL secondary engine planning", Message: err.Error()},
-		Change: change, Parent: parent,
-	}}}
-}
-
 // ReversalService reverses an [EngineChange]: the rollback names the engine
 // the table had, or none. Its zero value is ready for concurrent use.
 type ReversalService struct{}
@@ -334,7 +305,7 @@ type ReversalService struct{}
 // engine the forward change leaves as its predicted state. Errors and
 // cancellation return no partial batch.
 func (ReversalService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Reversal, 0, len(request.Changes))

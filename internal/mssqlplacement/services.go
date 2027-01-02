@@ -2,7 +2,6 @@ package mssqlplacement
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,32 +12,22 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("SQL Server placement", platform.SQLServer)
 
 // Service converts, compares, plans and reverses the placement of SQL Server
 // tables and indexes. Its zero value is ready for concurrent use and performs no
 // database access.
 type Service struct{}
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: SQL Server placement %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.SQLServer {
-		return fmt.Errorf("%w: SQL Server placement %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
-
 // ConvertFeatures converts an ordered batch between the desired and observed
 // representations without mutating it. Any error, including cancellation,
 // returns no partial result.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Values))
@@ -76,7 +65,7 @@ func (Service) ConvertFeatures(ctx context.Context, request schemaext.Conversion
 // leaves the object wherever the database stores it. Invalid input and
 // cancellation return a zero result.
 func (Service) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) {
@@ -84,6 +73,7 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -91,7 +81,7 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 		if !Holds(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: a SQL Server placement attaches to a table or an index, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, err := compare(request, owner)
+		change, err := compare(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -102,12 +92,12 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 	return result, ctx.Err()
 }
 
-func compare(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*Change, error) {
-	desired, declared, err := Of(facetsOf(request.Desired, owner.Subject))
+func compare(request facetindex.Comparison, owner schemaext.ParentState) (*Change, error) {
+	desired, declared, err := Of(request.DesiredValues(owner.Subject))
 	if err != nil {
 		return nil, err
 	}
-	current, held, err := Of(facetsOf(request.Current, owner.Subject))
+	current, held, err := Of(request.CurrentValues(owner.Subject))
 	if err != nil {
 		return nil, err
 	}
@@ -138,15 +128,6 @@ func describes(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	}
 }
 
-func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
-}
-
 // PlanFeatures plans no statement. A change of an index the common plan
 // drops and creates again, or of a table it rebuilds, is applied by the
 // CREATE statement, which writes the declared placement. Any other change is
@@ -155,7 +136,7 @@ func facetsOf(state schemaext.FacetState, subject objectidentity.ID) schemaext.F
 // table the plan creates is written by CREATE TABLE, and that of a dropped
 // table goes with it. Invalid batches or cancellation return no result.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{Kind}) {
@@ -168,36 +149,28 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 		}
 		plan, err := planChange(request, record)
 		if err != nil {
-			return refusal(ChangeKind, err, new(i), nil), nil
+			return planner.RefuseChange(i, err), nil
 		}
 		result.Changes = append(result.Changes, plan)
 	}
-	for i, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		strategy, err := parentStrategy(table.Action)
-		if err != nil {
-			return refusal(Kind, err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: Kind, Action: table.Action, Strategy: strategy})
+	receipts, refused := planner.Receipts(request, strategies)
+	if refused != nil {
+		return *refused, nil
 	}
+	result.Parents = receipts
 	return result, ctx.Err()
 }
 
-func parentStrategy(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE and CREATE INDEX write the declared placement", nil
-	case featureplan.AlterTable:
-		return "the table and its indexes stay on the data space they are stored on", nil
-	case featureplan.DropTable:
-		return "the placement goes with the table", nil
-	case featureplan.RebuildTable:
-		return "the rebuilt table and its indexes are created on their declared placement", nil
-	default:
-		return "", fmt.Errorf("SQL Server placement has no plan for parent action %q", action)
-	}
+// planner refuses what the service cannot plan.
+var planner = ownerservice.Planner{Feature: "SQL Server placement planning", Model: Kind, Change: ChangeKind}
+
+// strategies says what the common table operations do with the placement.
+var strategies = ownerservice.Strategies{
+	Subject: "SQL Server placement has",
+	Create:  "CREATE TABLE and CREATE INDEX write the declared placement",
+	Alter:   "the table and its indexes stay on the data space they are stored on",
+	Drop:    "the placement goes with the table",
+	Rebuild: "the rebuilt table and its indexes are created on their declared placement",
 }
 
 func planChange(request featureplan.Request, record schemaext.ChangeRecord) (featureplan.ChangePlan, error) {
@@ -245,22 +218,11 @@ func recreated(request featureplan.Request, subject objectidentity.ID) bool {
 	return subject.Kind == objectidentity.KindIndex && dropped && created
 }
 
-func refusal(kind schemaext.Kind, err error, change, parent *int) featureplan.Result {
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: code, Kind: string(kind), Feature: "SQL Server placement planning", Message: err.Error()},
-		Change:  change, Parent: parent,
-	}}}
-}
-
 // ReverseChanges returns the inverse of each change, in order, with the
 // placement the forward change leaves as its predicted state. Errors and
 // cancellation return no partial batch.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Reversal, 0, len(request.Changes))

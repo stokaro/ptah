@@ -12,9 +12,9 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/probetx"
 	"ptah.run/internal/sqlident"
@@ -51,19 +51,15 @@ type probe struct {
 	value  *tsschema.DesiredContinuousAggregate
 }
 
+var serviceOwner = ownerservice.Owner{Label: "TimescaleDB", Serves: platform.IsPostgresFamily}
+
 // NormalizeObjects returns every declared aggregate, with Normalized attached
 // to those the server rewrote. A server without the extension, a session that
 // could not open an isolated transaction, and a body the server refused leave
 // the declaration without it, which a comparison treats as unanswered.
 func (Service) NormalizeObjects(ctx context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.NormalizationResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: TimescaleDB normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if request.Session == nil {
 		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a probe session", schemaext.ErrInvalidValue)

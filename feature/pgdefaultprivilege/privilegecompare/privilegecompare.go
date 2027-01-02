@@ -7,10 +7,10 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgdefaultprivilege/internal/privilegetarget"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgreservedrole"
 )
 
@@ -26,6 +26,8 @@ type pair struct {
 	observed *pgdefaultprivilege.Observed
 }
 
+var serviceOwner = ownerservice.Owner{Label: "default privilege", Serves: platform.IsPostgresFamily}
+
 // CompareObjects returns ordered changes without mutating either snapshot.
 // Unknown catalog knowledge withholds changes instead of treating silence as
 // absence. Errors and cancellation return no partial result.
@@ -39,14 +41,8 @@ type pair struct {
 // that changes an identity whose catalog entry it could not read counts
 // nothing, since it cannot say which side holds that identity.
 func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: default privilege comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: default privilege comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{pgdefaultprivilege.DefaultPrivilegeKind}) || len(request.Requests) != 0 {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported default privilege comparison request", schemaext.ErrInvalidValue)

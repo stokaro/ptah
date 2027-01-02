@@ -20,7 +20,7 @@ type ReverseService struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation. ForwardState is a prediction, never inspection evidence.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "reversal"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Reversal, 0, len(request.Changes))
@@ -119,7 +119,7 @@ type ConvertService struct{}
 // it as it is, such as [ObservedDomain.Desired]. Any error, including
 // cancellation, returns no partial result.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "conversion"); err != nil {
 		return nil, err
 	}
 	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||

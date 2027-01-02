@@ -8,9 +8,10 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
 // TableService compares the options of MySQL and MariaDB tables. Its zero
@@ -26,18 +27,19 @@ func (TableService) CompareFacets(ctx context.Context, request schemaext.FacetCo
 	if err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
-		if !owner.Desired || !owner.Current || !request.Includes(mysqlschema.TableKind, owner.Subject) {
+		if !owner.Desired || !owner.Current || !indexed.Includes(mysqlschema.TableKind, owner.Subject) {
 			continue
 		}
-		desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredTable](facetsOf(request.Desired, owner.Subject), mysqlschema.TableKind)
+		desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredTable](indexed.DesiredValues(owner.Subject), mysqlschema.TableKind)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 		if desired == nil || desired.Engine == "" {
 			continue
 		}
-		current, _, err := schemaext.FacetAs[*mysqlschema.ObservedTable](facetsOf(request.Current, owner.Subject), mysqlschema.TableKind)
+		current, _, err := schemaext.FacetAs[*mysqlschema.ObservedTable](indexed.CurrentValues(owner.Subject), mysqlschema.TableKind)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -69,14 +71,8 @@ type creationOptions[D, O schemaext.Value] struct {
 }
 
 func (c creationOptions[D, O]) compare(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := ownerservice.On(c.name, platform.MySQL, platform.MariaDB).Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: %s comparison on %q", ptaherr.ErrUnsupportedDialect, c.name, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{c.kind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported %s comparison kinds", schemaext.ErrInvalidValue, c.name)

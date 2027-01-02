@@ -61,7 +61,7 @@ type PropertyService struct{}
 // declaration that states nothing leaves the key out. Any failure returns no
 // partial batch.
 func (PropertyService) DecodeProperties(ctx context.Context, request schemaext.PropertyDecodeRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "decoding"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "decoding"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Fragments))
@@ -100,7 +100,7 @@ func decodeFragment(format schemaext.PropertyFormat, fragment schemaext.Property
 // EncodeProperties writes each declaration as its property. Any failure
 // returns no partial batch.
 func (PropertyService) EncodeProperties(ctx context.Context, request schemaext.PropertyEncodeRequest) ([]schemaext.PropertyFragment, error) {
-	if err := checkTarget(ctx, request.Target, "encoding"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "encoding"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.PropertyFragment, 0, len(request.Values))

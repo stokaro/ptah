@@ -12,9 +12,9 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgdefaultprivilege"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service plans captured changes and declarations. Its zero value is ready for
@@ -25,7 +25,7 @@ type Service struct{}
 // PlanFeatures returns one receipt per change, preserving operation order.
 // An invalid input or canceled batch returns no usable prefix.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -56,18 +56,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: default privilege planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !platform.IsPostgresFamily(target) {
-		return fmt.Errorf("%w: default privilege planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "default privilege", Serves: platform.IsPostgresFamily}
 
 func plan(name string, subject objectidentity.ID, change *pgdefaultprivilege.Change, semantics identifier.Semantics, phase featureplan.Phase,
 	common []featureplan.CommonStep, contribution *plangraph.Contribution[featureplan.Operation]) (featureplan.ChangePlan, error) {

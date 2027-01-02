@@ -19,6 +19,7 @@ import (
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/internal/normalize"
 	"ptah.run/internal/objectpairs"
+	"ptah.run/internal/ownerservice"
 )
 
 // PolicyService compares the policies of surviving tables. Its zero value is
@@ -52,6 +53,8 @@ type policyPair struct {
 	current                *pgpolicy.ObservedPolicy
 }
 
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL row-security", Serves: platform.IsPostgresFamily}
+
 // CompareObjects never treats an unread namespace as empty and never removes
 // a policy the desired source could not describe. A declared policy whose
 // presence was not established is undecided. An observed policy the desired
@@ -61,14 +64,8 @@ type policyPair struct {
 // drops. A policy it adopts or cannot decide is counted on neither side.
 // Inputs remain unchanged.
 func (PolicyService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: PostgreSQL row-security comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{pgpolicy.PolicyKind}) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported row-security comparison kinds", schemaext.ErrInvalidValue)

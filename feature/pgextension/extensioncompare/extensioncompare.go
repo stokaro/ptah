@@ -14,9 +14,9 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgtypeext"
 	"ptah.run/internal/serverobjects"
 )
@@ -63,19 +63,15 @@ type pair struct {
 	observed *pgextension.ObservedExtension
 }
 
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL extension", Serves: platform.IsPostgresFamily}
+
 // CompareObjects returns one change per extension that differs, and counts the
 // extensions it compared: the ones both sides hold, the installations and the
 // drops. An extension it leaves alone is counted on neither side. Inputs
 // remain unchanged.
 func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: PostgreSQL extension comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{pgextension.ExtensionKind}) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported extension comparison kinds", schemaext.ErrInvalidValue)

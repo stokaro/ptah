@@ -8,7 +8,8 @@ import (
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
 
 // VirtualCompareService compares what SQLite tables are: a virtual table
@@ -25,7 +26,7 @@ type VirtualCompareService struct{}
 // change. Each value is validated. Invalid input and cancellation return a
 // zero result.
 func (VirtualCompareService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "virtual table comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "virtual table comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{VirtualKind}) {
@@ -59,11 +60,12 @@ func (VirtualCompareService) CompareFacets(ctx context.Context, request schemaex
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if owner.Subject.Kind != objectidentity.KindTable {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: a SQLite virtual table declaration attaches to a table, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		if !owner.Desired || !owner.Current || !request.Includes(VirtualKind, owner.Subject) {
+		if !owner.Desired || !owner.Current || !indexed.Includes(VirtualKind, owner.Subject) {
 			continue
 		}
 		declared, held := desired[owner.Subject.Key()], current[owner.Subject.Key()]
@@ -111,7 +113,7 @@ type VirtualPlanService struct{}
 // completed refusal of a change or of a rebuild. Errors describe invalid
 // requests or cancellation.
 func (VirtualPlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "virtual table planning"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "virtual table planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{VirtualKind}) {
@@ -127,16 +129,16 @@ func (VirtualPlanService) PlanFeatures(ctx context.Context, request featureplan.
 		if err := ValidateVirtualChange(change); err != nil {
 			return featureplan.Result{}, err
 		}
-		return virtualRefusal(virtualChangeRefusal(record.Subject, change), new(0), nil), nil
+		return virtualPlanner.RefuseChange(0, virtualChangeRefusal(record.Subject, change)), nil
 	}
 	result := featureplan.Result{Complete: true}
 	for i, table := range request.Tables {
 		if table.Action == "" || len(request.ParentKinds) == 0 {
 			continue
 		}
-		strategy, err := virtualParentStrategy(table.Action)
+		strategy, err := virtualStrategy(table.Action)
 		if err != nil {
-			return virtualRefusal(err, nil, new(i)), nil
+			return virtualPlanner.RefuseParent(i, err), nil
 		}
 		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: VirtualKind, Action: table.Action, Strategy: strategy})
 	}
@@ -152,27 +154,24 @@ func virtualChangeRefusal(table objectidentity.ID, change *VirtualChange) error 
 		"SQLite has no statement that turns one kind of table into the other", table)
 }
 
-func virtualParentStrategy(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE VIRTUAL TABLE writes the module declaration in place of a column list", nil
-	case featureplan.AlterTable:
-		return "the module declaration stays as it is held; SQLite has no ALTER VIRTUAL TABLE", nil
-	case featureplan.DropTable:
-		return "DROP TABLE removes the virtual table and everything its module stores", nil
-	case featureplan.RebuildTable:
-		return "", fmt.Errorf("SQLite virtual tables are not rebuilt: their rows belong to the module, not to a table")
-	default:
-		return "", fmt.Errorf("SQLite virtual tables have no plan for parent action %q", action)
-	}
+// virtualPlanner refuses what the service cannot plan. A refused change names the
+// kind of the declaration.
+var virtualPlanner = ownerservice.Planner{Feature: "SQLite virtual table planning", Model: VirtualKind, Change: VirtualKind}
+
+// virtualStrategies says what the common table operations do with a virtual
+// table, other than a rebuild, which [virtualStrategy] refuses by its reason.
+var virtualStrategies = ownerservice.Strategies{
+	Subject: "SQLite virtual tables have",
+	Create:  "CREATE VIRTUAL TABLE writes the module declaration in place of a column list",
+	Alter:   "the module declaration stays as it is held; SQLite has no ALTER VIRTUAL TABLE",
+	Drop:    "DROP TABLE removes the virtual table and everything its module stores",
 }
 
-func virtualRefusal(err error, change, parent *int) featureplan.Result {
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(VirtualKind),
-			Feature: "SQLite virtual table planning", Message: err.Error()},
-		Change: change, Parent: parent,
-	}}}
+func virtualStrategy(action featureplan.ParentAction) (string, error) {
+	if action == featureplan.RebuildTable {
+		return "", fmt.Errorf("SQLite virtual tables are not rebuilt: their rows belong to the module, not to a table")
+	}
+	return virtualStrategies.For(action)
 }
 
 // VirtualConvertService converts virtual table declarations between their
@@ -184,7 +183,7 @@ type VirtualConvertService struct{}
 // representations. Any error, including cancellation, returns no partial
 // result.
 func (VirtualConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "virtual table conversion"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "virtual table conversion"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Values))

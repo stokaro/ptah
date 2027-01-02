@@ -3,7 +3,6 @@ package pgtable
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -13,7 +12,7 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/ownerservice"
 )
 
 // PlanFeatures plans persistence changes from captured parent state. A change
@@ -35,7 +34,7 @@ func (PersistenceService) PlanFeatures(ctx context.Context, request featureplan.
 		}
 		contribution, err := planPersistence(request, record, i)
 		if err != nil {
-			return completedPersistence(ctx, persistenceRefusal(err, new(i), nil))
+			return completedPersistence(ctx, persistencePlanner.RefuseChange(i, err))
 		}
 		result.Contributions = append(result.Contributions, contribution)
 		result.Changes = append(result.Changes, featureplan.ChangePlan{Subject: record.Subject, Kind: PersistenceChangeKind,
@@ -54,7 +53,7 @@ func (PersistenceService) PlanFeatures(ctx context.Context, request featureplan.
 		}
 		strategy, err := persistenceParent(request.Target, table)
 		if err != nil {
-			return completedPersistence(ctx, persistenceRefusal(err, nil, new(i)))
+			return completedPersistence(ctx, persistencePlanner.RefuseParent(i, err))
 		}
 		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: PersistenceKind, Action: table.Action, Strategy: strategy})
 	}
@@ -176,17 +175,5 @@ func persistenceParent(target string, table featureplan.Table) (string, error) {
 	}
 }
 
-func persistenceRefusal(err error, change, parent *int) featureplan.Result {
-	kind := PersistenceKind
-	if change != nil {
-		kind = PersistenceChangeKind
-	}
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: code, Kind: string(kind), Feature: "PostgreSQL table persistence", Message: err.Error()},
-		Change:  change, Parent: parent,
-	}}}
-}
+// persistencePlanner refuses what the service cannot plan.
+var persistencePlanner = ownerservice.Planner{Feature: "PostgreSQL table persistence", Model: PersistenceKind, Change: PersistenceChangeKind}

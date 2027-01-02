@@ -9,6 +9,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/facetindex"
 )
 
 // PropertiesService converts, compares, reverses and reports PostgreSQL
@@ -87,6 +88,7 @@ func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.Fa
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -94,7 +96,7 @@ func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.Fa
 		if !HoldsProperties(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: evaluation properties require a function, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, reason, err := compareProperties(request, owner)
+		change, reason, err := compareProperties(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -107,12 +109,12 @@ func (PropertiesService) CompareFacets(ctx context.Context, request schemaext.Fa
 	}
 	return completedProperties(ctx, result)
 }
-func compareProperties(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*PropertiesChange, string, error) {
-	desired, _, err := schemaext.FacetAs[*DesiredProperties](functionFacets(request.Desired, owner.Subject), PropertiesKind)
+func compareProperties(request facetindex.Comparison, owner schemaext.ParentState) (*PropertiesChange, string, error) {
+	desired, _, err := schemaext.FacetAs[*DesiredProperties](request.DesiredValues(owner.Subject), PropertiesKind)
 	if err != nil {
 		return nil, "", err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedProperties](functionFacets(request.Current, owner.Subject), PropertiesKind)
+	current, _, err := schemaext.FacetAs[*ObservedProperties](request.CurrentValues(owner.Subject), PropertiesKind)
 	if err != nil {
 		return nil, "", err
 	}
@@ -146,14 +148,7 @@ func compareProperties(request schemaext.FacetComparisonRequest, owner schemaext
 	}
 	return (&PropertiesChange{Before: current, After: desired}).Copy(), "", nil
 }
-func functionFacets(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
-}
+
 func describesProperties(coverage schemaext.Coverage, subject objectidentity.ID) bool {
 	switch coverage.Lookup(PropertiesKind, subject).State {
 	case schemaext.Complete, schemaext.Absent, schemaext.Defaulted:
@@ -191,7 +186,7 @@ func (PropertiesService) ReverseChanges(ctx context.Context, request schemaext.R
 	return completedProperties(ctx, result)
 }
 
-func propertiesKnowledgeLimit(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredProperties) string {
+func propertiesKnowledgeLimit(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredProperties) string {
 	for i, coverage := range []schemaext.Coverage{request.Desired.Coverage, request.Current.Coverage} {
 		knowledge := coverage.Lookup(PropertiesKind, subject)
 		if i == 0 && desired != nil && knowledge.State == schemaext.Uninspected {

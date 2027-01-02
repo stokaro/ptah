@@ -16,11 +16,11 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/typeorder"
 	"ptah.run/internal/usertypescope"
@@ -69,7 +69,7 @@ type Service struct{}
 // refusal with no usable prefix. A user type belongs to no table, so a request
 // that names parent kinds is refused.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if !request.Policy.Statements.Valid() {
@@ -115,7 +115,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 // PlanDeclarations creates each declared type for a whole-schema render, a
 // type another names first, each followed by its comment.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	changes := make([]*change, 0, len(request.Objects))
@@ -161,18 +161,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !platform.IsPostgresFamily(target) {
-		return fmt.Errorf("%w: PostgreSQL user type planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL user type", Serves: platform.IsPostgresFamily}
 
 // creationOf is the change that creates a declared type.
 func creationOf(object schemaext.Object) (schemaext.ChangeValue, error) {

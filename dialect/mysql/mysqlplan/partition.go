@@ -10,13 +10,15 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqldiff"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/mysqlpartition"
+	"ptah.run/internal/ownerservice"
 )
+
+var partitionOwner = ownerservice.On("MySQL partitioning", platform.MySQL, platform.MariaDB)
 
 // PartitionService plans a change to the partitioning of a table that
 // survives, as the statements [mysqlast.PartitionChanges] returns, and
@@ -55,58 +57,26 @@ type PartitionService struct{}
 // PlanFeatures returns complete receipts or a completed refusal with no
 // usable prefix. Errors describe invalid requests or cancellation.
 func (PartitionService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := partitionOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return featureplan.Result{}, fmt.Errorf("%w: MySQL partitioning planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{mysqlschema.PartitionKind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported MySQL partitioning parent kinds", schemaext.ErrInvalidValue)
 	}
-	result := featureplan.Result{Complete: true}
-	for i, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return featureplan.Result{}, err
-		}
-		contribution, plan, err := planPartition(request, record, i)
-		if err != nil {
-			return refusal(mysqldiff.PartitionKind, "MySQL partitioning", err, new(i), nil), nil
-		}
-		if len(contribution.Steps) > 0 {
-			result.Contributions = append(result.Contributions, contribution)
-		}
-		result.Changes = append(result.Changes, plan)
-	}
-	for i, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		strategy, err := partitionStrategy(table.Action)
-		if err != nil {
-			return refusal(mysqlschema.PartitionKind, "MySQL partitioning", err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: mysqlschema.PartitionKind, Action: table.Action, Strategy: strategy})
-	}
-	return result, ctx.Err()
+	return partitionPlanner.Plan(ctx, request, partitionStrategies, planPartition)
 }
 
-func partitionStrategy(action featureplan.ParentAction) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE writes the declared partitioning", nil
-	case featureplan.AlterTable:
-		return "the table keeps the partitioning it holds unless a planned partitioning change writes the declared one", nil
-	case featureplan.DropTable:
-		return "remove the partitions with the table", nil
-	case featureplan.RebuildTable:
-		return "the rebuilt table is created with the declared partitioning", nil
-	default:
-		return "", fmt.Errorf("MySQL partitioning has no plan for parent action %q", action)
-	}
+// partitionPlanner refuses what the service cannot plan.
+var partitionPlanner = ownerservice.Planner{Feature: "MySQL partitioning planning", Model: mysqlschema.PartitionKind, Change: mysqldiff.PartitionKind}
+
+// partitionStrategies says what the common table operations do with the
+// partitioning.
+var partitionStrategies = ownerservice.Strategies{
+	Subject: "MySQL partitioning has",
+	Create:  "CREATE TABLE writes the declared partitioning",
+	Alter:   "the table keeps the partitioning it holds unless a planned partitioning change writes the declared one",
+	Drop:    "remove the partitions with the table",
+	Rebuild: "the rebuilt table is created with the declared partitioning",
 }
 
 func planPartition(request featureplan.Request, record schemaext.ChangeRecord, position int) (plangraph.Contribution[featureplan.Operation], featureplan.ChangePlan, error) {

@@ -16,11 +16,11 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgextension/extensionrender"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service plans extension changes and declarations. Its zero value is ready
@@ -45,7 +45,7 @@ type Service struct{}
 // refusal with no usable prefix. Extensions belong to no table, so a request
 // that names parent kinds is refused.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if !request.Policy.Statements.Valid() {
@@ -94,7 +94,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 // render, before the objects the render creates, which may use what it
 // supplies.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -132,18 +132,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !platform.IsPostgresFamily(target) {
-		return fmt.Errorf("%w: PostgreSQL extension planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL extension", Serves: platform.IsPostgresFamily}
 
 // planned is one change's steps in order, the dependencies that keep that
 // order, and its receipt.
