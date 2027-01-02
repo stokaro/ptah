@@ -94,6 +94,7 @@ func TestWithoutValues(t *testing.T) {
 	for _, test := range [][2]string{
 		{"CREATE NAMED COLLECTION c AS host = $PTAH_SECRET_H, port = -5 NOT OVERRIDABLE, pw = 'it\\'s'", "CREATE NAMED COLLECTION c AS host = 'value', port = 'value' NOT OVERRIDABLE, pw = 'value'"},
 		{"/* x */ ALTER NAMED COLLECTION c SET k = ${PTAH_SECRET_H} DELETE other; SELECT 'a = b'", "/* x */ ALTER NAMED COLLECTION c SET k = 'value' DELETE other; SELECT 'a = b'"},
+		{"CREATE NAMED COLLECTION c AS a = 'x' 'y', b = ab-cd, c = - 1.5e-3, d = 'x'y OVERRIDABLE", "CREATE NAMED COLLECTION c AS a = 'value' 'value', b = 'value' 'value' 'value', c = 'value', d = 'value' 'value' OVERRIDABLE"},
 		{"SELECT 1 AS named_collection WHERE a = 'x'", "SELECT 1 AS named_collection WHERE a = 'x'"},
 		{"DROP NAMED COLLECTION c", "DROP NAMED COLLECTION c"},
 	} {
