@@ -184,6 +184,7 @@ where a missing registry import quietly shrinks what a test checks.
 
 `unused` counts tests as callers, so a rule called only by its own tests is
 green while the behavior is absent (`internal/embedguard` reports this over
-`internal/embed...`). A new
-rule needs a test that drives the real entry point and fails with the rule
-disabled. A guard finding is a decision: call the rule or delete it.
+`internal/embed...`). A limit or an input that a check reads and nothing outside
+the tests sets is absent in the same way, and the guard reports such a struct
+field too. A new rule needs a test that drives the real entry point and fails
+with the rule disabled. A guard finding is a decision: call the rule or delete it.
