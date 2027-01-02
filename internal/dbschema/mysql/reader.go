@@ -1336,7 +1336,7 @@ type routineRead struct {
 // MariaDB 12.3.2 with an account holding only SELECT and EXECUTE on the database,
 // every function it could name came back with a NULL body. Coalescing that to the
 // empty string turns "I am not allowed to know" into "the author wrote nothing":
-// [compare.FunctionDefinitions] then reports body drift against every desired
+// the schema comparison then reports body drift against every desired
 // function, and the planner answers it with the destructive DROP-then-CREATE
 // pair. So the names come back too, and [Reader.refuseUnseenObjects] refuses the
 // read unless the run leaves routines out.

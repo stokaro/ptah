@@ -13,10 +13,12 @@ import (
 )
 
 // A temporal key checks that the periods of its rows do not overlap, and a
-// temporal foreign key that the referenced rows cover a whole period. None of
-// the engines this planner serves has either. An addition planned without the
-// clause is an ordinary key, which answers other questions and holds rows the
-// declaration refuses, so the plan is refused.
+// temporal foreign key that the referenced rows cover a whole period. No engine
+// this planner serves takes either over a range column, as a declaration states
+// it. MariaDB takes WITHOUT OVERLAPS over a PERIOD of two columns, measured on
+// 12.3, which no declaration states. An addition planned without the clause is an
+// ordinary key, which answers other questions and holds rows the declaration
+// refuses, so the plan is refused.
 func TestPlan_TemporalAdditions_FailurePath(t *testing.T) {
 	tests := []struct {
 		name     string

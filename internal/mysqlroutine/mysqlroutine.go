@@ -5,8 +5,8 @@
 // It exists because the renderer and the reader are two halves of one round
 // trip and were written as two independent translations. Every property whose
 // two halves disagreed produced the same failure: the renderer wrote a value
-// the reader could not recover, [compare.FunctionDefinitions] compared the two
-// spellings exactly, and the schema planned the same destructive
+// the reader could not recover, the schema comparison read the two spellings as
+// two definitions, and the schema planned the same destructive
 // DROP-then-CREATE on every apply, forever. Volatility, routine type aliases
 // and the security mode each reached that state separately. Putting both
 // directions in one file is what makes the round trip checkable by reading it:
@@ -690,9 +690,9 @@ var integerRoutineTypes = map[string]struct{}{
 //
 // It runs on BOTH sides. That is the whole point: normalizing only the catalog
 // left `returns="INTEGER"` canonicalized to `integer` on the desired side
-// against `int` from information_schema, which
-// [compare.FunctionDefinitions] compares exactly, so an already-matching
-// function planned another destructive drop and create on every inspection.
+// against `int` from information_schema, which the schema comparison
+// compares exactly, so an already-matching function planned another
+// destructive drop and create on every inspection.
 //
 // Two normalizations happen, and they are independent:
 //

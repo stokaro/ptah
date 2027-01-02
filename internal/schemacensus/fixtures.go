@@ -1142,8 +1142,9 @@ func selfReferencingForeignKeyFieldFixture() schemamodel.Database {
 // table-level spelling.
 //
 // Both spellings are in the corpus because they reach the renderer through
-// different paths: a field's Foreign is read by analyzeFieldForeignKeys, and a
-// Constraint whose Table equals its ForeignTable by the constraint path. A
+// different paths: a field's Foreign is a self-reference of the table graph
+// ([schemamodel.SelfReferencesOf]), and a Constraint whose Table equals its
+// ForeignTable is planned from the constraint. A
 // duplicate emission that only one of them produced would be invisible to a
 // corpus carrying the other.
 func selfReferencingForeignKeyConstraintFixture() schemamodel.Database {
