@@ -680,10 +680,19 @@ func runIsolatedCases(ctx context.Context, plan runPlan, provision provisionFunc
 func withWarnings(err error, results []CaseResult) error {
 	errs := []error{err}
 	for _, warning := range (&Report{Cases: results}).Warnings() {
-		errs = append(errs, errors.New("warning: "+warning))
+		errs = append(errs, leftover(warning))
 	}
 	return errors.Join(errs...)
 }
+
+// leftover is a warning in the error of a run.
+type leftover string
+
+func (l leftover) Error() string { return "warning: " + string(l) }
+
+// LeftOnServer tells a caller that reports a canceled run in one word, as the
+// command line does, that this part of the error is not about the cancellation.
+func (l leftover) LeftOnServer() bool { return true }
 
 func runExplicitCases(
 	ctx context.Context,
@@ -731,7 +740,7 @@ func runConnectedCases(
 		}
 		result, err := run(ctx, target, cases[i])
 		if err != nil {
-			return nil, err
+			return nil, withWarnings(err, append(report.Cases, result))
 		}
 		report.Cases = append(report.Cases, result)
 	}

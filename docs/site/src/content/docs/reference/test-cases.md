@@ -176,9 +176,13 @@ step blocked counts as `during`, also when it was sent before the step.
 An entry can hold several SQL statements, such as a transaction, and counts as one.
 Ptah sends each with its comments, so an optimizer hint reaches the server, and
 without a prepared statement. It rolls back a transaction the entry leaves open.
-A connection the server closes is one error, and another
-connection takes its place. After the workload Ptah waits up to 10 seconds for the
-last answers, and counts a statement without one as an error.
+A connection the server closes is one error, and another connection takes its
+place.
+
+After the workload Ptah waits up to 10 seconds for the last answers. A statement
+without one counts as an error, and Ptah ends it on the server, so it holds no lock
+while the next step runs. It does the same when you interrupt the run. A statement
+that it cannot end is a warning, which names the session on the server.
 
 A workload runs on PostgreSQL and MySQL. Ptah refuses the run on any other engine
 before the first case, and names the engine.

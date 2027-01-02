@@ -174,7 +174,7 @@ func refuseUnservedWorkload(ctx context.Context, dbURL string, cases []Case) err
 	if sessions.Serves(dialect) {
 		var pool *sessions.Pool
 		if pool, err = sessions.Connect(ctx, dbURL, stepStatements); err == nil {
-			return pool.Close()
+			return pool.Close(ctx)
 		}
 		unserved, isUnserved := errors.AsType[*sessions.UnservedError](err)
 		if !isUnserved {
@@ -205,8 +205,9 @@ func firstWorkload(cases []Case) (place string, found bool) {
 // the two functions it is given around the change itself, so what a profile reads
 // before and after the change is not counted to the step.
 //
-// Every connection is closed and every sender has ended when it returns, also
-// when the step fails or the run is canceled.
+// Every connection is closed, every statement without an answer is ended on the
+// server and every sender has ended when it returns, also when the step fails or
+// the run is canceled. What could not be ended becomes a warning of the case.
 func (r *runner) runWorkload(
 	ctx context.Context,
 	spec *Workload,
@@ -221,7 +222,7 @@ func (r *runner) runWorkload(
 		Drain: workloadDrain, Open: pool.Open,
 	})
 	if err != nil {
-		err = errors.Join(err, pool.Close())
+		err = errors.Join(err, pool.Close(ctx))
 		return false, fmt.Sprintf("workload failed, and the step did not run: %v", err), nil
 	}
 	// A panic in the step must not leave the senders behind.
@@ -233,7 +234,7 @@ func (r *runner) runWorkload(
 		pause(ctx, margin(spec.After))
 	}
 	result, closeErr := run.Stop()
-	if closeErr = errors.Join(closeErr, pool.Close()); closeErr != nil {
+	if closeErr = errors.Join(closeErr, pool.Close(ctx)); closeErr != nil {
 		r.warnings = append(r.warnings, closeErr.Error())
 	}
 	measured = spec.report(result)

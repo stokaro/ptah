@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -178,20 +179,6 @@ func TestWorkload_ALostConnectionIsOneError(t *testing.T) {
 	}
 }
 
-// busyQuery keeps the server at work for hours over the 900 rows that busySteps
-// writes, and holds a lock on their table. Unlike a sleep it does not look at the
-// connection, so a server goes on with it after the client closed its side.
-const busyQuery = "SELECT SUM(a.n * b.n * c.n) AS %s FROM workload_busy a, workload_busy b, workload_busy c, workload_busy d"
-
-// busySteps are the rows of busyQuery and the steps after them.
-func busySteps(steps ...dbtest.Step) []dbtest.Step {
-	return append([]dbtest.Step{
-		{Name: "table", Exec: "CREATE TABLE workload_busy (id integer PRIMARY KEY, n integer NOT NULL)"},
-		{Name: "rows", Exec: "INSERT INTO workload_busy WITH RECURSIVE s(i) AS " +
-			"(SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 900) SELECT i, i FROM s"},
-	}, steps...)
-}
-
 // The server reads some comments, and they arrive: the hint ends the statement
 // after 300 milliseconds. A part of an entry that holds only comments is none of
 // its statements.
@@ -230,33 +217,170 @@ func sessionsRunning(c *qt.C, driver, dsn, query, marker string) int {
 	return count
 }
 
-// A run canceled while its traffic waits returns soon, and the server keeps no
-// connection of it.
+// busyQuery keeps the server at work for hours over the 900 rows that busySteps
+// writes, and holds a lock on their table. Unlike a sleep it does not look at the
+// connection, so a server goes on with it after the client closed its side.
+const busyQuery = "SELECT SUM(a.n * b.n * c.n) AS %s FROM workload_busy a, workload_busy b, workload_busy c, workload_busy d"
+
+// busySteps are the rows of busyQuery and the steps after them.
+func busySteps(steps ...dbtest.Step) []dbtest.Step {
+	return append([]dbtest.Step{
+		{Name: "table", Exec: "CREATE TABLE workload_busy (id integer PRIMARY KEY, n integer NOT NULL)"},
+		{Name: "rows", Exec: "INSERT INTO workload_busy WITH RECURSIVE s(i) AS " +
+			"(SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 900) SELECT i, i FROM s"},
+	}, steps...)
+}
+
+// A statement without an answer when the workload ends is ended on the server,
+// so the next step gets the lock the statement held.
+func TestWorkload_AStatementWithoutAnAnswerEndsOnTheServer(t *testing.T) {
+	for _, tt := range workloadEngines {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			const marker = "ptah_workload_unanswered"
+			ctx, cancel := context.WithTimeout(c.Context(), time.Minute)
+			defer cancel()
+
+			report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
+				Runtime: must.Must(builtin.New()), DBURL: dbtarget.URL(c, tt.engine), IsolateEachCase: true,
+				Cases: []dbtest.Case{{Name: "unanswered", Steps: busySteps(
+					dbtest.Step{Name: "change", Exec: "SELECT 1", Workload: &dbtest.Workload{
+						Connections: 3, Rate: 30, Before: new(200 * time.Millisecond), After: new(time.Duration(0)),
+						Statements: []string{fmt.Sprintf(busyQuery, marker)},
+					}},
+					dbtest.Step{Name: "needs the lock", Exec: "ALTER TABLE workload_busy ADD COLUMN x integer"},
+				)}},
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+			c.Assert(report.Cases[0].Warnings, qt.HasLen, 0)
+			measured := report.Cases[0].Steps[2].Workload
+			c.Assert(measured.Total.Errors, qt.Equals, 3)
+			c.Assert(measured.Failures, qt.HasLen, 1)
+			c.Assert(measured.Failures[0].Error, qt.Equals, "no answer when the workload ended")
+			c.Assert(sessionsRunning(c, tt.driver, dbtarget.DriverDSN(c, tt.engine), tt.sessions, marker), qt.Equals, 0)
+		})
+	}
+}
+
+// runUntilRunning runs the case against the database address names and cancels
+// the run once count sessions of the server run marker.
+func runUntilRunning(
+	c *qt.C, address, driver, dsn, query, marker string, count int, test dbtest.Case,
+) (report *dbtest.Report, runErr error, took time.Duration) {
+	c.Helper()
+	ctx, cancel := context.WithTimeout(c.Context(), time.Minute)
+	defer cancel()
+	server, err := sql.Open(driver, dsn)
+	c.Assert(err, qt.IsNil)
+	defer server.Close()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		report, runErr = dbtest.RunMigrationTest(ctx, dbtest.Options{
+			Runtime: must.Must(builtin.New()), DBURL: address, Cases: []dbtest.Case{test},
+		})
+	}()
+	running := 0
+	for running < count && ctx.Err() == nil {
+		c.Assert(server.QueryRowContext(ctx, query, "%"+marker+"%").Scan(&running), qt.IsNil)
+		time.Sleep(20 * time.Millisecond)
+	}
+	canceled := time.Now()
+	cancel()
+	<-ended
+	return report, runErr, time.Since(canceled)
+}
+
+// A run canceled while its traffic is at work returns soon, and the server keeps
+// neither the statements nor the connections.
 func TestWorkload_ACanceledRunLeavesNoConnection(t *testing.T) {
 	sleeps := map[dbtarget.Engine]string{dbtarget.PostgreSQL: "pg_sleep(60)", dbtarget.MySQLAdmin: "SLEEP(60)"}
 	for _, tt := range workloadEngines {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			const marker = "ptah_workload_canceled"
-			sleep := "SELECT " + sleeps[tt.engine] + " AS " + marker
-			ctx, cancel := context.WithTimeout(c.Context(), 2*time.Second)
-			defer cancel()
-			started := time.Now()
+			query := fmt.Sprintf(busyQuery, marker)
+			address, dsn := dbtarget.Scratch(c, tt.engine), dbtarget.DriverDSN(c, tt.engine)
 
-			report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
-				Runtime: must.Must(builtin.New()), DBURL: dbtarget.URL(c, tt.engine), IsolateEachCase: true,
-				Cases: []dbtest.Case{{Name: "canceled", Steps: []dbtest.Step{{
-					Name: "change", Exec: sleep,
-					Workload: &dbtest.Workload{Connections: 4, Rate: 100, Statements: []string{sleep}},
-				}}}},
+			report, err, took := runUntilRunning(c, address, tt.driver, dsn, tt.sessions, marker, 4, dbtest.Case{
+				Name: "canceled", Steps: busySteps(dbtest.Step{
+					Name: "change", Exec: "SELECT " + sleeps[tt.engine],
+					Workload: &dbtest.Workload{Connections: 4, Rate: 100, Statements: []string{query}},
+				}),
 			})
 
-			c.Assert(err, qt.ErrorIs, context.DeadlineExceeded)
+			c.Assert(err, qt.ErrorIs, context.Canceled)
+			c.Assert(err, qt.Not(qt.ErrorMatches), "(?s).*warning: .*")
 			c.Assert(report, qt.IsNil)
-			c.Assert(time.Since(started) < 20*time.Second, qt.IsTrue)
-			c.Assert(sessionsRunning(c, tt.driver, dbtarget.DriverDSN(c, tt.engine), tt.sessions, marker), qt.Equals, 0)
+			c.Assert(took < 10*time.Second, qt.IsTrue, qt.Commentf("%s", took))
+			c.Assert(sessionsRunning(c, tt.driver, dsn, tt.sessions, marker), qt.Equals, 0)
 		})
 	}
+}
+
+// The driver cancels a PostgreSQL statement in the background. The run waits for
+// that, because a command that is interrupted exits as soon as it returns.
+func TestWorkload_ACanceledRunWaitsForPostgreSQL(t *testing.T) {
+	c := qt.New(t)
+	const marker = "ptah_workload_waited"
+	target := workloadEngines[0]
+	address, dsn := dbtarget.Scratch(c, target.engine), dbtarget.DriverDSN(c, target.engine)
+	server, err := sql.Open(target.driver, dsn)
+	c.Assert(err, qt.IsNil)
+	defer server.Close()
+	c.Assert(server.PingContext(c.Context()), qt.IsNil)
+
+	_, err, _ = runUntilRunning(c, address, target.driver, dsn, target.sessions, marker, 20, dbtest.Case{
+		Name: "waited", Steps: busySteps(dbtest.Step{Name: "change", Exec: "SELECT pg_sleep(60)", Workload: &dbtest.Workload{
+			Connections: 20, Rate: 400, Statements: []string{fmt.Sprintf(busyQuery, marker)},
+		}}),
+	})
+
+	left := 0
+	c.Assert(server.QueryRowContext(c.Context(), target.sessions, "%"+marker+"%").Scan(&left), qt.IsNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(left, qt.Equals, 0)
+}
+
+// A statement that could not be ended is a warning that names its session. Here
+// the account has used up its connections, so none is left to end it from.
+func TestWorkload_AStatementThatCannotBeEndedIsReported_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	const marker, account = "ptah_workload_unended", "ptah_wl_limited"
+	address, dsn := dbtarget.Scratch(c, dbtarget.MySQLAdmin), dbtarget.DriverDSN(c, dbtarget.MySQLAdmin)
+	limited := must.Must(url.Parse(address))
+	limited.User = url.UserPassword(account, "ptah-Test-1")
+	admin, err := sql.Open("mysql", dsn)
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { c.Check(admin.Close(), qt.IsNil) })
+	dropAccount := func() {
+		_, dropErr := admin.ExecContext(context.Background(), "DROP USER IF EXISTS "+account)
+		c.Check(dropErr, qt.IsNil)
+	}
+	dropAccount()
+	c.Cleanup(dropAccount)
+	_, err = admin.ExecContext(c.Context(), "CREATE USER "+account+" IDENTIFIED BY 'ptah-Test-1' WITH MAX_USER_CONNECTIONS 2")
+	c.Assert(err, qt.IsNil)
+	_, err = admin.ExecContext(c.Context(), "GRANT ALL ON `"+strings.Trim(limited.Path, "/")+"`.* TO "+account)
+	c.Assert(err, qt.IsNil)
+
+	report, err, _ := runUntilRunning(c, limited.String(), "mysql", dsn, workloadEngines[1].sessions, marker, 1, dbtest.Case{
+		Name: "unended", Steps: busySteps(dbtest.Step{Name: "change", Exec: "SELECT SLEEP(60)", Workload: &dbtest.Workload{
+			Connections: 1, Rate: 10, Statements: []string{fmt.Sprintf(busyQuery, marker)},
+		}}),
+	})
+
+	c.Assert(report, qt.IsNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
+	c.Assert(err, qt.ErrorMatches, `(?s).*\nwarning: case "unended": the server can still run the last statement of `+
+		`workload session\(s\) \d+ and hold its locks, because ending them failed: .*max_user_connections.*`)
+	var left int
+	c.Assert(admin.QueryRowContext(c.Context(), "SELECT ID FROM information_schema.PROCESSLIST WHERE INFO LIKE ? AND USER = ?",
+		"%"+marker+"%", account).Scan(&left), qt.IsNil)
+	_, err = admin.ExecContext(c.Context(), fmt.Sprintf("KILL %d", left))
+	c.Assert(err, qt.IsNil)
 }
 
 // The profile measures the step and not the traffic's time before and after it,
