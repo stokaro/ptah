@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 )
@@ -84,6 +85,10 @@ func ReadDirectory(
 	return files, nil
 }
 
+func tooLarge(limits DirectoryLimits) error {
+	return fmt.Errorf("%w: the files are more than %d bytes together", ErrDirectoryLimit, limits.TotalBytes)
+}
+
 func readDirectory(
 	ctx context.Context, bucket Bucket, root string, covers func(name string) bool, limits DirectoryLimits,
 ) (map[string][]byte, error) {
@@ -112,7 +117,7 @@ func readDirectory(
 		case object.Size > limits.FileBytes:
 			return fmt.Errorf("%w: %s is %d bytes, and a file may have %d", ErrDirectoryLimit, name, object.Size, limits.FileBytes)
 		case total > limits.TotalBytes:
-			return fmt.Errorf("%w: the files are more than %d bytes together", ErrDirectoryLimit, limits.TotalBytes)
+			return tooLarge(limits)
 		case len(names) == limits.Files:
 			return fmt.Errorf("%w: more than %d files", ErrDirectoryLimit, limits.Files)
 		}
@@ -127,6 +132,7 @@ func readDirectory(
 	}
 
 	contents := make([][]byte, len(names))
+	var read atomic.Int64
 	group, ctx := errgroup.WithContext(ctx)
 	group.SetLimit(directoryReads)
 	for index, name := range names {
@@ -134,6 +140,9 @@ func readDirectory(
 			data, err := bucket.Get(ctx, prefix+name, limits.FileBytes)
 			if err != nil {
 				return fmt.Errorf("read %s: %w", name, err)
+			}
+			if read.Add(int64(len(data))) > limits.TotalBytes {
+				return tooLarge(limits)
 			}
 			contents[index] = data
 			return nil

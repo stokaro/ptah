@@ -4,6 +4,7 @@
 package blobtest
 
 import (
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -47,6 +48,17 @@ type Server struct {
 	objects map[string]string
 	read    []string
 	lists   int
+	// listSize replaces the size of every object in a listing. Zero lists the
+	// real one.
+	listSize int
+}
+
+// ListSize makes every listing give each object the size bytes, as a listing
+// that is older than the objects does.
+func (s *Server) ListSize(bytes int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.listSize = bytes
 }
 
 // Start serves a bucket that holds objects, keyed by object key, and points the
@@ -156,7 +168,7 @@ func (s *Server) list(w http.ResponseWriter, query url.Values) {
 	}
 	sizes := make(map[string]int, len(page))
 	for _, key := range page {
-		sizes[key] = len(s.objects[key])
+		sizes[key] = cmp.Or(s.listSize, len(s.objects[key]))
 	}
 	s.mu.Unlock()
 

@@ -107,6 +107,20 @@ func TestReadDirectory_Limits_FailurePath(t *testing.T) {
 	}
 }
 
+// An object can grow after it was listed, so the bytes that arrive count too.
+func TestReadDirectory_TotalOfWhatWasRead_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	server := blobtest.Start(c, blobtest.S3, map[string]string{"m/1.sql": "12345", "m/2.sql": "12345"})
+	server.ListSize(1)
+
+	files, err := readDirectory(c, server.Reference("m"), artifactstore.DirectoryLimits{Listed: 100, Files: 100, FileBytes: 100, TotalBytes: 9})
+
+	c.Assert(err, qt.ErrorIs, artifactstore.ErrDirectoryLimit)
+	c.Assert(err, qt.ErrorMatches, `read directory s3://.*: directory limit exceeded: the files are more than 9 bytes together`)
+	c.Assert(files, qt.IsNil)
+	c.Assert(server.Read(), qt.HasLen, 2)
+}
+
 // The objects of a directory have no checksum that Ptah asked for, which the
 // AWS client would log for each of them on standard error.
 func TestReadDirectory_LogsNothing(t *testing.T) {
