@@ -2195,7 +2195,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	prerequisites.Removal = len(result)
 	windows.Prerequisites = prerequisites
 	windows.Types = types
-	if err := placeCreatedRoutines(result, diff, windows, semantics); err != nil {
+	if err := placeOwnedRoutines(result, diff, windows, semantics); err != nil {
 		return nil, err
 	}
 	return result, nil

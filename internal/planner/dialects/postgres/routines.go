@@ -274,25 +274,17 @@ func tableCreations(diff *difftypes.SchemaDiff) []deporder.TableCreation {
 	return tables
 }
 
-// placeCreatedRoutines gives a routine an owner creates a place of its own where
-// the creation window does not serve it: after a routine it calls that waits for
-// a view, or ahead of a routine a new table calls that calls it in turn. result
-// is the whole common sequence.
-func placeCreatedRoutines(result []ast.Node, diff *difftypes.SchemaDiff, windows *featurehost.Windows, semantics identifier.Semantics) error {
+// placeOwnedRoutines gives a routine an owner creates or changes in place a place
+// of its own where the creation window does not serve it: after a routine it calls
+// that waits for a table or a view, or, for a created one, ahead of a routine a
+// new table calls that calls it in turn. result is the whole common sequence.
+func placeOwnedRoutines(result []ast.Node, diff *difftypes.SchemaDiff, windows *featurehost.Windows, semantics identifier.Semantics) error {
 	created, err := schemaext.CreatedRoutines(diff.FeatureChanges)
 	if err != nil {
 		return err
 	}
-	for _, defined := range created {
+	place := func(defined schemaext.DefinedRoutine, at int) {
 		calls := strings.Join(append(slices.Clone(defined.Calls), ""), "();")
-		name := tableref.CanonicalExact(defined.ID.Schema.Source, defined.ID.Name.Source)
-		at := windows.Creation
-		for i, node := range slices.Backward(result[:windows.Creation]) {
-			if function, ok := node.(*ast.CreateFunctionNode); ok && ResolvesBodyAtCreate(schemamodel.Function{Language: function.Language}) &&
-				deporder.ReferencesRelation(function.Body+" "+function.Parameters, name, semantics) {
-				at = i
-			}
-		}
 		for i, node := range result[windows.Creation:] {
 			if function, ok := node.(*ast.CreateFunctionNode); ok && deporder.ReferencesRelation(calls, function.Name, semantics) {
 				at = windows.Creation + i + 1
@@ -302,5 +294,46 @@ func placeCreatedRoutines(result []ast.Node, diff *difftypes.SchemaDiff, windows
 			windows.Objects = append(windows.Objects, featurehost.ObjectWindow{Subject: defined.ID, At: at})
 		}
 	}
+	for _, defined := range created {
+		name := tableref.CanonicalExact(defined.ID.Schema.Source, defined.ID.Name.Source)
+		at := windows.Creation
+		for i, node := range slices.Backward(result[:windows.Creation]) {
+			if function, ok := node.(*ast.CreateFunctionNode); ok && ResolvesBodyAtCreate(schemamodel.Function{Language: function.Language}) &&
+				deporder.ReferencesRelation(function.Body+" "+function.Parameters, name, semantics) {
+				at = i
+			}
+		}
+		place(defined, at)
+	}
+	inPlace, err := routinesChangedInPlace(diff, created)
+	if err != nil {
+		return err
+	}
+	for _, defined := range inPlace {
+		place(defined, windows.Creation)
+	}
 	return nil
+}
+
+// routinesChangedInPlace are the routines of the feature changes that the
+// desired schema defines and the plan does not create: an aggregate that gets
+// another state function or another comment. What calls one keeps calling it, so
+// only what it calls orders its statement.
+func routinesChangedInPlace(diff *difftypes.SchemaDiff, created []schemaext.DefinedRoutine) ([]schemaext.DefinedRoutine, error) {
+	var changed []schemaext.DefinedRoutine
+	for _, change := range diff.FeatureChanges {
+		object, found, err := diff.Features.DesiredObjects.Get(change.Subject)
+		if err != nil {
+			return nil, err
+		}
+		definer, defines := object.Value.(schemaext.RoutineDefiner)
+		if !found || !defines {
+			continue
+		}
+		defined := definer.DefinedRoutine(object.Ref)
+		if !slices.ContainsFunc(created, func(other schemaext.DefinedRoutine) bool { return other.ID.Key() == defined.ID.Key() }) {
+			changed = append(changed, defined)
+		}
+	}
+	return changed, nil
 }

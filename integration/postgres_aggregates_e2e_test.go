@@ -254,6 +254,47 @@ func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
 	}
 }
 
+// TestMigrateAPostgreSQLAggregateChangedInPlaceE2E runs generated migrations both
+// ways where an aggregate changes in place and its state function reads a table of
+// the same plan. The server checks the body of the function when it creates it, so
+// the table comes first and the aggregate last.
+func TestMigrateAPostgreSQLAggregateChangedInPlaceE2E(t *testing.T) {
+	const (
+		held   = "CREATE FUNCTION add(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2';\nCREATE AGGREGATE total(float8) (SFUNC = add, STYPE = float8);\n"
+		factor = "CREATE TABLE factor (f float8);\n"
+		reads  = " RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT max(f) FROM factor)';\n"
+		state  = "SELECT aggtransfn::text || ' ' || coalesce(agginitval, '-') || ' ' || coalesce(obj_description(aggfnoid, 'pg_proc'), '-') || ' ' || " +
+			"(SELECT count(*) FROM pg_class WHERE relname = 'factor') FROM pg_aggregate WHERE aggfnoid = 'total(float8)'::regprocedure"
+	)
+	for _, server := range aggregateEngines {
+		for _, test := range []struct{ name, declared, up string }{
+			{"another state function", factor + "CREATE FUNCTION scaled(float8, float8)" + reads + "CREATE AGGREGATE total(float8) (SFUNC = scaled, STYPE = float8);\n", "scaled - - 1"},
+			{"another option beside another body", factor + "CREATE FUNCTION add(float8, float8)" + reads + "CREATE AGGREGATE total(float8) (SFUNC = add, STYPE = float8, INITCOND = '1');\n", "add 1 - 1"},
+			{"a comment alone beside another body", factor + "CREATE FUNCTION add(float8, float8)" + reads + "CREATE AGGREGATE total(float8) (SFUNC = add, STYPE = float8);\nCOMMENT ON AGGREGATE total(float8) IS 'sum';\n", "add - sum 1"},
+		} {
+			t.Run(server.name+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				database := declaredSchemaTarget(c, server.engine)
+				declaredSchemaExec(c, database, held)
+				migrations, schema := c.TempDir(), writeDeclaredSchemaFile(c, "schema.sql", test.declared)
+				for _, step := range []struct {
+					args []string
+					want string
+				}{
+					{[]string{"generate", "--schema-file", schema, "--name", "change"}, "add - - 0"},
+					{[]string{"up", "--allow-destructive"}, test.up},
+					{[]string{"down", "--target", "0", "--confirm"}, "add - - 0"},
+				} {
+					result := runPtahIn(c, append([]string{"migrations", step.args[0], "--db-url", database, "--migrations-dir", migrations}, step.args[1:]...)...)
+					c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", result.Stdout, result.Stderr))
+					c.Assert(aggregateAnswers(c, database, state), qt.DeepEquals, []string{step.want})
+				}
+				c.Assert(applyAggregates(c, database, writeDeclaredSchemaFile(c, "held.sql", held)), qt.Contains, "Schema is synced, no changes to be made")
+			})
+		}
+	}
+}
+
 // TestInspectNamesWhatAnAggregateNeedsE2E inspects an aggregate that a role may
 // execute and that sorts by an operator of the user's. The document defines the
 // role it grants to, and the run names the operator the document leaves out.
