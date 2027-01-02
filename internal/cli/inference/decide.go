@@ -669,6 +669,7 @@ func runRetire(ctx context.Context, out io.Writer, options retireOptions) error 
 			Missing:     rows.Missing,
 			DropColumns: plan.DropsColumn,
 			DropTable:   plan.DropsTable,
+			ApprovedBy:  approverName(approval),
 		})
 	if err != nil {
 		return err

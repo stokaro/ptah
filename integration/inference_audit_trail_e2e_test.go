@@ -134,6 +134,31 @@ func TestInferenceStatusReportsATrailItCannotReadE2E(t *testing.T) {
 	c.Assert(document.EventsError, qt.Contains, `relation "ptah_embedding_event" does not exist`)
 }
 
+// TestInferenceARetirementNamesItsApproverE2E destroys a generation that was never
+// active. The trail of its run names the person who approved that, as it does for a
+// cutover.
+func TestInferenceARetirementNamesItsApproverE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, dbName := freshSnapshotDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_audit_retire")
+	seedCLIArticles(c, ctx, db)
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	defer endpoint.Close()
+	spec := writeCLISpec(c, endpoint.URL)
+	prepareAndBackfill(c, ctx, spec, dbName, cliRunID)
+	generation := generationFromSpec(c, spec)
+	digest := retirementDigestOf(c, ctx, spec, dbName, generation)
+
+	runInference(c, ctx, "retire", "--spec", spec, "--db-url", dbName, "--generation", generation,
+		"--approve", digest, "--approver", "an operator")
+
+	var actor string
+	c.Assert(db.QueryRowContext(ctx, `SELECT actor FROM ptah_embedding_event WHERE run_id = $1 AND kind = 'retired'`, cliRunID).
+		Scan(&actor), qt.IsNil)
+	c.Assert(actor, qt.Equals, "an operator")
+}
+
 // runToCutover takes one generation from prepare to the active pointer.
 func runToCutover(c *qt.C, ctx context.Context, spec, dbURL, runID string, flags ...string) {
 	c.Helper()
