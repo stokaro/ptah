@@ -43,7 +43,8 @@ trap cleanup EXIT
 [[ "$(git rev-parse --is-shallow-repository)" == false ]] ||
 	fail "The checkout has no history to merge. Set fetch-depth: 0 for actions/checkout."
 [[ -z "$(git status --porcelain)" ]] || fail "The checkout has uncommitted changes."
-[[ "$dir" != /* && "/$dir/" != */../* ]] || fail "migration-dir has to be a directory of the checkout, and $dir is not."
+parent='(^|/)\.\.(/|$)'
+[[ "$dir" != /* && ! "$dir" =~ $parent ]] || fail "migration-dir has to be a directory of the checkout, and $dir is not."
 
 git fetch --quiet --no-tags origin \
 	"+refs/heads/$base:refs/remotes/origin/$base" "+refs/heads/$branch:refs/remotes/origin/$branch" ||
