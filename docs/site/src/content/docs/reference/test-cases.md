@@ -163,7 +163,7 @@ cases:
 | Key | Value |
 | --- | --- |
 | `connections` | Required, 1 to 100 |
-| `rate` | Required, statements a second over all connections together, above 0 and up to 10,000. A connection that waits for an answer sends nothing |
+| `rate` | Required, statements a second over all connections together, 0.001 to 10,000. A connection that waits for an answer sends nothing |
 | `statements` | Required list, sent in turn. Repeat an entry to send it more often |
 | `before`, `after` | How long the workload runs before the step and after it; default `500ms` each |
 | `limits.max_errors` | The step fails when more statements than this fail |

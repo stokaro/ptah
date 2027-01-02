@@ -56,9 +56,10 @@ func TestRunMigrationTest_InvalidWorkload_FailurePath(t *testing.T) {
 	}{
 		{"no connection", reads(func(w *dbtest.Workload) { w.Connections = 0 }), ".*workload: connections must be between 1 and 100, got 0"},
 		{"too many connections", reads(func(w *dbtest.Workload) { w.Connections = 101 }), ".*connections must be between 1 and 100, got 101"},
-		{"no rate", reads(func(w *dbtest.Workload) { w.Rate = 0 }), ".*rate must be above 0 and at most 10000 statements a second, got 0"},
-		{"a rate that is not a number", reads(func(w *dbtest.Workload) { w.Rate = math.NaN() }), ".*rate must be above 0 .*"},
-		{"too high a rate", reads(func(w *dbtest.Workload) { w.Rate = 10_001 }), ".*rate must be above 0 .*"},
+		{"no rate", reads(func(w *dbtest.Workload) { w.Rate = 0 }), ".*rate must be between 0.001 and 10000 statements a second, got 0"},
+		{"a rate that is not a number", reads(func(w *dbtest.Workload) { w.Rate = math.NaN() }), ".*rate must be between .*, got NaN"},
+		{"too low a rate", reads(func(w *dbtest.Workload) { w.Rate = 1e-10 }), ".*rate must be between 0.001 and 10000 statements a second, got 1e-10"},
+		{"too high a rate", reads(func(w *dbtest.Workload) { w.Rate = 10_001 }), ".*rate must be between .*, got 10001"},
 		{"no statement", reads(func(w *dbtest.Workload) { w.Statements = nil }), ".*statements lists no statement"},
 		{"an empty statement", reads(func(w *dbtest.Workload) { w.Statements = []string{"SELECT 1", " \n"} }), ".*statement 2 is empty"},
 		{"a negative time before", reads(func(w *dbtest.Workload) { w.Before = new(-time.Second) }), ".*before must not be negative, got -1s"},

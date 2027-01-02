@@ -24,6 +24,10 @@ const (
 	DefaultWorkloadMargin = 500 * time.Millisecond
 	// MaxWorkloadConnections is the most connections one workload can open.
 	MaxWorkloadConnections = 100
+	// MinWorkloadRate is the fewest statements a workload can send in a second,
+	// which is one in about 17 minutes. The time between two statements has to
+	// stay a [time.Duration].
+	MinWorkloadRate = 0.001
 	// MaxWorkloadRate is the most statements a workload can send in a second.
 	MaxWorkloadRate = 10_000
 )
@@ -45,8 +49,8 @@ type Workload struct {
 	// [MaxWorkloadConnections].
 	Connections int `yaml:"connections"`
 	// Rate is how many statements are sent in a second over all connections
-	// together, above 0 and up to [MaxWorkloadRate]. A connection that waits
-	// for an answer sends nothing in the meantime.
+	// together, from [MinWorkloadRate] to [MaxWorkloadRate]. A connection that
+	// waits for an answer sends nothing in the meantime.
 	Rate float64 `yaml:"rate"`
 	// Before and After are how long the workload runs before the step begins
 	// and after it ended. Nil selects [DefaultWorkloadMargin], and zero leaves
@@ -116,8 +120,8 @@ func (w *Workload) validate() error {
 		return fmt.Errorf("connections must be between 1 and %d, got %d", MaxWorkloadConnections, w.Connections)
 	}
 	// Written so that a NaN is refused too.
-	if !(w.Rate > 0 && w.Rate <= MaxWorkloadRate) {
-		return fmt.Errorf("rate must be above 0 and at most %d statements a second, got %v", MaxWorkloadRate, w.Rate)
+	if !(w.Rate >= MinWorkloadRate && w.Rate <= MaxWorkloadRate) {
+		return fmt.Errorf("rate must be between %v and %d statements a second, got %v", MinWorkloadRate, MaxWorkloadRate, w.Rate)
 	}
 	for name, margin := range map[string]*time.Duration{"before": w.Before, "after": w.After} {
 		if margin != nil && *margin < 0 {
