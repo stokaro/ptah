@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -159,4 +160,88 @@ func TestMigrationsTestProfileComparison_HappyPath(t *testing.T) {
 	comparison := profile["comparison"].(map[string]any)["steps"].([]any)[0].(map[string]any)
 	c.Assert(comparison["rewrite_delta"], qt.Equals, float64(-1))
 	c.Assert(comparison["elapsed_delta_ns"], qt.IsNotNil)
+}
+
+// An Atlas test file carries its own marks and limits, so the run is measured
+// without the switch that profiles the marks of a YAML file.
+func TestCompatTestHCLExpectations(t *testing.T) {
+	tests := []struct {
+		name, change string
+		failed       bool
+		violation    string
+	}{
+		{"a change that holds the limits", "ALTER TABLE orders ADD COLUMN note text;", false, ""},
+		{"a change that rewrites the table", "ALTER TABLE orders ALTER COLUMN amount TYPE bigint;", true, "1 table rewrite(s): public.orders"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			migrations := c.TempDir()
+			cases := c.TempDir()
+			for path, body := range map[string]string{
+				filepath.Join(migrations, "1_orders.sql"): "CREATE TABLE orders (id integer PRIMARY KEY, amount integer NOT NULL);\n",
+				filepath.Join(migrations, "2_change.sql"): test.change + "\n",
+				filepath.Join(cases, "online.test.hcl"): `
+expect "profile" "online" {
+  metric "db.table.rewrites" {
+    eq = 0
+  }
+  metric "db.lock.time" {
+    le = "1m"
+  }
+}
+test "migrate" "change orders" {
+  migrate {
+    to = "1"
+  }
+  exec {
+    sql = "INSERT INTO orders SELECT g, g % 100 FROM generate_series(1, 5000) g"
+  }
+  migrate {
+    to = "2"
+    expect "profile" {
+      use = [expect.profile.online]
+    }
+  }
+}
+`,
+			} {
+				c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)
+			}
+			runCompatMigrateStatus(c, []string{"migrate", "hash", "--dir", "file://" + filepath.ToSlash(migrations)})
+			cmd := atlas.NewCompatCommand("atlas")
+			var out, diag bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&diag)
+			cmd.SetArgs([]string{"migrate", "test", "--dir", "file://" + filepath.ToSlash(migrations),
+				"--dev-url", dbtarget.URL(c, dbtarget.PostgreSQL), "--report", "json", cases})
+
+			err := cmd.Execute()
+
+			c.Assert(err != nil, qt.Equals, test.failed, qt.Commentf("%s", diag.String()))
+			var report struct {
+				Cases []struct {
+					ProfileFailed bool `json:"profile_failed"`
+					Profile       struct {
+						Steps []struct {
+							Index int `json:"index"`
+						} `json:"steps"`
+						Violations []struct {
+							Cause string `json:"cause"`
+						} `json:"violations"`
+					} `json:"profile"`
+				} `json:"cases"`
+			}
+			c.Assert(json.Unmarshal(out.Bytes(), &report), qt.IsNil, qt.Commentf("%s", out.String()))
+			c.Assert(report.Cases[0].ProfileFailed, qt.Equals, test.failed)
+			// The preparation is not measured: only the third step carries limits.
+			c.Assert(report.Cases[0].Profile.Steps, qt.HasLen, 1)
+			c.Assert(report.Cases[0].Profile.Steps[0].Index, qt.Equals, 3)
+			causes := make([]string, 0, 1)
+			for _, violation := range report.Cases[0].Profile.Violations {
+				causes = append(causes, violation.Cause)
+			}
+			c.Assert(strings.Join(causes, "\n"), qt.Equals, test.violation)
+		})
+	}
 }

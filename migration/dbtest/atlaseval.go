@@ -27,6 +27,9 @@ import (
 type atlasScope struct {
 	filename string
 	ctx      *hcl.EvalContext
+	// expectations are the limits of the file's top-level `expect "profile"`
+	// blocks, by name.
+	expectations map[string]*ProfileLimits
 }
 
 // atlasIteration is one expansion of a `for_each` case: the key and value
@@ -384,7 +387,24 @@ func atlasCaseAttributeNames() []string {
 type atlasCaseContext struct {
 	variables map[string]cty.Value
 	options   atlasEvalOptions
-	filename  string
+	// file is the scope of the document's top-level blocks. Each case instance
+	// takes it with an evaluation context of its own.
+	file atlasScope
+}
+
+// scope is what the steps of one case instance are translated against.
+func (c atlasCaseContext) scope(ctx *hcl.EvalContext) atlasScope {
+	scope := c.file
+	scope.ctx = ctx
+	return scope
+}
+
+// atlasFileContext is the evaluation context of a top-level block, which belongs
+// to no case: it has the variables and the functions, and no `self` or `each`.
+func atlasFileContext(variables map[string]cty.Value, options atlasEvalOptions) *hcl.EvalContext {
+	ctx := atlasEvalContext(variables, "", atlasIteration{}, options)
+	delete(ctx.Variables, "self")
+	return ctx
 }
 
 // atlasExpandCase turns one `test` block into the cases it names: one, or one
@@ -406,7 +426,7 @@ func atlasExpandCase(
 	base := atlasEvalContext(
 		caseContext.variables, name, atlasIteration{}, caseContext.options)
 	iterations, err := atlasIterations(
-		block.Body.Attributes["for_each"], base, caseContext.filename)
+		block.Body.Attributes["for_each"], base, caseContext.file.filename)
 	if err != nil {
 		return nil, err
 	}
@@ -417,17 +437,17 @@ func atlasExpandCase(
 		ctx := atlasEvalContext(
 			caseContext.variables, instance, iteration, caseContext.options)
 
-		skip, err := atlasCaseBool(block.Body.Attributes["skip"], "skip", ctx, caseContext.filename)
+		skip, err := atlasCaseBool(block.Body.Attributes["skip"], "skip", ctx, caseContext.file.filename)
 		if err != nil {
 			return nil, err
 		}
 		parallel, err := atlasCaseBool(
-			block.Body.Attributes["parallel"], "parallel", ctx, caseContext.filename)
+			block.Body.Attributes["parallel"], "parallel", ctx, caseContext.file.filename)
 		if err != nil {
 			return nil, err
 		}
 
-		body, err := atlasTestSteps(block, atlasScope{filename: caseContext.filename, ctx: ctx}, kind)
+		body, err := atlasTestSteps(block, caseContext.scope(ctx), kind)
 		if err != nil {
 			return nil, err
 		}
@@ -443,8 +463,8 @@ func atlasExpandCase(
 			test.Atlas.bindDev = func(url string) (*atlasCaseBody, error) {
 				opts := caseContext.options
 				opts.devURL = url
-				scope := atlasScope{filename: caseContext.filename, ctx: atlasEvalContext(caseContext.variables, instance, iteration, opts)}
-				return atlasTestSteps(block, scope, kind)
+				return atlasTestSteps(block, caseContext.scope(
+					atlasEvalContext(caseContext.variables, instance, iteration, opts)), kind)
 			}
 		}
 		cases = append(cases, test)

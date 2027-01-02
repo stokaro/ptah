@@ -526,6 +526,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if place, used := firstStepOfKind(opts.Cases, stepKindMigrateTo); used && strings.TrimSpace(opts.MigrationsDir) == "" {
 		return nil, fmt.Errorf("%s: migrate_to requires a migrations directory", place)
 	}
+	opts.Profile = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
@@ -885,7 +886,7 @@ func (r *runner) runMigrationCase(ctx context.Context, profile *ProfileOptions, 
 // non-nil and the case marks one. Every other case runs exactly as
 // [runner.runCase] runs it.
 func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, url string, c Case) (CaseResult, error) {
-	if profile == nil || !caseProfilesAStep(c) {
+	if profile == nil || !profile.profilesAStep(c) {
 		return r.runCase(ctx, c)
 	}
 	profiler, err := openCaseProfiler(ctx, profile, url)
@@ -999,7 +1000,7 @@ func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) er
 		var passed bool
 		var detail string
 		switch {
-		case r.profiler != nil && step.Profile:
+		case r.profiler != nil && r.profiler.options.measures(step):
 			passed, detail = r.profiler.measure(ctx, i+1, step, func(ctx context.Context) (bool, string) {
 				return r.execStep(ctx, step)
 			})

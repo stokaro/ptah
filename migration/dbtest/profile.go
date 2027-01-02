@@ -1,6 +1,7 @@
 package dbtest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -52,6 +53,31 @@ type ProfileOptions struct {
 	// by case name. A comparison requires equal prepared data and sampling
 	// settings. A nil baseline leaves comparison disabled.
 	Baseline *Report
+
+	// implied marks the options of a run that nobody asked to profile, and
+	// that measures the steps which carry their own request.
+	implied bool
+}
+
+// withImpliedProfile returns the options a run is profiled under: the caller's,
+// or those a step asks for when the caller gave none.
+func withImpliedProfile(profile *ProfileOptions, cases []Case) *ProfileOptions {
+	implied := &ProfileOptions{implied: true}
+	if profile == nil && slices.ContainsFunc(cases, implied.profilesAStep) {
+		return implied
+	}
+	return profile
+}
+
+// measures reports whether the run measures a step.
+func (o *ProfileOptions) measures(step Step) bool {
+	return step.ProfileLimits != nil || step.Profile && !o.implied
+}
+
+// profilesAStep reports whether the run measures a step of the case. A skipped
+// case runs nothing, so it marks nothing.
+func (o *ProfileOptions) profilesAStep(c Case) bool {
+	return !c.Skip && slices.ContainsFunc(c.Steps, o.measures)
 }
 
 // ProfileLimits are the thresholds a CI job fails on. A nil field sets no
@@ -63,21 +89,57 @@ type ProfileLimits struct {
 	// counts: PostgreSQL queues later lock requests behind it, so every
 	// writer that arrives while it waits waits too. Zero fails on any
 	// observed write-blocking lock.
-	MaxBlocking *time.Duration
+	MaxBlocking *time.Duration `yaml:"max_blocking"`
 	// FailOnRewrite fails a step during which the server announced a table
 	// rewrite through its table_rewrite event: ALTER TABLE that changes a
 	// column type, adds a column with a volatile default, or changes the
 	// persistence or access method. CLUSTER, VACUUM FULL, TRUNCATE, REINDEX
 	// and SET TABLESPACE copy storage without that event, and only
 	// FailOnStorageChange catches them.
-	FailOnRewrite bool
+	FailOnRewrite bool `yaml:"fail_on_rewrite"`
 	// FailOnStorageChange fails a step that gave a table, its TOAST relation
 	// or an index that existed before the step new storage. It catches every
 	// rewrite and the storage copies that announce none.
-	FailOnStorageChange bool
+	FailOnStorageChange bool `yaml:"fail_on_storage_change"`
 	// MaxGrowthBytes fails a step whose stored size grew by more bytes than
 	// this, summed over every table, index and TOAST relation.
-	MaxGrowthBytes *int64
+	MaxGrowthBytes *int64 `yaml:"max_growth_bytes"`
+}
+
+// merge returns the limits that hold both l and other, where the lower of two
+// bounds wins. A nil side sets none.
+func (l *ProfileLimits) merge(other *ProfileLimits) *ProfileLimits {
+	switch {
+	case l == nil:
+		return other
+	case other == nil:
+		return l
+	}
+	return &ProfileLimits{
+		MaxBlocking:         lower(l.MaxBlocking, other.MaxBlocking),
+		FailOnRewrite:       l.FailOnRewrite || other.FailOnRewrite,
+		FailOnStorageChange: l.FailOnStorageChange || other.FailOnStorageChange,
+		MaxGrowthBytes:      lower(l.MaxGrowthBytes, other.MaxGrowthBytes),
+	}
+}
+
+// lower returns the lower of two bounds, where nil is no bound.
+func lower[T cmp.Ordered](a, b *T) *T {
+	if a == nil || b != nil && *b < *a {
+		return b
+	}
+	return a
+}
+
+// validate refuses a limit no measurement can satisfy or break.
+func (l *ProfileLimits) validate() error {
+	if l.MaxBlocking != nil && *l.MaxBlocking < 0 {
+		return fmt.Errorf("the blocking limit %s is negative", *l.MaxBlocking)
+	}
+	if l.MaxGrowthBytes != nil && *l.MaxGrowthBytes < 0 {
+		return fmt.Errorf("the growth limit %d is negative", *l.MaxGrowthBytes)
+	}
+	return nil
 }
 
 // ProfileMetric names a measurement a profile reports a state for.
@@ -410,11 +472,8 @@ func (o *ProfileOptions) validate() error {
 			return fmt.Errorf("%w: unknown metric %q: want %s", ErrProfileRefused, metric, metricList())
 		}
 	}
-	if o.Limits.MaxBlocking != nil && *o.Limits.MaxBlocking < 0 {
-		return fmt.Errorf("%w: the blocking limit %s is negative", ErrProfileRefused, *o.Limits.MaxBlocking)
-	}
-	if o.Limits.MaxGrowthBytes != nil && *o.Limits.MaxGrowthBytes < 0 {
-		return fmt.Errorf("%w: the growth limit %d is negative", ErrProfileRefused, *o.Limits.MaxGrowthBytes)
+	if err := o.Limits.validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrProfileRefused, err)
 	}
 	return nil
 }
@@ -435,19 +494,17 @@ func (o *ProfileOptions) interval() time.Duration {
 	return o.Interval
 }
 
-// required reports whether metric must be measured.
-func (o *ProfileOptions) required(metric ProfileMetric) bool {
-	switch {
-	case slices.Contains(o.Require, metric):
-		return true
-	case metric == MetricLocks:
-		return o.Limits.MaxBlocking != nil
-	case metric == MetricRewrites:
-		return o.Limits.FailOnRewrite
-	case metric == MetricStorage:
-		return o.Limits.FailOnStorageChange
-	case metric == MetricSizes:
-		return o.Limits.MaxGrowthBytes != nil
+// reads reports whether one of the limits needs metric to be measured.
+func (l *ProfileLimits) reads(metric ProfileMetric) bool {
+	switch metric {
+	case MetricLocks:
+		return l.MaxBlocking != nil
+	case MetricRewrites:
+		return l.FailOnRewrite
+	case MetricStorage:
+		return l.FailOnStorageChange
+	case MetricSizes:
+		return l.MaxGrowthBytes != nil
 	default:
 		return false
 	}
@@ -482,7 +539,7 @@ func (o *ProfileOptions) Check(dbURL string, cases []Case) error {
 		return fmt.Errorf("%w: profiling has no collector for %s",
 			ErrProfileRefused, dialect)
 	}
-	if !slices.ContainsFunc(cases, caseProfilesAStep) {
+	if !slices.ContainsFunc(cases, o.profilesAStep) {
 		return fmt.Errorf("%w: no selected case marks a step with profile: true, so nothing would be measured",
 			ErrProfileRefused)
 	}
@@ -519,10 +576,4 @@ func refuseUnprofilableRun(ctx context.Context, profile *ProfileOptions, dbURL s
 		return fmt.Errorf("check the profiling server: %w", err)
 	}
 	return nil
-}
-
-// caseProfilesAStep reports whether a case marks a step for profiling. A
-// skipped case runs nothing, so it marks nothing.
-func caseProfilesAStep(c Case) bool {
-	return !c.Skip && slices.ContainsFunc(c.Steps, func(step Step) bool { return step.Profile })
 }

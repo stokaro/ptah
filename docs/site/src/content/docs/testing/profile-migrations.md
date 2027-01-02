@@ -32,8 +32,9 @@ version of it, and turns the difference into a CI check.
 The examples use PostgreSQL 13 or later with a role that can create
 databases. The rewrite recorder needs a superuser. Install
 [Ptah](../../start/install/). Pass the migrations directory and the directory
-of YAML test files as inputs to `ptah migrations test`. Mark the steps to
-measure in the test file. See [engine coverage](#engine-coverage) for the
+of test files as inputs to `ptah migrations test`. Mark the steps to
+measure in the test file. This page uses YAML; an Atlas `.test.hcl` file [marks a
+step too](../../reference/test-cases/#profile-a-step-in-hcl). See [engine coverage](#engine-coverage) for the
 metrics each collector supplies.
 
 ## Prepare the data
@@ -168,7 +169,7 @@ stand-in export, trimmed to the preparation:
 The same export, manifest and seed load the same rows, so the fingerprint
 repeats; another seed selects other rows. Before it writes a row, the step
 refuses a dataset that sampling or masking would break, such as a mask that
-could give two rows one key. [Datasets](../../reference/test-cases/#datasets)
+could give two rows one key. [Datasets for tests](../../reference/test-datasets/)
 lists those rules, the size limits, and the generators that fill a table
 without an export.
 
@@ -328,6 +329,15 @@ different:
   `--profile-max-growth 64MiB`.
 - `--profile-require` fails a case whose metric could not be fully measured.
 
+Put a limit in the test file when it belongs to one change. `profile_limits` on a
+step holds on every run, also on one without `--profile`:
+
+```yaml
+      - name: add the token
+        migrate_to: 2
+        profile_limits: {max_blocking: 100ms, fail_on_rewrite: true}
+```
+
 A limit makes its metric required. If the run cannot measure rewrites, for
 example because the account is not a superuser, `--profile-fail-on-rewrite`
 fails the case for that reason rather than passing it with no rewrites seen.
@@ -341,8 +351,10 @@ Keep the case name, profiled step names, prepared data, server settings and
 sampling interval consistent between runs. Ptah refuses a comparison when
 the preparation fingerprints or the sampling environment differ.
 
-In `ptah-compat`, set `PTAH_ATLAS_TEST_PROFILE=1` to profile the marked
-steps in `migrate test` or `schema test`. Strict CE mode refuses the setting.
+In `ptah-compat`, set `PTAH_ATLAS_TEST_PROFILE=1` to profile the steps a YAML
+file marks in `migrate test` or `schema test`. A step that carries limits, or
+`profile = true` in a `.test.hcl` file, needs no setting. Strict CE mode refuses the
+setting.
 Use the native test commands to configure intervals, limits, and baseline
 comparison.
 

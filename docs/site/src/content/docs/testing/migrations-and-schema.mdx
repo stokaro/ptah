@@ -86,7 +86,7 @@ named, ordered list of steps, and each step performs exactly one action:
 - `dataset` — load rows from local CSV files or generators, sampled with a
   seed and masked before they are written, in one transaction. Set
   `manifest` to the manifest's path. PostgreSQL only; see
-  [Datasets](../../reference/test-cases/#datasets).
+  [Datasets for tests](../../reference/test-datasets/).
 - `assert` — run a query and check one condition. Use `row_count`, `scalar`,
   `result_set`, `match` or `true` for results. Use `error_contains`,
   `error_matches` or `expect_any_error` for an expected failure.

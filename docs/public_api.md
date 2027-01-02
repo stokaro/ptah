@@ -5723,6 +5723,11 @@ isolated database URL when a step uses `self.dev_url`. Treat it as opaque.
 give each serial case a separate database on the specified server. With
 the zero value, serial cases share the explicit URL.
 
+`dbtest.Step.ProfileLimits` holds a step to the limits of a profile on every run,
+also on one without `Options.Profile`. A non-nil empty value sets no limit and
+still has the step measured. Such a run is profiled, so the conditions of
+`ProfileOptions` apply to it and `ErrProfileRefused` is its refusal.
+
 `dbtest.Options.MigrationsFS` supplies one immutable history to every
 `migrate_to` step; nil retains the pathname-based fallback for embedders that
 have not captured a snapshot.
