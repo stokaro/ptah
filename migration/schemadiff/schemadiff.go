@@ -999,6 +999,9 @@ func targetComparisonInputs(
 	if err != nil {
 		return targetInputs{}, err
 	}
+	if rules.Read != nil {
+		rules = rules.Read.RulesFor(database, rules)
+	}
 	desired, err = heldCheckNames(ctx, desired, database, opts.Dialect, loweringSemantics(opts), caps, rules.Checks, session)
 	if err != nil {
 		return targetInputs{}, err

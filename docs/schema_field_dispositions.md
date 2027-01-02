@@ -108,13 +108,8 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-2 known gaps, each recorded against the issue that tracks the repair. A change
-of the field on the dialects named is reported as in sync.
-
-| Field | Dialects | Directions | Issue | Why |
-| --- | --- | --- | --- | --- |
-| `schemamodel.Constraint.UsingMethod` | `mysql` | both | https://github.com/stokaro/ptah/issues/2834 | MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison does not know the table's engine, so it takes whatever the server reports |
-| `schemamodel.Table.PrimaryKeyMethod` | `mysql` | both | https://github.com/stokaro/ptah/issues/2834 | MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison does not know the table's engine, so it takes whatever the server reports |
+No known gaps. A field that is found to be reported as in sync while it differs is
+recorded here, against the issue that tracks the repair.
 
 ### Compared fields that do not reach a plan by design
 

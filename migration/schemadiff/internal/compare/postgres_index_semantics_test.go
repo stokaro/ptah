@@ -637,7 +637,7 @@ func TestPostgresIndexSemantics_ChangeStaysInItsOwnSchema(t *testing.T) {
 // rather than a guess borrowed from PostgreSQL. It reacts for its own reason,
 // which TestIndexes_MariaDBAccessMethod_FailurePath asserts, and the isolation
 // this control exists for is unchanged: MySQL stays in the list because its
-// catalog records the clause only on MEMORY (stokaro/ptah#2834). CockroachDB
+// catalog records the clause only on MEMORY, and no table here is one. CockroachDB
 // left it for the same reason as MariaDB: its own rules compare the access
 // method its reader reports (stokaro/ptah#4649). Each row compares with the
 // rules the built-in runtime registers for its dialect.

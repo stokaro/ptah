@@ -10,13 +10,15 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/mysqlcomparison"
 )
 
 // TestIndexes_OptionsEqual reads a declared index's access method, comment and
 // key prefixes against what MySQL and MariaDB report. MariaDB records a USING
-// clause on every engine and MySQL only on MEMORY, so a desired HASH against a
-// reported BTREE is a difference on MariaDB alone.
+// clause on every engine and MySQL only on MEMORY, so without the engine of
+// the table a desired HASH against a reported BTREE is a difference on MariaDB
+// alone.
 func TestIndexes_OptionsEqual(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -96,6 +98,81 @@ func TestIndexes_OptionsEqual(t *testing.T) {
 			c.Assert(indexes.OptionsEqual(test.declared, test.reported), qt.Equals, test.want)
 		})
 	}
+}
+
+// tableOn is a read of table t, stored with engine. No engine is one the read
+// does not report.
+func tableOn(c *qt.C, engine string) *catalog.Database {
+	c.Helper()
+	facets, err := mysqlschema.WithObservedStorage(schemaext.Facets{}, "", engine)
+	c.Assert(err, qt.IsNil)
+	return &catalog.Database{Tables: []catalog.Table{{Name: "other"}, {Name: "t", Facets: facets}}}
+}
+
+// TestRules_TheMethodOfATable compares an access method with the rules bound
+// to a read. MySQL keeps HASH on a MEMORY table, so there another method is
+// another index and another key, and on a table of any other engine, or of one
+// nobody read, it takes what the server built. MariaDB keeps HASH everywhere.
+func TestRules_TheMethodOfATable(t *testing.T) {
+	tests := []struct {
+		name, dialect, engine, declared, held string
+		want                                  bool
+	}{
+		{name: "MySQL, MEMORY, HASH against BTREE", dialect: "mysql", engine: "MEMORY", declared: "HASH", held: "BTREE", want: false},
+		{name: "MySQL, MEMORY, HASH against none reported", dialect: "mysql", engine: "MEMORY", declared: "HASH", want: false},
+		{name: "MySQL, MEMORY, the same method", dialect: "mysql", engine: "MEMORY", declared: "hash", held: "HASH", want: true},
+		{name: "MySQL, MEMORY, no method asked for", dialect: "mysql", engine: "MEMORY", held: "HASH", want: true},
+		{name: "MySQL, InnoDB", dialect: "mysql", engine: "InnoDB", declared: "HASH", held: "BTREE", want: true},
+		{name: "MySQL, MyISAM", dialect: "mysql", engine: "MyISAM", declared: "HASH", held: "BTREE", want: true},
+		{name: "MySQL, no engine read", dialect: "mysql", declared: "HASH", held: "BTREE", want: true},
+		{name: "MariaDB, InnoDB", dialect: "mariadb", engine: "InnoDB", declared: "HASH", held: "BTREE", want: false},
+		{name: "MariaDB, MEMORY, the same method", dialect: "mariadb", engine: "MEMORY", declared: "HASH", held: "HASH", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			registered := mysqlcomparison.Rules(test.dialect)
+
+			rules := registered.Read.RulesFor(tableOn(c, test.engine), registered)
+
+			c.Assert(rules.Indexes.OptionsEqual(
+				schemamodel.Index{Name: "k", Fields: []string{"a"}, Type: test.declared},
+				catalog.Index{Name: "k", TableName: "t", Columns: []string{"a"}, Method: test.held},
+			), qt.Equals, test.want)
+			c.Assert(rules.Constraints.OptionsChanged(
+				schemamodel.Constraint{Type: "PRIMARY KEY", UsingMethod: test.declared},
+				catalog.Constraint{Type: "PRIMARY KEY", TableName: "t", UsingMethod: &test.held},
+			), qt.Equals, !test.want)
+		})
+	}
+}
+
+// Binding the rules to a read keeps the members another owner put beside them,
+// and a comparison with no read has no engine to know.
+func TestRules_BindingKeepsTheRest(t *testing.T) {
+	c := qt.New(t)
+	registered := mysqlcomparison.Rules("mysql")
+	registered.Namespaces = true
+
+	rules := registered.Read.RulesFor(nil, registered)
+
+	c.Assert(rules.Namespaces, qt.IsTrue)
+	c.Assert(rules.GeneratedExpressions, qt.Equals, registered.GeneratedExpressions)
+	c.Assert(rules.ForeignKeyIndexes, qt.Equals, registered.ForeignKeyIndexes)
+	c.Assert(rules.Indexes.OptionsEqual(schemamodel.Index{Type: "HASH"}, catalog.Index{TableName: "t", Method: "BTREE"}), qt.IsTrue)
+}
+
+// Only a primary key has a method of its own: a UNIQUE constraint is compared
+// as its index. A rebuilt key is the declared one.
+func TestConstraints_TheMethodIsTheKeys(t *testing.T) {
+	c := qt.New(t)
+	constraints := mysqlcomparison.Rules("mariadb").Constraints
+	declared := schemamodel.Constraint{Type: "UNIQUE", UsingMethod: "HASH"}
+	key := schemamodel.Constraint{Type: "PRIMARY KEY", Columns: []string{"id"}}
+	hash := "HASH"
+
+	c.Assert(constraints.OptionsChanged(declared, catalog.Constraint{Type: "UNIQUE", TableName: "t"}), qt.IsFalse)
+	c.Assert(constraints.Rebuild(key, catalog.Constraint{Type: "PRIMARY KEY", UsingMethod: &hash}), qt.DeepEquals, key)
 }
 
 // TestIndexes_RenameCarries pins that a MySQL-family index carries no facet

@@ -115,40 +115,36 @@ func Method(indexType string) string {
 	return ""
 }
 
-// MethodSatisfiedBy reports whether the method a server reports answers the
-// method a desired index asked for.
+// MethodSatisfiedBy reports whether the method a server reports for an index
+// answers the method the declaration asks for. engine is the storage engine the
+// server reports for the table, and empty where it is not known.
 //
 // The asymmetry is [Kind.SatisfiedBy]'s, for the same reason: a desired index
 // asking for no method takes whatever the engine chose, and comparing that
 // would plan a rebuild the server undoes.
 //
-// The dialect decides the other direction, and it is a measurement rather than
-// a convenience. `KEY k USING HASH (a)`, 2026-09-03:
+// The dialect and the engine decide the other direction. Measured with `KEY k
+// USING HASH (a)` on MySQL 8.4.13 and MariaDB 12.3.3, as INDEX_TYPE reports it:
 //
-//	                MySQL 8.4.11   MariaDB 11.8.9
+//	                MySQL          MariaDB
 //	InnoDB          BTREE          HASH
 //	MEMORY          HASH           HASH
 //	MyISAM          BTREE          HASH
-//	Aria            --             HASH
-//	ARCHIVE         error 1030     error 1286
+//	MERGE           BTREE          HASH
+//	BLACKHOLE       BTREE          --
 //
 // MariaDB records the declaration on every engine that takes an index, so what
 // the catalog reports there is what was asked for and a difference is real.
-// MySQL records it only on MEMORY, so a desired HASH read back as BTREE is the
-// ordinary outcome on the default engine and reporting it would plan a rebuild
-// MySQL immediately undoes.
-//
-// Deciding the MySQL case properly needs the table's storage engine, which
-// this comparison does not have; until it does, MySQL accepts whatever the
-// server reports. That leaves a desired HASH against a BTREE on MySQL + MEMORY
-// unreported, which is the narrow half of stokaro/ptah#2834 and is recorded
-// there rather than guessed at here.
-func MethodSatisfiedBy(dialect, desiredType, reportedType string) bool {
+// MySQL records it only on MEMORY. Elsewhere a desired HASH read back as BTREE
+// is the ordinary outcome, and reporting it would plan a rebuild MySQL
+// immediately undoes, so any method is accepted there, and where the engine is
+// not known.
+func MethodSatisfiedBy(dialect, engine, desiredType, reportedType string) bool {
 	desired := Method(desiredType)
 	if desired == "" {
 		return true
 	}
-	if platform.NormalizeDialect(dialect) != platform.MariaDB {
+	if platform.NormalizeDialect(dialect) != platform.MariaDB && !strings.EqualFold(engine, "MEMORY") {
 		return true
 	}
 	return desired == Method(reportedType)

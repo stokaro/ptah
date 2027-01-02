@@ -276,7 +276,9 @@ func indexHasFullColumnPrefix(index schemamodel.Index, dialect string, count int
 		return false
 	}
 	method := strings.ToUpper(strings.TrimSpace(index.Type))
-	if method != "" && method != "BTREE" && (method != "HASH" || !mysqlindex.MethodSatisfiedBy(dialect, method, "BTREE")) {
+	// A foreign key needs InnoDB tables, so the index is the one that engine
+	// builds: MySQL makes a declared HASH a BTREE there.
+	if method != "" && method != "BTREE" && (method != "HASH" || !mysqlindex.MethodSatisfiedBy(dialect, "InnoDB", method, "BTREE")) {
 		return false
 	}
 	if len(index.Parts) > count {

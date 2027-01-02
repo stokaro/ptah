@@ -197,21 +197,33 @@ func TestRoundTrip_AGapIsHeldToAnIssueURL(t *testing.T) {
 	c.Assert(entriesNamingAnIssue(planted[:2]), qt.DeepEquals, []string{"owned"})
 }
 
-// TestWriteMarkdown_LinksEveryGapToItsIssue reads the published page for the
-// link, in the table that holds the gap.
-func TestWriteMarkdown_LinksEveryGapToItsIssue(t *testing.T) {
+// TestWriteMarkdown_ShowsTheGaps reads the published page for the register,
+// under the heading a reader looks for it by.
+func TestWriteMarkdown_ShowsTheGaps(t *testing.T) {
 	c := qt.New(t)
-	var page strings.Builder
+	var page, register strings.Builder
 	c.Assert(schemacensus.WriteMarkdown(&page), qt.IsNil)
-	_, register, found := strings.Cut(page.String(), "### Compared fields a change of which plans nothing\n")
-	c.Assert(found, qt.IsTrue)
-	register, _, found = strings.Cut(register, "\n### ")
-	c.Assert(found, qt.IsTrue)
 
-	c.Assert(register, qt.Contains, "| Field | Dialects | Directions | Issue | Why |")
-	for _, gap := range schemacensus.RoundTripGaps() {
-		c.Check(register, qt.Contains, "| "+gap.Issue+" | "+gap.Reason+" |")
-	}
+	schemacensus.WriteGaps(&register, schemacensus.RoundTripGaps())
+
+	c.Assert(page.String(), qt.Contains, "### Compared fields a change of which plans nothing\n\n"+register.String()+"\n### ")
+}
+
+// TestWriteGaps_LinksAGapToItsIssue plants a gap, since a register with none
+// shows no link. The empty register says so in place of an empty table.
+func TestWriteGaps_LinksAGapToItsIssue(t *testing.T) {
+	c := qt.New(t)
+	var planted, empty strings.Builder
+
+	schemacensus.WriteGaps(&planted, []schemacensus.Unreached{
+		{Field: "a.Field", Dialects: []string{"mysql"}, Issue: "https://github.com/stokaro/ptah/issues/8002", Reason: "the reason"},
+	})
+	schemacensus.WriteGaps(&empty, nil)
+
+	c.Assert(planted.String(), qt.Contains, "| Field | Dialects | Directions | Issue | Why |\n")
+	c.Assert(planted.String(), qt.Contains, "| `a.Field` | `mysql` | both | https://github.com/stokaro/ptah/issues/8002 | the reason |\n")
+	c.Assert(empty.String(), qt.Matches, `No known gaps\.(.|\n)*`)
+	c.Assert(empty.String(), qt.Not(qt.Contains), "| Field |")
 }
 
 // TestRoundTrip_AnotherIdentityIsAnotherObject measures the exemption of the

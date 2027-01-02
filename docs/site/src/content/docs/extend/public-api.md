@@ -408,6 +408,12 @@ for a foreign key, as MySQL and MariaDB do, so a plan never drops it.
 `GeneratedExpressions` gives a generated column's expression the spelling a
 declaration and the catalog share.
 
+A rule compares one pair and sees nothing else of the database. Where the answer
+depends on more, `Read` binds the rules to the read before the comparison starts:
+`RulesFor` gets the catalog and the registered rules, and returns them with the
+members that need the catalog replaced. MySQL uses it for the access method of an
+index, which the server keeps on a `MEMORY` table and on no other.
+
 `Target.Creations` selects `schemaprojection.TableCreationService` for source
 files used as current state. It predicts CREATE defaults and column keys.
 `TableCreation.Facets` contains records keyed by captured table or index identity,

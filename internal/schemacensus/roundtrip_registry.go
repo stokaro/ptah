@@ -54,18 +54,6 @@ const (
 		"and no reader of one reports a NOT VALID constraint"
 )
 
-// The reasons a compared field is known not to reach the plan. Each one is a
-// change `ptah schema diff` answers with "Schemas are synced".
-const (
-	gapMemoryIndexMethod = "MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison " +
-		"does not know the table's engine, so it takes whatever the server reports"
-)
-
-// The issues that own the gaps.
-const (
-	issueMemoryMethod = "https://github.com/stokaro/ptah/issues/2834"
-)
-
 // viewOwnerDialects are the targets that manage the owner of a view.
 var viewOwnerDialects = []string{"cockroachdb", "postgres", "yugabytedb"}
 
@@ -315,13 +303,11 @@ var roundTripLosses = []RecordedLoss{
 }
 
 // RoundTripGaps is every compared field a conversion or the comparison is
-// known to drop, with the issue that owns the repair.
+// known to drop, with the issue that owns the repair. An entry is a change
+// `ptah schema diff` answers with "Schemas are synced".
 func RoundTripGaps() []Unreached { return slices.Clone(roundTripGaps) }
 
-var roundTripGaps = []Unreached{
-	{Field: "schemamodel.Constraint.UsingMethod", Dialects: []string{"mysql"}, Issue: issueMemoryMethod, Reason: gapMemoryIndexMethod},
-	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Issue: issueMemoryMethod, Reason: gapMemoryIndexMethod},
-}
+var roundTripGaps []Unreached
 
 // RoundTripExemptions is every compared field that does not reach a plan by
 // design, with the reason.
