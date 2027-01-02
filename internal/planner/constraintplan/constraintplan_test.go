@@ -20,19 +20,23 @@ func plan(diff *difftypes.SchemaDiff, dialect string) constraintplan.State {
 	return constraintplan.New(diff, dialect)
 }
 
-// A drop several steps have a reason for is written once, for each table that
-// holds a constraint of the name.
-func TestDrops_ClaimOncePerTable(t *testing.T) {
+// A drop several steps have a reason for is written once, for each table and for
+// each kind of constraint that holds the name. MySQL keeps the names of the kinds
+// apart.
+func TestDrops_ClaimOncePerConstraint(t *testing.T) {
 	c := qt.New(t)
 	drops := make(constraintplan.Drops)
-	orders := difftypes.ConstraintIdentity{Table: "orders", Name: "fk_tenant"}
-	users := difftypes.ConstraintIdentity{Table: "users", Name: "fk_tenant"}
+	orders := difftypes.ConstraintIdentity{Table: "orders", Name: "tenant"}
+	users := difftypes.ConstraintIdentity{Table: "users", Name: "tenant"}
 
-	c.Assert(drops.Has(orders), qt.IsFalse)
-	c.Assert(drops.Claim(orders), qt.IsTrue)
-	c.Assert(drops.Claim(orders), qt.IsFalse)
-	c.Assert(drops.Has(orders), qt.IsTrue)
-	c.Assert(drops.Claim(users), qt.IsTrue)
+	c.Assert(drops.Has(orders, "FOREIGN KEY"), qt.IsFalse)
+	c.Assert(drops.Claim(orders, "FOREIGN KEY"), qt.IsTrue)
+	c.Assert(drops.Claim(orders, "foreign key"), qt.IsFalse)
+	c.Assert(drops.Has(orders, "FOREIGN KEY"), qt.IsTrue)
+	c.Assert(drops.Claim(users, "FOREIGN KEY"), qt.IsTrue)
+	c.Assert(drops.Claim(orders, "CHECK"), qt.IsTrue)
+	c.Assert(drops.Claim(orders, "UNIQUE"), qt.IsTrue)
+	c.Assert(drops.Claim(orders, "PRIMARY KEY"), qt.IsFalse)
 }
 
 // An addition replaces the removal on its own table. The names are folded as the
@@ -64,29 +68,47 @@ func TestState_Replaced(t *testing.T) {
 			}
 			state := plan(diff, test.dialect)
 
-			_, replaced := state.Replaced(diff.ConstraintsAdded[0])
-
-			c.Assert(replaced, qt.Equals, test.want)
+			c.Assert(len(state.Replaced(diff.ConstraintsAdded[0])) > 0, qt.Equals, test.want)
 		})
 	}
+}
+
+// Every constraint under the name is replaced, the one of the addition's type
+// first.
+func TestState_ReplacedNamesEveryKind(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{
+		ConstraintsAdded: difftypes.ConstraintAdditions{{Name: "c1", TableName: "t", Type: "FOREIGN KEY"}},
+		ConstraintsRemoved: difftypes.ConstraintRemovals{
+			{Name: "c1", TableName: "t", Type: "CHECK"}, {Name: "c1", TableName: "t", Type: "FOREIGN KEY"}, {Name: "c1", TableName: "u", Type: "CHECK"},
+		},
+	}
+	state := plan(diff, platform.MySQL)
+
+	replaced := state.Replaced(diff.ConstraintsAdded[0])
+
+	c.Assert(replaced, qt.HasLen, 2)
+	c.Assert(replaced[0].Type, qt.Equals, "FOREIGN KEY")
+	c.Assert(replaced[1].Type, qt.Equals, "CHECK")
 }
 
 // A planned addition answers for a record of its name alone, spelled as the
 // target reads the same name.
 func TestState_RefuseUnplanned_HappyPath(t *testing.T) {
-	tests := []struct{ name, dialect, bare string }{
-		{name: "PostgreSQL", dialect: platform.Postgres, bare: "uq_parent"},
-		{name: "MySQL", dialect: platform.MySQL, bare: "UQ_Parent"},
+	unique := difftypes.ConstraintAdditionInfo{Name: "parent", TableName: "children", Type: "UNIQUE", Columns: []string{"parent_id"}}
+	tests := []struct {
+		name, dialect, bare string
+		described           difftypes.ConstraintAdditionInfo
+	}{
+		{name: "a UNIQUE on PostgreSQL", dialect: platform.Postgres, bare: "parent", described: unique},
+		{name: "a UNIQUE on MySQL", dialect: platform.MySQL, bare: "Parent", described: unique},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			described := difftypes.ConstraintAdditionInfo{
-				Name: "uq_parent", TableName: "children", Type: "UNIQUE", Columns: []string{"parent_id"},
-			}
-			diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{{Name: test.bare}, described}}
+			diff := &difftypes.SchemaDiff{ConstraintsAdded: difftypes.ConstraintAdditions{{Name: test.bare}, test.described, {Name: test.bare}}}
 			state := plan(diff, test.dialect)
-			state.MarkPlanned(described)
+			state.MarkPlanned(test.described)
 
 			c.Assert(state.RefuseUnplanned(diff.ConstraintsAdded, test.dialect), qt.IsNil)
 		})
@@ -99,22 +121,23 @@ func TestState_RefuseUnplanned_FailurePath(t *testing.T) {
 		name      string
 		dialect   string
 		additions difftypes.ConstraintAdditions
+		planned   difftypes.ConstraintAdditions
 	}{
 		{name: "no step planned it", dialect: platform.Postgres, additions: difftypes.ConstraintAdditions{{Name: "c1"}}},
-		{name: "a name in another case on PostgreSQL", dialect: platform.Postgres,
+		{name: "a name in another case on PostgreSQL", dialect: platform.Postgres, planned: difftypes.ConstraintAdditions{foreignKey},
 			additions: difftypes.ConstraintAdditions{{Name: "C1", TableName: "a", Type: "FOREIGN KEY"}, foreignKey}},
-		{name: "a CHECK under the name of a planned foreign key", dialect: platform.MySQL,
+		{name: "a CHECK under the name of a planned foreign key", dialect: platform.MySQL, planned: difftypes.ConstraintAdditions{foreignKey},
 			additions: difftypes.ConstraintAdditions{foreignKey, {Name: "C1", TableName: "b", Type: "CHECK"}}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			state := plan(&difftypes.SchemaDiff{ConstraintsAdded: test.additions}, test.dialect)
-			state.MarkPlanned(foreignKey)
-			left := difftypes.ConstraintAdditions{}
-			left = append(left, test.additions...)
+			for _, planned := range test.planned {
+				state.MarkPlanned(planned)
+			}
 
-			err := state.RefuseUnplanned(left, test.dialect)
+			err := state.RefuseUnplanned(test.additions, test.dialect)
 
 			c.Assert(err, qt.ErrorIs, ptaherr.ErrInvalidSchemaDiff)
 			c.Assert(err, qt.ErrorMatches, `(?i)invalid schema diff: constraint "c1" is added without a definition the planner can render; `+

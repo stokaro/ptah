@@ -1525,7 +1525,7 @@ func (p *Planner) keysDroppedAhead(diff *difftypes.SchemaDiff) keyrelease.Releas
 func (p *Planner) releaseKeyNames(result []ast.Node, diff *difftypes.SchemaDiff, released keyrelease.Releases) []ast.Node {
 	dropped := make(constraintplan.Drops)
 	for _, info := range released.Constraints {
-		result = appendConstraintDrop(result, info.TableName, info.Name, info.Identity, dropped)
+		result = appendConstraintDrop(result, info.TableName, info.Name, info, dropped)
 	}
 	for _, ref := range released.Indexes {
 		result = append(result, p.dropIndexNode(diff, ref))
@@ -3169,7 +3169,7 @@ func (p *Planner) constraintsAroundColumnRemoval(diff *difftypes.SchemaDiff, sem
 	return &earlyDiff, &lateDiff
 }
 
-func (p *Planner) addConstraintsAfterColumnRemoval(result []ast.Node, diff, late *difftypes.SchemaDiff, droppedAhead map[difftypes.ConstraintIdentity]struct{}) ([]ast.Node, error) {
+func (p *Planner) addConstraintsAfterColumnRemoval(result []ast.Node, diff, late *difftypes.SchemaDiff, droppedAhead constraintplan.Drops) ([]ast.Node, error) {
 	if late == nil {
 		return result, nil
 	}
@@ -3211,7 +3211,7 @@ func (p *Planner) addConstraintsAfterColumnRemoval(result []ast.Node, diff, late
 //
 //	ALTER TABLE products ADD CONSTRAINT positive_price
 //	  CHECK (price > 0);
-func (p *Planner) addNewConstraints(result []ast.Node, diff *difftypes.SchemaDiff, released map[difftypes.ConstraintIdentity]struct{}) ([]ast.Node, error) {
+func (p *Planner) addNewConstraints(result []ast.Node, diff *difftypes.SchemaDiff, released constraintplan.Drops) ([]ast.Node, error) {
 	state := constraintPlanState{State: constraintplan.New(diff, p.targetDialect())}
 	state.replacedPrimaryKeys = replacedPrimaryKeys(diff, state.Semantics)
 	maps.Copy(state.Dropped, released)
@@ -3280,8 +3280,8 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 		// Only emit the DROP-before-ADD when this exact host's FK is being
 		// modified (its (table, name) is in the removal set). A pure-add host
 		// gets no phantom drop.
-		if _, modified := state.Replaced(add); modified {
-			result = appendConstraintDrop(result, add.TableName, add.Name, add.Identity, state.Dropped)
+		for _, replaced := range state.Replaced(add) {
+			result = appendConstraintDrop(result, add.TableName, add.Name, replaced, state.Dropped)
 		}
 		result = append(result, constraintplan.ForeignKeyAddition(add))
 		state.MarkPlanned(add)
@@ -3300,8 +3300,8 @@ func (p *Planner) addCheckAndUniqueConstraintsWithTables(
 		if constraint == nil {
 			continue
 		}
-		if _, modified := state.Replaced(add); modified {
-			result = appendConstraintDrop(result, add.TableName, add.Name, add.Identity, state.Dropped)
+		for _, replaced := range state.Replaced(add) {
+			result = appendConstraintDrop(result, add.TableName, add.Name, replaced, state.Dropped)
 		}
 		if drop := constraintplan.RebuiltIndexDrop(add, rebuiltIndexes, p.capabilities()); drop != nil {
 			result = append(result, drop)
@@ -3381,15 +3381,15 @@ func (p *Planner) addPrimaryKeyConstraintsWithTables(
 			// column, as ALTER PRIMARY KEY does.
 			if p.targetDialect() == platform.CockroachDB {
 				dropsKey = append(dropsKey, &ast.DropConstraintOperation{ConstraintName: replaced.Name})
-				state.Dropped.Claim(replaced.Identity)
+				state.Dropped.Claim(replaced.Identity, replaced.Type)
 			} else {
-				result = appendConstraintDrop(result, replaced.TableName, replaced.Name, replaced.Identity, state.Dropped)
+				result = appendConstraintDrop(result, replaced.TableName, replaced.Name, replaced, state.Dropped)
 			}
 		}
 		// A UNIQUE the key takes its name from is a modification like any other:
 		// the plan's removals leave it to this step.
-		if _, modified := state.Replaced(add); modified {
-			result = appendConstraintDrop(result, add.TableName, add.Name, add.Identity, state.Dropped)
+		for _, replaced := range state.Replaced(add) {
+			result = appendConstraintDrop(result, add.TableName, add.Name, replaced, state.Dropped)
 		}
 		// The key holds its columns already: the name is all that moves, and a
 		// foreign key over it has nothing to do. The plan's removals leave the old
@@ -3469,8 +3469,8 @@ func writtenPrimaryKeyName(add difftypes.ConstraintAdditionInfo) string {
 	return add.Name
 }
 
-// appendConstraintDrop drops the constraint name from table, unless the plan has
-// dropped it.
+// appendConstraintDrop drops the constraint held from table, under name, unless the
+// plan has dropped it. table and name are its names as the step spells them.
 //
 // It names the table every time. PostgreSQL constraint names are unique within
 // a table, not within a schema, so a lookup by the name alone
@@ -3480,10 +3480,10 @@ func writtenPrimaryKeyName(add difftypes.ConstraintAdditionInfo) string {
 func appendConstraintDrop(
 	result []ast.Node,
 	table, name string,
-	identity difftypes.ConstraintIdentity,
+	held difftypes.ConstraintRemovalInfo,
 	dropped constraintplan.Drops,
 ) []ast.Node {
-	if !dropped.Claim(identity) {
+	if !dropped.Claim(held.Identity, held.Type) {
 		return result
 	}
 	return append(result, &ast.AlterTableNode{
@@ -3525,7 +3525,7 @@ const (
 func (p *Planner) removeConstraints(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	released map[difftypes.ConstraintIdentity]struct{},
+	released constraintplan.Drops,
 	phase constraintRemovalPhase,
 ) []ast.Node {
 	earlyChecks := phase == constraintsBeforeRelations
@@ -3608,7 +3608,7 @@ func (p *Planner) removeConstraints(
 			result = append(result, keyLeavingForRowID(info)...)
 			continue
 		}
-		result = appendConstraintDrop(result, info.TableName, info.Name, info.Identity, dropped)
+		result = appendConstraintDrop(result, info.TableName, info.Name, info, dropped)
 	}
 
 	// Bare fallback for synthetic diffs only: a hand-built diff may list a
@@ -3644,7 +3644,8 @@ func skipConstraintRemoval(
 	semantics identifier.Semantics,
 	replacedKeys map[string]difftypes.ConstraintRemovalInfo,
 	droppedTables map[string]struct{},
-	modifySet, released map[difftypes.ConstraintIdentity]struct{},
+	modifySet map[difftypes.ConstraintIdentity]struct{},
+	released constraintplan.Drops,
 ) bool {
 	key := info.Identity
 	if _, modified := modifySet[key]; modified {
@@ -3658,8 +3659,7 @@ func skipConstraintRemoval(
 		// isolated primary key drop (stokaro/ptah#4277).
 		return true
 	}
-	_, dropped := released[key]
-	return dropped
+	return released.Has(key, info.Type)
 }
 
 // dropConstraintNode builds a self-contained DROP CONSTRAINT statement for a

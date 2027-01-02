@@ -37,7 +37,7 @@ func (p *Planner) releaseForeignKeysOverReplacements(diff *difftypes.SchemaDiff,
 		}
 	}
 	for _, info := range diff.ForeignKeysRemovedWithTables {
-		if _, done := plan.dropped[info.Identity]; done {
+		if plan.dropped.Has(info.Identity, "FOREIGN KEY") {
 			continue
 		}
 		key := foreignKeyReferenceKey(semantics, info.TableName, info.Columns, info.ForeignTable, info.ForeignColumns)
@@ -47,7 +47,7 @@ func (p *Planner) releaseForeignKeysOverReplacements(diff *difftypes.SchemaDiff,
 		plan.drops = append(plan.drops, p.dropConstraintNode(difftypes.ConstraintRemovalInfo{
 			Name: info.Name, TableName: info.TableName, Type: "FOREIGN KEY",
 		}))
-		plan.dropped[info.Identity] = struct{}{}
+		plan.dropped.Claim(info.Identity, "FOREIGN KEY")
 	}
 }
 

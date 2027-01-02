@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/columnkey"
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/indexscope"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/tableref"
 )
 
@@ -39,11 +40,11 @@ type Releases struct {
 	Indexes []difftypes.IndexRef
 }
 
-// ConstraintSet keys the released constraints by identity.
-func (r Releases) ConstraintSet() map[difftypes.ConstraintIdentity]struct{} {
-	set := make(map[difftypes.ConstraintIdentity]struct{}, len(r.Constraints))
+// ConstraintSet is the released constraints as the drops of a plan.
+func (r Releases) ConstraintSet() constraintplan.Drops {
+	set := make(constraintplan.Drops, len(r.Constraints))
 	for _, info := range r.Constraints {
-		set[info.Identity] = struct{}{}
+		set.Claim(info.Identity, info.Type)
 	}
 	return set
 }
@@ -201,9 +202,8 @@ func UnderColumnDrops(diff *difftypes.SchemaDiff, dialect string) Releases {
 			continue
 		}
 		info.Identity = constraintscope.Identity(semantics, info.TableName, info.Name)
-		_, taken := takenWithColumn[info.Identity]
 		_, over := takenOver[info.Identity]
-		if !taken && !over {
+		if !takenWithColumn.Has(info.Identity, info.Type) && (!over || strings.EqualFold(info.Type, "CHECK")) {
 			released.Constraints = append(released.Constraints, info)
 		}
 	}
@@ -221,17 +221,17 @@ func UnderColumnDrops(diff *difftypes.SchemaDiff, dialect string) Releases {
 // from; see [difftypes.IndexChange.Replaces]. A planner writes each one in the statement
 // of such an addition, so its constraint removals leave it out. A foreign key can hold
 // the name of an index taken over and still has to leave, so only a UNIQUE counts.
-func UniquesTakenOver(diff *difftypes.SchemaDiff, dialect string) map[difftypes.ConstraintIdentity]struct{} {
+func UniquesTakenOver(diff *difftypes.SchemaDiff, dialect string) constraintplan.Drops {
 	if diff == nil {
 		return nil
 	}
 	semantics := diff.EffectiveIdentifierSemantics(dialect)
 	replaced := takenOverByAdditions(diff, semantics)
-	taken := make(map[difftypes.ConstraintIdentity]struct{})
+	taken := make(constraintplan.Drops)
 	for _, info := range diff.ConstraintsRemoved {
 		identity := constraintscope.Identity(semantics, info.TableName, info.Name)
 		if _, over := replaced[identity]; over && strings.EqualFold(info.Type, "UNIQUE") {
-			taken[identity] = struct{}{}
+			taken.Claim(identity, info.Type)
 		}
 	}
 	return taken
@@ -420,7 +420,7 @@ func (r Releases) With(other Releases) Releases {
 	constraints, indexes := r.ConstraintSet(), r.IndexSet()
 	merged := Releases{Constraints: slices.Clone(r.Constraints), Indexes: slices.Clone(r.Indexes)}
 	for _, info := range other.Constraints {
-		if _, held := constraints[info.Identity]; !held {
+		if !constraints.Has(info.Identity, info.Type) {
 			merged.Constraints = append(merged.Constraints, info)
 		}
 	}
@@ -464,7 +464,7 @@ func (r Releases) Without(other Releases) Releases {
 	constraints, indexes := other.ConstraintSet(), other.IndexSet()
 	var kept Releases
 	for _, info := range r.Constraints {
-		if _, held := constraints[info.Identity]; !held {
+		if !constraints.Has(info.Identity, info.Type) {
 			kept.Constraints = append(kept.Constraints, info)
 		}
 	}
@@ -574,7 +574,7 @@ func releasedIndexes(diff *difftypes.SchemaDiff, dialect string, takes func(tabl
 // finds, where its server takes no guard on the drop. Measured on MySQL 26.10,
 // `ALTER TABLE c DROP COLUMN x` and then `ALTER TABLE c DROP INDEX x` answers
 // `Can't DROP 'x'; check that column/key exists`.
-func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) map[difftypes.ConstraintIdentity]struct{} {
+func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) constraintplan.Drops {
 	if diff == nil || !columnkey.Named(dialect) {
 		return nil
 	}
@@ -592,7 +592,7 @@ func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) map[difftype
 			}
 		}
 	}
-	var dropped map[difftypes.ConstraintIdentity]struct{}
+	var dropped constraintplan.Drops
 	for _, info := range diff.ConstraintsRemoved {
 		if info.TableName == "" || !strings.EqualFold(info.Type, "UNIQUE") {
 			continue
@@ -608,9 +608,9 @@ func DroppedWithColumns(diff *difftypes.SchemaDiff, dialect string) map[difftype
 			identity = constraintscope.Identity(semantics, info.TableName, info.Name)
 		}
 		if dropped == nil {
-			dropped = make(map[difftypes.ConstraintIdentity]struct{})
+			dropped = make(constraintplan.Drops)
 		}
-		dropped[identity] = struct{}{}
+		dropped.Claim(identity, info.Type)
 	}
 	return dropped
 }

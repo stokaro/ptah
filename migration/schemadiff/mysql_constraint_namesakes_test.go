@@ -49,3 +49,29 @@ func TestCompare_ConstraintsOfOneNameLeaveInOneOrder(t *testing.T) {
 		c.Assert(removedKinds(compareNamesakes(c).ConstraintsRemoved), qt.DeepEquals, []string{"c1 CHECK", "c1 FOREIGN KEY", "c1 UNIQUE"})
 	}
 }
+
+// The index of a UNIQUE constraint stays with the constraint, also where a
+// foreign key that leaves has its name and stands on it. Read as the index the
+// server builds for the key, it is dropped beside a constraint that stays, and
+// twice beside one that leaves.
+func TestCompare_TheIndexOfAUniqueUnderAForeignKeysName(t *testing.T) {
+	unique := schemamodel.Constraint{StructName: "Children", Name: "c1", Type: "UNIQUE", Table: "children", Columns: []string{"a"}}
+	tests := []struct {
+		name     string
+		declared []schemamodel.Constraint
+		want     []string
+	}{
+		{name: "the unique stays", declared: []schemamodel.Constraint{unique}, want: []string{"c1 CHECK", "c1 FOREIGN KEY"}},
+		{name: "the unique leaves", want: []string{"c1 CHECK", "c1 FOREIGN KEY", "c1 UNIQUE"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			diff := compareNamesakes(c, test.declared...)
+
+			c.Assert(removedKinds(diff.ConstraintsRemoved), qt.DeepEquals, test.want)
+			c.Assert(diff.IndexesRemoved, qt.HasLen, 0)
+		})
+	}
+}
