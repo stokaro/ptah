@@ -111,6 +111,18 @@ func TestPlan_Aggregates(t *testing.T) {
 			down: []string{createState, createSum, createFunction, createView},
 		},
 		{
+			name: "an argument that gains a name, which the server gives in place and does not take back", held: aggregateState + aggregateSum,
+			declared: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8, INITCOND = '0');",
+			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
+			down:     []string{`DROP AGGREGATE "sumsq"(float8)`, grantSum},
+		},
+		{
+			name: "another option of an aggregate whose argument name the document leaves out", held: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8);",
+			declared: aggregateState + "CREATE AGGREGATE sumsq(IN float8) (SFUNC = sf, STYPE = float8, INITCOND = '1');",
+			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
+			down:     []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
+		},
+		{
 			name: "a state function that reads a table the plan creates",
 			declared: "CREATE TABLE factor (f float8);\n" + aggregateTable +
 				"CREATE FUNCTION sf(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT max(f) FROM factor)';\n" + aggregateSum + aggregateView,

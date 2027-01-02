@@ -206,6 +206,40 @@ func addsArgumentName(declared, held string) bool {
 	return false
 }
 
+// takesArgumentName reports whether declared leaves out or changes a name an
+// argument of held has, which CREATE OR REPLACE AGGREGATE refuses.
+func takesArgumentName(declared, held string) bool {
+	wanted, current := argumentNames(declared), argumentNames(held)
+	for i := range min(len(wanted), len(current)) {
+		if current[i] != "" && wanted[i] != current[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// withHeldNames is the argument list declared with the name held gives each
+// argument that declared leaves without one. A declaration without a name leaves
+// it to the database, and a replacement has to state the name the database
+// holds.
+func withHeldNames(declared, held string) string {
+	if !takesArgumentName(declared, held) {
+		return declared
+	}
+	wanted, current := ParseArguments(declared), ParseArguments(held)
+	if len(wanted.Direct) != len(current.Direct) || len(wanted.Aggregated) != len(current.Aggregated) {
+		return declared
+	}
+	for _, pair := range [][2][]Argument{{wanted.Direct, current.Direct}, {wanted.Aggregated, current.Aggregated}} {
+		for i := range pair[0] {
+			if pair[0][i].Name == "" {
+				pair[0][i].Name = pair[1][i].Name
+			}
+		}
+	}
+	return wanted.String()
+}
+
 // sameType reports whether two spellings name one type: `float8` and `double
 // precision`, or a type of the connection's default schema with the schema and
 // without it.

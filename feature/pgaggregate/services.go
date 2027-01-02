@@ -97,8 +97,10 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 			if same && wanted.value.Comment == held.value.Comment {
 				continue
 			}
+			after := wanted.value.Copy()
+			after.Arguments = withHeldNames(after.Arguments, held.value.Arguments)
 			result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: wanted.ref, Value: &Change{
-				Before: held.value.Copy(), After: wanted.value.Copy(), CommentOnly: same,
+				Before: held.value.Copy(), After: after, CommentOnly: same,
 				Recreate: !same && needsRecreation(request.Identifiers, wanted.value, held.value),
 			}})
 		}
@@ -435,6 +437,10 @@ func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.Reve
 				after.ResultType = value.Before.ResultType
 			}
 			reversed.Before = after
+			// A replacement that gave an argument a name cannot be replaced by
+			// the aggregate without it.
+			reversed.Recreate = reversed.Recreate || value.Before != nil && takesArgumentName(value.Before.Arguments, after.Arguments)
+			reversed.CommentOnly = reversed.CommentOnly && !reversed.Recreate
 			forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: Kind, Value: after.Clone()}}
 		}
 		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: change.Subject, Value: reversed},
