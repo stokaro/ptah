@@ -622,7 +622,7 @@ func TestCatchUp_AnUnreadableSourceFailsAsTheSource(t *testing.T) {
 // failedEvents counts the run's failure events.
 func failedEvents(c *qt.C, h *harness, runID string) int {
 	c.Helper()
-	events, err := h.store.Events(context.Background(), runID)
+	events, err := h.store.Events(context.Background(), runID, 0)
 	c.Assert(err, qt.IsNil)
 	count := 0
 	for _, event := range events {

@@ -23,8 +23,6 @@ type Runs struct {
 	Store embedstore.Store
 	// Worker names this process in the lease and in the audit trail.
 	Worker string
-	// LeaseFor is how long a claim is good for. Zero uses defaultLease.
-	LeaseFor time.Duration
 }
 
 // Claim takes the run for this worker and persists the token that fences the
@@ -34,15 +32,11 @@ type Runs struct {
 // claim this process holds and the store does not is a claim that fences
 // nobody.
 func (r Runs) Claim(ctx context.Context, runID string) (embedrun.Run, int64, error) {
-	lease := r.LeaseFor
-	if lease <= 0 {
-		lease = defaultLease
-	}
 	// One statement in the store rather than a read here, a change in memory
 	// and a write back. The read-modify-write wrote the whole row, so a
 	// checkpoint the working worker committed between the read and the write
 	// landed and was then erased by the claim (stokaro/ptah#2636).
-	run, token, err := r.Store.ClaimRun(ctx, runID, r.Worker, time.Now().UTC().Add(lease))
+	run, token, err := r.Store.ClaimRun(ctx, runID, r.Worker, time.Now().UTC().Add(claimLease))
 	if err != nil {
 		// The store names the operation it failed at, so naming it again here
 		// printed the same clause twice: `claim run r: claim run r: not found:

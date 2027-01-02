@@ -199,6 +199,10 @@ steps; each step performs exactly one action:
   - log:    write a message to the report.
   - external: run a program, when --allow-config-exec permits it.
 
+An exec step can carry a workload: statements that run on their own connections
+while the step does, with limits on their errors and their longest wait
+(PostgreSQL and MySQL only).
+
 A case also takes cleanup steps, skip and parallel.
 
 Seed steps may specify their own dir. When omitted, --seeds-dir supplies the

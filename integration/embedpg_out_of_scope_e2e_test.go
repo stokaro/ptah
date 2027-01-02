@@ -157,7 +157,7 @@ func verifyFilteredCorpus(
 	c.Helper()
 	corpus, err := embedpg.VerificationCorpus(ctx, db, spec)
 	c.Assert(err, qt.IsNil)
-	structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+	structure, err := embedpg.ReadStructure(ctx, db, spec)
 	c.Assert(err, qt.IsNil)
 	report, err := embedverify.Verify(
 		embedverify.Expectation{

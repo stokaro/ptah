@@ -47,10 +47,12 @@ func TestEnsureRunIndex_BindsTheCatalogChangeToAFencedRunTransitionLive(t *testi
 	// session. A lock-only transaction on a second connection deadlocks here.
 	db.SetMaxOpenConns(1)
 
-	outcome, err := store.EnsureRunIndex(ctx, "index-run", spec)
+	outcome, change, err := store.EnsureRunIndex(ctx, "index-run", spec)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(outcome, qt.Equals, embedbackend.IndexBuilt)
+	c.Assert(change.From, qt.Equals, embedrun.PhaseCaughtUp)
+	c.Assert(change.Run.Phase, qt.Equals, embedrun.PhaseIndexed)
 	stored, err := store.Run(ctx, "index-run")
 	c.Assert(err, qt.IsNil)
 	c.Assert(stored.Phase, qt.Equals, embedrun.PhaseIndexed)
@@ -74,7 +76,7 @@ func TestEnsureRunIndex_RefusesATerminalRunBeforeDDLLive(t *testing.T) {
 	store := embedpg.NewStore(db)
 	seedIndexRun(c, ctx, store, spec, "abandoned-index-run", embedrun.StatusAbandoned)
 
-	_, err := store.EnsureRunIndex(ctx, "abandoned-index-run", spec)
+	_, _, err := store.EnsureRunIndex(ctx, "abandoned-index-run", spec)
 
 	c.Assert(err, qt.ErrorIs, embedrun.ErrTerminal, qt.Commentf("%v", err))
 	c.Assert(indexNames(c, ctx, db, table), qt.HasLen, 0)
@@ -442,7 +444,7 @@ func TestEnsureIndex_LongNamesLive(t *testing.T) {
 		outcome, err := embedpg.EnsureIndex(ctx, db, spec)
 		c.Assert(err, qt.IsNil)
 		c.Assert(outcome, qt.Equals, embedbackend.IndexBuilt)
-		structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+		structure, err := embedpg.ReadStructure(ctx, db, spec)
 		c.Assert(err, qt.IsNil)
 		c.Assert(structure.IndexValid, qt.IsTrue)
 	}
@@ -464,7 +466,7 @@ func TestEnsureIndex_WrongColumnLive(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	_, err = embedpg.EnsureIndex(ctx, db, spec)
 	c.Assert(err, qt.ErrorMatches, ".*different table or column.*")
-	structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+	structure, err := embedpg.ReadStructure(ctx, db, spec)
 	c.Assert(err, qt.IsNil)
 	c.Assert(structure.IndexExists, qt.IsFalse)
 	err = embedpg.RetireIndex(ctx, db, registryRowFor(spec))

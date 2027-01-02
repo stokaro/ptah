@@ -33,13 +33,6 @@ func TestCheckpoint_RefusesABatchWhoseWorkIsNotDurable(t *testing.T) {
 			want:    `.*tombstones are not committed.*`,
 		},
 		{
-			name: "something was never reconciled",
-			outcome: embedrun.BatchOutcome{
-				Cursor: []string{"42"}, TargetCommitted: true, DeletesCommitted: true, Unreconciled: true,
-			},
-			want: `.*never reconciled.*`,
-		},
-		{
 			name:    "no cursor, so nothing to resume after",
 			outcome: embedrun.BatchOutcome{TargetCommitted: true, DeletesCommitted: true},
 			want:    `.*names neither a cursor nor a catch-up watermark.*`,

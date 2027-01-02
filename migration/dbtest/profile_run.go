@@ -43,6 +43,9 @@ type caseProfiler struct {
 	rewriteState  MetricState
 	rewriteReason string
 
+	// stepLimits are the limits a measured step carries, by its index.
+	stepLimits map[int]*ProfileLimits
+
 	// prepared is set once the first profiled step is about to run; steps
 	// before it are preparation and steps after it are neither.
 	prepared bool
@@ -85,6 +88,7 @@ func openCaseProfiler(ctx context.Context, options *ProfileOptions, url string) 
 			Steps:       make([]StepProfile, 0),
 		},
 		rewriteState: MetricMeasured,
+		stepLimits:   make(map[int]*ProfileLimits),
 	}
 	if err := collector.InstallRewriteRecorder(ctx); err != nil {
 		p.rewriteState, p.rewriteReason = MetricUnavailable, err.Error()
@@ -274,6 +278,7 @@ func (p *caseProfiler) measure(
 	run func(context.Context) (bool, string),
 ) (passed bool, detail string) {
 	p.finishPreparation(ctx)
+	p.stepLimits[index] = step.ProfileLimits
 	stepProfile := StepProfile{Index: index, Name: step.Name, Kind: stepKindName(step)}
 	stepLabel := "step " + strconv.Itoa(index)
 
@@ -605,23 +610,25 @@ func (p *caseProfiler) evaluate() []ProfileViolation {
 			MetricTemporarySpace: byteProfileState(step.TemporarySpace),
 			MetricWAL:            byteProfileState(step.WAL),
 		}
+		limits := p.options.Limits.merge(p.stepLimits[step.Index])
 		for _, metric := range ProfileMetrics() {
-			if got := states[metric]; p.options.required(metric) && got.state != MetricMeasured {
+			required := slices.Contains(p.options.Require, metric) || limits.reads(metric)
+			if got := states[metric]; required && got.state != MetricMeasured {
 				violations = append(violations, ProfileViolation{
 					Step: label, Rule: "require " + string(metric),
 					Cause: fmt.Sprintf("%s is %s: %s", metric, got.state, got.reason),
 				})
 			}
 		}
-		violations = append(violations, p.limitViolations(label, step)...)
+		violations = append(violations, limits.violations(label, step)...)
 	}
 	return violations
 }
 
-func (p *caseProfiler) limitViolations(label string, step StepProfile) []ProfileViolation {
+// violations lists the limits a measured step broke.
+func (l *ProfileLimits) violations(label string, step StepProfile) []ProfileViolation {
 	var violations []ProfileViolation
-	limits := p.options.Limits
-	if limit := limits.MaxBlocking; limit != nil {
+	if limit := l.MaxBlocking; limit != nil {
 		for _, lock := range step.Locks.Locks {
 			// A waiting request blocks writers too: PostgreSQL queues every
 			// later conflicting request behind it.
@@ -642,7 +649,7 @@ func (p *caseProfiler) limitViolations(label string, step StepProfile) []Profile
 			})
 		}
 	}
-	if count := step.Rewrites.Count; limits.FailOnRewrite && count != nil && *count > 0 {
+	if count := step.Rewrites.Count; l.FailOnRewrite && count != nil && *count > 0 {
 		tables := make([]string, 0, len(step.Rewrites.Tables))
 		for _, table := range step.Rewrites.Tables {
 			tables = append(tables, table.Table)
@@ -653,13 +660,13 @@ func (p *caseProfiler) limitViolations(label string, step StepProfile) []Profile
 		}
 		violations = append(violations, ProfileViolation{Step: label, Rule: "fail on rewrite", Cause: cause})
 	}
-	if changed := step.Storage.Changed; limits.FailOnStorageChange && len(changed) > 0 {
+	if changed := step.Storage.Changed; l.FailOnStorageChange && len(changed) > 0 {
 		violations = append(violations, ProfileViolation{
 			Step: label, Rule: "fail on storage change",
 			Cause: "new storage for " + strings.Join(changed, ", "),
 		})
 	}
-	if limit, growth := limits.MaxGrowthBytes, step.Sizes.GrowthBytes; limit != nil && growth != nil && *growth > *limit {
+	if limit, growth := l.MaxGrowthBytes, step.Sizes.GrowthBytes; limit != nil && growth != nil && *growth > *limit {
 		violations = append(violations, ProfileViolation{
 			Step: label, Rule: "max growth " + formatBytes(*limit),
 			Cause: "stored size grew by " + formatBytes(*growth),

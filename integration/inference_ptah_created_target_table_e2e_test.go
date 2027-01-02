@@ -161,6 +161,7 @@ func TestInferenceATargetTableOfItsOwnFollowsASourceDeleteE2E(t *testing.T) {
 	var follows bool
 	c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NOT NULL FROM article_embeddings WHERE id = 20`).Scan(&follows), qt.IsNil)
 	c.Assert(follows, qt.IsTrue)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", "cascade")
 	verified := runInference(c, ctx, "verify", "--spec", spec, "--db-url", dbName, "--run-id", "cascade")
 	c.Assert(verified, qt.Contains, "every deterministic layer passed")

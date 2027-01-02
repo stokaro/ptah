@@ -8,10 +8,10 @@ import (
 
 // RetirementPlan is a proposal to destroy a generation.
 //
-// It is a separate plan with a separate digest and a separate permission,
-// because retirement is the one operation here that cannot be undone. A cutover
-// that was wrong is a cutover back; a retirement that was wrong is a backfill
-// that has to run again from nothing.
+// It is a separate plan with a digest of its own, so an approval given for a
+// cutover never authorizes it. Retirement is the one operation here that cannot
+// be undone. A cutover that was wrong is a cutover back; a retirement that was
+// wrong is a backfill that has to run again from nothing.
 type RetirementPlan struct {
 	// Generation is what would be destroyed.
 	Generation string
@@ -61,8 +61,6 @@ func (p RetirementPlan) Short() string {
 
 // RetirementState is what is true about the generation now.
 type RetirementState struct {
-	// IsActive reports whether queries currently read this generation.
-	IsActive bool
 	// IsRollbackTargetFor names a live generation that still depends on this
 	// one as its way back, empty when none does.
 	IsRollbackTargetFor string
@@ -88,7 +86,7 @@ func DecideRetirement(
 	digest := plan.Digest()
 	decision := Decision{PlanDigest: digest}
 
-	if state.IsActive || observed.ActivePointer == plan.Generation {
+	if observed.ActivePointer == plan.Generation {
 		decision.refusef("queries read this generation, so retiring it would leave them nothing to read")
 	}
 	if state.IsRollbackTargetFor != "" && state.RollbackEligible {
@@ -112,9 +110,6 @@ func DecideRetirement(
 			"the plan destroys nothing, so it would record a retirement that did not happen; " +
 				"a retirement has to drop the generation's index, and its column or the " +
 				"table its vectors are in")
-	}
-	if !observed.holds(PermissionRetire) {
-		decision.refusef("the caller does not hold %s", PermissionRetire)
 	}
 	DecideApproval(&decision, policy, approval, digest)
 

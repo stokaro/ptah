@@ -85,11 +85,17 @@ named, ordered list of steps, and each step performs exactly one action:
   Set `dir` on the step, or provide a shared default with `--seeds-dir`.
 - `dataset` — load rows from local CSV files or generators, sampled with a
   seed and masked before they are written, in one transaction. Set
-  `manifest` to the manifest's path. PostgreSQL only; see
-  [Datasets](../../reference/test-cases/#datasets).
+  `manifest` to the manifest's path. A `.test.hcl` file declares the dataset in
+  a `dataset` block. PostgreSQL only; see
+  [Datasets for tests](../../reference/test-datasets/).
 - `assert` — run a query and check one condition. Use `row_count`, `scalar`,
   `result_set`, `match` or `true` for results. Use `error_contains`,
   `error_matches` or `expect_any_error` for an expected failure.
+
+A `migrate_to` or `exec` step can also carry a `workload`: application queries that
+run beside it, with limits on their errors and their longest wait. It runs on
+PostgreSQL and MySQL; see
+[Run application queries beside a step](../../reference/test-cases/#run-application-queries-beside-a-step).
 
 ## Running tests
 

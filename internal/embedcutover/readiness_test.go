@@ -120,21 +120,3 @@ func TestAssessReadiness_EveryStateRefusalIsCarried(t *testing.T) {
 		})
 	}
 }
-
-// TestAssessReadiness_TheCallersOwnPermissionIsNotAStateFact is the boundary
-// between the two answers, from the other side.
-//
-// A gate reads the state; it does not hold the permission to move a pointer and
-// is not expected to. Reporting the reader's own authority as something wrong
-// with the generation would send an operator to look at a corpus that is fine.
-func TestAssessReadiness_TheCallersOwnPermissionIsNotAStateFact(t *testing.T) {
-	c := qt.New(t)
-	plan, policy, observed, approval := ready()
-	observed.Permissions = nil
-
-	readiness := embedcutover.AssessReadiness(plan, policy, observed)
-	decision := embedcutover.Decide(plan, policy, observed, approval)
-
-	c.Assert(readiness.Ready, qt.IsTrue)
-	c.Assert(decision.Allowed, qt.IsFalse)
-}

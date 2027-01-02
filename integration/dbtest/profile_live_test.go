@@ -955,3 +955,39 @@ func cancelWhen(ctx context.Context, serverURL, marker, condition string, cancel
 		return ready, err
 	})
 }
+
+// A run nobody asked to profile measures the steps that carry limits of their
+// own. A step that is only marked waits for the caller, in the same case too.
+func TestProfile_OnlyAStepWithLimitsIsMeasuredWithoutTheOption(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile *dbtest.ProfileOptions
+		want    []int
+	}{
+		{"without the option", nil, []int{3}},
+		{"with the option", &dbtest.ProfileOptions{}, []int{2, 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			cases := []dbtest.Case{
+				{Name: "both", Steps: []dbtest.Step{
+					{Exec: "CREATE TABLE t (id integer PRIMARY KEY)"},
+					{Exec: "ALTER TABLE t ADD COLUMN a text", Profile: true},
+					{Exec: "ALTER TABLE t ADD COLUMN b text", ProfileLimits: &dbtest.ProfileLimits{FailOnStorageChange: true}},
+				}},
+			}
+
+			report := runProfile(c, dbtarget.URL(c, dbtarget.PostgreSQL), tt.profile, cases...)
+
+			c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+			measured := make([]int, 0, len(tt.want))
+			for _, step := range report.Cases[0].Profile.Steps {
+				measured = append(measured, step.Index)
+			}
+			c.Assert(measured, qt.DeepEquals, tt.want)
+			// The caller's cases are as it wrote them.
+			c.Assert(cases[0].Steps[1].Profile, qt.IsTrue)
+		})
+	}
+}

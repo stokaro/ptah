@@ -15,19 +15,15 @@ var cutOverAt = time.Date(2026, 8, 27, 9, 0, 0, 0, time.UTC)
 // rollbackReady is a previous generation you could still go back to.
 func rollbackReady() (embedcutover.RollbackPolicy, embedcutover.RollbackState, embedcutover.Observed) {
 	policy := embedcutover.RollbackPolicy{
-		Window:         24 * time.Hour,
-		MaxStaleRows:   10,
-		MaxMissingRows: 0,
-		RequireIndex:   true,
+		Window:       24 * time.Hour,
+		RequireIndex: true,
 	}
 	state := embedcutover.RollbackState{
-		Present:     true,
-		Maintained:  true,
-		StaleRows:   3,
-		MissingRows: 0,
-		IndexReady:  true,
-		VerifiedAt:  cutOverAt.Add(time.Hour),
-		CutOverAt:   cutOverAt,
+		Present:    true,
+		Maintained: true,
+		IndexReady: true,
+		VerifiedAt: cutOverAt.Add(time.Hour),
+		CutOverAt:  cutOverAt,
 	}
 	observed := embedcutover.Observed{Now: cutOverAt.Add(2 * time.Hour)}
 	return policy, state, observed
@@ -67,14 +63,14 @@ func TestEvaluateRollback_ExistingIsNotEligible(t *testing.T) {
 			want:   "the generation is no longer maintained, so it drifts further from the source every write",
 		},
 		{
-			name:   "too many stale rows",
-			change: func(s *embedcutover.RollbackState) { s.StaleRows = 11 },
-			want:   "11 rows are stale and this policy allows 10",
+			name:   "one stale row",
+			change: func(s *embedcutover.RollbackState) { s.StaleRows = 1 },
+			want:   "1 rows are stale, and a rollback needs a generation that matches the source",
 		},
 		{
 			name:   "rows it never had",
 			change: func(s *embedcutover.RollbackState) { s.MissingRows = 1 },
-			want:   "1 rows are missing and this policy allows 0",
+			want:   "1 rows are missing, and a rollback needs a generation that matches the source",
 		},
 		{
 			name:   "the index was dropped",
@@ -191,22 +187,6 @@ func TestEvaluateRollback_TheActiveGenerationIsNotAWayBack(t *testing.T) {
 	})
 }
 
-// TestEvaluateRollback_TheZeroPolicyToleratesNothing pins the default.
-//
-// A rollback target nobody declared a policy for is one nobody thought about,
-// and the safe reading of an unthought-about rollback is that it has not been
-// established. Three stale rows are fine under the policy above and are not
-// fine under no policy at all.
-func TestEvaluateRollback_TheZeroPolicyToleratesNothing(t *testing.T) {
-	c := qt.New(t)
-	_, state, observed := rollbackReady()
-
-	eligibility := embedcutover.EvaluateRollback(embedcutover.RollbackPolicy{}, state, observed)
-
-	c.Assert(eligibility.Eligible, qt.IsFalse)
-	c.Assert(eligibility.Blockers, qt.Contains, "3 rows are stale and this policy allows 0")
-}
-
 // TestEvaluateRollback_AnUnmeasuredGenerationDoesNotReportMeasurements keeps
 // the report from quoting numbers nobody took.
 //
@@ -244,53 +224,8 @@ func TestEvaluateRollback_ThePolicyDecidesWhetherTheIndexMatters(t *testing.T) {
 	c.Assert(eligibility.Eligible, qt.IsTrue, qt.Commentf("%v", eligibility.Blockers))
 }
 
-// TestEvaluateRollback_TheToleranceIsInclusive pins the boundary rather than
-// leaving it to whichever comparison somebody typed.
-//
-// A policy allowing ten stale rows allows ten of them. Off by one here is a
-// generation refused for being exactly as fresh as it was required to be.
-func TestEvaluateRollback_TheToleranceIsInclusive(t *testing.T) {
-	tests := []struct {
-		name     string
-		change   func(*embedcutover.RollbackState)
-		eligible bool
-	}{
-		{
-			name:     "exactly the stale limit",
-			change:   func(s *embedcutover.RollbackState) { s.StaleRows = 10 },
-			eligible: true,
-		},
-		{
-			name:     "one past it",
-			change:   func(s *embedcutover.RollbackState) { s.StaleRows = 11 },
-			eligible: false,
-		},
-		{
-			name:     "exactly the missing limit",
-			change:   func(s *embedcutover.RollbackState) { s.MissingRows = 0 },
-			eligible: true,
-		},
-		{
-			name:     "one past it",
-			change:   func(s *embedcutover.RollbackState) { s.MissingRows = 1 },
-			eligible: false,
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
-			policy, state, observed := rollbackReady()
-			test.change(&state)
-
-			eligibility := embedcutover.EvaluateRollback(policy, state, observed)
-
-			c.Assert(eligibility.Eligible, qt.Equals, test.eligible, qt.Commentf("%v", eligibility.Blockers))
-		})
-	}
-}
-
-// TestEvaluateRollback_TheWindowIsOpenAtItsLastInstant pins the boundary the
-// same way the row tolerances are pinned.
+// TestEvaluateRollback_TheWindowIsOpenAtItsLastInstant pins the boundary of the
+// window.
 //
 // A twenty-four-hour window is twenty-four hours. Refusing at exactly the
 // expiry is a rollback denied to somebody who read the deadline and made it.

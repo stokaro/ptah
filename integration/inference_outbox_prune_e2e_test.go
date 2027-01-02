@@ -67,6 +67,7 @@ func TestInferenceCatchUpPrunesTheOutboxE2E(t *testing.T) {
 	// that prunes nothing passes on an empty table.
 	c.Assert(outboxRowsFrom(c, ctx, db, specPath), qt.Equals, 3)
 
+	settleChanges(c, ctx, db)
 	report := runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbName, "--run-id", pruneRunID, "--batch-rows", "10")
 
@@ -150,6 +151,7 @@ func TestInferenceCatchUpKeepsWhatASecondGenerationOwesUntilItIsAbandonedE2E(t *
 	// older prefix and retain a newer suffix -- the ordinary case in which the
 	// holder diagnostic can disappear behind the prune count.
 	changeTheSource(c, ctx, db, sourceChanges[0])
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", first, "--db-url", dbName, "--run-id", "prune-first", "--batch-rows", "10")
 	runInference(c, ctx, "catchup",
@@ -157,10 +159,12 @@ func TestInferenceCatchUpKeepsWhatASecondGenerationOwesUntilItIsAbandonedE2E(t *
 	c.Assert(outboxRowsFrom(c, ctx, db, first), qt.Equals, 0)
 
 	changeTheSource(c, ctx, db, sourceChanges[1])
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", first, "--db-url", dbName, "--run-id", "prune-first", "--batch-rows", "10")
 	changeTheSource(c, ctx, db, sourceChanges[2])
 
+	settleChanges(c, ctx, db)
 	held := runInference(c, ctx, "catchup",
 		"--spec", second, "--db-url", dbName, "--run-id", "prune-second", "--batch-rows", "10")
 

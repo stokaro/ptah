@@ -15,6 +15,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/root"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/internal/errorkind"
@@ -179,4 +180,68 @@ func TestMigrationsTestDataset_RefusesAMissingSaltBeforeRunning(t *testing.T) {
 	c.Assert(json.Unmarshal([]byte(stdout), &failure), qt.IsNil)
 	c.Assert(failure.Command, qt.Equals, "migrations test")
 	c.Assert(failure.Error.Message, qt.Equals, err.Error())
+}
+
+// A dataset of an Atlas test file fills the tables between two versions, so the
+// second version meets rows. The same change passes on the rows of one dataset
+// and fails on the rows of the other.
+func TestCompatTestHCLDatasets(t *testing.T) {
+	tests := []struct {
+		name, use string
+		failed    bool
+		detail    string
+	}{
+		{"generated rows that hold a note", "dataset.synthetic.orders", false, "loaded 2000 row(s) into 1 table(s) from dataset.synthetic.orders"},
+		{"a file with a NULL note", "dataset.csv.orders", true, "loaded 2 row(s) into 1 table(s) from dataset.csv.orders"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			migrations, cases := c.TempDir(), c.TempDir()
+			c.Assert(os.Mkdir(filepath.Join(cases, "rows"), 0o700), qt.IsNil)
+			for path, body := range map[string]string{
+				filepath.Join(migrations, "1_orders.sql"):  "CREATE TABLE orders (id integer PRIMARY KEY, note text);\n",
+				filepath.Join(migrations, "2_note.sql"):    "ALTER TABLE orders ALTER COLUMN note SET NOT NULL;\n",
+				filepath.Join(cases, "rows", "orders.csv"): "id,note\n1,a\n2,\\N\n",
+				filepath.Join(cases, "orders.test.hcl"): `
+dataset "synthetic" "orders" {
+  table "orders" {
+    rows = 2000
+    column "note" {
+      value = "order ${row.id}"
+    }
+  }
+}
+dataset "csv" "orders" {
+  src = "rows"
+}
+test "migrate" "a note becomes required" {
+  migrate {
+    to = "1"
+  }
+  dataset {
+    use = ` + test.use + `
+  }
+  migrate {
+    to = "2"
+  }
+}
+`,
+			} {
+				c.Assert(os.WriteFile(path, []byte(body), 0o600), qt.IsNil)
+			}
+			runCompatMigrateStatus(c, []string{"migrate", "hash", "--dir", "file://" + filepath.ToSlash(migrations)})
+			cmd := atlas.NewCompatCommand("atlas")
+			var out, diag bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetErr(&diag)
+			cmd.SetArgs([]string{"migrate", "test", "--dir", "file://" + filepath.ToSlash(migrations),
+				"--dev-url", dbtarget.URL(c, dbtarget.PostgreSQL), cases})
+
+			err := cmd.Execute()
+
+			c.Assert(err != nil, qt.Equals, test.failed, qt.Commentf("%s%s", out.String(), diag.String()))
+			c.Assert(out.String(), qt.Contains, test.detail)
+		})
+	}
 }

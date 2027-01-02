@@ -79,8 +79,8 @@ type Backend interface {
 	// An engine that cannot capture changes refuses as CheckMode does.
 	Outbox(ctx context.Context, spec embedgen.Spec) (Outbox, error)
 	// EnsureRunIndex builds the generation's index and records the run's
-	// index phase.
-	EnsureRunIndex(ctx context.Context, runID string, spec embedgen.Spec) (IndexOutcome, error)
+	// index phase. The transition is the run's move to it.
+	EnsureRunIndex(ctx context.Context, runID string, spec embedgen.Spec) (IndexOutcome, embedrun.Transition, error)
 	// NewSearcher runs evaluation cases against a generation.
 	NewSearcher(spec embedgen.Spec) (Searcher, error)
 
@@ -88,7 +88,7 @@ type Backend interface {
 	// there yet.
 	TargetColumnExists(ctx context.Context, spec embedgen.Spec) (bool, error)
 	// ReadStructure reads back the schema verification measures.
-	ReadStructure(ctx context.Context, spec embedgen.Spec, activePointer string) (embedverify.Structure, error)
+	ReadStructure(ctx context.Context, spec embedgen.Spec) (embedverify.Structure, error)
 	// VerificationCorpus walks both sides of the comparison in one read.
 	VerificationCorpus(ctx context.Context, spec embedgen.Spec) (embedverify.Corpus, error)
 	// CountGenerationRows counts the vectors a registered generation holds, for
@@ -98,7 +98,9 @@ type Backend interface {
 	// GenerationIndexExists reports whether a registered generation's index
 	// is there.
 	GenerationIndexExists(ctx context.Context, generation embedstore.Generation) (bool, error)
-	// RetireGeneration destroys one generation and records that it did.
+	// RetireGeneration destroys one generation and records that it did. With an
+	// error the answer still names the runs it completed, because an engine can
+	// record a retirement and then fail to drop the storage.
 	RetireGeneration(
 		ctx context.Context, identity string, expectedPointer embedstore.Pointer,
 		expectedRows int, destruction RetirementDestruction,
@@ -142,8 +144,9 @@ func (e *RowReadError) Unwrap() error {
 type Store interface {
 	embedstore.Store
 	// ReachPhase records that a run has got as far as a phase. The phase is
-	// a high-water mark, so a verb re-run out of order tells the run nothing.
-	ReachPhase(ctx context.Context, runID string, to embedrun.Phase) error
+	// a high-water mark, so a verb re-run out of order tells the run nothing and
+	// the transition it returns has not moved.
+	ReachPhase(ctx context.Context, runID string, to embedrun.Phase) (embedrun.Transition, error)
 }
 
 // Source is a keyset scan and the reread catch-up needs.
@@ -159,6 +162,9 @@ type Outbox interface {
 	Installed(ctx context.Context) (bool, error)
 	// Unprocessed counts the settled events after a cursor.
 	Unprocessed(ctx context.Context, from embedcatchup.Cursor) (int, error)
+	// Backlog counts every committed event after a cursor, and says how many of
+	// them an open transaction keeps a pass from reading.
+	Backlog(ctx context.Context, from embedcatchup.Cursor) (embedcatchup.Backlog, error)
 	// Horizon is the newest position the capture can vouch for.
 	Horizon(ctx context.Context) (uint64, error)
 	// Prune removes the events every live reader has passed.
@@ -283,6 +289,9 @@ type GenerationRows struct {
 type Retirement struct {
 	// RetiredAt is the instant recorded in the generation registry.
 	RetiredAt time.Time
+	// Runs are the runs that built the generation, as the retirement completed
+	// them.
+	Runs []embedrun.Transition
 	// Notes are sentences an operator is told about what else changed, such
 	// as the change capture a retirement removed or left.
 	Notes []string

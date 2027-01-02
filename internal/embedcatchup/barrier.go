@@ -33,6 +33,16 @@ type Barrier struct {
 	Installed bool
 }
 
+// Backlog counts the committed changes a catch-up has not processed yet.
+type Backlog struct {
+	// Settled changes can be read by the next pass.
+	Settled int
+	// Held changes cannot. A transaction older than they are is still open on
+	// the server, and until it ends a pass that went past it could lose what it
+	// writes. The transaction can belong to any session and any database.
+	Held int
+}
+
 // Reached reports whether catch-up has processed everything it can, and why not.
 func (b Barrier) Reached() (bool, []string) {
 	var blockers []string

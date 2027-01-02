@@ -430,22 +430,26 @@ func TestPrepareRun_PreservesEverySharedOutboxContractLive(t *testing.T) {
 
 	outbox, err := embedpg.NewOutbox(db, firstLoaded.Spec)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	start, err := outbox.Horizon(ctx)
 	c.Assert(err, qt.IsNil)
 	_, err = db.ExecContext(ctx,
 		fmt.Sprintf("UPDATE %s SET title = 'changed' WHERE id = 1", table))
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	events, _, err := outbox.Since(ctx, embedcatchup.AtTransaction(start), 100)
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.HasLen, 1)
 	c.Assert(events[0].Key, qt.DeepEquals, []string{"1"})
 	c.Assert(events[0].Operation, qt.Equals, embedcatchup.OperationUpdate)
 
+	settleChanges(c, ctx, db)
 	start, err = outbox.Horizon(ctx)
 	c.Assert(err, qt.IsNil)
 	_, err = db.ExecContext(ctx,
 		fmt.Sprintf("UPDATE %s SET body = 'changed for body generation' WHERE id = 1", table))
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	events, _, err = outbox.Since(ctx, embedcatchup.AtTransaction(start), 100)
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.HasLen, 1,

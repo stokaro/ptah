@@ -132,6 +132,7 @@ func assertEachSchemaGetsItsOwnOutbox(c *qt.C, ctx context.Context, db *sql.DB) 
 
 	// Three events for the first tenant and one for the second, each in its own
 	// outbox. A shared stream would put all four in one.
+	settleChanges(c, ctx, db)
 	firstEvents, _, err := first.Since(ctx, embedcatchup.Cursor{}, 100)
 	c.Assert(err, qt.IsNil)
 	c.Assert(firstEvents, qt.HasLen, 3)

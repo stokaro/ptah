@@ -26,17 +26,18 @@ import (
 // during the index build and fence a worker still carrying its old snapshot.
 func (s *Store) EnsureRunIndex(
 	ctx context.Context, runID string, spec embedgen.Spec,
-) (embedbackend.IndexOutcome, error) {
+) (embedbackend.IndexOutcome, embedrun.Transition, error) {
 	initial, err := s.Run(ctx, runID)
 	if err != nil {
-		return "", err
+		return "", embedrun.Transition{}, err
 	}
 	identity := spec.Identity().Digest
 	if err := embedbackend.ValidateIndexRun(initial, identity); err != nil {
-		return "", err
+		return "", embedrun.Transition{}, err
 	}
 
 	var outcome embedbackend.IndexOutcome
+	var change embedrun.Transition
 	err = s.withLifecycleSession(ctx, "generation", identity, func(conn *sql.Conn) error {
 		stored, err := scanRun(conn.QueryRowContext(ctx, selectRunSQL, runID), runID)
 		if err != nil {
@@ -56,14 +57,14 @@ func (s *Store) EnsureRunIndex(
 		if err != nil {
 			return err
 		}
-		if err := recordIndexedRun(ctx, conn, runID, identity); err != nil {
+		if change, err = recordIndexedRun(ctx, conn, runID, identity); err != nil {
 			return fmt.Errorf(
 				"the index operation completed as %q, but run %s did not record phase %s: %w",
 				outcome, runID, embedrun.PhaseIndexed, err)
 		}
 		return nil
 	})
-	return outcome, err
+	return outcome, change, err
 }
 
 // recordIndexedRun rereads and updates the exact row in one transaction. A
@@ -71,40 +72,40 @@ func (s *Store) EnsureRunIndex(
 // included, or loses the token comparison after this update commits.
 func recordIndexedRun(
 	ctx context.Context, conn *sql.Conn, runID, identity string,
-) error {
+) (embedrun.Transition, error) {
 	tx, err := sessiontx.Begin(ctx, conn, nil)
 	if err != nil {
-		return fmt.Errorf("begin index phase transaction: %w", err)
+		return embedrun.Transition{}, fmt.Errorf("begin index phase transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	stored, err := scanRun(tx.QueryRowContext(ctx, selectRunForUpdateSQL, runID), runID)
 	if err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
 	indexed, err := embedbackend.IndexedRun(stored, identity, time.Now())
 	if err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
 	cursor, err := encodeCursor(indexed.Cursor)
 	if err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
 	result, err := tx.ExecContext(ctx, updateRunSQL, runArguments(indexed, cursor)...)
 	if err != nil {
-		return fmt.Errorf("record index phase on run %s: %w", runID, err)
+		return embedrun.Transition{}, fmt.Errorf("record index phase on run %s: %w", runID, err)
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("record index phase on run %s: %w", runID, err)
+		return embedrun.Transition{}, fmt.Errorf("record index phase on run %s: %w", runID, err)
 	}
 	if changed != 1 {
-		return fmt.Errorf("record index phase on run %s: %w", runID, embedstore.ErrConflict)
+		return embedrun.Transition{}, fmt.Errorf("record index phase on run %s: %w", runID, embedstore.ErrConflict)
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("record index phase on run %s: %w", runID, err)
+		return embedrun.Transition{}, fmt.Errorf("record index phase on run %s: %w", runID, err)
 	}
-	return nil
+	return embedrun.Transition{From: stored.Phase, Run: indexed}, nil
 }
 
 // lifecycleSessionScope names one session-level advisory lock. Callers pass

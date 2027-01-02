@@ -87,14 +87,20 @@ func ParseAtlasTestCases(
 	if err != nil {
 		return nil, err
 	}
+	fileScope, err := atlasReadFileScope(body, data, atlasScope{
+		filename: filename, ctx: atlasFileContext(variables, evalOptions),
+	}, evalOptions.dir)
+	if err != nil {
+		return nil, err
+	}
 
 	var cases []Case
 	for _, block := range body.Blocks {
-		if block.Type == "variable" {
+		if block.Type == "variable" || block.Type == "expect" || block.Type == "dataset" {
 			continue
 		}
 		if block.Type != "test" {
-			return nil, fmt.Errorf("%s:%d: unsupported block %q: only `test` and `variable` blocks are supported",
+			return nil, fmt.Errorf("%s:%d: unsupported block %q: only `test`, `variable`, `dataset` and `expect` blocks are supported",
 				filename, block.TypeRange.Start.Line, block.Type)
 		}
 		if len(block.Labels) != 2 {
@@ -112,7 +118,7 @@ func ParseAtlasTestCases(
 		// Check before filtering and expansion. An empty for_each must not
 		// hide a check no step can run.
 		for _, step := range block.Body.Blocks {
-			if err := atlasRejectNested(step, filename); err != nil {
+			if err := atlasCheckNested(step, blockKind, filename); err != nil {
 				return nil, err
 			}
 		}
@@ -136,7 +142,7 @@ func ParseAtlasTestCases(
 		expanded, err := atlasExpandCase(block, name, blockKind, atlasCaseContext{
 			variables: variables,
 			options:   evalOptions,
-			filename:  filename,
+			file:      fileScope,
 		})
 		if err != nil {
 			return nil, err
@@ -278,7 +284,7 @@ func atlasStepsFor(kind AtlasTestKind) string {
 	if kind == AtlasTestKindPlan {
 		return "`exec`, `catch`, `assert`, `log`, `cleanup`, `external`, `migrate`, `schema` or `apply`"
 	}
-	return "`exec`, `catch`, `assert`, `log`, `cleanup`, `external` or `migrate`"
+	return "`exec`, `catch`, `assert`, `log`, `cleanup`, `external`, `dataset` or `migrate`"
 }
 
 // atlasTestStep translates one step block.
@@ -288,6 +294,16 @@ func atlasStepsFor(kind AtlasTestKind) string {
 // added -- which is how the third kind pushed the loop past the complexity the
 // linter allows (stokaro/ptah#1211).
 func atlasTestStep(step *hclsyntax.Block, scope atlasScope, kind AtlasTestKind) (Step, error) {
+	translated, err := atlasStepAction(step, scope, kind)
+	if err != nil || !atlasProfiledSteps[step.Type] {
+		return translated, err
+	}
+	err = atlasStepProfile(step, scope, &translated)
+	return translated, err
+}
+
+// atlasStepAction translates what a step block does.
+func atlasStepAction(step *hclsyntax.Block, scope atlasScope, kind AtlasTestKind) (Step, error) {
 	line := step.TypeRange.Start.Line
 	switch step.Type {
 	case "script":
@@ -302,6 +318,8 @@ func atlasTestStep(step *hclsyntax.Block, scope atlasScope, kind AtlasTestKind) 
 		return atlasLogStep(step, scope)
 	case "cleanup":
 		return atlasCleanupStep(step, scope)
+	case "dataset":
+		return atlasDatasetStep(step, scope)
 	case "external":
 		return atlasExternalStep(step, scope)
 	case "migrate":
@@ -350,7 +368,7 @@ func atlasExecStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
 	if err != nil {
 		return Step{}, err
 	}
-	if err := atlasRejectUnknownAttrs(step, scope.filename, "sql", "output", "match", "format"); err != nil {
+	if err := atlasRejectUnknownAttrs(step, scope.filename, "sql", "output", "match", "format", "profile"); err != nil {
 		return Step{}, err
 	}
 	if hasLayout && !hasOutput && !hasMatch {
@@ -433,7 +451,7 @@ func atlasCatchStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
 	if err != nil {
 		return Step{}, err
 	}
-	if err := atlasRejectUnknownAttrs(step, scope.filename, "sql", "error"); err != nil {
+	if err := atlasRejectUnknownAttrs(step, scope.filename, "sql", "error", "profile"); err != nil {
 		return Step{}, err
 	}
 	if hasPattern {
@@ -577,7 +595,7 @@ func atlasMigrateStep(step *hclsyntax.Block, scope atlasScope) (Step, error) {
 	if err != nil {
 		return Step{}, err
 	}
-	if err := atlasRejectUnknownAttrs(step, scope.filename, "to"); err != nil {
+	if err := atlasRejectUnknownAttrs(step, scope.filename, "to", "profile"); err != nil {
 		return Step{}, err
 	}
 	return Step{MigrateTo: to}, nil
@@ -640,7 +658,31 @@ func atlasCheckCaseNames(block *hclsyntax.Block, blockKind AtlasTestKind, filena
 var atlasStepKinds = map[string]bool{
 	"exec": true, "catch": true, "assert": true, "log": true,
 	"cleanup": true, "external": true, "migrate": true,
-	"schema": true, "apply": true, "script": true,
+	"schema": true, "apply": true, "script": true, "dataset": true,
+}
+
+// atlasCheckNested refuses a block a step does not take, and a request for
+// profiling in a case whose kind is not profiled.
+func atlasCheckNested(step *hclsyntax.Block, kind AtlasTestKind, filename string) error {
+	profiled := kind == AtlasTestKindSchema || kind == AtlasTestKindMigrate
+	if step.Type == "dataset" && !profiled {
+		return fmt.Errorf("%s:%d: step \"dataset\" belongs to a `test \"schema\"` or `test \"migrate\"` case, not `test %q`",
+			filename, step.TypeRange.Start.Line, kind)
+	}
+	if attr := step.Body.Attributes["profile"]; attr != nil && atlasProfiledSteps[step.Type] && !profiled {
+		return fmt.Errorf("%s:%d: a `test %q` case is not profiled, and its steps do not take `profile`",
+			filename, attr.NameRange.Start.Line, kind)
+	}
+	for _, nested := range step.Body.Blocks {
+		switch {
+		case nested.Type != "expect" || !atlasProfiledSteps[step.Type]:
+			return fmt.Errorf("%s:%d: unsupported block %q inside %q", filename, nested.TypeRange.Start.Line, nested.Type, step.Type)
+		case !profiled:
+			return fmt.Errorf("%s:%d: a `test %q` case is not profiled, and its steps do not take `expect`",
+				filename, nested.TypeRange.Start.Line, kind)
+		}
+	}
+	return nil
 }
 
 func atlasRejectNested(block *hclsyntax.Block, filename string) error {
@@ -649,4 +691,17 @@ func atlasRejectNested(block *hclsyntax.Block, filename string) error {
 	}
 	first := block.Body.Blocks[0]
 	return fmt.Errorf("%s:%d: unsupported block %q inside %q", filename, first.TypeRange.Start.Line, first.Type, block.Type)
+}
+
+// atlasReadFileScope adds the top-level blocks that cases refer to. source is the
+// text body was parsed from, and dir holds the test file.
+func atlasReadFileScope(body *hclsyntax.Body, source []byte, scope atlasScope, dir string) (atlasScope, error) {
+	var err error
+	if scope.expectations, err = atlasExpectations(body, scope); err != nil {
+		return atlasScope{}, err
+	}
+	if scope.datasets, err = atlasDatasets(body, scope, source, dir); err != nil {
+		return atlasScope{}, err
+	}
+	return scope, nil
 }

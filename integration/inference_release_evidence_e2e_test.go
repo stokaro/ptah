@@ -69,7 +69,7 @@ func assertReleaseRoundTrips(
 	c.Assert(err, qt.IsNil)
 
 	result, err := embedrelease.Publish(ctx, repository+":release", record,
-		embedrelease.PublishOptions{Tags: []string{"release"}, PlainHTTP: true})
+		embedrelease.PublishOptions{PlainHTTP: true})
 	c.Assert(err, qt.IsNil)
 
 	pulled := pullRecord(c, ctx, repository+"@"+result.Descriptor.Digest.String(),
@@ -118,9 +118,8 @@ func assertVerificationIsFoundFromTheRelease(
 	record, err := embedrelease.NewVerificationRecord(verification)
 	c.Assert(err, qt.IsNil)
 
-	subject := release.Descriptor
-	_, err = embedrelease.Publish(ctx, repository, record,
-		embedrelease.PublishOptions{Subject: &subject, PlainHTTP: true})
+	_, err = embedrelease.Attach(ctx, repository+"@"+release.Descriptor.Digest.String(), record,
+		embedrelease.PublishOptions{PlainHTTP: true})
 	c.Assert(err, qt.IsNil)
 
 	// Found from the release rather than by a name somebody had to keep.

@@ -192,6 +192,7 @@ func TestInferenceCanonicalPostgreSQLTextE2E(t *testing.T) {
 	prepareAndBackfill(c, ctx, path, tokyo, cliRunID)
 	_, err = db.ExecContext(ctx, `UPDATE articles SET body = '3 days', updated_at = '2026-02-02 10:11:12+00'`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup", "--spec", path, "--db-url", utc, "--run-id", cliRunID)
 	runInference(c, ctx, "verify", "--spec", path, "--db-url", tokyo, "--run-id", cliRunID)
 }
@@ -257,6 +258,7 @@ func TestInferenceRenamedKeyKeepsItsFreshVectorE2E(t *testing.T) {
 			prepareAndBackfill(c, ctx, path, address, cliRunID)
 			_, err = db.ExecContext(ctx, `UPDATE articles SET id = 1.00, title = 'new', updated_at = '2026-01-02T00:00:00Z'`)
 			c.Assert(err, qt.IsNil)
+			settleChanges(c, ctx, db)
 			runInference(c, ctx, "catchup", "--spec", path, "--db-url", address, "--run-id", cliRunID)
 			var key string
 			c.Assert(db.QueryRowContext(ctx, "SELECT id::text FROM "+test.table+" WHERE embedding IS NOT NULL").Scan(&key), qt.IsNil)

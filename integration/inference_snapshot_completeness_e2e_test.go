@@ -83,6 +83,7 @@ func TestInferenceSnapshotCompletenessIsMeasuredE2E(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	runInference(c, ctx, "backfill",
 		"--spec", specPath, "--db-url", dbName, "--run-id", cliRunID, "--batch-rows", "10")
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbName, "--run-id", cliRunID, "--batch-rows", "10")
 	c.Assert(runInference(c, ctx, "verify",
@@ -121,6 +122,7 @@ func TestInferenceRowsAfterAFinishedWalkAreNotTheBackfillsE2E(t *testing.T) {
 		`INSERT INTO articles (id, title, body, updated_at)
 			VALUES (4, 'Fourth', 'about shipping', '8')`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbName, "--run-id", cliRunID, "--batch-rows", "10")
 

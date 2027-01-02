@@ -52,6 +52,11 @@ type generatedColumn struct {
 	stream   *rand.Rand
 	nullRate float64
 	value    func(int) (string, error)
+	// write fills the column from the columns it reads, and column is its
+	// shape.
+	write  func(GeneratedRow) (sql.NullString, error)
+	reads  []string
+	column Column
 }
 
 // generate builds the rows of a generated table, except reference values.
@@ -60,6 +65,10 @@ type generatedColumn struct {
 func (t *plannedTable) generate(seed int64) error {
 	spec := t.source.spec.Generate
 	t.record = TableRecord{Table: t.shape.Name, Source: "generate", RowsRead: spec.Rows}
+	order, err := evaluationOrder(spec.Columns)
+	if err != nil {
+		return err
+	}
 	generators := make([]generatedColumn, 0, len(spec.Columns))
 	for index, columnSpec := range spec.Columns {
 		t.columns = append(t.columns, columnSpec.Column)
@@ -77,19 +86,35 @@ func (t *plannedTable) generate(seed int64) error {
 			generators = append(generators, generatedColumn{})
 			continue
 		}
+		if columnSpec.expression != nil {
+			generators = append(generators, generatedColumn{
+				name: columnSpec.Column, stream: stream, column: column,
+				write: columnSpec.expression.Writer(), reads: columnSpec.expression.Reads,
+			})
+			continue
+		}
 		value, err := valueGenerator(columnSpec, column, stream)
 		if err != nil {
 			return fmt.Errorf("column %s: %w", columnSpec.Column, err)
 		}
 		generators = append(generators, generatedColumn{
-			name: columnSpec.Column, stream: stream, nullRate: columnSpec.NullRate, value: value,
+			name: columnSpec.Column, stream: stream, nullRate: columnSpec.NullRate, value: value, column: column,
 		})
 	}
 	t.rows = make([]row, 0, spec.Rows)
 	values := make([]sql.NullString, len(generators))
 	for i := range spec.Rows {
-		for index, generator := range generators {
+		for _, index := range order {
+			generator := generators[index]
 			values[index] = sql.NullString{}
+			if generator.write != nil {
+				value, err := generator.evaluate(i, generators, values)
+				if err != nil {
+					return fmt.Errorf("column %s: generated row %d: %w", generator.name, i+1, err)
+				}
+				values[index] = value
+				continue
+			}
 			if generator.value == nil || generator.nullRate > 0 && generator.stream.Float64() < generator.nullRate {
 				continue
 			}
@@ -102,6 +127,17 @@ func (t *plannedTable) generate(seed int64) error {
 		t.rows = append(t.rows, packRow(values))
 	}
 	return nil
+}
+
+// evaluate writes the column of row i from the columns its expression reads,
+// which the evaluation order has filled.
+func (g generatedColumn) evaluate(i int, generators []generatedColumn, values []sql.NullString) (sql.NullString, error) {
+	row := GeneratedRow{Index: i, Column: g.column, Random: g.stream, Values: make(map[string]RowValue, len(g.reads))}
+	for _, name := range g.reads {
+		index := slices.IndexFunc(generators, func(other generatedColumn) bool { return other.name == name })
+		row.Values[name] = RowValue{Column: generators[index].column, Value: values[index]}
+	}
+	return g.write(row)
 }
 
 // valueGenerator returns the function that writes row i of a column, or
@@ -159,6 +195,13 @@ func normalValue(value float64, column Column) (string, error) {
 	}
 	return text, nil
 }
+
+// FormatNumber writes a number the way a generated numeric column stores it, so
+// the server has nothing to round.
+func FormatNumber(value float64, column Column) string { return formatNumeric(value, column) }
+
+// RandomUUID is a version 4 UUID drawn from stream.
+func RandomUUID(stream *rand.Rand) string { return uuidValue(stream) }
 
 // formatNumeric writes a generated number as the column stores it: with the
 // scale of a numeric column that sets one, so the server has nothing to

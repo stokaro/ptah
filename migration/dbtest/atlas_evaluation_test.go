@@ -358,7 +358,7 @@ func TestParseAtlasTestCases_EvaluationRefusals_FailurePath(t *testing.T) {
 		{
 			name:     "an unsupported top-level block",
 			document: "locals {\n  x = 1\n}\n",
-			want:     ".*only `test` and `variable` blocks are supported.*",
+			want:     ".*only `test`, `variable`, `dataset` and `expect` blocks are supported.*",
 		},
 	}
 

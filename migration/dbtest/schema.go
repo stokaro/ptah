@@ -132,7 +132,11 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 			return nil, err
 		}
 	}
+	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
+		return nil, err
+	}
+	if err := refuseUnservedWorkload(ctx, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
 	datasets, datasetEngine, err := openDatasets(ctx, opts.DBURL, opts.Cases)
@@ -177,6 +181,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 		r := &runner{shape: opts.Shape,
 			runtime:       opts.Runtime,
 			conn:          target.conn,
+			url:           target.url,
 			desiredSchema: schema,
 			seedDir:       opts.SeedDir,
 			resolveSchema: opts.ResolveSchema,

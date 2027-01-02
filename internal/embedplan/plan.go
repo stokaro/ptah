@@ -68,8 +68,6 @@ type Inputs struct {
 	// Refusals are reasons the target database cannot run the specification
 	// at all, each naming what is missing. Every one is a blocker.
 	Refusals []string
-	// Permissions are what the caller holds.
-	Permissions map[string]bool
 }
 
 // Step is one thing the plan would do.
@@ -216,9 +214,6 @@ func planCapabilities(plan *Plan, inputs Inputs) {
 				"under the index method the specification names, so the index cannot be built")
 	}
 	plan.Blockers = append(plan.Blockers, inputs.Refusals...)
-	if !inputs.Permissions["inference:plan"] {
-		plan.Blockers = append(plan.Blockers, "the caller does not hold inference:plan")
-	}
 }
 
 // planSteps lays out what would happen.

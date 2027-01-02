@@ -41,10 +41,6 @@ type BatchOutcome struct {
 	// on disk", and only the caller that wrote it knows.
 	TargetCommitted  bool
 	DeletesCommitted bool
-	// Unreconciled reports a result the caller could not decide about -- a
-	// provider request whose answer never arrived, a write whose outcome is
-	// unknown. A batch carrying one is not complete.
-	Unreconciled bool
 }
 
 // AddUsage counts the tokens the provider reported for outcome. A checkpoint
@@ -60,8 +56,9 @@ func (r *Run) AddUsage(outcome BatchOutcome) {
 
 // Checkpoint records one completed batch and moves the resume point.
 //
-// A batch is complete only when every target write is committed, every
-// tombstone is committed, and nothing is left unreconciled. The order matters
+// A batch is complete only when every target write and every tombstone is
+// committed. A provider request without an answer and a write with an unknown
+// outcome end the pass with an error before this is reached. The order matters
 // and it is the reason this refuses rather than trusts: a checkpoint written
 // before its writes would move the cursor past rows that were never embedded,
 // and the run would resume after them -- leaving a permanent hole that only a
@@ -102,15 +99,13 @@ func (r *Run) Checkpoint(token int64, outcome BatchOutcome) error {
 	return nil
 }
 
-// checkpointReady states the three preconditions.
+// checkpointReady states the preconditions.
 func checkpointReady(outcome BatchOutcome) error {
 	switch {
 	case !outcome.TargetCommitted:
 		return fmt.Errorf("%w: the batch's target writes are not committed", ErrCheckpoint)
 	case !outcome.DeletesCommitted:
 		return fmt.Errorf("%w: the batch's tombstones are not committed", ErrCheckpoint)
-	case outcome.Unreconciled:
-		return fmt.Errorf("%w: the batch carries a result that was never reconciled", ErrCheckpoint)
 	case len(outcome.Cursor) == 0 && outcome.CatchUpWatermark == "":
 		// One or the other, not both: a backfill batch names a key and a
 		// catch-up batch names a transaction, and a batch that names neither

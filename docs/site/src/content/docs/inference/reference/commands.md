@@ -166,7 +166,8 @@ prints it and publishes or writes any requested record, then exits with `2`.
 | `--plain-http` | Allow an unencrypted connection to a trusted local registry |
 
 The plan resolves tables against the database and reports the measured
-`target.active_generation`. A database without run state has no active
+`target.active_generation`. It names the extensions the target needs as
+`target.required_extensions`. A database without run state has no active
 generation. Release evidence names the measured predecessor in `replaces`.
 If the desired generation is already active, the plan lists no replacement
 or retirement. With `own_table` it plans a separate target. Catch-up and
@@ -240,15 +241,17 @@ interruption and it continues from its checkpoint.
 | --- | --- |
 | `--batch-rows` | Source rows read in one query, which bounds how long a cancellation waits |
 | `--batch-inputs` | Inputs sent to the provider in one request |
+| `--batch-bytes` | Largest total size in bytes of the inputs in one request. No limit by default |
 | `--provider-timeout` | How long one provider request may take |
 
 ## `catchup`
 
-Processes the source changes made since the boundary. Run it until it reports
-nothing left.
+Processes the source changes made since the boundary. Run it until it reports no
+changed rows and no waiting change. `--format json` prints the same report as a
+document.
 
-Takes the flags `backfill` takes, and `--maintain-for` besides. Refused against
-a consistency mode that records nothing, rather than reported as success. A YDB
+Takes the flags `backfill` takes, and `--maintain-for` and `--format` besides.
+Refused against a consistency mode that records nothing, rather than reported as success. A YDB
 generation has no catch-up to run: the only mode it takes is `immutable`.
 
 It also removes the events every usable live feeder reading that source has passed, so the
@@ -430,6 +433,7 @@ and detail for a failure.
 | Flag | Meaning |
 | --- | --- |
 | `--format` | `text` or `json` |
+| `--events` | Newest audit events to show, 20 by default. `0` shows none |
 | `--require-ready` | Return 1 unless the generation is verified and ready to cut over |
 
 The JSON report includes the build platform, Ptah version and policy digest.
@@ -441,6 +445,10 @@ checkpoint and the run counts any token usage the provider reported.
 The verification, cutover plan and approval references identify the
 measurement, plan and approval by digest. An absent approval leaves its
 reference empty.
+
+The report ends with the run's [audit
+trail](../run-status-and-findings/#the-audit-trail). JSON has the same entries in
+`events`.
 
 `active_pointer` identifies the generation serving the target now.
 `rollback_eligible` checks the previous generation against the maintenance

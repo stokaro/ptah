@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedgen"
+	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
 	"ptah.run/internal/embedverify"
 	"ptah.run/internal/providerpage"
@@ -51,14 +52,14 @@ func (b *Backend) TargetColumnExists(ctx context.Context, spec embedgen.Spec) (b
 
 // ReadStructure reads back the column and index a generation's verification
 // is measured against.
-func (b *Backend) ReadStructure(ctx context.Context, spec embedgen.Spec, activePointer string) (embedverify.Structure, error) {
+func (b *Backend) ReadStructure(ctx context.Context, spec embedgen.Spec) (embedverify.Structure, error) {
 	structure, err := b.specStructure(ctx, spec)
 	if err != nil {
-		return embedverify.Structure{ActivePointer: activePointer}, err
+		return embedverify.Structure{}, err
 	}
 	return embedverify.Structure{
-		ActivePointer: activePointer, ExtensionPresent: structure.GetVectorSupport(),
-		ColumnExists: structure.GetColumnExists(), ColumnType: structure.GetColumnType(), Dimension: int(structure.GetDimension()),
+		ExtensionPresent: structure.GetVectorSupport(),
+		ColumnExists:     structure.GetColumnExists(), ColumnType: structure.GetColumnType(), Dimension: int(structure.GetDimension()),
 		IndexExists: structure.GetIndexExists(), IndexValid: structure.GetIndexValid(),
 		IndexMethod: structure.GetIndexMethod(), OperatorClass: structure.GetIndexOperator(),
 	}, nil
@@ -227,7 +228,8 @@ func (b *Backend) RetireGeneration(
 			return embedbackend.Retirement{}, err
 		}
 		after, err := b.store.decide(ctx, everything(), "retire generation "+identity, func(memory *embedstore.Memory) error {
-			_, err := memory.RetireGeneration(ctx, identity, expectedPointer)
+			var err error
+			retirement.Runs, err = completeRuns(ctx, memory, identity, expectedPointer)
 			return err
 		})
 		if err != nil {
@@ -250,10 +252,33 @@ func (b *Backend) RetireGeneration(
 		SessionId: b.session.ID, RequestId: requestID(), Location: locationOf(registered), Storage: storage,
 	})
 	if err := writeError("drop the storage of generation "+identity, result, err); err != nil {
-		return embedbackend.Retirement{}, fmt.Errorf(
+		return retirement, fmt.Errorf(
 			"generation %s is recorded as retired, and dropping its storage failed; run retire again to finish: %w", identity, err)
 	}
 	return retirement, nil
+}
+
+// completeRuns retires a generation in memory and returns each of its runs with
+// the phase it came from.
+func completeRuns(
+	ctx context.Context, memory *embedstore.Memory, identity string, expectedPointer embedstore.Pointer,
+) ([]embedrun.Transition, error) {
+	before, err := memory.RunsForGeneration(ctx, identity)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := memory.RetireGeneration(ctx, identity, expectedPointer); err != nil {
+		return nil, err
+	}
+	completed := make([]embedrun.Transition, 0, len(before))
+	for _, run := range before {
+		stored, err := memory.Run(ctx, run.ID)
+		if err != nil {
+			return nil, err
+		}
+		completed = append(completed, embedrun.Transition{From: run.Phase, Run: stored})
+	}
+	return completed, nil
 }
 
 // revalidateArtifacts refuses a retirement whose approved row count or index

@@ -59,8 +59,29 @@ Run it repeatedly to reduce the backlog. A pass with no work looks like this.
 caught up to transaction 8842: 0 changed rows, 0 tombstoned
 ```
 
-The counts cover this pass only. A transaction can commit another change
-as soon as the pass finishes. Even when Ptah embeds faster than the application
+The counts cover this pass only. If a pass leaves committed changes, it says so:
+
+```text
+caught up to transaction 8842: 0 changed rows, 0 tombstoned
+  - 1 committed change(s) wait for an older transaction that is still open on the server; run catchup again after it ends
+```
+
+A pass reads changes up to the oldest open transaction. That transaction can
+belong to another application or another database on the same server. To find it,
+list the sessions that hold a transaction identity, oldest first:
+
+```sql
+SELECT pid, datname, usename, state, xact_start, query
+FROM pg_stat_activity
+WHERE backend_xid IS NOT NULL
+ORDER BY age(backend_xid) DESC;
+```
+
+For a script, `--format json` prints the same counts. `waiting_changes` is the
+number of committed changes the pass left, and `held_changes` is the part that an
+open transaction holds.
+
+A transaction can commit another change as soon as the pass finishes. Even when Ptah embeds faster than the application
 writes, the backlog can grow again before cutover.
 
 ## What happens to deletions
@@ -99,7 +120,8 @@ Pause inserts, deletes and updates to watched columns. Wait for in-flight
 writers to finish. Stop scheduled `catchup` jobs for this run and keep writes
 paused until cutover succeeds. Reads can continue.
 
-1. Run `catchup` again until it reports no work. Run `verify` and resolve any
+1. Run `catchup` again until it reports no changed rows and no waiting change.
+   Run `verify` and resolve any
    findings. Cutover checks the outbox again and refuses pending changes.
    It does not process them.
 2. Run `cutover` without `--approve`. If approval is optional, this can move

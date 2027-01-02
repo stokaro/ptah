@@ -348,11 +348,17 @@ func (s *Store) AbandonRun(ctx context.Context, id, reason string) (embedrun.Run
 }
 
 // ReachPhase records that a run has got as far as a phase.
-func (s *Store) ReachPhase(ctx context.Context, runID string, to embedrun.Phase) error {
+func (s *Store) ReachPhase(ctx context.Context, runID string, to embedrun.Phase) (embedrun.Transition, error) {
+	var change embedrun.Transition
 	_, err := s.decide(ctx, oneRun(runID), "record phase "+string(to)+" on run "+runID, func(memory *embedstore.Memory) error {
-		return memory.ReachPhase(ctx, runID, to)
+		var err error
+		change, err = memory.ReachPhase(ctx, runID, to)
+		return err
 	})
-	return err
+	if err != nil {
+		return embedrun.Transition{}, err
+	}
+	return change, nil
 }
 
 // AppendEvent records what happened. The provider gives the event the run's
@@ -367,8 +373,10 @@ func (s *Store) AppendEvent(ctx context.Context, event embedrun.Event) error {
 	return writeError("append an event to run "+event.RunID, result, err)
 }
 
-// Events reads a run's history in order, a page at a time.
-func (s *Store) Events(ctx context.Context, runID string) ([]embedrun.Event, error) {
+// Events reads the newest events of a run's history, oldest first. The contract
+// pages forward from the first event, so a bounded read still walks the whole
+// history and keeps only its end.
+func (s *Store) Events(ctx context.Context, runID string, newest int) ([]embedrun.Event, error) {
 	events := make([]embedrun.Event, 0)
 	after := int64(0)
 	for {
@@ -384,6 +392,9 @@ func (s *Store) Events(ctx context.Context, runID string) ([]embedrun.Event, err
 		for _, record := range page.GetEvents() {
 			events = append(events, eventOf(record))
 			after = record.GetSequence()
+		}
+		if newest > 0 && len(events) > newest {
+			events = slices.Clone(events[len(events)-newest:])
 		}
 		if page.GetComplete() {
 			return events, nil
@@ -421,9 +432,11 @@ func (s *Store) MovePointer(ctx context.Context, pointer embedstore.Pointer, exp
 func (s *Store) MovePointerWithMaintenance(
 	ctx context.Context, pointer embedstore.Pointer, expectedActive, requiredRunID string, stabilizeFor time.Duration,
 ) (embedstore.CutoverMove, error) {
+	var decided embedstore.CutoverMove
 	after, err := s.decide(ctx, everything(), "cut over "+embedstore.QualifiedName(pointer.TargetSchema, pointer.TargetTable),
 		func(memory *embedstore.Memory) error {
-			_, err := memory.MovePointerWithMaintenance(ctx, pointer, expectedActive, requiredRunID, stabilizeFor)
+			var err error
+			decided, err = memory.MovePointerWithMaintenance(ctx, pointer, expectedActive, requiredRunID, stabilizeFor)
 			return err
 		})
 	if err != nil {
@@ -432,7 +445,9 @@ func (s *Store) MovePointerWithMaintenance(
 	// The answer is read off the records as stored. The decision set the
 	// previous generation's window to the one it answers, so the stored window
 	// is that answer at the engine's precision.
-	move := embedstore.CutoverMove{CutOverAt: pointerIn(after, pointer.TargetSchema, pointer.TargetTable).CutOverAt}
+	move := embedstore.CutoverMove{
+		CutOverAt: pointerIn(after, pointer.TargetSchema, pointer.TargetTable).CutOverAt, Runs: decided.Runs,
+	}
 	if pointer.Previous == "" {
 		return move, nil
 	}
@@ -448,14 +463,18 @@ func (s *Store) MovePointerWithMaintenance(
 // the displaced generation's runs, in one compare-and-write.
 func (s *Store) MovePointerWithRollback(
 	ctx context.Context, pointer embedstore.Pointer, expectedActive string, expectedMaintainedUntil, eligibilityNotAfter time.Time,
-) (time.Time, error) {
+) (embedstore.CutoverMove, error) {
+	var decided embedstore.CutoverMove
 	after, err := s.decide(ctx, everything(), "roll back "+embedstore.QualifiedName(pointer.TargetSchema, pointer.TargetTable),
 		func(memory *embedstore.Memory) error {
-			_, err := memory.MovePointerWithRollback(ctx, pointer, expectedActive, expectedMaintainedUntil, eligibilityNotAfter)
+			var err error
+			decided, err = memory.MovePointerWithRollback(ctx, pointer, expectedActive, expectedMaintainedUntil, eligibilityNotAfter)
 			return err
 		})
 	if err != nil {
-		return time.Time{}, err
+		return embedstore.CutoverMove{}, err
 	}
-	return pointerIn(after, pointer.TargetSchema, pointer.TargetTable).CutOverAt, nil
+	return embedstore.CutoverMove{
+		CutOverAt: pointerIn(after, pointer.TargetSchema, pointer.TargetTable).CutOverAt, Runs: decided.Runs,
+	}, nil
 }

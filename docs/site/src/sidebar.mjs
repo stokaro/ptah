@@ -357,6 +357,7 @@ export const sidebar = [
           { slug: 'reference/command-flags' },
           { slug: 'reference/extension-variables' },
           { slug: 'reference/test-cases' },
+          { slug: 'reference/test-datasets' },
         ],
       },
       {

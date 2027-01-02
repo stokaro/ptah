@@ -258,10 +258,11 @@ func assertMaintainingAGenerationKeepsItAWayBack(
 	drifted, err := runInferenceExpectingFailure(c, ctx, "rollback",
 		"--spec", specPath, "--db-url", dbURL, "--to", generation, "--window", "24h")
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(drifted, qt.Contains, "rows are stale and this policy allows 0")
+	c.Assert(drifted, qt.Contains, "rows are stale, and a rollback needs a generation that matches the source")
 	c.Assert(drifted, qt.Contains, "no longer maintained")
 
 	// One catch-up, with the window moving alongside it.
+	settleChanges(c, ctx, db)
 	output := runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID,
 		"--batch-rows", "10", "--maintain-for", "1h")
@@ -305,6 +306,7 @@ func assertASkipIsNotAGapAndAGapIsNotASkip(
 	c.Helper()
 	// Bring the generation back up to date after the drift above, so the only
 	// thing either step below changes is coverage.
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 	makeTheGenerationAWayBack(c, ctx, db, generation)
@@ -317,6 +319,7 @@ func assertASkipIsNotAGapAndAGapIsNotASkip(
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO articles (id, title, body, updated_at) VALUES (77, '', '', '30')`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 	makeTheGenerationAWayBack(c, ctx, db, generation)
@@ -335,7 +338,7 @@ func assertASkipIsNotAGapAndAGapIsNotASkip(
 		"--spec", specPath, "--db-url", dbURL, "--to", generation, "--window", "24h")
 
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(output, qt.Contains, "1 rows are missing and this policy allows 0")
+	c.Assert(output, qt.Contains, "1 rows are missing, and a rollback needs a generation that matches the source")
 }
 
 // makeTheGenerationAWayBack puts the generation where a rollback would return
@@ -392,7 +395,7 @@ func assertADriftedGenerationIsNotAWayBack(
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(output, qt.Contains, "rollback refused")
-	c.Assert(output, qt.Contains, "1 rows are stale and this policy allows 0")
+	c.Assert(output, qt.Contains, "1 rows are stale, and a rollback needs a generation that matches the source")
 }
 
 // assertNoWindowIsAskedForMeansNoWindow is the flag's other answer, over a
@@ -754,6 +757,7 @@ func assertACutoverIsRefusedWhenSomebodyElseMovedThePointer(
 ) {
 	c.Helper()
 	// Catch up first, so the only thing left to refuse is the pointer.
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 
@@ -1131,6 +1135,7 @@ func assertPlanSaysWhatItKnows(c *qt.C, ctx context.Context, specPath, dbURL str
 
 	c.Assert(output, qt.Contains, "source.estimated_rows = 3 (measured)")
 	c.Assert(output, qt.Contains, "target.capability.vector_type = true (measured)")
+	c.Assert(output, qt.Contains, "target.required_extensions = vector (measured)")
 	c.Assert(output, qt.Contains, "[backfill] embed 3 in-scope source rows")
 	c.Assert(output, qt.Contains, "Consistency mode: outbox")
 	// Three documentation pages say the plan reports this, and for a while
@@ -1298,6 +1303,7 @@ func assertCatchUpProcessesWhatChanged(
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
 
+	settleChanges(c, ctx, db)
 	output := runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 
@@ -1475,8 +1481,9 @@ func assertResumeReturnsItToRunning(c *qt.C, ctx context.Context, specPath, dbUR
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID)
 	c.Assert(output, qt.Contains, "resumed run "+cliRunID)
 
+	// Without the audit trail, which keeps the pause and its reason.
 	status := runInference(c, ctx, "status",
-		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID)
+		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--events", "0")
 	c.Assert(status, qt.Not(qt.Contains), "paused")
 	// And the reason goes with it. This asserts what an operator SEES: status
 	// prints a reason for a paused run, so a resumed one shows none either way.
@@ -1631,6 +1638,27 @@ func assertRollbackIsRefusedWithoutEvidence(
 		`UPDATE ptah_embedding_pointer SET previous_generation = NULL
 		 WHERE target_schema = 'public' AND target_table = 'articles'`)
 	c.Assert(err, qt.IsNil)
+}
+
+// settleChanges waits until every transaction that began before this call has
+// ended, so the next read of an outbox sees every change committed so far.
+//
+// A catch-up stops at the oldest transaction open on the server, and that one
+// can belong to an autovacuum worker or to another database. Without this wait a
+// test that changes a row and catches up fails whenever such a transaction
+// overlaps it.
+func settleChanges(c *qt.C, ctx context.Context, db *sql.DB) {
+	c.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var own uint64
+	c.Assert(db.QueryRowContext(ctx, `SELECT pg_current_xact_id()::text::bigint`).Scan(&own), qt.IsNil)
+	settled := false
+	for !settled {
+		err := db.QueryRowContext(ctx,
+			`SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint > $1 FROM pg_sleep(0.02)`, own).Scan(&settled)
+		c.Assert(err, qt.IsNil, qt.Commentf("transaction %d or an older one did not end", own))
+	}
 }
 
 // runInference runs one verb and requires it to succeed.

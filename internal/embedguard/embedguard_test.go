@@ -151,7 +151,6 @@ var hatched = []string{
 	"ptah.run/internal/embedrpc.PrepareRun",
 	"ptah.run/internal/embedrpc.QueryParameters",
 	"ptah.run/internal/embedrpc.ReadStructure",
-	"ptah.run/internal/embedrpc.RunsForGeneration",
 	"ptah.run/internal/embedrpc.Scan",
 	"ptah.run/internal/embedrpc.Search",
 	"ptah.run/internal/embedrpc.VerificationCorpus",

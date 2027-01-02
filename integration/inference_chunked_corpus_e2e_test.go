@@ -168,6 +168,7 @@ func TestInferenceAShorterRowLosesItsSurplusChunksE2E(t *testing.T) {
 	_, err := db.ExecContext(ctx,
 		`UPDATE articles SET body = 'short', updated_at = '8' WHERE id = 1`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", "shrink")
 
 	after := chunksOfKey(c, ctx, db, 1)

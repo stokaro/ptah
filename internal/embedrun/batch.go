@@ -4,21 +4,17 @@ import "fmt"
 
 // BatchBounds are the limits a batch has to respect at once.
 //
-// They come from four different places and none of them is negotiable: the
-// provider's own limits, the memory of the process assembling the request, and
-// the operator's wish to be able to stop. A batch sized by one of them alone
-// fails against the others, so the size is the smallest answer they all permit
-// (stokaro/ptah#2068).
+// They come from different places and none of them is negotiable: the provider's
+// own limits and the operator's wish to be able to stop. A batch sized by one of
+// them alone fails against the others, so the size is the smallest answer they
+// all permit (stokaro/ptah#2068).
 type BatchBounds struct {
 	// MaxInputs is the provider's limit on inputs per request. Zero means the
 	// provider does not batch, which is one input per request.
 	MaxInputs int
-	// MaxBytes is the provider's limit on the total bytes of one request. Zero
-	// means unbounded.
+	// MaxBytes is the provider's limit on the total bytes of the inputs in one
+	// request. Zero means unbounded.
 	MaxBytes int
-	// MaxLocalBytes bounds what this process assembles in memory at once. Zero
-	// means unbounded.
-	MaxLocalBytes int
 	// MaxRows bounds the rows read from the source in one query, which is what
 	// keeps a scan responsive to cancellation: a batch that takes a minute
 	// cannot be stopped in less than a minute.
@@ -107,8 +103,6 @@ func (b BatchBounds) fits(batch Batch, size int) bool {
 		return false
 	case b.MaxBytes > 0 && batch.Bytes+size > b.MaxBytes:
 		return false
-	case b.MaxLocalBytes > 0 && batch.Bytes+size > b.MaxLocalBytes:
-		return false
 	default:
 		return true
 	}
@@ -121,19 +115,15 @@ func (b BatchBounds) fits(batch Batch, size int) bool {
 // the canonicalization and the hash. The specification's own truncation policy
 // is what should have caught it, and saying so names the fix.
 func (b BatchBounds) validate(rows []BatchRow) error {
-	bound := b.MaxBytes
-	if b.MaxLocalBytes > 0 && (bound == 0 || b.MaxLocalBytes < bound) {
-		bound = b.MaxLocalBytes
-	}
-	if bound <= 0 {
+	if b.MaxBytes <= 0 {
 		return nil
 	}
 	for _, row := range rows {
-		if !row.Skipped && len(row.Input) > bound {
+		if !row.Skipped && len(row.Input) > b.MaxBytes {
 			return fmt.Errorf(
 				"batch assembly: the input for key %v is %d bytes and no batch may exceed %d; "+
-					"set the specification's max input bytes and truncation policy",
-				row.Key, len(row.Input), bound)
+					"raise the limit, or set the specification's max input bytes and truncation policy",
+				row.Key, len(row.Input), b.MaxBytes)
 		}
 	}
 	return nil

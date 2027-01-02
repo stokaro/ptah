@@ -391,6 +391,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--batch-bytes` | `int` | `0` | `PTAH_BATCH_BYTES` | — |
 | `--batch-inputs` | `int` | `32` | `PTAH_BATCH_INPUTS` | — |
 | `--batch-rows` | `int` | `200` | `PTAH_BATCH_ROWS` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
@@ -411,9 +412,11 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--batch-bytes` | `int` | `0` | `PTAH_BATCH_BYTES` | — |
 | `--batch-inputs` | `int` | `32` | `PTAH_BATCH_INPUTS` | — |
 | `--batch-rows` | `int` | `200` | `PTAH_BATCH_ROWS` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
+| `--format` | `string` | `text` | — | — |
 | `--maintain-for` | `duration` | `0s` | `PTAH_MAINTAIN_FOR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -656,6 +659,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
+| `--events` | `int` | `20` | `PTAH_STATUS_EVENTS` | — |
 | `--format` | `string` | `text` | — | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |

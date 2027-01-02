@@ -109,6 +109,7 @@ func assertAFailedReinstallKeepsTheLiveCapture(
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO articles (id, title, body, updated_at) VALUES (51, 'before', 'body', '1')`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	start, err := outbox.Horizon(ctx)
 	c.Assert(err, qt.IsNil)
 
@@ -127,6 +128,7 @@ func assertAFailedReinstallKeepsTheLiveCapture(
 	_, err = db.ExecContext(ctx,
 		`UPDATE articles SET title = 'after' WHERE id = 51`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	events, _, err := outbox.Since(ctx, embedcatchup.AtTransaction(start), 100)
 	c.Assert(err, qt.IsNil)
 	updates := eventsForKey(events, "51")
@@ -152,6 +154,7 @@ func assertAPageCutInsideATransactionResumesInsideIt(
 	c *qt.C, ctx context.Context, db *sql.DB, outbox *embedpg.Outbox,
 ) {
 	c.Helper()
+	settleChanges(c, ctx, db)
 	start, err := outbox.Horizon(ctx)
 	c.Assert(err, qt.IsNil)
 
@@ -165,6 +168,7 @@ func assertAPageCutInsideATransactionResumesInsideIt(
 	c.Assert(transaction.Commit(), qt.IsNil)
 
 	from := embedcatchup.AtTransaction(start)
+	settleChanges(c, ctx, db)
 	first, _, err := outbox.Since(ctx, from, 4)
 	c.Assert(err, qt.IsNil)
 	c.Assert(first, qt.HasLen, 4)
@@ -269,6 +273,7 @@ func assertTheSequenceOrdersAndTheTransactionOnlyBounds(
 	c.Assert(err, qt.IsNil)
 	c.Assert(first.Commit(), qt.IsNil)
 
+	settleChanges(c, ctx, db)
 	events, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 200)
 	c.Assert(err, qt.IsNil)
 	aboutSeven := eventsForKey(events, "7")
@@ -342,6 +347,7 @@ func assertEveryOperationIsCaptured(
 	c *qt.C, ctx context.Context, db *sql.DB, outbox *embedpg.Outbox,
 ) {
 	c.Helper()
+	settleChanges(c, ctx, db)
 	start, err := outbox.Horizon(ctx)
 	c.Assert(err, qt.IsNil)
 	statements := []string{
@@ -354,6 +360,7 @@ func assertEveryOperationIsCaptured(
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
 
+	settleChanges(c, ctx, db)
 	events, horizon, err := outbox.Since(ctx, embedcatchup.AtTransaction(start), 100)
 
 	c.Assert(err, qt.IsNil)
@@ -398,6 +405,7 @@ func assertAWriteToTheGenerationsOwnColumnsIsNotAChange(
 		_, err := db.ExecContext(ctx, statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
+	settleChanges(c, ctx, db)
 	before, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 200)
 	c.Assert(err, qt.IsNil)
 
@@ -406,6 +414,7 @@ func assertAWriteToTheGenerationsOwnColumnsIsNotAChange(
 	_, err = db.ExecContext(ctx, `UPDATE articles SET unrelated_note = 'a note' WHERE id = 4`)
 	c.Assert(err, qt.IsNil)
 
+	settleChanges(c, ctx, db)
 	quiet, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 200)
 	c.Assert(err, qt.IsNil)
 	c.Assert(quiet, qt.HasLen, len(before))
@@ -413,6 +422,7 @@ func assertAWriteToTheGenerationsOwnColumnsIsNotAChange(
 	// The control: a column the generation reads.
 	_, err = db.ExecContext(ctx, `UPDATE articles SET body = 'text again' WHERE id = 4`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	loud, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 200)
 	c.Assert(err, qt.IsNil)
 	c.Assert(loud, qt.HasLen, len(before)+1)
@@ -421,6 +431,7 @@ func assertAWriteToTheGenerationsOwnColumnsIsNotAChange(
 	// record is out of date.
 	_, err = db.ExecContext(ctx, `UPDATE articles SET updated_at = '99' WHERE id = 4`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	versioned, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 200)
 	c.Assert(err, qt.IsNil)
 	c.Assert(versioned, qt.HasLen, len(before)+2)
@@ -435,6 +446,7 @@ func assertARolledBackChangeLeavesNoEvent(
 	c *qt.C, ctx context.Context, db *sql.DB, outbox *embedpg.Outbox,
 ) {
 	c.Helper()
+	settleChanges(c, ctx, db)
 	before, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 100)
 	c.Assert(err, qt.IsNil)
 
@@ -445,6 +457,7 @@ func assertARolledBackChangeLeavesNoEvent(
 	c.Assert(err, qt.IsNil)
 	c.Assert(transaction.Rollback(), qt.IsNil)
 
+	settleChanges(c, ctx, db)
 	after, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 100)
 
 	c.Assert(err, qt.IsNil)
@@ -453,6 +466,7 @@ func assertARolledBackChangeLeavesNoEvent(
 	_, err = db.ExecContext(ctx,
 		`INSERT INTO articles (id, title, body, updated_at) VALUES (2, 'Committed', 'yes', '9')`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	committed, _, err := outbox.Since(ctx, embedcatchup.Cursor{}, 100)
 	c.Assert(err, qt.IsNil)
 	c.Assert(committed, qt.HasLen, len(before)+1)
@@ -471,6 +485,7 @@ func assertTheHorizonExcludesAnInFlightTransaction(
 	c *qt.C, ctx context.Context, db *sql.DB, url string, outbox *embedpg.Outbox,
 ) {
 	c.Helper()
+	settleChanges(c, ctx, db)
 	settled, horizonBefore, err := outbox.Since(ctx, embedcatchup.Cursor{}, 100)
 	c.Assert(err, qt.IsNil)
 
@@ -509,6 +524,7 @@ func assertTheHorizonExcludesAnInFlightTransaction(
 
 	c.Assert(inFlight.Commit(), qt.IsNil)
 
+	settleChanges(c, ctx, db)
 	after, horizonAfter, err := outbox.Since(ctx, embedcatchup.Cursor{}, 100)
 	c.Assert(err, qt.IsNil)
 	c.Assert(horizonAfter > inFlightXID, qt.IsTrue,

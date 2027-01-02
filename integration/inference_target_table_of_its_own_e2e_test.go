@@ -58,6 +58,7 @@ func TestInferenceVerifiesAGenerationWhoseVectorsLiveInTheirOwnTableE2E(t *testi
 	c.Assert(err, qt.IsNil)
 	_, err = db.ExecContext(ctx, `INSERT INTO article_vectors (id) VALUES (10)`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", "own-table")
 	var retired, moved bool
 	c.Assert(db.QueryRowContext(ctx, `SELECT embedding IS NULL AND embedding_state = 'tombstone'
