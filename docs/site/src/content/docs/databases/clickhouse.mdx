@@ -4484,8 +4484,8 @@ CREATE NAMED COLLECTION orders_db AS host = $PTAH_SECRET_COLLECTION_ORDERS_DB_HO
 ```
 
 Ptah writes the value in place of the reference right before it sends the
-statement. `ptah schema apply` takes a literal and an HCL variable from the schema it
-read. A saved plan and a migration file hold no value, so the run that applies one
+statement. `ptah schema apply` and `ptah schema test` take a literal and an HCL variable
+from the schema they read. A saved plan and a migration file hold no value, so the run that applies one
 reads each from the environment. The variable of a literal is
 `PTAH_SECRET_COLLECTION_`, the name of the collection and the key, in upper case and
 with an underscore for every other character.

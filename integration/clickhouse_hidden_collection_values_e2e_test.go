@@ -95,3 +95,25 @@ func TestDevServerHidesCollectionValuesE2E(t *testing.T) {
 	diff("longer", longer)
 	holds(atlas, "_longer.sql", "ALTER NAMED COLLECTION P_source SET port = $PTAH_SECRET_COLLECTION_")
 }
+
+// TestSchemaTestAppliesANamedCollectionE2E runs the cases of a schema test twice
+// on one server. The collection of the schema belongs to the server, so the second
+// run finds the one of the first. The values come from the schema and not from the
+// environment.
+func TestSchemaTestAppliesANamedCollectionE2E(t *testing.T) {
+	for _, line := range clickHouseLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source")
+			schema := run.file(c, "schema.sql", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id;\nCREATE NAMED COLLECTION P_source AS url = '"+pingURL+"', format = 'TSV', structure = 's String';\n")
+			cases := filepath.Dir(run.file(c, "cases/a.yaml", "cases:\n  - name: again\n    steps:\n      - apply_schema: true\n      - exec: INSERT INTO t VALUES (1)\n"))
+			for range 2 {
+				tested := run.ptah(c, "schema", "test", "--db-url", run.url, "--schema-file", schema, "--dir", cases)
+
+				c.Assert(tested.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", tested.Stdout, tested.Stderr))
+				c.Assert(tested.Stdout, qt.Contains, "1 passed, 0 failed")
+				c.Assert(reachesPing(c, run.url, run.text("P_source")), qt.IsNil)
+			}
+		})
+	}
+}
