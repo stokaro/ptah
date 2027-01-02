@@ -2983,6 +2983,14 @@ type FunctionDiff struct {
 	//
 	// It stays off the wire, like Desired.
 	CurrentName string `json:"-"`
+
+	// CalledBy names an object whose definition calls the routine the database
+	// holds now, such as `aggregate sumsq(double precision)`, and is empty for
+	// none. The server refuses to drop the routine while that object exists, so
+	// a change that replaces the routine with a drop and a create cannot run.
+	//
+	// It stays off the wire, like Desired.
+	CalledBy string `json:"-"`
 }
 
 // SequenceDiff represents changes to a standalone sequence definition.

@@ -41,13 +41,7 @@ func (r *Reader) readUnmodeledObjects(ctx context.Context, database *catalog.Dat
 func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Database, schemaName string) error {
 	const query = `
 		SELECT kind, name, table_name FROM (
-			SELECT 'aggregate' AS kind,
-			       p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS name,
-			       '' AS table_name,
-			       p.pronamespace AS namespace
-			FROM pg_catalog.pg_proc p WHERE p.prokind = 'a'
-			UNION ALL
-			SELECT 'rewrite rule', c.relname || '.' || r.rulename, c.relname, c.relnamespace
+			SELECT 'rewrite rule' AS kind, c.relname || '.' || r.rulename AS name, c.relname AS table_name, c.relnamespace AS namespace
 			FROM pg_catalog.pg_rewrite r
 			JOIN pg_catalog.pg_class c ON c.oid = r.ev_class
 			WHERE r.rulename <> '_RETURN'

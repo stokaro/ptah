@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/routineargs"
 )
@@ -59,6 +60,29 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 			return replacement.grantedBy(grant, semantics) ||
 				held.grantedBy(grant, semantics) && !routineGrantIn(diff.GrantsRemoved, grant, semantics)
 		}, semantics)...)
+}
+
+// recreatedRoutineGrants gives each routine an owner drops and creates again,
+// such as a PostgreSQL aggregate, the privileges it held, as
+// [changedRoutineGrants] does for a function the host replaces.
+func recreatedRoutineGrants(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []ast.Node {
+	var nodes []ast.Node
+	for _, change := range diff.FeatureChanges {
+		creator, ok := change.Value.(schemaext.RoutineCreator)
+		if !ok {
+			continue
+		}
+		created, found := creator.CreatedRoutine(change.Subject)
+		if !found || !created.Recreated {
+			continue
+		}
+		name, arguments := schemamodel.QualifyTableName(created.ID.Schema.Authored(), created.ID.Name.Source), created.Arguments()
+		nodes = append(nodes, changedRoutineGrants(difftypes.FunctionDiff{
+			FunctionName: name, Changes: map[string]string{"returns": "the routine is created again"},
+			Desired: schemamodel.Function{Name: name, Parameters: arguments}, CurrentSignature: &arguments,
+		}, diff, semantics)...)
+	}
+	return nodes
 }
 
 // modifiedRoutineBefore is the overload a modification replaces, under the

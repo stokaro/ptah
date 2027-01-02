@@ -260,7 +260,7 @@ func TestSchemaApplyRefusesANameItDoesNotCreateE2E(t *testing.T) {
 		{name: "a schema outside the run", schemas: "b", used: "sq", shared: "CREATE SEQUENCE public.sq;", source: "CREATE SEQUENCE a.sq; ALTER TABLE b.t ALTER id SET DEFAULT nextval('a.sq');"},
 		{name: "a text search configuration beside a table of its name", schemas: "a,b", used: "cfg", shared: "CREATE TEXT SEARCH CONFIGURATION public.cfg (COPY = simple);",
 			source: "CREATE TEXT SEARCH CONFIGURATION a.cfg (COPY = simple); CREATE TABLE a.cfg (id int); CREATE INDEX t_x ON b.t (to_tsvector('a.cfg', id::text));"},
-		{name: "an aggregate", schemas: "a,b", used: "agg", shared: strings.ReplaceAll(aggregate, "%", "public"),
+		{name: "an aggregate the run leaves out", schemas: "a,b", used: "agg", flags: []string{"--exclude", "*[type=aggregate]"}, shared: strings.ReplaceAll(aggregate, "%", "public"),
 			source: strings.ReplaceAll(aggregate, "%", "a") + "CREATE VIEW b.v AS SELECT a.agg(id) AS sum FROM b.t;"},
 	} {
 		t.Run(lacks.name, func(t *testing.T) {
@@ -313,6 +313,9 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 		{name: "a policy with the name of an index, left out by type", target: hidingFunction + textFunction + "CREATE TABLE b.t (id int);",
 			source: textFunction + "CREATE TABLE b.t (id int, n text); CREATE INDEX same ON b.t (id); CREATE POLICY same ON b.t USING (public.g(n) = 'k');",
 			flags:  []string{"--schemas", "b", "--exclude", "*[type=policy]"}, wanted: addedColumn},
+		{name: "an aggregate the plan creates", target: "CREATE AGGREGATE public.agg(int) (SFUNC = int4pl, STYPE = int); CREATE TABLE b.t (id int);",
+			source: "CREATE AGGREGATE public.agg(int) (SFUNC = int4pl, STYPE = int); CREATE AGGREGATE a.agg(int) (SFUNC = int4pl, STYPE = int); CREATE TABLE b.t (id int); CREATE VIEW b.v AS SELECT a.agg(id) AS sum FROM b.t;",
+			flags:  []string{"--schemas", "a,b"}, wanted: `CREATE AGGREGATE "a"."agg"(`},
 		{name: "a table whose own columns its parts use", target: strings.ReplaceAll(ownColumns, "%", "a") + strings.ReplaceAll(ownColumns, "%", "b"),
 			source: strings.ReplaceAll(ownColumns, "%", "b"), flags: []string{"--schemas", "b"}, wanted: synced},
 		{name: "a table a foreign key names", target: "CREATE TABLE a.jobs (id int PRIMARY KEY); " + jobReference, source: jobReference, flags: []string{"--schemas", "b,public"}, wanted: synced},
@@ -336,8 +339,8 @@ func TestSchemaApplyAllowsANamesakeNothingUsesE2E(t *testing.T) {
 const stampedTable = `CREATE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TABLE b.t (id int);
 CREATE TRIGGER tr BEFORE UPDATE ON b.t FOR EACH ROW EXECUTE FUNCTION public.stamp();`
 
-// unplanned are an aggregate and a rule of b, which no plan creates, over objects
-// of public.
+// unplanned are an aggregate and a rule of b over objects of public. A plan names
+// the function of the aggregate with its schema, and creates no rule.
 const unplanned = `CREATE FUNCTION public.add(int, int) RETURNS int LANGUAGE sql AS 'SELECT $1 + $2'; CREATE TABLE public.jobs (id int); CREATE TABLE b.t (id int);
 CREATE AGGREGATE b.total(int) (SFUNC = public.add, STYPE = int); CREATE RULE r AS ON DELETE TO b.t DO ALSO DELETE FROM public.jobs;`
 

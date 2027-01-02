@@ -2025,6 +2025,9 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseIndexChangesInPlace(diff); err != nil {
 		return err
 	}
+	if err := p.refuseRecreatedFunctionInUse(diff); err != nil {
+		return err
+	}
 	if err := schemaprecondition.RefuseSerialSequenceChanges(p.targetDialect(), diff); err != nil {
 		return err
 	}
@@ -2553,6 +2556,7 @@ func grantColumns(grant difftypes.GrantRef) []string {
 // the object is gone by then.
 func (p *Planner) addNewGrants(result []ast.Node, diff *difftypes.SchemaDiff, rebuild viewRebuild) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	result = append(result, recreatedRoutineGrants(diff, semantics)...)
 	for _, grant := range diff.GrantsAdded {
 		if rebuild.dropsForGood(grant, semantics) || modifiedRoutineDropsGrant(diff, grant, semantics) {
 			continue

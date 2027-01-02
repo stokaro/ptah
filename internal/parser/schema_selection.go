@@ -532,7 +532,7 @@ var commentPathKinds = map[string]string{
 	"TABLE": pathRelation, "VIEW": pathRelation, "MATERIALIZED VIEW": pathRelation, "SEQUENCE": pathRelation,
 	"INDEX": pathRelation, "COLUMN": pathRelation, "TRIGGER": pathRelation, "CONSTRAINT": pathRelation,
 	"POLICY": pathRelation, "RULE": pathRelation, "TYPE": pathType, "DOMAIN": pathType,
-	"FUNCTION": pathFunction, "PROCEDURE": pathProcedure,
+	"FUNCTION": pathFunction, "PROCEDURE": pathProcedure, "AGGREGATE": pathFunction,
 }
 
 // commentObjectKind reads the words that open a COMMENT ON target and answers

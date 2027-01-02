@@ -14,6 +14,9 @@ func (p *parser) ownerChildName(block *hclsyntax.Block, child hclext.Child, labe
 		}
 		return "", nil
 	}
+	if child.OptionalLabel && len(block.Labels) == 0 {
+		return "", nil
+	}
 	if len(block.Labels) != 1 {
 		return "", p.blockError(block, "%s requires exactly one name label", label)
 	}

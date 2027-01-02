@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/ptaherr"
@@ -24,6 +25,7 @@ import (
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -207,6 +209,8 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 		if _, err := pgpublication.DesiredObject(object.Ref, *value); err != nil {
 			return err
 		}
+	case *pgaggregate.Desired:
+		return validateAggregateObject(dialect, object.Ref, value)
 	case *pgextension.DesiredExtension:
 		if err := pgextension.ValidateRef(object.Ref); err != nil {
 			return err
@@ -219,6 +223,17 @@ func validatePostgresFamilyObject(dialect string, object schemaext.Object) error
 		return fmt.Errorf("%w: feature objects are not registered for target %q", ptaherr.ErrUnsupportedFeature, dialect)
 	}
 	return nil
+}
+
+func validateAggregateObject(dialect string, ref objectidentity.ID, value *pgaggregate.Desired) error {
+	if !slices.Contains(pgaggregate.Targets(), platform.NormalizeDialect(dialect)) {
+		return fmt.Errorf("%w: aggregate %s on target %q: only PostgreSQL and YugabyteDB have CREATE AGGREGATE",
+			ptaherr.ErrUnsupportedFeature, pgaggregate.Name(ref), dialect)
+	}
+	if err := pgaggregate.ValidateRef(ref); err != nil {
+		return err
+	}
+	return pgaggregate.ValidateDesired(value)
 }
 
 func prepareFacets(dialect string, facets schemaext.Facets) (schemaext.Facets, error) {

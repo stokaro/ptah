@@ -1531,6 +1531,15 @@
   },
   {
     "area": "Schema object kinds",
+    "feature": "PostgreSQL user-defined aggregates",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "SQL CREATE AGGREGATE, the HCL aggregate block, a Go annotation and YAML. A function an aggregate calls is never dropped. CockroachDB has no such aggregates and refuses them.",
+    "evidence": "feature/pgaggregate (model, comparison, plan, render, reversal), internal/pgaggregatesource (the four sources), internal/dbschema/postgres/aggregates.go (the reader of pg_aggregate). integration/postgres_aggregates_e2e_test.go measures on PostgreSQL 19 and 13 and YugabyteDB 2026.1: the aggregate created after its state function and before the function and the view that call it, an option replaced in place under the view, ordered-set and moving aggregates, another state type with the privileges restored, an inspected SQL and HCL schema applied to an empty database, every second plan empty, and a state function the schema leaves out kept. CockroachDB 25.4 and 26.4 answer CREATE AGGREGATE with `unimplemented: this syntax`, and the plan is refused before the table beside it is created. Atlas: the aggregate block is documented for the paid edition in skills/atlas-postgres/references/hcl.md at ac90f89; no Atlas binary was run for it, and the community cell follows the function row, whose kind its inspection omits."
+  },
+  {
+    "area": "Schema object kinds",
     "feature": "Triggers",
     "ptah": "yes",
     "atlas_oss": "no",

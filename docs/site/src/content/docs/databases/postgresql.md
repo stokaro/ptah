@@ -307,7 +307,7 @@ PostgreSQL release lines differ in grammar that reaches generated SQL:
 
 The annotation grammar covers, per object family:
 
-- **Namespaces and infrastructure**: schemas, extensions, functions.
+- **Namespaces and infrastructure**: schemas, extensions, functions, aggregates.
 - **Types**: enum types (`CREATE TYPE ... AS ENUM`), domains, composite
   types, and range types.
 - **Relations**: tables, views, materialized views, triggers, and standalone
@@ -1802,6 +1802,72 @@ PostgreSQL takes: `'...'` with doubled quotes, `E'...'` with backslash
 escapes, or a dollar quote. Ptah reads the body as the server does, with the
 quoting undone, and writes it between dollar quotes the body does not contain:
 `$$`, or `$ptah$` when the body holds `$$`.
+
+## User-defined aggregates
+
+PostgreSQL and YugabyteDB run aggregates you define with `CREATE AGGREGATE`.
+Every schema format declares one. In a SQL file:
+
+```sql
+CREATE FUNCTION add_square(float8, float8) RETURNS float8
+  LANGUAGE sql IMMUTABLE AS 'SELECT $1 + $2 * $2';
+CREATE AGGREGATE sum_of_squares(float8) (SFUNC = add_square, STYPE = float8, INITCOND = '0');
+COMMENT ON AGGREGATE sum_of_squares(float8) IS 'Sum of the squares';
+```
+
+In an HCL file, with one `arg` block for each argument:
+
+```hcl
+aggregate "sum_of_squares" {
+  schema        = schema.public
+  state_func    = function.add_square
+  state_type    = double_precision
+  initial_value = "0"
+  arg {
+    type = double_precision
+  }
+}
+```
+
+A Go schema uses [`//ptah:schema:aggregate`](../../reference/go-annotations/#ptahschemaaggregate)
+and a YAML schema the [`aggregates`](../../reference/yaml-schema/#aggregates)
+section. HCL, Go and YAML share the option names of the annotation. An
+ordered-set aggregate has `ORDER BY` in its argument list, and in HCL one
+`order_by` block for each argument after it.
+
+An aggregate is identified by its schema, name and argument types, as a function
+is, so a schema may declare several under one name. An option the declaration
+leaves out has the server's default, and an aggregate the schema leaves out is
+dropped. An argument name one side leaves out is not compared. One that an
+extension installed belongs to the extension.
+
+Ptah creates an aggregate after the functions it calls and before the functions
+and views that call it, whatever order the file has.
+
+`CREATE OR REPLACE AGGREGATE` changes an option in place, and the views that
+call the aggregate stay. The server replaces no aggregate whose result type,
+direct arguments or argument names change. Ptah drops such an aggregate and
+creates it again, with its comment and the privileges it had, and does the same
+for another final function, whose result type only the server knows. The role
+that runs the plan then owns the aggregate. When a view uses the aggregate, the
+server refuses the drop and the plan stops.
+
+PostgreSQL drops no function that an aggregate calls. So Ptah keeps such a
+function when the schema leaves it out, and the plan names it:
+
+```text
+UNMANAGED: function public.add_square(double precision, double precision): the schema does not declare it, and it is kept because aggregate public.sum_of_squares(double precision) calls it
+```
+
+A function with other argument types is another function to the server. A plan
+that gives an aggregate another state type creates the new state function, then
+the aggregate, and drops the old function last. A function that an aggregate
+calls and whose own result type changes has no such order, and Ptah refuses the
+plan before it runs. Declare the changed function under another name.
+
+CockroachDB has no user-defined aggregates: versions 25.4 and 26.4 answer
+`CREATE AGGREGATE` with `unimplemented`. Ptah refuses a declared aggregate there
+before a statement runs.
 
 ## Triggers
 

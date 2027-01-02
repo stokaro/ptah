@@ -107,16 +107,16 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 241 capabilities below:
+Across the 242 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 221 |
+| Ptah supports it fully | 222 |
 | Ptah supports it with a stated limitation | 9 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 75 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 76 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 3 |
 | An Atlas column is ❔ — not established by this page's evidence | 25 |
@@ -386,6 +386,7 @@ seven of them as open capabilities regardless.
 | PostgreSQL logical replication publications | ✅ | ❌ | ❔ | SQL CREATE PUBLICATION or an HCL publication block, compared by name from the first one declared. Members change in place; row filters and column lists are read and never written. |
 | PostgreSQL role configuration settings | ✅ | ❌ | ❔ | `ALTER ROLE ... SET` defaults a declaration names, from Go, YAML or SQL; unnamed settings stay. IN DATABASE, ALL and FROM CURRENT are refused. HCL has no spelling. |
 | PostgreSQL table storage, replica identity and access method | ✅ | ❔ | ❔ | Set them in SQL or HCL. A declared storage parameter set resets omitted keys. Changing an existing access method requires PostgreSQL 15 or later. |
+| PostgreSQL user-defined aggregates | ✅ | ❌ | ✅ | SQL CREATE AGGREGATE, the HCL aggregate block, a Go annotation and YAML. A function an aggregate calls is never dropped. CockroachDB has no such aggregates and refuses them. |
 | PostgreSQL view and materialized view owners | ✅ | ❌ | ❔ | A declared owner, from Go, YAML or SQL `ALTER VIEW ... OWNER TO`, is applied in place and kept through a rebuild; an undeclared one is unmanaged. HCL has no spelling. |
 | Role membership and its ADMIN, INHERIT and SET options | ✅ | ❌ | ❔ | PostgreSQL 16+ plans admin, inherit and set in place. Earlier versions, MySQL 8, ClickHouse and Oracle support ADMIN only. SQL Server manages membership without options. |
 | Roles, grants, and row-level security | ✅ | ❌ | ✅ | Roles and grants wherever the `role_management` key is true, which the preset matrix names. Row-level security on the PostgreSQL family, SQL Server and ClickHouse; the rest have no such object. |

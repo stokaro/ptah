@@ -35,6 +35,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -166,7 +167,7 @@ func partitionMoveFixture() extensionFixture {
 func allExtensionFixtures() []extensionFixture {
 	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), mysqlSecondaryEngineFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), cockroachDBRowTTLFixture(),
 		hypertableFixture(), continuousAggregateFixture(), policyFixture(), policyCommentFixture(), tableStateFixture(), securityPolicyFixture(), extendedPropertyFixture(), synonymFixture(),
-		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
+		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgAggregateFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
 		pgTypeAlterCompositeFixture(), pgTypeCreateRangeFixture(), pgTypeDropFixture(), pgTypeCommentFixture(),
 		oraTypeCreateDomainFixture(), oraTypeReplaceObjectTypeFixture(), oraTypeDropFixture(), roleSettingsFixture(),
 	}
@@ -254,6 +255,15 @@ func tableStateFixture() extensionFixture {
 func pgExtensionFixture() extensionFixture {
 	return extensionFixture{payload: &pgextension.Operation{Name: "postgis", Action: pgextension.Create, Version: "3.0", IfNotExists: true},
 		wantSQL: "CREATE EXTENSION IF NOT EXISTS \"postgis\" VERSION '3.0';\n"}
+}
+
+func pgAggregateFixture() extensionFixture {
+	return extensionFixture{payload: &pgaggregate.Operation{Action: pgaggregate.Create, Schema: "app", Name: "sumsq", Commented: true,
+		Aggregate: pgaggregate.Desired{Comment: "sum of squares", Definition: pgaggregate.Definition{
+			Arguments: "double precision", StateFunc: "app.add_square", StateType: "double precision", InitialValue: new("0"),
+		}}},
+		wantSQL: "CREATE AGGREGATE \"app\".\"sumsq\"(double precision) (\n  SFUNC = \"app\".\"add_square\",\n  STYPE = double precision,\n  INITCOND = '0'\n);\n" +
+			"COMMENT ON AGGREGATE \"app\".\"sumsq\"(double precision) IS 'sum of squares';\n"}
 }
 
 func pgPublicationFixture() extensionFixture {

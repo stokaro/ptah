@@ -189,6 +189,8 @@ func corpus() []Fixture {
 		{Name: "pgpolicy-policy-declared", Schema: tableDeclaredPolicyFixture()},
 		{Name: "pgpolicy-table-state", Schema: tableRowSecurityFixture()},
 		{Name: "pgextension-extension", Schema: ownedExtensionFixture()},
+		{Name: "pgaggregate-plain", Schema: ownedAggregateFixture()},
+		{Name: "pgaggregate-hypothetical-set", Schema: hypotheticalSetAggregateFixture()},
 		{Name: "pgpublication-publication", Schema: ownedPublicationFixture()},
 		{Name: "pgpublication-all-tables", Schema: allTablesPublicationFixture()},
 		{Name: "pgtype-types", Schema: ownedTypeFixture()},

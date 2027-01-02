@@ -347,6 +347,7 @@ func compareReportingUndecidedAdditions(
 	// Compare PostgreSQL functions (PostgreSQL-specific feature)
 	compare.FunctionsWithSemantics(desired, database, diff, opts.Dialect, identifierSemantics, opts.RoutineArguments, rules.Routines,
 		routineCapabilities(caps, opts))
+	compare.RoutinesInUse(diff, desired, database, comparisonChanges(featureResult), identifierSemantics)
 	if err := attachRoutineChanges(diff, desired, database, comparisonChanges(featureResult), identifierSemantics); err != nil {
 		return nil, Diagnostics{}, err
 	}

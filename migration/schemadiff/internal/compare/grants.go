@@ -1506,11 +1506,11 @@ func revokedTargetCreated(
 		declared := slices.ContainsFunc(desired.Functions, func(function schemamodel.Function) bool {
 			return newQualifiedTableIdentity(function.Name, semantics) == target &&
 				routineargs.InputTypes(function.Parameters) == arguments && revokeNamesKind(objectType, function.Kind)
-		})
+		}) || definesRoutine(desired.FeatureObjects, target, objectType, arguments, semantics)
 		present := slices.ContainsFunc(database.Functions, func(function catalog.Function) bool {
 			return newQualifiedTableIdentity(function.QualifiedName(), semantics) == target &&
 				routineargs.InputTypes(function.Signature()) == arguments && revokeNamesKind(objectType, function.Kind)
-		})
+		}) || definesRoutine(database.FeatureObjects, target, objectType, arguments, semantics)
 		return declared && !present
 	case objectType == "TABLE":
 		declared := slices.ContainsFunc(desired.Tables, func(table schemamodel.Table) bool {
@@ -1523,6 +1523,17 @@ func revokedTargetCreated(
 	default:
 		return false
 	}
+}
+
+// definesRoutine reports whether one of the objects defines the routine a grant
+// on objectType names, such as a PostgreSQL aggregate, which GRANT names as a
+// function.
+func definesRoutine(objects schemaext.Objects, target tableIdentity, objectType, arguments string, semantics identifier.Semantics) bool {
+	return revokeNamesKind(objectType, schemamodel.FunctionKindFunction) &&
+		slices.ContainsFunc(schemaext.DefinedRoutines(objects), func(routine schemaext.DefinedRoutine) bool {
+			name := schemamodel.QualifyTableName(routine.ID.Schema.Authored(), routine.ID.Name.Source)
+			return newQualifiedTableIdentity(name, semantics) == target && routineargs.InputTypes(routine.Arguments()) == arguments
+		})
 }
 
 // revokeNamesKind reports whether a revoke on objectType, FUNCTION, PROCEDURE

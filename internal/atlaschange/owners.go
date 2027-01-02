@@ -3,6 +3,7 @@ package atlaschange
 import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
@@ -17,6 +18,8 @@ import (
 // statement names it, so it reads `modify "t" table`.
 func describeOwner(payload ast.ExtensionPayload) (change, bool) {
 	switch op := payload.(type) {
+	case *pgaggregate.Operation:
+		return change{verb: aggregateVerbs[op.Action], kind: "aggregate", name: op.Name}, true
 	case *pgextension.Operation:
 		return change{verb: reportedVerb(op), kind: "extension", name: op.Name}, true
 	case *pgextension.CommentOperation:
@@ -43,6 +46,12 @@ func describeOwner(payload ast.ExtensionPayload) (change, bool) {
 		return change{verb: comment, kind: typeWords[op.Target.Kind], name: op.Target.Name}, true
 	}
 	return describeReported(payload)
+}
+
+// aggregateVerbs names what an aggregate's statements do to it. One dropped and
+// created again is modified, as a function is.
+var aggregateVerbs = map[pgaggregate.Action]verb{
+	pgaggregate.Create: create, pgaggregate.Replace: modify, pgaggregate.Recreate: modify, pgaggregate.SetComment: comment, pgaggregate.Drop: drop,
 }
 
 // typeWords names a PostgreSQL type by its kind.

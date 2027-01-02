@@ -600,7 +600,7 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
 		"*[type=table]",
 		"*[type=view|materialized_view|continuous_aggregate]",
 		"*[type=trigger]",
-		"*[type=function]",
+		"*[type=function|aggregate]",
 		"*[type=enum|domain|composite_type|range|type]",
 		"*[type=grant|default_privilege]",
 		"*[type=extension|sequence|publication|synonym|extended_property|filegroup|partition_function|partition_scheme|workload_entity|" +

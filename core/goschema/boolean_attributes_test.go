@@ -41,6 +41,10 @@ const (
 		"//ptah:schema:hypertable table=\"t\" column=\"ts\" ATTR\ntype H struct{}\n"
 )
 
+// booleanAggregate is an aggregate declaration with the attribute under test at
+// ATTR.
+const booleanAggregate = "//ptah:schema:aggregate name=\"a\" params=\"integer\" state_func=\"f\" state_type=\"integer\" ATTR\ntype A struct{}\n"
+
 // booleanAttributeCases holds every boolean attribute the built-in catalog
 // declares. TestBooleanAttributeCases_CoverTheCatalog holds the list to the
 // catalog, so an attribute added there without a row here fails.
@@ -55,6 +59,10 @@ var booleanAttributeCases = []booleanAttributeCase{
 	{"ptah:embedded", "nullable", "type Addr struct {\n\t//ptah:schema:field name=\"city\" type=\"TEXT\"\n\tCity string\n}\n\n" +
 		"//ptah:schema:table name=\"t\"\ntype T struct {\n\t//ptah:schema:field name=\"id\" type=\"INTEGER\" primary\n\tID int\n" +
 		"\t//ptah:embedded mode=\"json\" name=\"addr\" ATTR\n\tAddr Addr\n}\n"},
+	{"ptah:schema:aggregate", "final_func_extra", strings.ReplaceAll(booleanAggregate, "ATTR", "final_func=\"g\" ATTR")},
+	{"ptah:schema:aggregate", "moving_final_func_extra", strings.ReplaceAll(booleanAggregate, "ATTR",
+		"moving_state_func=\"f\" moving_inverse_func=\"i\" moving_state_type=\"integer\" moving_final_func=\"g\" ATTR")},
+	{"ptah:schema:aggregate", "hypothetical", strings.ReplaceAll(booleanAggregate, "params=\"integer\"", "params=\"integer ORDER BY integer\"")},
 	{"ptah:schema:index", "unique", booleanIndex},
 	{"ptah:schema:index", "invisible", booleanIndex},
 	{"ptah:schema:index", "nulls_distinct", strings.ReplaceAll(booleanIndex, "ATTR", "unique ATTR")},

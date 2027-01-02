@@ -474,7 +474,7 @@ func (p *parser) objectRefTargetName(raw string) (string, bool) {
 	if name, err := strconv.Unquote(raw); err == nil {
 		return name, true
 	}
-	for _, kind := range []string{"view", "materialized", "table", "function", "schema"} {
+	for _, kind := range []string{"view", "materialized", "table", "function", "aggregate", "schema"} {
 		if name, ok := p.traversalObjectRefName(raw, kind); ok {
 			return name, true
 		}

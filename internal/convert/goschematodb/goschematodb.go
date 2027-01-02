@@ -153,6 +153,7 @@ func toDBSchemasOn(ctx context.Context, dbs []*schemamodel.Database, dialect str
 	}
 	for i, out := range outs {
 		out.FeatureObjects, out.FeatureCoverage = converted[i].Objects, converted[i].Coverage
+		out.RoutineUses = routineUses(out, identifier.ForDialect(dialect))
 		if err := applyCreationObservations(out, prepared[i], identifier.ForDialect(dialect), dialect); err != nil {
 			return nil, err
 		}
@@ -1188,9 +1189,12 @@ func grantRows(grant schemamodel.Grant) []catalog.Grant {
 // GRANT. Leaving it out would make this side of a file-to-file comparison
 // claim the privilege is absent, and a document that revokes it would plan no
 // REVOKE against a document that does not.
+//
+// A routine an owner defines, such as an aggregate, is one of them: the server
+// gives PUBLIC the same privilege on it, and GRANT names it as a function.
 func implicitRoutineGrants(db *schemamodel.Database) []catalog.Grant {
 	var out []catalog.Grant
-	for _, function := range db.Functions {
+	for _, function := range slices.Concat(db.Functions, definedFunctions(db.FeatureObjects)) {
 		function.Canonicalize()
 		kind := "FUNCTION"
 		if function.IsProcedure() {

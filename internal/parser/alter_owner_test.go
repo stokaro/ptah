@@ -31,6 +31,8 @@ func TestParse_AlterOwnerTo_HappyPath(t *testing.T) {
 		{name: "function with an array argument", sql: "ALTER FUNCTION app.h(integer[], app.mood) OWNER TO r;"},
 		{name: "function with no argument list", sql: "ALTER FUNCTION app.f OWNER TO r;"},
 		{name: "procedure with arguments", sql: "ALTER PROCEDURE app.p(integer) OWNER TO r;"},
+		{name: "aggregate", sql: "ALTER AGGREGATE app.total(VARIADIC integer[]) OWNER TO r;"},
+		{name: "ordered-set aggregate", sql: "ALTER AGGREGATE app.middle(real ORDER BY real) OWNER TO r;"},
 		{name: "sequence", sql: "ALTER SEQUENCE app.seq OWNER TO postgres;"},
 		{name: "role keyword", sql: "ALTER TABLE t OWNER TO CURRENT_USER;"},
 		{name: "no semicolon at the end of the file", sql: "ALTER TABLE t OWNER TO postgres"},

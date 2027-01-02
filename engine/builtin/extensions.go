@@ -16,6 +16,7 @@ import (
 	"ptah.run/dialect/postgres/pgtablerender"
 	"ptah.run/dialect/timescaledb/tsrender"
 	"ptah.run/engine/builtin/internal/dialects/postgres"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege/privilegerender"
 	"ptah.run/feature/pgextension/extensionrender"
 	"ptah.run/feature/pgpolicy/policyrender"
@@ -44,7 +45,7 @@ var (
 // composes, including access control, extensions and user types, followed by
 // the target's own.
 func postgresFamilyHandlers(own ...renderer.ExtensionHandler) []renderer.ExtensionHandler {
-	return slices.Concat(tsrender.Handlers(), policyrender.Handlers(), extensionrender.Handlers(), typerender.Handlers(), privilegerender.Handlers(), publicationrender.Handlers(), own)
+	return slices.Concat(tsrender.Handlers(), policyrender.Handlers(), extensionrender.Handlers(), typerender.Handlers(), privilegerender.Handlers(), publicationrender.Handlers(), pgaggregate.Handlers(), own)
 }
 
 // lowerPostgresFamilyFacets lowers the table facets of the owners every

@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -67,6 +68,7 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: mssqlplacement.Owner, codecs: mssqlplacement.Codecs()},
 		{owner: synonym.Owner, codecs: synonym.Codecs()},
 		{owner: pgpolicy.Owner, codecs: pgpolicy.Codecs()},
+		{owner: pgaggregate.Owner, codecs: pgaggregate.Codecs()},
 		{owner: pgpublication.Owner, codecs: pgpublication.Codecs()},
 		{owner: pgdefaultprivilege.Owner, codecs: pgdefaultprivilege.Codecs()},
 		{owner: pgextension.Owner, codecs: pgextension.Codecs()},

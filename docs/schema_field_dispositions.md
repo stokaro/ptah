@@ -79,16 +79,16 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-703 fields are reachable from the desired schema, and each one carries
+728 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 565 | reaches rendered SQL on at least one target |
+| `ddl` | 589 | reaches rendered SQL on at least one target |
 | `comparison` | 46 | read when two schemas are compared, and written into no statement |
 | `planning` | 15 | read while a change set is assembled or ordered |
 | `derived` | 25 | computed from other fields rather than authored |
-| `source` | 26 | identifies the source text the declaration was read from |
+| `source` | 27 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 13 | reference or seed rows, which are not DDL |
 
@@ -164,7 +164,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-98 exemptions, each with the reason it is right.
+99 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -234,6 +234,7 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyServerNamed` | `sqlserver` | both | it says the server chose the primary key's name, so a render writes the key unnamed; a key the declaration leaves unnamed takes the live key's name, whichever name either side carries |
 | `schemamodel.Sequence.CachePerSession` | `cockroachdb` | both | no declaration names a sequence cache's scope, so the comparison keeps the scope the database holds and plans nothing for the scope alone: a declared cache=10 over a CockroachDB sequence created with PER SESSION CACHE 10 is in sync |
 | `pgpolicy.RoleSelector.Keyword` | `cockroachdb`, `postgres`, `yugabytedb` | both | a role keyword such as CURRENT_USER has no observation until a server resolves it, and the conversion refuses it; a connected comparison reads the server's resolution from pgpolicy.NormalizedPolicy.Roles |
+| `pgaggregate.Definition.Arguments` | `postgres`, `yugabytedb` | both | the types of the list are the aggregate's identity, which a change of the value alone leaves as it is, and a name one side leaves out is not compared; postgres_test.TestPlan_Aggregates plans a changed argument name |
 | `pgtype.DomainCheck.Expression` | `postgres`, `yugabytedb` | both | an offline comparison leaves the text of a domain's CHECK and DEFAULT uncompared where the other side has one, and compares it only once a server has normalized it |
 | `pgtype.DesiredRange.Cleared` | any | both | a cleared range attribute converts to the empty attribute an absent one converts to, so it differs only from a current range that holds the attribute; pgtypeprovider.TestCompareTypes_FindsChanges measures that |
 | `oratype.DesiredDomain.Check` | `oracle` | both | Oracle stores its own spelling of a domain's CHECK and DEFAULT and no probe asks the server how it spells a declaration's, so a comparison leaves both create-only |
@@ -460,6 +461,31 @@ migration nobody asked for.
 | `oratype.DesiredObjectType.Attributes` | `ddl` | — |
 | `oratype.DesiredObjectType.Comment` | `ddl` | — |
 | `oratype.DesiredObjectType.StructName` | `source` | the Go struct the declaration was read from; the type's schema and name are its identity |
+| `pgaggregate.Definition.Arguments` | `ddl` | — |
+| `pgaggregate.Definition.CombineFunc` | `ddl` | — |
+| `pgaggregate.Definition.DeserialFunc` | `ddl` | — |
+| `pgaggregate.Definition.FinalFunc` | `ddl` | — |
+| `pgaggregate.Definition.FinalFuncExtra` | `ddl` | — |
+| `pgaggregate.Definition.FinalFuncModify` | `ddl` | — |
+| `pgaggregate.Definition.Hypothetical` | `ddl` | — |
+| `pgaggregate.Definition.InitialValue` | `ddl` | — |
+| `pgaggregate.Definition.MovingFinalFunc` | `ddl` | — |
+| `pgaggregate.Definition.MovingFinalFuncExtra` | `ddl` | — |
+| `pgaggregate.Definition.MovingFinalFuncModify` | `ddl` | — |
+| `pgaggregate.Definition.MovingInitialValue` | `ddl` | — |
+| `pgaggregate.Definition.MovingInverseFunc` | `ddl` | — |
+| `pgaggregate.Definition.MovingStateFunc` | `ddl` | — |
+| `pgaggregate.Definition.MovingStateSize` | `ddl` | — |
+| `pgaggregate.Definition.MovingStateType` | `ddl` | — |
+| `pgaggregate.Definition.Parallel` | `ddl` | — |
+| `pgaggregate.Definition.SerialFunc` | `ddl` | — |
+| `pgaggregate.Definition.SortOperator` | `ddl` | — |
+| `pgaggregate.Definition.StateFunc` | `ddl` | — |
+| `pgaggregate.Definition.StateSize` | `ddl` | — |
+| `pgaggregate.Definition.StateType` | `ddl` | — |
+| `pgaggregate.Desired.Comment` | `ddl` | — |
+| `pgaggregate.Desired.Definition` | `ddl` | — |
+| `pgaggregate.Desired.StructName` | `source` | the Go struct the declaration was read from; the aggregate's schema, name and argument types are its identity |
 | `pgdefaultprivilege.Desired.Comment` | `ddl` | — |
 | `pgdefaultprivilege.Desired.Privileges` | `ddl` | — |
 | `pgdefaultprivilege.Desired.Revoked` | `ddl` | — |

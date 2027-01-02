@@ -165,6 +165,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/catalog`
 - `ptah.run/docs`
 - `ptah.run/feature/oratype`
+- `ptah.run/feature/pgaggregate`
 - `ptah.run/feature/pgdefaultprivilege`
 - `ptah.run/feature/pgdefaultprivilege/privilegecompare`
 - `ptah.run/feature/pgdefaultprivilege/privilegeconvert`
@@ -932,6 +933,17 @@ whose value answers under another kind or without a name, and `CreatedTypes`
 refuses such a change, each with `ErrInvalidValue`. A migration plan and a whole-schema
 render create a routine whose signature names such a type after the type, as
 they do for an enum.
+
+`schemaext.RoutineDefiner` is a value whose object defines a routine a query
+calls by name, such as a PostgreSQL aggregate, and `schemaext.RoutineCreator` is
+a change that creates one. Each answers with a `schemaext.DefinedRoutine`: the
+routine's identity under `objectidentity.KindFunction`, a label, and the
+functions its definition calls. `schemaext.DefinedRoutines` and
+`schemaext.CreatedRoutines` collect the answers. A plan and a whole-schema render
+create the routine after those functions and before the functions that call it.
+`catalog.Database.RoutineUses` holds the calls a read found, one
+`catalog.RoutineUse` for each. A comparison keeps a function that such a routine
+calls, and `difftypes.FunctionDiff.CalledBy` names the caller of a changed one.
 
 `schemaext.TypeObserver` supplies the current definition
 for drop ordering. `schemaext.TypeRebuilder` identifies a surviving change
@@ -3649,6 +3661,21 @@ drops, and the safety report names the statement by it. A retarget uses
 `CREATE OR REPLACE SYNONYM` on Oracle. SQL Server drops the synonym and
 creates it again.
 
+`feature/pgaggregate` owns the user-defined aggregates of PostgreSQL and
+YugabyteDB, its `Targets`. An aggregate is one feature object of `Kind`,
+identified by its schema, name and argument types, which `Ref` builds under
+PostgreSQL's identifier rules and `RefWith` under a connection's. `Desired` and
+`Observed` share a `Definition`, whose fields are the options of `CREATE
+AGGREGATE`. `Arguments` is the argument list as SQL writes it, and
+`ParseArguments` reads it as an `ArgumentList`.
+
+Both values implement `schemaext.RoutineDefiner`, and `Change` implements
+`schemaext.RoutineCreator`, so a host orders the aggregate after the functions it
+calls and before its callers. `Change.Recreate` marks a change that `CREATE OR
+REPLACE AGGREGATE` cannot make. The package holds every stage's service and the
+render handlers. `Operation` is the one payload, and its `Action` says whether it
+creates, replaces, recreates, comments on or drops the aggregate.
+
 `feature/oratype` owns Oracle's user-defined types: domains (`DomainKind`),
 which Oracle 23 creates with CREATE DOMAIN, and object types
 (`ObjectTypeKind`), created with CREATE TYPE ... AS OBJECT. An object type is
@@ -4318,7 +4345,8 @@ kind and records no limit claims there are none.
   that lists one is refused.
 - A `TopLevel` or `InTable` shape may list `Children`, nested one level deep.
   Each child takes one name label unless `Child.Unlabeled` is true. Unlabeled
-  children take no labels and may repeat. The owner receives `Claim.Children`
+  children take no labels and may repeat. `Child.OptionalLabel` lets each block
+  of the type take a label or none, as an aggregate's arguments do. The owner receives `Claim.Children`
   in document order. Named children of one type have distinct names. Unknown
   attributes and blocks are refused at their source positions. Children may
   declare references to local columns; other reference kinds are refused.

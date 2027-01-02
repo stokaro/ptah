@@ -244,6 +244,16 @@ const (
 	// and Spanner refuses.
 	RangeTypes Capability = "range_types"
 
+	// UserAggregates marks a target on which Ptah declares, reads and plans the
+	// aggregates a user creates with CREATE AGGREGATE, and replaces them in
+	// place with CREATE OR REPLACE AGGREGATE.
+	//
+	// Measured: PostgreSQL 12.22, 13 and 19 and YugabyteDB 2026.1 take both
+	// statements. PostgreSQL 11.16 answers a syntax error to the replacement.
+	// CockroachDB 25.4.24 and 26.4.3 answer `unimplemented: this syntax` to
+	// CREATE AGGREGATE and to DROP AGGREGATE.
+	UserAggregates Capability = "user_aggregates"
+
 	// Functions marks support for a user-defined function declared as a
 	// standalone object with a return type, a language and a body — the shape
 	// ast.CreateFunctionNode carries. A target whose routines are declared
@@ -2316,6 +2326,9 @@ var registry = map[Capability]spec{
 	RangeTypes: {
 		doc: "CREATE TYPE ... AS RANGE (SUBTYPE = ...)",
 	},
+	UserAggregates: {
+		doc: "Ptah declares, reads and plans the aggregates of CREATE AGGREGATE, and replaces one in place with CREATE OR REPLACE AGGREGATE",
+	},
 	Functions: {
 		doc: "user-defined functions declared with a return type, a language, and a body",
 	},
@@ -3084,6 +3097,7 @@ func basePreset(flags map[Capability]bool) Capabilities {
 		ExternalObjectReplace,
 		SerialSequenceOptions,
 		SerialSequenceKeepsRange,
+		UserAggregates,
 	} {
 		flags[key] = false
 	}
@@ -3735,7 +3749,7 @@ func buildPostgres16() Capabilities {
 		CorrelatedSubqueries:   true,
 		NonEquiJoins:           true,
 		OffsetWithoutLimit:     true,
-	})
+	}).With(UserAggregates, true)
 }
 
 // Postgres17 is the preset for PostgreSQL 17.
@@ -3852,7 +3866,7 @@ func Postgres11() Capabilities { return presetPostgres11() }
 var presetPostgres11 = sync.OnceValue(buildPostgres11)
 
 func buildPostgres11() Capabilities {
-	return Postgres12().With(GeneratedColumns, false)
+	return Postgres12().With(GeneratedColumns, false).With(UserAggregates, false)
 }
 
 // ClickHouse24 is the preset for the ClickHouse 24.x line. It is deliberately
@@ -4716,6 +4730,7 @@ func buildCockroachDB23() Capabilities {
 		// a comment alone outlives the fact it records.
 		With(DomainTypes, false).
 		With(RangeTypes, false).
+		With(UserAggregates, false).
 		// Measured 2026-09-25 on v25.4.16 and v26.2.7: `syntax error` to
 		// COMMENT ON VIEW, SEQUENCE and DOMAIN, `unimplemented` to COMMENT ON
 		// EXTENSION, and COMMENT ON TYPE accepted but never reported back by

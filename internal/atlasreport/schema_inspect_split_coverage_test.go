@@ -24,6 +24,7 @@ import (
 	"ptah.run/dialect/sqlite/sqlitetable"
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -220,6 +221,8 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	combined, err = combined.Combine(must.Must(pgdefaultprivilege.CompleteCoverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgpublication.CompleteCoverage(schemaext.Desired)))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(pgaggregate.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)))
 	c.Assert(err, qt.IsNil)
 	// Every table block can state the SQLite options, strict and
 	// without_rowid.

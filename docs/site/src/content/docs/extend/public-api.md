@@ -150,6 +150,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `feature/pgextension/extensionrender` | Rendering of the PostgreSQL extension operations. |
 | `feature/pgextension/extensionreport` | Inventory counts of PostgreSQL extensions. |
 | `feature/pgextension/extensionreverse` | Reversal of PostgreSQL extension changes. |
+| `feature/pgaggregate` | Model, codecs and every stage's service for PostgreSQL user-defined aggregates. |
 | `feature/pgdefaultprivilege` | Desired and observed default ACLs, identities, changes, operations, and codecs. |
 | `feature/pgdefaultprivilege/privilegecompare` | Default ACL comparison with global built-in rights and knowledge limits. |
 | `feature/pgdefaultprivilege/privilegeconvert` | Default ACL conversion with coverage preservation. |

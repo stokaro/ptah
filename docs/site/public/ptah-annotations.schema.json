@@ -71,6 +71,150 @@
       ],
       "type": "object"
     },
+    "ptah.schema.aggregate": {
+      "additionalProperties": false,
+      "description": "Declares a user-defined aggregate on PostgreSQL and YugabyteDB.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "combine_func": {
+              "description": "Function that joins two states.",
+              "type": "string"
+            },
+            "comment": {
+              "description": "Aggregate comment.",
+              "type": "string"
+            },
+            "deserial_func": {
+              "description": "Function that reads a state back from bytea.",
+              "type": "string"
+            },
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "final_func": {
+              "description": "Function that computes the result from the state.",
+              "type": "string"
+            },
+            "final_func_extra": {
+              "description": "Passes the final function the arguments as NULLs.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "final_func_modify": {
+              "description": "What the final function does to the state: READ_ONLY, SHAREABLE or READ_WRITE.",
+              "type": "string"
+            },
+            "hypothetical": {
+              "description": "Makes an ordered-set aggregate a hypothetical-set one.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "initial_value": {
+              "description": "Text of the first state; omitted for NULL.",
+              "type": "string"
+            },
+            "moving_final_func": {
+              "description": "Final function of the moving-aggregate mode.",
+              "type": "string"
+            },
+            "moving_final_func_extra": {
+              "description": "Passes the moving final function the arguments as NULLs.",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string",
+              "x-ptah-bare-boolean": true
+            },
+            "moving_final_func_modify": {
+              "description": "What the moving final function does to the state: READ_ONLY, SHAREABLE or READ_WRITE.",
+              "type": "string"
+            },
+            "moving_initial_value": {
+              "description": "Text of the first moving state; omitted for NULL.",
+              "type": "string"
+            },
+            "moving_inverse_func": {
+              "description": "Function that takes a row out of the moving state.",
+              "type": "string"
+            },
+            "moving_state_func": {
+              "description": "State transition function of the moving-aggregate mode.",
+              "type": "string"
+            },
+            "moving_state_size": {
+              "description": "Approximate size of the moving state in bytes.",
+              "type": "string"
+            },
+            "moving_state_type": {
+              "description": "Type of the moving state.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Aggregate name.",
+              "type": "string"
+            },
+            "parallel": {
+              "description": "Parallel safety: SAFE, RESTRICTED or UNSAFE, the default.",
+              "type": "string"
+            },
+            "params": {
+              "description": "Argument list, such as `x double precision`; omitted for an aggregate over no argument. An ordered-set aggregate writes ORDER BY in it.",
+              "type": "string"
+            },
+            "schema": {
+              "description": "Schema of the aggregate.",
+              "type": "string"
+            },
+            "serial_func": {
+              "description": "Function that writes a state of the type internal as bytea.",
+              "type": "string"
+            },
+            "sort_operator": {
+              "description": "Operator whose first row in its order the aggregate returns, such as `>`.",
+              "type": "string"
+            },
+            "state_func": {
+              "description": "State transition function.",
+              "type": "string"
+            },
+            "state_size": {
+              "description": "Approximate size of the state in bytes.",
+              "type": "string"
+            },
+            "state_type": {
+              "description": "Type of the state.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "state_func",
+            "state_type"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:aggregate"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.async_replication": {
       "additionalProperties": false,
       "description": "Directive owned by provider github.com/stokaro/ptah-ydb-plugin.",
@@ -3446,6 +3590,9 @@
     },
     {
       "$ref": "#/$defs/ptah.schema.data"
+    },
+    {
+      "$ref": "#/$defs/ptah.schema.aggregate"
     },
     {
       "$ref": "#/$defs/ptah.schema.collation"

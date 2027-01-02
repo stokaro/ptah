@@ -655,8 +655,9 @@ COMMENT ON TYPE app.mood IS 'how a user feels';
 
 Ptah plans comments for tables, columns, indexes, constraints, schemas, roles,
 views, materialized views, sequences, domains, composite types, ranges, enums,
-extensions, functions, procedures, triggers, and policies. Functions and
-procedures accept argument lists with optional argument names, or a bare name
+extensions, functions, procedures, aggregates, triggers, and policies. An
+aggregate takes its argument types, as `COMMENT ON AGGREGATE total(integer)`
+does. Functions and procedures accept argument lists with optional argument names, or a bare name
 when the document declares one overload. Triggers, policies, and constraints
 are named `ON` their table. An index is named in the schema of its table or
 materialized view, and a
@@ -807,12 +808,13 @@ writes after each object it dumps:
 ALTER SCHEMA app OWNER TO postgres;
 ALTER TABLE app.t OWNER TO postgres;
 ALTER FUNCTION app.f(integer) OWNER TO postgres;
+ALTER AGGREGATE app.total(integer) OWNER TO postgres;
 ALTER VIEW app.v OWNER TO postgres;
 ```
 
 The reader takes `ALTER ... OWNER TO` for a table, schema, type, domain,
-function, procedure, sequence, view or materialized view, and a function or
-procedure may carry its argument list. After a view or a materialized view the
+function, procedure, aggregate, sequence, view or materialized view, and a
+function or procedure may carry its argument list. After a view or a materialized view the
 statement declares the view's owner, as it does in any SQL file; see [View and
 materialized view owners](../../databases/postgresql/#view-and-materialized-view-owners).
 PostgreSQL also accepts `ALTER TABLE v OWNER TO app` for a view or
@@ -827,8 +829,8 @@ from: create them on the target, or write the dump with `--no-owner` to leave
 the owner of its views unmanaged. Another action on one of these kinds, such as
 `ALTER SCHEMA ... RENAME TO`, and a role missing after `OWNER TO` are refused by
 name. CockroachDB and YugabyteDB take the statement for a view, a materialized
-view, a function and a procedure only, and every other target refuses it, because
-its server has no `OWNER TO`.
+view, a function and a procedure only, and YugabyteDB for an aggregate too.
+Every other target refuses it, because its server has no `OWNER TO`.
 
 ### Serial and identity columns
 
@@ -950,8 +952,8 @@ Both tables are tables of `app`, and the key references `app.users`. The
 reader follows the path for these names of one part:
 
 - the name a `CREATE TABLE`, `CREATE VIEW`, `CREATE MATERIALIZED VIEW`,
-  `CREATE SEQUENCE`, `CREATE TYPE`, `CREATE FUNCTION` or `CREATE PROCEDURE`
-  gives its object;
+  `CREATE SEQUENCE`, `CREATE TYPE`, `CREATE FUNCTION`, `CREATE PROCEDURE` or
+  `CREATE AGGREGATE` gives its object;
 - the table an index, a key or an `ALTER TABLE` names, the sequence an
   `ALTER SEQUENCE` names, the table of its `OWNED BY` column, and the index an
   `ALTER INDEX` names;
@@ -1047,8 +1049,9 @@ error names the statement that set the path. The reader cannot follow:
   none of them, and every name of one part in a statement the reader does not
   look up along such a path: `ALTER SEQUENCE`, `ALTER INDEX` without its
   table, `DROP`,
-  `GRANT ... ON ROUTINE`, and the table of `CREATE POLICY`, of
-  `CREATE PUBLICATION` and of a `COMMENT ON DOMAIN`;
+  `GRANT ... ON ROUTINE`, the table of `CREATE POLICY`, of
+  `CREATE PUBLICATION` and of a `COMMENT ON DOMAIN`, and a function or a type
+  `CREATE AGGREGATE` names, other than a built-in one;
 - a path that names `"$user"` beside any schema but the default one, because
   the server creates in the schema named after the role when one exists;
 - a path that selects no schema, such as the empty path `pg_dump` writes,

@@ -288,7 +288,8 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	filtered.WideAccess = s.filterWideAccess(filtered.WideAccess)
 	filtered.WideGrants = s.filterWideGrants(filtered.WideGrants)
 	filtered.ObjectOwners, filtered.ObjectOwnersOutOfScope = s.filterObjectOwners(filtered.ObjectOwners, filtered.ObjectOwnersOutOfScope)
-	filtered.Grants = s.filterGrants(filtered.Grants, excludedObjects(schema.FeatureObjects, filtered.FeatureObjects))
+	filtered.Grants = s.filterGrants(filtered.Grants, excludedObjects(schema.FeatureObjects, filtered.FeatureObjects),
+		excludedRoutines(schema.FeatureObjects, filtered.FeatureObjects, s.defaultSchema))
 	s.noteReservedNames(filtered.ReservedNames)
 	s.noteUnreadTables(filtered.UnreadTables)
 	s.noteTablesOutOfScope(filtered.TablesOutOfScope)
@@ -296,6 +297,7 @@ func (s *exclusionState) exclude(schema *catalog.Database, target databaseTarget
 	filtered.UnmodeledObjects = s.filterUnmodeledObjects(filtered.UnmodeledObjects)
 	s.noteRemovalBlockers(filtered.RemovalBlockers)
 	s.noteColumnDependents(filtered.ColumnDependents)
+	s.noteRoutineUses(filtered.RoutineUses)
 	s.noteHeldState(filtered.ViewParts, filtered.CreationPrivileges, filtered.RolesNotInherited)
 	s.noteRolesOutOfScope(filtered.RolesOutOfScope)
 	s.noteSchemasOutOfScope(filtered.SchemasOutOfScope)
@@ -403,6 +405,7 @@ func leftOutGrants(read, filtered *catalog.Database) []catalog.Grant {
 	for _, routine := range filtered.Functions {
 		keptObjects[partKey{schema: routine.Schema, kind: "ROUTINE", name: routine.Name}] = true
 	}
+	routines := ownedRoutines(filtered.FeatureObjects, "")
 	held := make(map[catalog.Grant]bool, len(filtered.Grants))
 	for _, grant := range filtered.Grants {
 		held[grant] = true
@@ -413,7 +416,8 @@ func leftOutGrants(read, filtered *catalog.Database) []catalog.Grant {
 		if routineGrantObjectTypes[kind] {
 			kind = "ROUTINE"
 		}
-		if !held[grant] && keptObjects[partKey{schema: grant.Schema, kind: kind, name: grant.ObjectName}] {
+		if !held[grant] && (keptObjects[partKey{schema: grant.Schema, kind: kind, name: grant.ObjectName}] ||
+			kind == "ROUTINE" && routines[newOwnedRoutine(grant.Schema, grant.ObjectName, grant.Arguments, "")]) {
 			left = append(left, grant)
 		}
 	}
@@ -658,9 +662,10 @@ func excludeGenerated(
 	state.excludeDesiredRowSecurity(filtered)
 	filtered.Roles = state.filterGeneratedRoles(filtered.Roles)
 	excluded := excludedObjects(schema.FeatureObjects, filtered.FeatureObjects)
-	filtered.Grants = state.filterGeneratedGrants(relations, filtered.Grants, excluded)
-	filtered.RevokedGrants = state.filterGeneratedGrants(relations, filtered.RevokedGrants, excluded)
-	filtered.DeniedGrants = state.filterGeneratedGrants(relations, filtered.DeniedGrants, excluded)
+	routines := excludedRoutines(schema.FeatureObjects, filtered.FeatureObjects, state.defaultSchema)
+	filtered.Grants = state.filterGeneratedGrants(relations, filtered.Grants, excluded, routines)
+	filtered.RevokedGrants = state.filterGeneratedGrants(relations, filtered.RevokedGrants, excluded, routines)
+	filtered.DeniedGrants = state.filterGeneratedGrants(relations, filtered.DeniedGrants, excluded, routines)
 	filtered.Dependencies = nil
 	filtered.FunctionDependencies = nil
 	filtered.SelfReferencingForeignKeys = nil
@@ -2028,7 +2033,7 @@ func (v vocabulary) objectGrantExcluded(excluded func(objectidentity.ID) bool, o
 	return ok && excluded(ref)
 }
 
-func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool) []catalog.Grant {
+func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(objectidentity.ID) bool, routines map[ownedRoutine]bool) []catalog.Grant {
 	return keep(grants, func(grant catalog.Grant) bool {
 		named := s.matches("grant", s.observedGrantNames(grant)...)
 		if strings.EqualFold(grant.ObjectType, "TABLE") && s.tableExcluded(grant.Schema, grant.ObjectName) {
@@ -2041,9 +2046,11 @@ func (s *exclusionState) filterGrants(grants []catalog.Grant, excluded func(obje
 			return false
 		}
 		// A grant on a routine leaves with the routine, which filterFunctions
-		// excludes by name, every overload together.
+		// excludes by name, every overload together. A routine an owner defines
+		// leaves with its object.
 		if routineGrantObjectTypes[strings.ToUpper(grant.ObjectType)] &&
-			s.matches("function", s.nameCandidates(grant.Schema, grant.ObjectName)...) {
+			(s.matches("function", s.nameCandidates(grant.Schema, grant.ObjectName)...) ||
+				routines[newOwnedRoutine(grant.Schema, grant.ObjectName, grant.Arguments, s.defaultSchema)]) {
 			return false
 		}
 		// A grant rides the object it is on, so it leaves when that object's
@@ -2650,6 +2657,7 @@ func (s *exclusionState) filterGeneratedGrants(
 	relations generatedRelations,
 	grants []schemamodel.Grant,
 	excluded func(objectidentity.ID) bool,
+	routines map[ownedRoutine]bool,
 ) []schemamodel.Grant {
 	return keep(grants, func(grant schemamodel.Grant) bool {
 		named := s.matches("grant", s.declaredGrantNames(grant)...)
@@ -2673,7 +2681,8 @@ func (s *exclusionState) filterGeneratedGrants(
 			return false
 		}
 		if grant.OnRoutine != "" && (s.qualifiedSchemaExcluded(grant.OnRoutine) ||
-			s.matches("function", s.qualifiedNameCandidatesFor(grant.OnRoutine)...)) {
+			s.matches("function", s.qualifiedNameCandidatesFor(grant.OnRoutine)...) ||
+			routines[declaredOwnedRoutine(grant, s.defaultSchema)]) {
 			return false
 		}
 		return !named
@@ -3071,6 +3080,7 @@ func cloneDatabase(schema *catalog.Database) *catalog.Database {
 		// whatever a filter keeps, and a plan that drops a table the filter
 		// keeps must still see it.
 		RemovalBlockers:       slices.Clone(schema.RemovalBlockers),
+		RoutineUses:           slices.Clone(schema.RoutineUses),
 		SchemaRemovalBlockers: maps.Clone(schema.SchemaRemovalBlockers),
 		TableRemovalBlockers:  maps.Clone(schema.TableRemovalBlockers),
 		// So is an object that reads a kept table's columns.

@@ -958,6 +958,9 @@ const (
 	// OwnerKindPublication is ALTER PUBLICATION ... OWNER TO, of a logical
 	// replication publication, which has no schema.
 	OwnerKindPublication = "PUBLICATION"
+	// OwnerKindAggregate is ALTER AGGREGATE ... OWNER TO, which carries the
+	// argument list of the aggregate.
+	OwnerKindAggregate = "AGGREGATE"
 )
 
 // OwnerKinds returns the values an entry of [StatementForms.OwnerTo] may be.
@@ -965,6 +968,7 @@ func OwnerKinds() []string {
 	return []string{
 		OwnerKindTable, OwnerKindSchema, OwnerKindType, OwnerKindDomain, OwnerKindFunction,
 		OwnerKindProcedure, OwnerKindSequence, OwnerKindView, OwnerKindMaterializedView, OwnerKindPublication,
+		OwnerKindAggregate,
 	}
 }
 

@@ -275,6 +275,7 @@ func measuredLines() map[string]measuredLine {
 				capability.PartitioningOptions:             tableSettingKeyCarried,
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
+				capability.UserAggregates:                  userAggregatesKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -498,6 +499,7 @@ func measuredLines() map[string]measuredLine {
 				capability.PartitioningOptions:             tableSettingKeyCarried,
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
+				capability.UserAggregates:                  userAggregatesKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -722,6 +724,7 @@ func measuredLines() map[string]measuredLine {
 				capability.PartitioningOptions:             tableSettingKeyCarried,
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
+				capability.UserAggregates:                  userAggregatesKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -1052,6 +1055,12 @@ const inlinePartitionsKeyCarried = "the key names what Ptah's model holds, which
 const secondaryEngineKeyCarried = "this run predates the key. Measured separately: `CREATE TABLE t (id int NOT NULL PRIMARY KEY, " +
 	"n int NOT SECONDARY) SECONDARY_ENGINE=RAPID` is accepted on MySQL 8.0.17, 8.4.13 and 26.10.0, and is error 1064 on " +
 	"MySQL 8.0.13, MariaDB 10.11.20 and MariaDB 12.3.3; no other engine has either clause"
+
+// userAggregatesKeyCarried is why the user aggregates key is carried on every
+// measured line: the run named there predates it.
+const userAggregatesKeyCarried = "this run predates the key. Measured separately: CREATE AGGREGATE and CREATE OR REPLACE AGGREGATE are accepted on " +
+	"PostgreSQL 12.22, 13 and 19 and on YugabyteDB 2026.1, PostgreSQL 11.16 refuses the replacement, CockroachDB 25.4.24 and 26.4.3 answer " +
+	"`unimplemented: this syntax`, and no other engine has the statement"
 
 // secretKeyCarried is why the secrets key is carried on every measured line:
 // the run named there predates it, and the value here is the preset's.

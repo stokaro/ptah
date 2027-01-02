@@ -182,6 +182,13 @@ current schema IR:
   Ptah block: the Atlas community CLI has no procedure block, and a routine
   described as a `function` when it is a procedure is a different object from
   the one in the database
+- PostgreSQL `aggregate` blocks with `schema`, `state_func`, `state_type`, an
+  `arg` block with a `type` for each argument, and `comment`. `state_func` takes
+  `function.<name>` or a string. Ptah adds the other options of `CREATE
+  AGGREGATE` as attributes, such as `initial_value`, `final_func` and
+  `parallel`, a `mode = VARIADIC` on an argument, and an `order_by` block for
+  each aggregated argument of an ordered-set aggregate. CockroachDB has no
+  user-defined aggregates, and a declared one is refused there
 - PostgreSQL `view` blocks with `schema`, `as`, `check_option`, `depends_on`,
   `comment`, a `security` block, and `column` blocks naming the view's output
   columns. `check_option` is `LOCAL` or `CASCADED`, the level of the view's
@@ -206,7 +213,7 @@ current schema IR:
   disagrees -- is refused rather than rewritten, because a wrong split names the author's
   columns wrongly and nothing downstream could report it. `depends_on` takes object references -- `[view.v, table.t]` --
   and orders this view after each one. The list brackets are required.
-  Each entry must name a `view`, `materialized`, `table`, `function` or `schema`.
+  Each entry must name a `view`, `materialized`, `table`, `function`, `aggregate` or `schema`.
   Ptah reports any unreadable entry as an error. The ordering already reads each body for
   the objects it names; a declared edge is for a dependency the body does not
   reveal, such as one reached through a function. A name matching no object in

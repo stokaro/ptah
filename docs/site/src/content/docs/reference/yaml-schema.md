@@ -138,6 +138,7 @@ Top-level objects are maps. Their keys are used as default object names when a
 | `enums` | Standalone enum types and values. |
 | `extensions` | PostgreSQL extension declarations. |
 | `functions` | PostgreSQL-style function metadata and SQL bodies. |
+| `aggregates` | [PostgreSQL user-defined aggregates](#aggregates). |
 | `views` | View definitions, with PostgreSQL `options` and `owner`, a check option in `with_check` (`true`, `cascaded`, `local`, or `false`), and MySQL/MariaDB `security` (`DEFINER` or `INVOKER`). |
 | `matviews` | Materialized view definitions, with PostgreSQL storage parameters in `options`, a PostgreSQL `owner` and a ClickHouse `refresh` clause. |
 | `triggers` | Trigger definitions. |
@@ -255,6 +256,27 @@ extensions:
     schema: extensions
     if_not_exists: true
 ```
+
+## Aggregates
+
+Each entry under `aggregates` declares one user-defined aggregate on PostgreSQL
+and YugabyteDB. The map key is the default name. Two overloads of one name need
+two keys and the name in `name`. `params` is the argument list, and the other
+keys are the options of
+[`//ptah:schema:aggregate`](../go-annotations/#ptahschemaaggregate).
+
+```yaml
+aggregates:
+  sum_of_squares:
+    params: x double precision
+    state_func: add_square
+    state_type: double precision
+    initial_value: "0"
+    comment: Sum of the squares
+```
+
+A YAML schema describes every aggregate, so one it leaves out is dropped. See
+[user-defined aggregates](../../databases/postgresql/#user-defined-aggregates).
 
 ## Default privileges
 

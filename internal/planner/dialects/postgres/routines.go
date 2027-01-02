@@ -1,10 +1,12 @@
 package postgres
 
 import (
+	"fmt"
 	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
@@ -70,6 +72,16 @@ func routineCreation(diff *difftypes.SchemaDiff, rebuild viewRebuild) (deporder.
 	}
 	for _, defined := range owned {
 		created.Types = append(created.Types, schemamodel.QualifyTableName(defined.ID.Schema.Authored(), defined.ID.Name.Source))
+	}
+	// A routine an owner creates, such as an aggregate, joins the plan right
+	// after the tables, so a body that calls it waits as one that reads a table
+	// does.
+	routines, err := schemaext.CreatedRoutines(diff.FeatureChanges)
+	if err != nil {
+		return deporder.RoutineCreation{}, err
+	}
+	for _, defined := range routines {
+		created.Relations = append(created.Relations, schemamodel.QualifyTableName(defined.ID.Schema.Authored(), defined.ID.Name.Source))
 	}
 	created.Types = append(created.Types, diff.EnumsAdded.Names()...)
 	for _, enumDiff := range diff.EnumsModified {
@@ -215,12 +227,33 @@ func (p *Planner) relationRoutines(
 	return routines
 }
 
+// refuseRecreatedFunctionInUse refuses a change that drops a function and
+// creates it again while an object, such as an aggregate, calls the function by
+// its definition. The server refuses that drop.
+func (p *Planner) refuseRecreatedFunctionInUse(diff *difftypes.SchemaDiff) error {
+	if diff == nil {
+		return nil
+	}
+	for _, change := range diff.FunctionsModified {
+		if change.CalledBy == "" || !replacementIsRefused(change) {
+			continue
+		}
+		return fmt.Errorf("%w: a changed %s of function %s needs a drop, and the server refuses it because %s calls the function; "+
+			"declare the changed function under another name and let %s call it, or drop %s in a migration of its own",
+			ptaherr.ErrUnsupportedFeature, refusedReplacementChanges(change), change.FunctionName, change.CalledBy, change.CalledBy, change.CalledBy)
+	}
+	return nil
+}
+
 // tableCreations are the tables the table phase creates, in dependency order,
 // and the existing tables gaining columns: their column defaults are added
 // before the view-likes too, so a routine one calls has to come first as well.
+// A routine an owner declares joins them, since the plan creates it right after
+// the tables; see [deporder.OwnedRoutineCreations].
 func tableCreations(diff *difftypes.SchemaDiff) []deporder.TableCreation {
 	creations := diff.TablesAdded.Qualified(diff.DeclaredUserTypes, DialectName).InDependencyOrder()
-	tables := make([]deporder.TableCreation, 0, len(creations)+len(diff.TablesModified))
+	owned := deporder.OwnedRoutineCreations(schemaext.DefinedRoutines(diff.Features.DesiredObjects))
+	tables := make([]deporder.TableCreation, 0, len(creations)+len(diff.TablesModified)+len(owned))
 	for _, creation := range creations {
 		tables = append(tables, deporder.TableCreation{
 			Name:        creation.Name,
@@ -237,5 +270,5 @@ func tableCreations(diff *difftypes.SchemaDiff) []deporder.TableCreation {
 			Existing:    true,
 		})
 	}
-	return tables
+	return append(tables, owned...)
 }

@@ -1943,6 +1943,7 @@ func appendTableStatements(
 			Expressions: deporder.TableExpressions(table.Checks, entry.fields, entry.constraints),
 		})
 	}
+	creations = append(creations, deporder.OwnedRoutineCreations(schemaext.DefinedRoutines(database.FeatureObjects))...)
 	steps := deporder.TablesWithRoutinesForCreate(creations, routines, database.FunctionDependencies, targetPlatform, resolves)
 
 	created := make(map[string]bool)
@@ -2372,6 +2373,11 @@ func declaredRoutinePlacements(
 	}
 	for _, view := range database.MaterializedViews {
 		created.Relations = append(created.Relations, view.Name)
+	}
+	// A routine an owner defines, such as an aggregate, is created after the
+	// tables, so a body that calls it waits as one that reads a table does.
+	for _, defined := range schemaext.DefinedRoutines(database.FeatureObjects) {
+		created.Relations = append(created.Relations, schemamodel.QualifyTableName(defined.ID.Schema.Authored(), defined.ID.Name.Source))
 	}
 	return deporder.PlaceRoutines(database.Functions, database.FunctionDependencies, created, targetPlatform, resolves)
 }

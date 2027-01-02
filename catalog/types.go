@@ -415,6 +415,14 @@ type Database struct {
 	// When it is false, the text of such an object is all there is.
 	ColumnReadersRead bool `json:"-"`
 
+	// RoutineUses are the routines of the read that a routine an owner defines,
+	// such as a PostgreSQL aggregate, calls, one entry for each pair. The
+	// server refuses to drop such a routine while its caller exists, and the
+	// caller may be in a schema the read does not cover or be left out by the
+	// run's selection, so the read records the pair beside the objects. Like
+	// RemovalBlockers it is a fact about the read, never serialized.
+	RoutineUses []RoutineUse `json:"-"`
+
 	// SchemaRemovalBlockers maps a schema name, as the read spells it, to one
 	// object a selection left outside the description that the schema holds.
 	// Dropping the schema would remove the object too, so a comparison does
@@ -780,6 +788,21 @@ type Schema struct {
 	// "Lazy(60)", on an engine where a database has one, as ClickHouse's has.
 	// Empty for the default, Atomic, and from every other reader.
 	Engine string `json:"engine,omitempty"`
+}
+
+// RoutineUse is a routine another routine calls by its definition rather than
+// in a body, as a PostgreSQL aggregate calls its state function.
+type RoutineUse struct {
+	// Schema, Name and Arguments identify the called routine as a [Function] of
+	// the same read does: its schema as the read records one, its name, and its
+	// identity arguments.
+	Schema    string `json:"schema"`
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+	// By is the caller, a function with its argument types, and Label how a
+	// report names it, such as "aggregate sumsq(double precision)".
+	By    objectidentity.ID `json:"by"`
+	Label string            `json:"label"`
 }
 
 // Table represents a database table

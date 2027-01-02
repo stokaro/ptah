@@ -109,7 +109,7 @@ func (p *parser) ownerChildren(block *hclsyntax.Block, shape hclext.Shape, name 
 		if err != nil {
 			return nil, err
 		}
-		if !child.Unlabeled && read[key{nested.Type, childName}] {
+		if len(nested.Labels) > 0 && read[key{nested.Type, childName}] {
 			return nil, p.blockError(nested, "%s %q declares %s %q twice", block.Type, name, nested.Type, childName)
 		}
 		read[key{nested.Type, childName}] = true
@@ -598,7 +598,8 @@ func stringReference(expr hclsyntax.Expression, ctx *hcl.EvalContext, refers str
 
 // resolveReference reads a [hclext.Ref] attribute as written into the
 // object it refers to: a table the document declares, with that table's
-// schema, and otherwise the schema and name the reference writes. A
+// schema, a function one schema of the document declares, with that schema,
+// and otherwise the schema and name the reference writes. A
 // reference several declared tables match is refused, naming the block, and
 // so is one that is no reference. The reference as written is returned with
 // the refusal, so the owner can still check the block.
@@ -616,11 +617,35 @@ func (p *parser) resolveReference(claim ownerClaim, written writtenReference) (h
 			return hclext.Reference{Kind: refers, Schema: table.Schema, Name: table.Name}, nil
 		}
 	}
-	ref, ok := tableref.Parse(written.text)
+	text := written.text
+	if refers == "function" {
+		// A reference carries the label of the function's block, and the block
+		// its schema, as one of a trigger does; see
+		// [parser.resolveTriggerExecuteFunctions].
+		text = p.declaredFunctionName(text)
+	}
+	ref, ok := tableref.Parse(text)
 	if !ok {
-		return asWritten, fmt.Errorf("%s: %w: %q is not a %s reference", origin, ptaherr.ErrInvalidAttributeValue, written.text, refers)
+		return asWritten, fmt.Errorf("%s: %w: %q is not a %s reference", origin, ptaherr.ErrInvalidAttributeValue, text, refers)
 	}
 	return hclext.Reference{Kind: refers, Schema: ref.Schema, Name: ref.Name}, nil
+}
+
+// declaredFunctionName is the qualified name of the one function or procedure
+// the document declares under the unqualified name text, and text where none or
+// several have it.
+func (p *parser) declaredFunctionName(text string) string {
+	found := text
+	for _, function := range p.db.Functions {
+		if strings.Contains(text, ".") || bareObjectName(function.Name) != text || function.Name == found {
+			continue
+		}
+		if found != text {
+			return text
+		}
+		found = function.Name
+	}
+	return found
 }
 
 // decodeOwnerClaims hands every claimed block to its owner, one call per

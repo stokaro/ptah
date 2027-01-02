@@ -17,6 +17,7 @@ import (
 	"ptah.run/dialect/timescaledb/tsschema"
 	"ptah.run/engine"
 	"ptah.run/feature/oratype"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpublication"
@@ -324,6 +325,14 @@ func emptyPostgresFeatureCoverage() (schemaext.Coverage, error) {
 		return schemaext.Coverage{}, err
 	}
 	if coverage, err = coverage.Combine(publications); err != nil {
+		return schemaext.Coverage{}, err
+	}
+	// So it does the user-defined aggregates.
+	aggregates, err := pgaggregate.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	if coverage, err = coverage.Combine(aggregates); err != nil {
 		return schemaext.Coverage{}, err
 	}
 	// An empty server has no foreign tables, casts or event triggers.

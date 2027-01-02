@@ -542,7 +542,7 @@ drop an object that a kept one depends on, such as a table under a view with
 | `schemas` | Every schema, or database on MySQL and MariaDB, and everything in one, whatever the other settings say. |
 | `tables` | Tables, with their columns, indexes, constraints, policies and triggers. |
 | `views` | Views, materialized views and continuous aggregates. |
-| `funcs` | Functions and procedures. |
+| `funcs` | Functions, procedures and PostgreSQL aggregates. |
 | `triggers` | Triggers. |
 | `types` | Enums, domains, composite types, range types and alias types. |
 | `objects` | Extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, collations, dictionaries, events, operators and PostgreSQL database objects such as event triggers, foreign servers, user mappings and foreign tables. |
