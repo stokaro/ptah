@@ -137,9 +137,10 @@ func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 
 // serverObject reports a kind of object that belongs to the server and that a
 // replay creates only where its statements may leave the dev database. A
-// snapshot then holds the ones the account can list. An account that cannot list
-// them leaves the not-described record of the kind, which the file carries, and
-// one a configuration file defines is no part of what the replay built.
+// snapshot then holds the ones the account can list. For an account that cannot
+// list them the caller knows whether the history writes one, and refuses that
+// history alone ([ptah.run/internal/serverwide.Run.RefuseUnread]). One a
+// configuration file defines is no part of what the replay built.
 func serverObject(kind schemaext.Kind) bool {
 	return kind == chprofile.Kind || kind == chcollection.Kind
 }

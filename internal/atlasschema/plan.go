@@ -47,6 +47,7 @@ import (
 	"ptah.run/internal/schemafingerprint"
 	"ptah.run/internal/schemaremoval"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlsafety"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/txrequire"
@@ -1371,7 +1372,9 @@ func SchemaFingerprint(ctx context.Context, schema *catalog.Database, runtime sc
 // objects whose owning role an exclude selector took out
 // ([objectowner.Held]), without the names a provider reserved for its own
 // storage ([reservedstorage.Without]), and without the kinds of server-wide
-// objects no statement writes ([withoutUnplannedServerObjects]).
+// objects no statement writes: one is shared with every other database of the
+// server, and the accounts that save and apply a plan may not both be allowed to
+// list the kind ([serverwide.Run.WithWrittenKinds]).
 //
 // The owners are counted because a plan that drops a view and creates it again
 // gives it back to the owner it read, whichever role that is, and nothing
@@ -1412,7 +1415,7 @@ func planSourceFingerprint(ctx context.Context,
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return "", err
 	}
-	unreserved = withoutUnplannedServerObjects(unreserved, bodies, runtime.Codecs().ServerObjectKinds())
+	unreserved = serverwide.Of(info.Dialect, bodies).WithWrittenKinds(unreserved, runtime.Codecs().ServerObjectKinds())
 	scoped := *unreserved
 	target := schemacompare.Descriptor(info.Dialect)
 	roleScope := target.Roles.OutOfScope

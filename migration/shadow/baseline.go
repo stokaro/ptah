@@ -183,7 +183,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 		return baselineErrorWithDisplayMessage("drop-metadata", "drop_metadata_error", err.Error(), err)
 	}
 
-	shadowSchema, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, opts.Schemas)
+	shadowSchema, err := readReplayed(ctx, opts.Runtime, shadowConn, opts.Schemas, migrations, nil)
 	if err != nil {
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}

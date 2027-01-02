@@ -31,6 +31,10 @@ type Request struct {
 	// of the columns its keys and indexes name. It is required; see
 	// [schemavalidate.RefuseColumnReferences].
 	Targets schemaext.TargetResolver
+	// ServerObjects are the kinds of objects that belong to the whole server. A
+	// read of a replayed history describes the ones the history writes; see
+	// [devclean.Baseline.ReadContext].
+	ServerObjects []schemaext.ServerObjectKind
 	// Selections is the selector vocabulary of the run's owners, which the
 	// feature objects of a history table leave by; see
 	// [atlasfilter.NewHistoryTables].
@@ -126,11 +130,16 @@ func Read(ctx context.Context, conn *dbschema.DatabaseConnection, desired *schem
 	if err != nil {
 		return States{}, fmt.Errorf("error reading database schema: %w", err)
 	}
+	source, _ := ctx.Value(replayKey{}).(replaySource)
+	replayed := source.conn != nil && source.conn == conn
+	if replayed {
+		readCtx = source.baseline.ReadContext(readCtx, request.ServerObjects)
+	}
 	current, err := dbschema.ReadSchemaWithSchemasContext(exclusion.ReadContext(readCtx), conn, schemas)
 	if err != nil {
 		return States{}, fmt.Errorf("error reading database schema: %w", err)
 	}
-	if source, ok := ctx.Value(replayKey{}).(replaySource); ok && source.conn == conn {
+	if replayed {
 		if err := source.baseline.RestorePreview(current); err != nil {
 			return States{}, fmt.Errorf("restore replayed objects: %w", err)
 		}

@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemaselection"
 	"ptah.run/internal/schemastate"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/urlname"
 	"ptah.run/internal/valuecontext"
@@ -603,6 +604,14 @@ func rebuildTargetOnDev(
 ) (*dbschema.DatabaseConnection, []devseed.Object, error) {
 	devConn.SchemaWriter().SetDryRun(false)
 	current, err := withoutUnusedTables(current, outside.executed)
+	if err != nil {
+		return nil, nil, &SimulationError{Stage: "baseline", Err: err}
+	}
+	// The target's server holds objects of its own, such as a ClickHouse settings
+	// profile, which the dev server need not have and the reset would not remove.
+	// So only the ones a statement of the plan writes are recreated, and what the
+	// two accounts may list of the others decides nothing.
+	current, err = serverwide.Of(target.Dialect, outside.executed).WithWrittenObjects(current, runtime.Codecs().ServerObjectKinds())
 	if err != nil {
 		return nil, nil, &SimulationError{Stage: "baseline", Err: err}
 	}

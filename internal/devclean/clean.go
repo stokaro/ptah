@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/devclean/replay"
@@ -17,6 +18,7 @@ import (
 	"ptah.run/internal/pgobjects"
 	"ptah.run/internal/pgsnapshot"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/serverwide"
 )
 
 type sessionObjectDropper interface {
@@ -175,6 +177,36 @@ type Baseline struct {
 	// [Baseline.DatabaseRoles].
 	databaseRoles         []string
 	databaseRolesRecorded bool
+	// run is what the run wrote on the dev database; see [Baseline.WithRun].
+	run serverwide.Run
+}
+
+// WithRun returns b for a dev database that run wrote.
+func (b Baseline) WithRun(run serverwide.Run) Baseline {
+	b.run = run
+	return b
+}
+
+// ReadContext returns ctx for a read of what the run built on the dev database.
+// Of the objects of kinds, which belong to the whole dev server, it describes
+// the ones the run wrote; see [serverwide.Run.ReadContext]. A baseline without a
+// run leaves ctx as it is.
+func (b Baseline) ReadContext(ctx context.Context, kinds []schemaext.ServerObjectKind) context.Context {
+	return b.run.ReadContext(ctx, kinds)
+}
+
+// RefuseUnread refuses read, a read of what the run built on the dev database,
+// where the run writes an object of a kind the dev account may not list; see
+// [serverwide.Run.RefuseUnread].
+func (b Baseline) RefuseUnread(read *catalog.Database, kinds []schemaext.ServerObjectKind) error {
+	return b.run.RefuseUnread(read, kinds)
+}
+
+// WithUnwritten returns rehearsed, a read of the dev database after a rehearsal,
+// with the objects of kinds that target holds and the run did not write; see
+// [serverwide.Run.WithUnwritten].
+func (b Baseline) WithUnwritten(rehearsed, target *catalog.Database, kinds []schemaext.ServerObjectKind) (*catalog.Database, error) {
+	return b.run.WithUnwritten(rehearsed, target, kinds)
 }
 
 // RolesAtClaim returns the roles the dev server held at the claim, sorted, on
