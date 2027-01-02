@@ -242,7 +242,7 @@ func runCatchUp(ctx context.Context, out io.Writer, options executeOptions) erro
 	// anything (stokaro/ptah#2645).
 	document := catchUpDocument{
 		Header: jsonreport.Header{ContractVersion: 1, Command: "inference catchup"},
-		RunID: run.ID, Generation: run.GenerationIdentity,
+		RunID:  run.ID, Generation: run.GenerationIdentity,
 		CatchUpWatermark: boundaryText(run.CatchUpWatermark, opened.loaded.Mode),
 		ChangedRows:      pass.RowsScanned, TombstonedRows: pass.RowsDeleted,
 	}
