@@ -329,7 +329,7 @@ func runDrift(cmd *cobra.Command, opts runOptions) error {
 		return fail(cmd, opts.format, err)
 	}
 
-	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), result.Undecided, "the database", "the desired schema")
+	undecidednote.Report(cmd.Context(), cmd.ErrOrStderr(), undecidednote.Limits(result.Undecided), "the database", "the desired schema")
 	schemascope.WarnUndescribed(cmd.ErrOrStderr(), result.Undescribed)
 	schemacompare.ReportUndecidedExpressions(cmd.ErrOrStderr(), result.Diff.UndecidedExpressions)
 	unreadtables.ReportDeclared(cmd.ErrOrStderr(), result.Diff.KeptTablesDeclared)

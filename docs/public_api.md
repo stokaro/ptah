@@ -4761,9 +4761,12 @@ second. `shadow.MigrationVerifyOptions.Diagnostics` receives them from a shadow
 verification, which without it fails on them too.
 
 `schemaext.PartlyStated` is a declared value that may leave out a part of its object, such
-as a value a statement names an environment variable for. `shadow.AppliedResult.NotCompared`
-and `migrator.DriftCheck.NotCompared` carry a line for each part that no comparison
-could read, and the check passes.
+as a value a statement names an environment variable for. `schemaext.UnstatedParts` returns
+those parts for the objects two states both hold, and `Diagnostics.Unstated` has the ones of a
+comparison. They are no limits: `Diagnostics.Err` passes over them. A caller reports them
+beside the changes, which hold none for them. `GenerateMigrationOptions.OnUndecided`
+receives them too. `shadow.AppliedResult.NotCompared` and `migrator.DriftCheck.NotCompared`
+carry a line for each, and the check passes.
 
 `schemadiff.RefusalError` identifies a completed common declaration check and
 preserves its original error. Selected validation diagnostics use

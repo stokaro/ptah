@@ -120,9 +120,9 @@ type AppliedResult struct {
 	// for the order. Such an order is not drift, because no plan changes it.
 	NotPlanned []string `json:"not_planned,omitempty"`
 	// NotCompared is a line for each part of an object the history creates that
-	// its statements do not state, such as a value of a ClickHouse named
-	// collection, for which they name an environment variable. Nothing shows
-	// whether the target holds another, so it is neither drift nor undecided.
+	// the two reads do not hold, such as the value of a ClickHouse named
+	// collection, which no read asks a server for. Nothing shows whether the target
+	// holds another, so it is neither drift nor undecided.
 	NotCompared []string `json:"not_compared,omitempty"`
 	// Diff is the change that brings the target to the schema its applied
 	// history produces, which Drift itemizes. It is nil when Drift is empty.
@@ -286,7 +286,7 @@ func (o AppliedVerifyOptions) compare(
 	}
 	result.NotPlanned = enumrebuild.KeptOrders(diff)
 	result.Undecided = undecidedMismatches(undecided)
-	for _, entry := range unmodelednote.Entries(unmodelednote.Unstated(replayed, targetSchema)) {
+	for _, entry := range unmodelednote.Entries(unmodelednote.Parts(undecided.Unstated)) {
 		result.NotCompared = append(result.NotCompared, entry.Subject+": "+entry.Reason)
 	}
 	return result, nil

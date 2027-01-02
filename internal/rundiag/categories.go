@@ -237,6 +237,16 @@ var (
 		},
 	}
 
+	// UncomparedParts is the parts of the objects both sides of a comparison hold
+	// that it had no values to compare for, such as the values of a ClickHouse named
+	// collection that the schema names environment variables for. Nothing shows
+	// whether the two agree on them, and the plan holds no change for them, so the
+	// warning is written before the plan it concerns; see [Settle]. A run can
+	// compare more than one pair of schemas, and each warning names its pair. Its
+	// records carry the parts as the "object" attribute and why nothing compares
+	// them as the "cause" attribute.
+	UncomparedParts = &Category{Name: "uncompared-part", Each: true}
+
 	// LeftOutIdentityStarts is a START WITH a column declares that a plan
 	// changing the generation of the column's identity leaves out, since on a
 	// column that holds rows it restarts the counter and the next insert can

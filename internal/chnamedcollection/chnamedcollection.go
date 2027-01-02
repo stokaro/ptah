@@ -124,16 +124,38 @@ func Literals(sql string) []lexer.Token {
 	return literals
 }
 
-// number is a number with its sign, which the lexer may read as several tokens.
-var number = regexp.MustCompile(`^[-+]?\s*(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$`)
+// literal is a literal the server takes as a value, in the spelling [spelled] gives
+// it: a number with its sign, in decimal, hexadecimal or binary digits that a single
+// underscore may group, or inf, infinity or nan; true, false or null; a string in
+// single quotes or typographic ones; and a string written in the digits of its
+// bytes. Measured with formatQuery on ClickHouse 24.10 and 26.12. The server also
+// refuses a number that is too large for it, which this does not tell.
+var literal = regexp.MustCompile(`^(?:[-+]? ?(?:` + strings.Join([]string{
+	`(?:` + digits + `(?:\.(?:` + digits + `)?)?|\.` + digits + `)(?:[eE][-+]?` + digits + `)?`,
+	`0[xX]` + hexDigits + `(?:\.(?:` + hexDigits + `)?)?(?:[pP][-+]?` + digits + `)?`,
+	`0b[01](?:_?[01])*`,
+	`(?i:inf|infinity|nan)`,
+}, "|") + `)|` + strings.Join([]string{
+	`(?i:true|false|null)`,
+	`'(?:[^'\\]|''|\\[^x]|\\x[^'][^'])*'`,
+	`‘[^’]*’`,
+	`[xX]'[0-9a-fA-F]*'`,
+	`[bB]'[01]*'`,
+}, "|") + `)$`)
+
+// digits and hexDigits are the digits of a number, which single underscores may
+// group.
+const (
+	digits    = `\d(?:_?\d)*`
+	hexDigits = `[0-9a-fA-F](?:_?[0-9a-fA-F])*`
+)
 
 // WithoutValues is statement with one fixed literal in place of every value of a
 // named collection, a reference to a variable among them. It is for a question
 // about the statement, such as how the server reads it: the server refuses a
 // reference as a syntax error, and keeps the text of a question in its query log.
-// A value of several tokens that is neither a number nor meant as a reference,
-// such as 'a' 'b', stays several literals, which the server refuses as it refuses
-// the value.
+// The server refuses the result where it refuses the statement: a value that is no
+// literal, such as 'a' 'b' or an unquoted word, gets a text that is none either.
 func WithoutValues(statement string) string {
 	if !strings.Contains(strings.ToUpper(statement), "COLLECTION") {
 		return statement
@@ -141,26 +163,81 @@ func WithoutValues(statement string) string {
 	tokens := significant(statement)
 	positions := valuePositions(tokens)
 	var b strings.Builder
-	last, joined := 0, false
-	for i, token := range tokens {
-		switch {
-		case !positions[i]:
+	last := 0
+	for i := 0; i < len(tokens); i++ {
+		if !positions[i] {
 			continue
-		case !positions[i-1]:
-			end := i
-			for positions[end+1] {
-				end++
-			}
-			value := statement[token.Start:tokens[end].End]
-			_, reference := MeantReference(value)
-			joined = reference || number.MatchString(value)
-			b.WriteString(statement[last:token.Start] + "'value'")
-		case !joined:
-			b.WriteString(" 'value'")
 		}
-		last = token.End
+		first := i
+		for positions[i+1] {
+			i++
+		}
+		b.WriteString(statement[last:tokens[first].Start] + standIn(tokens[first:i+1]))
+		last = tokens[i].End
 	}
 	return b.String() + statement[last:]
+}
+
+// standIn is the text [WithoutValues] writes for one value.
+func standIn(value []lexer.Token) string {
+	text := spelled(value)
+	_, reference := MeantReference(text)
+	switch {
+	case reference, literal.MatchString(text), isHeredoc(value), callsDisk(value):
+		return "'value'"
+	case len(value) == 1:
+		return "value"
+	}
+	return strings.TrimSuffix(strings.Repeat("'value' ", len(value)), " ")
+}
+
+// spelled is the text of tokens, with one space where anything stands between two
+// of them. The lexer reads a number as several tokens.
+func spelled(tokens []lexer.Token) string {
+	var b strings.Builder
+	for i, token := range tokens {
+		if i > 0 && tokens[i-1].End != token.Start {
+			b.WriteByte(' ')
+		}
+		b.WriteString(token.Value)
+	}
+	return b.String()
+}
+
+// isHeredoc reports a value of one string in dollar quotes, which the lexer reads as
+// a string only where the closing tag stands.
+func isHeredoc(value []lexer.Token) bool {
+	return len(value) == 1 && value[0].Type == lexer.TokenString && strings.HasPrefix(value[0].Value, "$")
+}
+
+// callsDisk reports a call of disk, the one function the server takes as a value:
+// it stores the text of the call.
+func callsDisk(value []lexer.Token) bool {
+	return len(value) > 2 && value[0].Value == "disk" && value[1].MatchOperatorValue("(") && closing(value[1:]) == len(value)-2
+}
+
+// closing is the index of the parenthesis that closes the one tokens start with,
+// and -1 where none does.
+func closing(tokens []lexer.Token) int {
+	depth := 0
+	for i, token := range tokens {
+		depth = nested(depth, token)
+		if depth == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// nested is depth, the number of parentheses open before token, after it.
+func nested(depth int, token lexer.Token) int {
+	switch {
+	case token.MatchOperatorValue("("):
+		return depth + 1
+	case token.MatchOperatorValue(")"):
+		return max(depth-1, 0)
+	}
+	return depth
 }
 
 func significant(statement string) []lexer.Token {
@@ -194,8 +271,8 @@ func MeantReference(text string) (variable string, ok bool) {
 
 // valuePositions reports the tokens that stand where a statement that starts
 // CREATE or ALTER NAMED COLLECTION gives a key its value: every token from the
-// one after an = up to the next comma, DELETE, NOT, OVERRIDABLE or the end. A
-// value is one token, and an unquoted secret may read as several.
+// one after an = up to the next comma, DELETE, NOT, OVERRIDABLE or the end that no
+// parenthesis holds. An unquoted secret may read as several tokens.
 func valuePositions(tokens []lexer.Token) map[int]bool {
 	positions := make(map[int]bool)
 	for start := 0; start < len(tokens); {
@@ -204,11 +281,15 @@ func valuePositions(tokens []lexer.Token) map[int]bool {
 			end++
 		}
 		if definesCollection(tokens[start:end]) {
-			inValue := false
+			inValue, depth := false, 0
 			for i := start; i < end; i++ {
-				switch token := tokens[i]; {
+				token := tokens[i]
+				depth = nested(depth, token)
+				switch {
 				case token.MatchOperatorValue("=") && !inValue:
 					inValue = true
+				case inValue && depth > 0:
+					positions[i] = true
 				case token.MatchOperatorValue(","), token.MatchIdentifierValue("DELETE"), token.MatchIdentifierValue("NOT"), token.MatchIdentifierValue("OVERRIDABLE"):
 					inValue = false
 				case inValue:

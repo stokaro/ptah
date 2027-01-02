@@ -136,7 +136,7 @@ selectors that matched nothing on that target.
 `expected_schema` is `replayed`, or `stored` when the directory was
 [pushed with its schemas](../stored-schemas/).
 
-`check.not_compared` lists what the migrations do not state, such as the values of a
+`check.not_compared` lists what Ptah does not read from a server, such as the values of a
 [ClickHouse named collection](../../databases/clickhouse/#changes-and-hidden-values).
 Nothing shows whether the database holds another value, so it is no drift.
 

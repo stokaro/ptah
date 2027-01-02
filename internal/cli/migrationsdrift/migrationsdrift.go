@@ -349,7 +349,7 @@ func runDrift(cmd *cobra.Command, raw options, out *report) error {
 	defer observability.Stop()
 	observability.ShareWithRun(cmd.Context())
 
-	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability}
+	run := driftRun{cmd: cmd, raw: raw, integrityPolicy: integrityPolicy, observability: observability, formatted: formats != nil}
 	if diagnostics != nil {
 		run.unmatched = &unmatchedExcludes{}
 		return run.targets(configs, out, diagnostics, formats)
@@ -428,6 +428,17 @@ type driftRun struct {
 	// of, over an env's targets. Nil in a run over one target, which warns
 	// for them as soon as its comparison applies them.
 	unmatched *unmatchedExcludes
+	// formatted says that the caller renders the report; see [RenderTarget].
+	formatted bool
+}
+
+// noteNotCompared names on the run's diagnostics what check did not compare, where
+// the caller renders the report: its fields have no place for that. The report this
+// package writes lists it.
+func (r driftRun) noteNotCompared(check migrator.DriftCheck) {
+	if r.formatted {
+		driftgate.WriteNotCompared(r.cmd.ErrOrStderr(), check)
+	}
 }
 
 // targetResult is the report a run over one target made.
@@ -590,6 +601,7 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 
 	found.Check = *reporttext.DriftCheck(ctx, &found.Check)
 	result.document = newDocument(mig, conn, status, found, other, r.raw.advice)
+	r.noteNotCompared(found.Check)
 	if found.Check.Outcome == migrator.DriftDrifted {
 		result.document.reconcile(ctx, cmd.ErrOrStderr(), runtime, conn.Info(), found.Diff)
 	}

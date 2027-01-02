@@ -75,6 +75,7 @@ func TestLiterals(t *testing.T) {
 	}{
 		{name: "a creation", statement: "CREATE NAMED COLLECTION c AS a = 'x', b = 5 OVERRIDABLE, d = $PTAH_SECRET_D", want: []string{"'x'", "5"}},
 		{name: "a secret without quotes", statement: "ALTER NAMED COLLECTION c SET a = hunter2 DELETE b", want: []string{"hunter2"}},
+		{name: "a call with a comma", statement: "CREATE NAMED COLLECTION c AS a = disk(key = 'x', 5), b = 6", want: []string{"disk", "(", "key", "=", "'x'", ",", "5", ")", "6"}},
 		{name: "another statement", statement: "CREATE TABLE collection (a String DEFAULT 'x')"},
 		{name: "a drop", statement: "DROP NAMED COLLECTION c"},
 	}
@@ -95,6 +96,13 @@ func TestWithoutValues(t *testing.T) {
 		{"CREATE NAMED COLLECTION c AS host = $PTAH_SECRET_H, port = -5 NOT OVERRIDABLE, pw = 'it\\'s'", "CREATE NAMED COLLECTION c AS host = 'value', port = 'value' NOT OVERRIDABLE, pw = 'value'"},
 		{"/* x */ ALTER NAMED COLLECTION c SET k = ${PTAH_SECRET_H} DELETE other; SELECT 'a = b'", "/* x */ ALTER NAMED COLLECTION c SET k = 'value' DELETE other; SELECT 'a = b'"},
 		{"CREATE NAMED COLLECTION c AS a = 'x' 'y', b = ab-cd, c = - 1.5e-3, d = 'x'y OVERRIDABLE", "CREATE NAMED COLLECTION c AS a = 'value' 'value', b = 'value' 'value' 'value', c = 'value', d = 'value' 'value' OVERRIDABLE"},
+		{"CREATE NAMED COLLECTION c AS a = -0x1F OVERRIDABLE, b = 1_000.5, c = - inf, d = +.5e1_0 NOT OVERRIDABLE, e = 0b1_0, f = - /* c */ 0x1.8p-3",
+			"CREATE NAMED COLLECTION c AS a = 'value' OVERRIDABLE, b = 'value', c = 'value', d = 'value' NOT OVERRIDABLE, e = 'value', f = 'value'"},
+		{`CREATE NAMED COLLECTION c AS a = True, b = NULL, c = 'it''s, \' b', d = ‘a, b’, e = $t$a, 'b$t$, f = x'41', g = B'01'`,
+			"CREATE NAMED COLLECTION c AS a = 'value', b = 'value', c = 'value', d = 'value', e = 'value', f = 'value', g = 'value'"},
+		{"CREATE NAMED COLLECTION c AS a = disk(type = 's3', key = 'x') OVERRIDABLE, b = 1", "CREATE NAMED COLLECTION c AS a = 'value' OVERRIDABLE, b = 'value'"},
+		{`CREATE NAMED COLLECTION c AS a = hunter2, b = "hunter2", c = 0b102, d = 1__0, e = -true, f = (1, 2)`,
+			"CREATE NAMED COLLECTION c AS a = value, b = value, c = 'value' 'value', d = 'value' 'value', e = 'value' 'value', f = 'value' 'value' 'value' 'value' 'value'"},
 		{"SELECT 1 AS named_collection WHERE a = 'x'", "SELECT 1 AS named_collection WHERE a = 'x'"},
 		{"DROP NAMED COLLECTION c", "DROP NAMED COLLECTION c"},
 	} {

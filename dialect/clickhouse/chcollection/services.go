@@ -28,16 +28,17 @@ var model = serverobject.Model[*Desired, *Observed]{Kind: kind, ValidateDesired:
 // of a configuration file is neither planned nor reported: a declaration of one
 // is undecided, and the read holds no object for another.
 //
-// A value is compared only where the declaration states it and the server shows
-// it to the account. Any other value is left as it is: a server that hides the
-// values, as ClickHouse 26.12 does by default, never gets one written again
-// because Ptah could not read it. The comparison reports a declared value the
+// A value is compared only where one side states it and the server of the other
+// shows it to the account. Any other value is left as it is: a server that hides
+// the values, as ClickHouse 26.12 does by default, never gets one written again
+// because Ptah could not read it. The comparison reports a stated value the
 // server hides, and a declared OVERRIDABLE flag it does not show, as undecided, or
 // with the change of the collection's other keys.
-// A declaration that names a variable states no value, so nothing is left to
-// compare. Where the other side is a declaration as well, as in a comparison of
-// two schema files, the two are compared by what they state: the same value, or
-// the same variable.
+// A declaration that names a variable states no value, and neither does a
+// collection read from a server, so nothing is left to compare;
+// [Desired.Unstated] names such a key. Where both sides are declarations, as in a
+// comparison of two schema files, they are compared by what they state: the same
+// value, or the same variable.
 type CompareService struct{}
 
 // CompareObjects returns one change for each declared collection that differs,
@@ -119,13 +120,7 @@ func compareItems(declared *Desired, held *Observed) (change *Change, unread str
 			continue
 		}
 		current := held.Items[index]
-		same, known := true, item.declared.IsZero()
-		switch {
-		case current.stated != nil:
-			same, known = item.statesValueOf(*current.stated), true
-		case !known && current.matches != nil:
-			same, known = current.matches(item.declared.Reveal())
-		}
+		same, known := sameValue(item, current)
 		if !known {
 			hidden = append(hidden, item.Key)
 		}
@@ -158,8 +153,33 @@ func compareItems(declared *Desired, held *Observed) (change *Change, unread str
 	return change, strings.Join(notes, "; ")
 }
 
-// Unstated returns the keys both sides have whose values v does not state: it names
-// a variable, or was read from a server. See [schemaext.PartlyStated].
+// sameValue compares the value of item with the one of held. known is false for a
+// value one side states and the server of the other hides. Two sides that state
+// none pass as the same, and [Desired.Unstated] names their key.
+func sameValue(item Item, held Held) (same, known bool) {
+	switch {
+	case !item.read && held.stated != nil:
+		return item.statesValueOf(*held.stated), true
+	case !item.declared.IsZero():
+		return shownAs(held.matches, item.declared)
+	case held.stated != nil && !held.stated.declared.IsZero():
+		return shownAs(item.matches, held.stated.declared)
+	}
+	return true, true
+}
+
+// shownAs asks the read of a server, which may have no means to answer, whether the
+// server holds value.
+func shownAs(matches Matcher, value Secret) (same, known bool) {
+	if matches == nil {
+		return false, false
+	}
+	return matches(value.Reveal())
+}
+
+// Unstated returns the keys both sides have whose values neither comparison of
+// [CompareService] covers: one side names a variable for the value, or both were
+// read from a server. See [schemaext.PartlyStated].
 func (v *Desired) Unstated(current schemaext.Value) []schemaext.UnstatedPart {
 	held, ok := current.(*Observed)
 	if v == nil || !ok || held == nil {
@@ -167,10 +187,22 @@ func (v *Desired) Unstated(current schemaext.Value) []schemaext.UnstatedPart {
 	}
 	var parts []schemaext.UnstatedPart
 	for _, item := range v.Items {
-		if item.declared.IsZero() && slices.ContainsFunc(held.Items, func(other Held) bool { return other.Key == item.Key && other.stated == nil }) {
-			parts = append(parts, schemaext.UnstatedPart{Label: "named collection value", Name: item.Key,
-				Reason: "the statements name an environment variable in place of the value, so only the key was compared"})
+		index := slices.IndexFunc(held.Items, func(other Held) bool { return other.Key == item.Key })
+		if index < 0 || !item.declared.IsZero() {
+			continue
 		}
+		stated := held.Items[index].stated
+		var why string
+		switch {
+		case stated == nil && item.read:
+			why = "Ptah reads no value from a server"
+		case stated == nil, item.read && stated.declared.IsZero():
+			why = "the schema names an environment variable in place of the value"
+		default:
+			continue
+		}
+		parts = append(parts, schemaext.UnstatedPart{Label: "named collection value", Name: item.Key,
+			Reason: why + ", so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration"})
 	}
 	return parts
 }
