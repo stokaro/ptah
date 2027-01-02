@@ -3,6 +3,7 @@ package generator
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
@@ -27,7 +28,7 @@ func projectConstraints(diff *difftypes.SchemaDiff, table schemacapture.TableObs
 		if !p.owns(constraint.QualifiedTableName()) {
 			return nil, fmt.Errorf("cannot project constraint %q captured under another table", constraint.Name)
 		}
-		if constraint.Name != "" && p.position(constraint.Name) >= 0 {
+		if constraint.Name != "" && p.position(constraint.Name, constraint.Type) >= 0 {
 			return nil, fmt.Errorf("cannot project duplicate captured constraint %q", constraint.Name)
 		}
 		p.constraints = append(p.constraints, constraint.Clone())
@@ -87,16 +88,30 @@ func (p *constraintProjection) owns(table string) bool {
 	return p.semantics.QualifiedTableIdentityKey(table) == p.semantics.QualifiedTableIdentityKey(p.table.QualifiedName())
 }
 
-func (p *constraintProjection) position(name string) int {
+// anyKind asks for a constraint by its name alone, for a change that states no
+// kind. Only engines with one constraint of a name to a table plan one.
+const anyKind = ""
+
+// position returns the index of the constraint of kind called name, or -1.
+func (p *constraintProjection) position(name, kind string) int {
 	key := p.semantics.IndexIdentityKey(name)
 	return slices.IndexFunc(p.constraints, func(constraint catalog.Constraint) bool {
-		return p.semantics.IndexIdentityKey(constraint.Name) == key
+		return p.sharesNames(constraint.Type, kind) && p.semantics.IndexIdentityKey(constraint.Name) == key
 	})
 }
 
-func (p *constraintProjection) conflicts(name string) bool {
+// sharesNames reports whether one table cannot hold a constraint of held and one
+// of kind under one name. MySQL and MariaDB keep the names of each kind apart.
+func (p *constraintProjection) sharesNames(held, kind string) bool {
+	return kind == anyKind || !p.semantics.ConstraintNamesPerType || strings.EqualFold(held, kind)
+}
+
+func (p *constraintProjection) conflicts(name, kind string) bool {
 	key := p.semantics.IndexConflictKey(name)
 	return slices.ContainsFunc(p.constraints, func(constraint catalog.Constraint) bool {
+		if !p.sharesNames(constraint.Type, kind) {
+			return false
+		}
 		return p.semantics.IndexConflictUnresolved(name) || p.semantics.IndexConflictUnresolved(constraint.Name) ||
 			p.semantics.IndexConflictKey(constraint.Name) == key
 	})
@@ -117,7 +132,7 @@ func (p *constraintProjection) remove(changes difftypes.ConstraintRemovals) erro
 		if err := p.checkIdentity(change.TableName, change.Name, change.Identity); err != nil {
 			return err
 		}
-		position := p.position(change.Name)
+		position := p.position(change.Name, change.Type)
 		if position < 0 || p.constraints[position].Type != change.Type {
 			return fmt.Errorf("cannot project removal of missing or conflicting constraint %q", change.Name)
 		}
@@ -141,7 +156,7 @@ func (p *constraintProjection) add(changes difftypes.ConstraintAdditions) error 
 		if change.Type == "CHECK" && change.CheckExpression == "" {
 			return fmt.Errorf("cannot project incomplete constraint %q", change.Name)
 		}
-		if change.Name != "" && p.conflicts(change.Name) {
+		if change.Name != "" && p.conflicts(change.Name, change.Type) {
 			return fmt.Errorf("cannot project conflicting addition of constraint %q", change.Name)
 		}
 		constraint, err := projectedConstraintDefinition(change, p.table)
@@ -158,7 +173,7 @@ func (p *constraintProjection) add(changes difftypes.ConstraintAdditions) error 
 // captured table.
 func (p *constraintProjection) addColumnConstraints(constraints []catalog.Constraint) error {
 	for _, constraint := range constraints {
-		if p.conflicts(constraint.Name) {
+		if p.conflicts(constraint.Name, constraint.Type) {
 			return fmt.Errorf("cannot project conflicting addition of constraint %q", constraint.Name)
 		}
 		p.constraints = append(p.constraints, constraint.Clone())
@@ -207,7 +222,7 @@ func (p *constraintProjection) validate(changes []difftypes.ConstraintValidation
 		if !p.owns(change.TableName) {
 			continue
 		}
-		position := p.position(change.Name)
+		position := p.position(change.Name, anyKind)
 		if position < 0 {
 			return fmt.Errorf("cannot project validation of missing constraint %q", change.Name)
 		}
@@ -228,7 +243,7 @@ func (p *constraintProjection) disable(changes []difftypes.ConstraintValidation)
 		if !p.owns(change.TableName) {
 			continue
 		}
-		position := p.position(change.Name)
+		position := p.position(change.Name, anyKind)
 		if position < 0 {
 			return fmt.Errorf("cannot project disable of missing constraint %q", change.Name)
 		}
@@ -246,7 +261,7 @@ func (p *constraintProjection) comments(changes []difftypes.ConstraintCommentCha
 		if !p.owns(change.TableName) {
 			continue
 		}
-		position := p.position(change.Name)
+		position := p.position(change.Name, anyKind)
 		if position < 0 {
 			return fmt.Errorf("cannot project comment of missing constraint %q", change.Name)
 		}

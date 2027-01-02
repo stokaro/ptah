@@ -2,6 +2,7 @@ package generator_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -233,6 +234,65 @@ func TestGeneratorRefusesMalformedConstraintProjection(t *testing.T) {
 			opts.Runtime = invalidConstraintProjection{Runtime: opts.Runtime, result: test.result}
 			_, err := generator.PlanBidirectionalSchemaDiff(t.Context(), opts)
 			c.Assert(err, qt.ErrorIs, schemaprojection.ErrInvalid)
+		})
+	}
+}
+
+// MySQL keeps the names of a foreign key, a CHECK and a key of one table apart.
+// A migration that adds or removes the three under one name, or changes only
+// the column beside them, plans a rollback that names each with its kind.
+func TestConstraintProjectionKeepsTheKindsOfOneNameApart(t *testing.T) {
+	kinds := []string{"CHECK", "FOREIGN KEY", "UNIQUE"}
+	schema := func(constrained, extra bool) *schemamodel.Database {
+		database := &schemamodel.Database{
+			Tables: []schemamodel.Table{{Name: "p", StructName: "P"}, {Name: "t", StructName: "T"}},
+			Fields: []schemamodel.Field{
+				{Name: "id", StructName: "P", Type: "INT", Primary: true}, {Name: "id", StructName: "T", Type: "INT", Primary: true},
+				{Name: "x", StructName: "T", Type: "INT", Nullable: true},
+			},
+			Constraints: []schemamodel.Constraint{
+				{Name: "c1", StructName: "T", Table: "t", Type: "CHECK", CheckExpression: "x > 0"},
+				{Name: "c1", StructName: "T", Table: "t", Type: "UNIQUE", Columns: []string{"x"}},
+				{Name: "c1", StructName: "T", Table: "t", Type: "FOREIGN KEY", Columns: []string{"x"}, ForeignTable: "p", ForeignColumn: "id"},
+			}[:map[bool]int{true: 3}[constrained]],
+		}
+		database.Fields = append(database.Fields, []schemamodel.Field{{Name: "z", StructName: "T", Type: "INT", Nullable: true}}[:map[bool]int{true: 1}[extra]]...)
+		return database
+	}
+	tests := []struct {
+		name           string
+		before, after  *schemamodel.Database
+		added, removed []string
+	}{
+		{name: "all leave", before: schema(true, false), after: schema(false, false), added: kinds},
+		{name: "all are added", before: schema(false, false), after: schema(true, false), removed: kinds},
+		{name: "a column beside them", before: schema(true, false), after: schema(true, true)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			runtime, caps := builtintest.Runtime(), capability.MySQL84()
+			current, err := goschematodb.ToDBSchema(t.Context(), test.before, "mysql", runtime)
+			c.Assert(err, qt.IsNil)
+			diff, err := schemadiff.CompareWithDatabaseInfo(t.Context(), test.after, current, catalog.ServerInfo{Dialect: "mysql", Capabilities: caps}, nil, runtime)
+			c.Assert(err, qt.IsNil)
+
+			plan, err := generator.PlanBidirectionalSchemaDiff(t.Context(), generator.BidirectionalSchemaPlanOptions{
+				Runtime: runtime, Diff: diff, DesiredSchema: test.after, CurrentSchema: current, Dialect: "mysql", Capabilities: caps,
+			})
+
+			c.Assert(err, qt.IsNil)
+			var added, removed []string
+			for _, addition := range plan.Reverse.Diff.ConstraintsAdded {
+				added = append(added, addition.Type)
+			}
+			for _, removal := range plan.Reverse.Diff.ConstraintsRemoved {
+				removed = append(removed, removal.Type)
+			}
+			slices.Sort(added)
+			slices.Sort(removed)
+			c.Assert(added, qt.DeepEquals, test.added)
+			c.Assert(removed, qt.DeepEquals, test.removed)
 		})
 	}
 }

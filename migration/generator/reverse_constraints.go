@@ -160,13 +160,15 @@ func reverseConstraintAdditions(
 	// Index the introspected constraints by (table, name) so each reversed
 	// addition restores the body from the exact host it was removed from. A
 	// mixin-shared FK name legitimately repeats across host tables, so a
-	// name-only key would collapse them onto one host.
-	dbConstraintByTableName := make(map[tableMemberKey]catalog.Constraint)
+	// name-only key would collapse them onto one host. A MySQL table can hold
+	// one name for a foreign key, a CHECK and a key, so each keeps its own.
+	dbConstraintsByTableName := make(map[tableMemberKey][]catalog.Constraint)
 	for _, c := range dbSchema.Constraints {
 		if c.Type != "FOREIGN KEY" && c.Type != "PRIMARY KEY" && c.Type != "CHECK" && c.Type != "UNIQUE" {
 			continue
 		}
-		dbConstraintByTableName[tableMemberKey{table: c.QualifiedTableName(), member: c.Name}] = c
+		key := tableMemberKey{table: c.QualifiedTableName(), member: c.Name}
+		dbConstraintsByTableName[key] = append(dbConstraintsByTableName[key], c)
 	}
 
 	var infos difftypes.ConstraintAdditions
@@ -174,7 +176,7 @@ func reverseConstraintAdditions(
 		if removed.TableName == "" {
 			continue
 		}
-		dbConstraint, ok := dbConstraintByTableName[tableMemberKey{table: removed.TableName, member: removed.Name}]
+		dbConstraint, ok := constraintOfKind(dbConstraintsByTableName[tableMemberKey{table: removed.TableName, member: removed.Name}], removed.Type)
 		if !ok {
 			// No introspected body to restore (e.g. the constraint was a
 			// pure-removal not present pre-change, or a type this helper does not
@@ -187,6 +189,19 @@ func reverseConstraintAdditions(
 		}
 	}
 	return infos
+}
+
+// constraintOfKind is the constraint of kind among those that share a name on a
+// table, or the last of them where none is of that kind.
+func constraintOfKind(sharing []catalog.Constraint, kind string) (catalog.Constraint, bool) {
+	if len(sharing) == 0 {
+		return catalog.Constraint{}, false
+	}
+	at := slices.IndexFunc(sharing, func(constraint catalog.Constraint) bool { return strings.EqualFold(constraint.Type, kind) })
+	if at < 0 {
+		at = len(sharing) - 1
+	}
+	return sharing[at], true
 }
 
 // restoredDisables is what a rollback disables among the constraints it adds
@@ -447,7 +462,7 @@ func reverseConstraintRemovals(
 	// FK from exactly the table the up side added it to. Names present here are
 	// recorded so the field-scan fallback below does not double-emit them.
 	var infos difftypes.ConstraintRemovals
-	seen := make(map[tableMemberKey]struct{})
+	seen := make(map[removedConstraintKey]struct{})
 	handled := make(map[string]struct{})
 	rebuild := constraintsChangeByRebuild(dialect)
 	for _, add := range diff.ConstraintsAdded {
@@ -701,7 +716,7 @@ func completeForeignKeyRemovalInfo(info difftypes.ForeignKeyRemovalInfo) bool {
 
 func appendAddedColumnForeignKeyRemovals(
 	infos difftypes.ConstraintRemovals,
-	seen map[tableMemberKey]struct{},
+	seen map[removedConstraintKey]struct{},
 	tableDiffs []difftypes.TableDiff,
 	schema *schemamodel.Database,
 ) difftypes.ConstraintRemovals {
@@ -739,7 +754,7 @@ func appendAddedColumnForeignKeyRemovals(
 // name derived from it again misses that numbering.
 func appendAddedTableForeignKeyRemovals(
 	infos difftypes.ConstraintRemovals,
-	seen map[tableMemberKey]struct{},
+	seen map[removedConstraintKey]struct{},
 	creations difftypes.TableChanges,
 	schema *schemamodel.Database,
 ) difftypes.ConstraintRemovals {
@@ -798,15 +813,19 @@ func appendAddedTableForeignKeyRemovals(
 	return infos
 }
 
+// removedConstraintKey tells the constraints a rollback removes apart. The kind
+// is part of it, since MySQL keeps the names of each kind of a table apart.
+type removedConstraintKey struct{ table, name, kind string }
+
 func appendConstraintRemovalInfo(
 	infos difftypes.ConstraintRemovals,
-	seen map[tableMemberKey]struct{},
+	seen map[removedConstraintKey]struct{},
 	info difftypes.ConstraintRemovalInfo,
 ) difftypes.ConstraintRemovals {
 	if info.Name == "" || info.TableName == "" {
 		return infos
 	}
-	key := tableMemberKey{table: info.TableName, member: info.Name}
+	key := removedConstraintKey{table: info.TableName, name: info.Name, kind: strings.ToUpper(info.Type)}
 	if _, ok := seen[key]; ok {
 		return infos
 	}
