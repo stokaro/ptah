@@ -129,9 +129,10 @@ type Column struct {
 	Scale int
 	// Labels are the labels of an enum column, in the type's order.
 	Labels []string
-	// Float32 marks a single-precision column. The numeric generators
-	// write its shortest round-trip decimal before the loader checks it.
-	Float32 bool
+	// Float32 and Float64 mark a column of a binary floating-point type, by its
+	// precision. Such a column holds no decimal, so [FormatNumber] writes the
+	// nearest number it does hold, before the loader checks it.
+	Float32, Float64 bool
 	// Bounded reports a length, precision or scale that can make the stored
 	// value differ from the written one: a numeric scale or a fractional
 	// second precision rounds, and a character or bit length cuts or pads.

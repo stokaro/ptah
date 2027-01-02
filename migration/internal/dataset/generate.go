@@ -209,11 +209,11 @@ const maxExponent = 1 << 13
 
 // FormatNumber writes a number the way a numeric column stores it. Its digits are
 // those of the number, and not of the nearest float64. A column that sets a scale
-// gets the value rounded to it as the server rounds, halves away from zero.
+// gets the value rounded to it as the server rounds, halves away from zero, and a
+// floating-point column gets the nearest number of its type.
 func FormatNumber(value *big.Float, column Column) string {
-	if column.Float32 {
-		single, _ := value.Float32()
-		return strconv.FormatFloat(float64(single), 'g', -1, 32)
+	if nearest, ok := nearestFloat(value, column); ok {
+		return nearest
 	}
 	digits := exactDigits
 	if value.Prec() <= 64 && !value.IsInt() {
@@ -235,6 +235,26 @@ func FormatNumber(value *big.Float, column Column) string {
 	// A negative scale counts the digits before the decimal point that are zero.
 	unit := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-column.Scale)), nil)
 	return exact.Quo(exact, new(big.Rat).SetInt(unit)).FloatString(0) + strings.Repeat("0", -column.Scale)
+}
+
+// nearestFloat writes the number of a floating-point column nearest to value. It
+// reports false for another column, and for a value outside the range of the type,
+// which would become infinity or zero. That one goes to the server as it is, and the
+// server refuses it.
+func nearestFloat(value *big.Float, column Column) (string, bool) {
+	var nearest float64
+	bits := 64
+	switch {
+	case column.Float32:
+		single, _ := value.Float32()
+		nearest, bits = float64(single), 32
+	case column.Float64:
+		nearest, _ = value.Float64()
+	default:
+		return "", false
+	}
+	outside := math.IsInf(nearest, 0) != value.IsInf() || nearest == 0 && value.Sign() != 0
+	return strconv.FormatFloat(nearest, 'g', -1, bits), !outside
 }
 
 // RandomUUID is a version 4 UUID drawn from stream.

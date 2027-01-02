@@ -43,6 +43,7 @@ func number(c *qt.C, text string) *big.Float {
 // A number keeps its digits, far beyond the ones a float64 holds.
 func TestFormatNumber(t *testing.T) {
 	free := dataset.Column{Kind: dataset.KindNumeric}
+	single, double := dataset.Column{Kind: dataset.KindNumeric, Float32: true}, dataset.Column{Kind: dataset.KindNumeric, Float64: true}
 	scaled := func(precision, scale int) dataset.Column {
 		return dataset.Column{Kind: dataset.KindNumeric, Bounded: true, Precision: precision, Scale: scale}
 	}
@@ -67,7 +68,14 @@ func TestFormatNumber(t *testing.T) {
 		{"half a unit below zero", "-1.005", scaled(6, 2), "-1.01"},
 		{"less than half a unit", "1.00499999999999999999", scaled(6, 2), "1.00"},
 		{"a scale before the decimal point", "-12350", scaled(3, -2), "-12400"},
-		{"a real column", "0.1234567891234", dataset.Column{Kind: dataset.KindNumeric, Float32: true}, "0.12345679"},
+		{"a real column", "0.1234567891234", single, "0.12345679"},
+		{"a double column", "0.1234567890123456789", double, "0.12345678901234568"},
+		{"an integer a double does not hold", "9007199254740993", double, "9.007199254740992e+15"},
+		{"a number above real", "1e40", single, "10000000000000000000000000000000000000000"},
+		{"a number below real", "-1e-50", single, "-1e-50"},
+		{"the smallest real", "1e-45", single, "1e-45"},
+		{"a number above double", "1e400", double, "1e+400"},
+		{"zero in a double column", "0", double, "0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -75,6 +83,16 @@ func TestFormatNumber(t *testing.T) {
 			c.Assert(dataset.FormatNumber(number(c, tt.number), tt.column), qt.Equals, tt.want)
 		})
 	}
+}
+
+// A third has no end as a decimal, and a double column stores the nearest number of
+// its type, as it does for the same expression in SQL.
+func TestFormatNumber_OfAComputedDouble(t *testing.T) {
+	c := qt.New(t)
+	third := new(big.Float).Quo(number(c, "1"), number(c, "3"))
+
+	c.Assert(dataset.FormatNumber(third, dataset.Column{Kind: dataset.KindNumeric, Float64: true}), qt.Equals, "0.3333333333333333")
+	c.Assert(dataset.FormatNumber(third, dataset.Column{Kind: dataset.KindNumeric, Float32: true}), qt.Equals, "0.33333334")
 }
 
 // A computed number ends where its decimal does, and a drawn one reads as the

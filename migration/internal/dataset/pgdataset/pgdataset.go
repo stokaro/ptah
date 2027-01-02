@@ -379,7 +379,7 @@ func columns(ctx context.Context, tx *sql.Tx, oid int64) ([]dataset.Column, erro
 		}
 		if !element {
 			column.Kind = kinds[base]
-			column.Float32 = base == "float4"
+			column.Float32, column.Float64 = base == "float4", base == "float8"
 			if err := json.Unmarshal([]byte(labels), &column.Labels); err != nil {
 				return nil, fmt.Errorf("read the labels of column %s: %w", column.Name, err)
 			}
