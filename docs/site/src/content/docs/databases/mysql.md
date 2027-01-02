@@ -952,8 +952,9 @@ rest of the database.
 
 A MySQL HeatWave table names its analytics engine with `SECONDARY_ENGINE`, and
 `NOT SECONDARY` keeps a column out of it. Ptah declares, reads, compares and
-plans both on MySQL 8.0.17 and later. A community server stores them too,
-without the engine they name. In a SQL schema file:
+plans both on MySQL 8.0.16 and later. A community server stores them too,
+without the engine they name. MySQL 8.0.16 shows both only in `SHOW CREATE TABLE`,
+and Ptah reads them there. In a SQL schema file:
 
 ```sql
 CREATE TABLE orders (
@@ -1000,10 +1001,10 @@ Ptah never loads a table into the engine and never unloads one. Run
 own.
 
 MariaDB has neither clause. A MariaDB SQL or HCL schema that states one is
-refused, and so is a table or a column that carries one on MySQL before 8.0.17:
+refused, and so is a table or a column that carries one on MySQL before 8.0.16:
 
 ```text
-SECONDARY_ENGINE needs MySQL 8.0.17 or later, and the target lacks capability secondary_engine
+SECONDARY_ENGINE needs MySQL 8.0.16 or later, and the target lacks capability secondary_engine
 ```
 
 ## A database's character set

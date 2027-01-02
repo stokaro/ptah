@@ -45,7 +45,7 @@ func requireSecondaryEngine(caps capability.Capabilities, clause string) error {
 	if caps.Has(capability.SecondaryEngine) {
 		return nil
 	}
-	return fmt.Errorf("%w: %s needs MySQL 8.0.17 or later, and the target lacks capability %s",
+	return fmt.Errorf("%w: %s needs MySQL 8.0.16 or later, and the target lacks capability %s",
 		ptaherr.ErrUnsupportedFeature, clause, capability.SecondaryEngine)
 }
 

@@ -20,10 +20,10 @@ func TestSecondaryClauses_HappyPath(t *testing.T) {
 	table := must.Must(mysqlsecondary.WithDesiredEngine(schemaext.Facets{}, "RAPID"))
 	column := must.Must(mysqlsecondary.WithDesiredColumn(schemaext.Facets{}, true))
 
-	engine, err := mysqlrender.SecondaryEngineOption(table, capability.MySQL8017())
+	engine, err := mysqlrender.SecondaryEngineOption(table, capability.MySQL8016())
 	c.Assert(err, qt.IsNil)
 	c.Assert(engine, qt.Equals, "RAPID")
-	clause, err := mysqlrender.NotSecondaryClause(column, capability.MySQL8017())
+	clause, err := mysqlrender.NotSecondaryClause(column, capability.MySQL8016())
 	c.Assert(err, qt.IsNil)
 	c.Assert(clause, qt.Equals, "NOT SECONDARY")
 }
@@ -35,10 +35,10 @@ func TestSecondaryClauses_WriteNothing(t *testing.T) {
 	table := must.Must(mysqlsecondary.WithDesiredEngine(schemaext.Facets{}, ""))
 	column := must.Must(mysqlsecondary.WithDesiredColumn(schemaext.Facets{}, false))
 
-	engine, err := mysqlrender.SecondaryEngineOption(table, capability.MySQL8016())
+	engine, err := mysqlrender.SecondaryEngineOption(table, capability.MySQL8013())
 	c.Assert(err, qt.IsNil)
 	c.Assert(engine, qt.Equals, "")
-	clause, err := mysqlrender.NotSecondaryClause(column, capability.MySQL8016())
+	clause, err := mysqlrender.NotSecondaryClause(column, capability.MySQL8013())
 	c.Assert(err, qt.IsNil)
 	c.Assert(clause, qt.Equals, "")
 }
@@ -48,12 +48,12 @@ func TestSecondaryClauses_FailurePath(t *testing.T) {
 	table := must.Must(mysqlsecondary.WithDesiredEngine(schemaext.Facets{}, "RAPID"))
 	column := must.Must(mysqlsecondary.WithDesiredColumn(schemaext.Facets{}, true))
 
-	_, err := mysqlrender.SecondaryEngineOption(table, capability.MySQL8016())
+	_, err := mysqlrender.SecondaryEngineOption(table, capability.MySQL8013())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `.*SECONDARY_ENGINE needs MySQL 8\.0\.17 or later, and the target lacks capability secondary_engine`)
-	_, err = mysqlrender.NotSecondaryClause(column, capability.MySQL8016())
+	c.Assert(err, qt.ErrorMatches, `.*SECONDARY_ENGINE needs MySQL 8\.0\.16 or later, and the target lacks capability secondary_engine`)
+	_, err = mysqlrender.NotSecondaryClause(column, capability.MySQL8013())
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
-	c.Assert(err, qt.ErrorMatches, `.*NOT SECONDARY needs MySQL 8\.0\.17 or later, and the target lacks capability secondary_engine`)
+	c.Assert(err, qt.ErrorMatches, `.*NOT SECONDARY needs MySQL 8\.0\.16 or later, and the target lacks capability secondary_engine`)
 }
 
 func TestSetSecondaryEngine_Renders(t *testing.T) {
