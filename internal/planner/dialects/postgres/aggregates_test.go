@@ -140,6 +140,12 @@ func TestPlan_Aggregates(t *testing.T) {
 			down:     []string{dropSum, `DROP TABLE IF EXISTS "d" CASCADE`, dropState, `DROP FUNCTION IF EXISTS "total"()`},
 		},
 		{
+			name: "a function in place of an aggregate of its name", held: aggregateSum + aggregateState,
+			declared: aggregateState + "CREATE FUNCTION sumsq(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';",
+			up:       []string{dropSum, `CREATE FUNCTION "sumsq"(float8) RETURNS float8 AS $$`},
+			down:     []string{`DROP FUNCTION IF EXISTS "sumsq"(float8)`, createSum},
+		},
+		{
 			name: "an argument that gains a name, which the server gives in place and does not take back", held: aggregateState + aggregateSum,
 			declared: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8, INITCOND = '0');",
 			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
@@ -244,4 +250,16 @@ func TestRender_AggregateFollowsItsSchema(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(heads(statements), qt.DeepEquals, []string{`CREATE SCHEMA IF NOT EXISTS "app"`, `CREATE AGGREGATE "app"."total"(int) (`})
+}
+
+// A view that stays calls the aggregate by its definition, so the server drops
+// neither it nor the function that takes its name's place.
+func TestPlan_AFunctionInPlaceOfAnAggregateAViewReads_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	_, _, _, err := aggregatePlan(c, aggregateTable+aggregateState+aggregateSum+aggregateView,
+		aggregateTable+aggregateState+aggregateView+"CREATE FUNCTION sumsq(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';")
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `.*cannot release aggregate sumsq ahead of creating function sumsq while the old object has dependent operations; make the change in two migrations.*`)
 }

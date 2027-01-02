@@ -213,6 +213,45 @@ func TestApplyPostgreSQLAggregateOrderE2E(t *testing.T) {
 	}
 }
 
+// TestMigrateAPostgreSQLAggregateInUseE2E runs generated migrations both ways
+// over what the server holds an aggregate for: a function whose body it parsed
+// when it was created, an argument name, and a function of the same name.
+func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
+	const (
+		table  = "CREATE TABLE readings (x float8);\n"
+		total  = "CREATE AGGREGATE total(float8) (SFUNC = float8pl, STYPE = float8);\n"
+		holder = "CREATE FUNCTION a_total() RETURNS float8 LANGUAGE sql BEGIN ATOMIC SELECT total(x) FROM readings; END;\n"
+		kinds  = "SELECT proname || ' ' || prokind::text || ' ' || pg_get_function_identity_arguments(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
+	)
+	for _, test := range []struct {
+		name, held, declared string
+		up, down             []string
+	}{
+		{name: "dropped with its caller", held: table + total + holder, declared: table, up: make([]string, 0), down: []string{"a_total f ", "total a double precision"}},
+		{name: "an argument gains a name", held: table + total, declared: table + "CREATE AGGREGATE total(x float8) (SFUNC = float8pl, STYPE = float8);\n",
+			up: []string{"total a x double precision"}, down: []string{"total a double precision"}},
+		{name: "a function takes its place", held: table + total, declared: table + "CREATE FUNCTION total(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';\n",
+			up: []string{"total f double precision"}, down: []string{"total a double precision"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, test.held)
+			migrations := c.TempDir()
+			run := func(args ...string) {
+				result := runPtahIn(c, args...)
+				c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", result.Stdout, result.Stderr))
+			}
+
+			run("migrations", "generate", "--db-url", database, "--schema-file", writeDeclaredSchemaFile(c, "schema.sql", test.declared), "--migrations-dir", migrations, "--name", "change")
+			run("migrations", "up", "--db-url", database, "--migrations-dir", migrations, "--allow-destructive")
+			c.Assert(aggregateAnswers(c, database, kinds), qt.DeepEquals, test.up)
+			run("migrations", "down", "--db-url", database, "--migrations-dir", migrations, "--target", "0", "--confirm")
+			c.Assert(aggregateAnswers(c, database, kinds), qt.DeepEquals, test.down)
+		})
+	}
+}
+
 // TestApplyAggregateOnCockroachDBE2E_FailurePath declares an aggregate for
 // CockroachDB, which answers CREATE AGGREGATE with `unimplemented: this
 // syntax` on the newest line and the oldest. The plan is refused before the
