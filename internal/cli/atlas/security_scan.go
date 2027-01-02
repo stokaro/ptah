@@ -161,7 +161,8 @@ The scan's other options are the native command's environment variables:
 PTAH_ADVISORIES, PTAH_ADVISORY_SOURCE, PTAH_SUPPRESSIONS and PTAH_DEPLOYMENT.
 PTAH_FAIL_ON, PTAH_FAIL_SEVERITY and PTAH_MIN_SEVERITY keep the values of the
 native flags, and apply where neither a flag of this command nor atlas.hcl
-gives a level.`
+gives a level. PTAH_FAIL_SEVERITY without PTAH_FAIL_ON fails the run on the
+findings that reach it.`
 
 // atlasSecurityScanVerb forwards `ptah-compat security scan` to the native
 // `ptah db vulnerabilities`. -u/--url names a database and repeats, and an
@@ -343,7 +344,13 @@ func atlasScanPolicyArgs(flags []atlasargs.Flag, args []string, block *projectco
 		native = append(native, "--fail-on="+string(vulnerability.FailOnFindings))
 	case threshold > vulnerability.SeverityNone:
 		native = append(native, "--fail-on="+string(vulnerability.FailOnFindings), "--fail-severity="+threshold.String())
-	case !nonEmptyEnvironmentVariable(cmdflags.EnvName("PTAH", "fail-on")):
+	case nonEmptyEnvironmentVariable(cmdflags.EnvName("PTAH", "fail-on")):
+		// The native command reads the variable.
+	case nonEmptyEnvironmentVariable(cmdflags.EnvName("PTAH", "fail-severity")):
+		// A threshold without a policy asks to fail on the findings that reach
+		// it. The policy of a run without a level would switch it off.
+		native = append(native, "--fail-on="+string(vulnerability.FailOnFindings))
+	default:
 		native = append(native, "--fail-on="+string(vulnerability.FailOnNone))
 	}
 
