@@ -1289,3 +1289,12 @@ v0.47.2 ptah.run/core/renderer c65ab242dff6081bb24014c30c500503ed3397764731c475c
 # schema of the ones a dynamic rollback leaves alone (stokaro/ptah#8192). The
 # breaks are intentional before v1.
 v0.47.2 ptah.run/migration/shadow 1fcaf6a9ed48835dad5962f3b57ce068088b27d7b70f5865e20be525561276e6
+
+# Every function of core/sqlutil takes the SQL text first and the dialect
+# second. The name of a split function says whether comments stay in the
+# statements: SplitStatementsWithComments and SplitStatementsWithoutComments
+# replace SplitSQLStatements and SplitStatements, so a call in the old order
+# does not compile. Rebind keeps its name and swaps its arguments, which this
+# comparison cannot see (stokaro/ptah#8191). The breaks are intentional before
+# v1.
+v0.47.2 ptah.run/core/sqlutil c2422d5ab14e40a34e183aa78413f92282af7be5cce0d74e65fc58e4234806c1

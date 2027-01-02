@@ -57,7 +57,7 @@ func TestPostgreSQLConstraintOwnersSurviveSQLExport(t *testing.T) {
 	statements, err := builtin.GetOrderedCreateStatementsWithCapabilities(model, platform.Postgres, source.Info().Capabilities)
 	c.Assert(err, qt.IsNil)
 	for _, statement := range statements {
-		for _, sqlStatement := range sqlutil.SplitStatements(statement) {
+		for _, sqlStatement := range sqlutil.SplitStatementsWithoutComments(statement) {
 			_, err = targetDB.ExecContext(c.Context(), sqlStatement)
 			c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", sqlStatement))
 		}

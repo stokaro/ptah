@@ -308,7 +308,7 @@ func failedSteps(tx *sql.Tx, attempted []Step, opts RunOptions, cause error) err
 			continue
 		}
 		names = append(names, fmt.Sprintf("%s %q", step.Kind, step.Name))
-		for _, statement := range sqlutil.SplitSQLStatementsForDialect(step.SQL, opts.Dialect) {
+		for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(step.SQL, opts.Dialect) {
 			if txcontrol.Controls(statement, opts.Dialect) {
 				uncertain = true
 			}

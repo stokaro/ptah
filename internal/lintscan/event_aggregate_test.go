@@ -25,16 +25,16 @@ var eventAndAggregateStatements = []string{
 // eventAndAggregateScript is eventAndAggregateStatements as a script.
 var eventAndAggregateScript = strings.Join(eventAndAggregateStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_EventAndAggregate keeps each body whole.
+// TestSplitStatementsWithCommentsForDialect_EventAndAggregate keeps each body whole.
 // Read as no compound CREATE, the event and the aggregate function are cut at
 // the first semicolon inside their bodies (stokaro/ptah#7270,
 // stokaro/ptah#7271).
-func TestSplitSQLStatementsForDialect_EventAndAggregate(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_EventAndAggregate(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(eventAndAggregateScript, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(eventAndAggregateScript, dialect)
 
 			c.Assert(statements, qt.DeepEquals, eventAndAggregateStatements)
 		})
@@ -58,17 +58,17 @@ func TestSplit_EventAndAggregate(t *testing.T) {
 	}
 }
 
-// TestSplitSQLStatementsForDialect_PostgresEventTrigger leaves PostgreSQL's
+// TestSplitStatementsWithCommentsForDialect_PostgresEventTrigger leaves PostgreSQL's
 // CREATE EVENT TRIGGER as the one statement it is, beside the statement after
 // it.
-func TestSplitSQLStatementsForDialect_PostgresEventTrigger(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_PostgresEventTrigger(t *testing.T) {
 	c := qt.New(t)
 	want := []string{
 		"CREATE EVENT TRIGGER audit ON ddl_command_start EXECUTE FUNCTION audit_ddl()",
 		"CREATE TABLE t (id int)",
 	}
 
-	statements := sqlutil.SplitSQLStatementsForDialect(strings.Join(want, ";\n")+";", "postgres")
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(strings.Join(want, ";\n")+";", "postgres")
 
 	c.Assert(statements, qt.DeepEquals, want)
 }
@@ -89,15 +89,15 @@ var alterEventStatements = []string{
 // alterEventScript is alterEventStatements as a script.
 var alterEventScript = strings.Join(alterEventStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_AlterEvent keeps each event's new body
+// TestSplitStatementsWithCommentsForDialect_AlterEvent keeps each event's new body
 // whole. Read only after CREATE, an event's body is cut at its first semicolon
 // (stokaro/ptah#7281).
-func TestSplitSQLStatementsForDialect_AlterEvent(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_AlterEvent(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(alterEventScript, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(alterEventScript, dialect)
 
 			c.Assert(statements, qt.DeepEquals, alterEventStatements)
 		})

@@ -134,7 +134,7 @@ func (f rowPolicyFixture) plan(c *qt.C, declared *schemamodel.Database) (forward
 	c.Assert(err, qt.IsNil)
 	up := must.Must(builtin.RenderSQL("clickhouse", plan.Forward.Nodes...))
 	down := must.Must(builtin.RenderSQL("clickhouse", plan.Reverse.Nodes...))
-	return sqlutil.SplitStatementsForDialect("clickhouse", up), sqlutil.SplitStatementsForDialect("clickhouse", down)
+	return sqlutil.SplitStatementsWithoutCommentsForDialect(up, "clickhouse"), sqlutil.SplitStatementsWithoutCommentsForDialect(down, "clickhouse")
 }
 
 // A declared policy is created, enforced for the users it names and not for

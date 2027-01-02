@@ -242,7 +242,7 @@ func parseCheckArgs(args, dialect string) (Check, error) {
 			return Check{}, fmt.Errorf(`+ptah check keep="" names no type; name the type that holds every value, or leave the key out`)
 		}
 	}
-	if statements := sqlutil.SplitStatementsForDialect(dialect, check.Assert); len(statements) > 1 {
+	if statements := sqlutil.SplitStatementsWithoutCommentsForDialect(check.Assert, dialect); len(statements) > 1 {
 		return Check{}, fmt.Errorf("+ptah check assert must be a single statement, got %d", len(statements))
 	}
 	// Drop any trailing statement terminator(s) and whitespace so drivers that
@@ -692,7 +692,7 @@ func validateCheckGroups(groups []checkGroup, rule assertionRule, version versio
 }
 
 func validateCheckAssertion(effectiveSQL, dialect string) error {
-	statements := sqlutil.SplitSQLStatementsForDialect(effectiveSQL, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(effectiveSQL, dialect)
 	if len(statements) != 1 {
 		return fmt.Errorf("check assertion must be one read-only SELECT statement, got %d statements", len(statements))
 	}

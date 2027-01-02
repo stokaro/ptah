@@ -273,7 +273,7 @@ func applyDesiredSchema(
 	// column, as `schema apply` does; see
 	// [dbschema.DatabaseConnection.WithStoredValuesKept].
 	err = conn.WithStoredValuesKept(ctx, func(session *dbschema.DatabaseConnection) error {
-		statements := sqlutil.SplitStatementsForDialect(session.Info().Dialect, sql)
+		statements := sqlutil.SplitStatementsWithoutCommentsForDialect(sql, session.Info().Dialect)
 		if err := session.PreflightStoredValues(statements); err != nil {
 			return fmt.Errorf("apply desired schema: %w", err)
 		}

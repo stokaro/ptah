@@ -134,7 +134,7 @@ func diffDevNameSteps(c *qt.C, dev string, schemas []string) string {
 func applyDevNameFile(c *qt.C, targetURL, dialect, file string) {
 	c.Helper()
 	conn := connectDevDialect(c, targetURL)
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(file, dialect) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(file, dialect) {
 		if strings.TrimSpace(sqlutil.StripCommentsForDialect(statement, dialect)) == "" {
 			continue
 		}

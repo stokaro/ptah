@@ -53,11 +53,11 @@ func TestPlanBidirectionalSchemaDiff_ChangesViewOptionsInPlaceBothWays(t *testin
 	down, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
 
-	c.Assert(sqlutil.SplitSQLStatements(up), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithComments(up), qt.DeepEquals, []string{
 		`ALTER VIEW "v" SET (security_barrier=true, security_invoker=false)`,
 		`ALTER MATERIALIZED VIEW "m" SET (fillfactor=80, autovacuum_enabled=false)`,
 	}, qt.Commentf("%s", up))
-	c.Assert(sqlutil.SplitSQLStatements(down), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithComments(down), qt.DeepEquals, []string{
 		`ALTER VIEW "public"."v" SET (security_invoker=on)`,
 		`ALTER VIEW "public"."v" RESET (security_barrier)`,
 		`ALTER MATERIALIZED VIEW "public"."m" SET (fillfactor=70)`,
@@ -136,8 +136,8 @@ func TestPlanBidirectionalSchemaDiff_RollbackRemovesTheSecurityOptionItAdded(t *
 			c.Assert(err, qt.IsNil)
 			down, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 			c.Assert(err, qt.IsNil)
-			c.Assert(sqlutil.SplitSQLStatements(up), qt.DeepEquals, test.wantUp, qt.Commentf("%s", up))
-			c.Assert(sqlutil.SplitSQLStatements(down), qt.DeepEquals, test.wantDown, qt.Commentf("%s", down))
+			c.Assert(sqlutil.SplitStatementsWithComments(up), qt.DeepEquals, test.wantUp, qt.Commentf("%s", up))
+			c.Assert(sqlutil.SplitStatementsWithComments(down), qt.DeepEquals, test.wantDown, qt.Commentf("%s", down))
 		})
 	}
 }

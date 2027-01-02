@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatements_KeepsInlineMLECodeWhole cuts inline MLE call specs,
+// TestSplitStatementsWithComments_KeepsInlineMLECodeWhole cuts inline MLE call specs,
 // whose JavaScript code sits between delimiters after MLE LANGUAGE
 // JAVASCRIPT. The code is no SQL: it holds semicolons and apostrophes, which
 // ended the call spec or opened a string that ran to the end of the script.
@@ -18,7 +18,7 @@ import (
 // code at the first occurrence of the closing one, measured on 23.26.3: {{
 // closes with }}, ({ with }), and a delimiter that is not only opening
 // brackets, such as js, with itself.
-func TestSplitSQLStatements_KeepsInlineMLECodeWhole(t *testing.T) {
+func TestSplitStatementsWithComments_KeepsInlineMLECodeWhole(t *testing.T) {
 	const braces = "CREATE OR REPLACE FUNCTION mle_f RETURN NUMBER AS MLE LANGUAGE JAVASCRIPT {{ let a = 1; return a; }};"
 	const quotes = "CREATE FUNCTION mle_q RETURN VARCHAR2 AS MLE LANGUAGE JAVASCRIPT PURE\n{{\n  // it's a comment;\n" +
 		"  return 'a;' + \"b;\";\n}};"
@@ -41,7 +41,7 @@ func TestSplitSQLStatements_KeepsInlineMLECodeWhole(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -61,12 +61,12 @@ func TestSplitSourceStatements_KeepsInlineMLECodeWhole(t *testing.T) {
 	})
 }
 
-// TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole cuts top-level
+// TestSplitStatementsWithComments_KeepsAnOracleAnonymousBlockWhole cuts top-level
 // anonymous blocks, which start with BEGIN, or with DECLARE and a declaration
 // section, and end at the semicolon after their outermost END or at a `/`
 // line. The semicolon after the END is the block's own. Cut at every
 // semicolon, the block became statements Oracle refuses one by one.
-func TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
+func TestSplitStatementsWithComments_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
 	const begin = "BEGIN\n  INSERT INTO anon_t VALUES (1);\n  INSERT INTO anon_t VALUES (2);\nEND;"
 	const declare = "DECLARE\n  n NUMBER := 3;\n  PROCEDURE p IS BEGIN NULL; END;\nBEGIN\n  p;\n  INSERT INTO anon_t VALUES (n);\nEND;"
 	const nested = "BEGIN\n  BEGIN\n    NULL;\n  EXCEPTION WHEN OTHERS THEN NULL;\n  END;\n  IF 1 = 1 THEN NULL; END IF;\nEND;"
@@ -91,17 +91,17 @@ func TestSplitSQLStatements_KeepsAnOracleAnonymousBlockWhole(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_AnonymousBlocksAreOracleOnly cuts the same block on
+// TestSplitStatementsWithComments_AnonymousBlocksAreOracleOnly cuts the same block on
 // PostgreSQL, where BEGIN opens a transaction and each statement ends at its
 // semicolon.
-func TestSplitSQLStatements_AnonymousBlocksAreOracleOnly(t *testing.T) {
+func TestSplitStatementsWithComments_AnonymousBlocksAreOracleOnly(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(sqlutil.SplitSQLStatementsForDialect("BEGIN;\nINSERT INTO t VALUES (1);\nEND;", platform.Postgres), qt.DeepEquals,
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect("BEGIN;\nINSERT INTO t VALUES (1);\nEND;", platform.Postgres), qt.DeepEquals,
 		[]string{"BEGIN", "INSERT INTO t VALUES (1)", "END"})
 }
 

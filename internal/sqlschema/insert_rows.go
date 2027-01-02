@@ -26,7 +26,7 @@ func declareInserts(ctx context.Context, db *schemamodel.Database, earlier *Docu
 		databases = append(databases, earlier.base)
 	}
 	opts := dialectlexer.Options(dialect)
-	for i, statement := range sqlutil.SplitStatementsForDialect(dialect, strings.TrimPrefix(source, "\ufeff")) {
+	for i, statement := range sqlutil.SplitStatementsWithoutCommentsForDialect(strings.TrimPrefix(source, "\ufeff"), dialect) {
 		p := insertParser{scan: lexer.NewLexerWithOptions(statement, opts), opts: opts, dialect: dialect}
 		p.advance()
 		if !p.take("INSERT") {

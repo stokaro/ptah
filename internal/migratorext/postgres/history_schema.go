@@ -54,7 +54,7 @@ func (historySchema) Locate(ctx context.Context, q migratorext.Queryer, tables .
 // and whether one does.
 func holdingSchema(ctx context.Context, q migratorext.Queryer, table string) (string, bool, error) {
 	var holding sql.NullString
-	err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.Postgres, `
+	err := q.QueryRowContext(ctx, sqlutil.Rebind(`
 SELECT path.name
 FROM unnest(current_schemas(false)) WITH ORDINALITY AS path(name, position)
 WHERE EXISTS (
@@ -64,7 +64,7 @@ WHERE EXISTS (
     WHERE n.nspname = path.name AND c.relname = ? AND c.relkind IN ('r', 'p')
 )
 ORDER BY path.position
-LIMIT 1`), table).Scan(&holding)
+LIMIT 1`, platform.Postgres), table).Scan(&holding)
 	switch {
 	case err == sql.ErrNoRows:
 		return "", false, nil

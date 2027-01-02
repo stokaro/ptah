@@ -102,35 +102,36 @@ func stripComments(sql, dialect string, caps capability.Capabilities) string {
 	return result.String()
 }
 
-// SplitSQLStatements splits a SQL string into individual statements, scanning
-// it as SQL rather than as text, so a semicolon inside a string literal, a
-// comment, or a compound routine body does not start a new statement. MySQL
-// DELIMITER and `-- atlas:delimiter` directives are honored first (see
-// [NormalizeClientDelimiters]), so a script that declares its own terminator
-// splits at that terminator. Each returned statement is whitespace-trimmed
-// with its terminating semicolon dropped — anything that needs the statements
-// as they were written, byte for byte, uses [SplitSourceStatements] instead —
-// and statements with no content are not returned. Comments stay in the
-// statements that carry them; [SplitStatements] is the composition that also
-// strips them. The result is never nil: input carrying no statement at all —
-// empty, whitespace, or bare semicolons — yields an empty, non-nil slice.
+// SplitStatementsWithComments splits a SQL string into individual statements,
+// scanning it as SQL rather than as text, so a semicolon inside a string
+// literal, a comment, or a compound routine body does not start a new
+// statement. MySQL DELIMITER and `-- atlas:delimiter` directives are honored
+// first (see [NormalizeClientDelimiters]), so a script that declares its own
+// terminator splits at that terminator. Each returned statement is
+// whitespace-trimmed with its terminating semicolon dropped — anything that
+// needs the statements as they were written, byte for byte, uses
+// [SplitSourceStatements] instead — and statements with no content are not
+// returned. Comments stay in the statements that carry them;
+// [SplitStatementsWithoutComments] is the composition that also strips them.
+// The result is never nil: input carrying no statement at all — empty,
+// whitespace, or bare semicolons — yields an empty, non-nil slice.
 //
 // A `\restrict key` or `\unrestrict key` line before the first token of a
 // statement belongs to no statement and is not returned: pg_dump 17.6 and 18
 // write the pair around a plain dump, and they are psql meta-commands that no
 // server receives. Any other meta-command, and such a line inside a
 // statement, stays in the statement, and the server refuses it.
-func SplitSQLStatements(sql string) []string {
+func SplitStatementsWithComments(sql string) []string {
 	return splitSQLStatements(sql, "", capability.Capabilities{})
 }
 
-// SplitSQLStatementsForDialect splits SQL using dialect-specific client
-// statement boundaries where the generic splitter would be too aggressive, or
-// not aggressive enough. The dialect is folded through
+// SplitStatementsWithCommentsForDialect splits SQL using dialect-specific
+// client statement boundaries where the generic splitter would be too
+// aggressive, or not aggressive enough. The dialect is folded through
 // [platform.NormalizeDialect], and the text of an engine an executable
 // provider serves is read with the scanner its provider registered (see
 // internal/lexerext); a blank or unrecognized dialect degrades to the generic
-// scanning of [SplitSQLStatements] without error.
+// scanning of [SplitStatementsWithComments] without error.
 //
 // The decisions a caller can see include these. SQL Server scripts are
 // additionally split on the GO batch separator: a GO alone on its line ends the
@@ -186,19 +187,20 @@ func SplitSQLStatements(sql string) []string {
 // expressions and actions belong to the query that defines them, so a
 // statement that uses one defined by an earlier statement runs only where the
 // statements are sent as one query.
-func SplitSQLStatementsForDialect(sql, dialect string) []string {
+func SplitStatementsWithCommentsForDialect(sql, dialect string) []string {
 	return splitSQLStatements(sql, lexicalDialect(dialect), capability.Capabilities{})
 }
 
-// SplitSQLStatementsForSession is [SplitSQLStatementsForDialect] for text a
-// session with caps runs. A MySQL-family session whose sql_mode names
-// NO_BACKSLASH_ESCAPES ([capability.NoBackslashEscapes]) reads a backslash in
-// a string as the character, so `'a\'; DROP TABLE t` holds a string that
-// ends after the backslash and a second statement after it, where the default
-// rule reads one string that runs past the semicolon. Text bound for a session
-// is cut with its rule, since the cut decides what the session receives. The
-// zero caps split as SplitSQLStatementsForDialect does.
-func SplitSQLStatementsForSession(sql, dialect string, caps capability.Capabilities) []string {
+// SplitStatementsWithCommentsForSession is
+// [SplitStatementsWithCommentsForDialect] for text a session with caps runs.
+// A MySQL-family session whose sql_mode names NO_BACKSLASH_ESCAPES
+// ([capability.NoBackslashEscapes]) reads a backslash in a string as the
+// character, so `'a\'; DROP TABLE t` holds a string that ends after the
+// backslash and a second statement after it, where the default rule reads one
+// string that runs past the semicolon. Text bound for a session is cut with
+// its rule, since the cut decides what the session receives. The zero caps
+// split as SplitStatementsWithCommentsForDialect does.
+func SplitStatementsWithCommentsForSession(sql, dialect string, caps capability.Capabilities) []string {
 	return splitSQLStatements(sql, lexicalDialect(dialect), caps)
 }
 
@@ -212,14 +214,15 @@ func splitSQLStatements(sql, dialect string, caps capability.Capabilities) []str
 var ErrUnterminatedUnit = errors.New("the script ends inside a PL/SQL unit")
 
 // VerifyUnitsTerminated returns an error wrapping [ErrUnterminatedUnit] when
-// sql, cut as [SplitSQLStatementsForDialect] cuts it for dialect, ends inside
-// a PL/SQL unit: an Oracle package body whose last END is missing, or a call
-// spec without its semicolon. Cut anyway, the unit holds every statement after
-// it, and the server compiles it with errors and reports it created, so a
-// caller that runs a script refuses it before the first statement instead.
-// The error names the first line of the unit. VerifyUnitsTerminated returns
-// nil when every unit ends, at its semicolon or at a terminator line, and for
-// a dialect whose descriptor declares no PL/SQL bodies.
+// sql, cut as [SplitStatementsWithCommentsForDialect] cuts it for dialect,
+// ends inside a PL/SQL unit: an Oracle package body whose last END is
+// missing, or a call spec without its semicolon. Cut anyway, the unit holds
+// every statement after it, and the server compiles it with errors and
+// reports it created, so a caller that runs a script refuses it before the
+// first statement instead. The error names the first line of the unit.
+// VerifyUnitsTerminated returns nil when every unit ends, at its semicolon or
+// at a terminator line, and for a dialect whose descriptor declares no PL/SQL
+// bodies.
 func VerifyUnitsTerminated(sql, dialect string) error {
 	dialect = lexicalDialect(dialect)
 	_, unterminated := cutSQLStatements(sql, dialect, capability.Capabilities{})
@@ -281,16 +284,17 @@ func (e *PositionError) Error() string {
 func (e *PositionError) Unwrap() error { return e.Err }
 
 // VerifyCommentsTerminated returns a [*PositionError] wrapping
-// [ErrUnterminatedComment] when sql, read as [SplitSQLStatementsForDialect] reads it for dialect, ends
-// inside a block comment. In the PostgreSQL family, ClickHouse and SQL Server,
-// block comments nest, so a /* inside one, such as the glob in
+// [ErrUnterminatedComment] when sql, read as
+// [SplitStatementsWithCommentsForDialect] reads it for dialect, ends inside a
+// block comment. In the PostgreSQL family, ClickHouse and SQL Server, block
+// comments nest, so a /* inside one, such as the glob in
 // `/* load logs/*.csv */`, opens a comment that needs a */ of its own, and the
 // outer comment runs to the end of the script with every statement after it.
 // Cut anyway, those statements are comment text that nothing runs, and the
 // script reads as run, so a caller that runs a script refuses it before the
 // first statement instead. The error names the line and column, each counted
-// from 1 as internal/sourcepos counts them, where the open comment begins.
-// On dialects without nesting, the first */ closes the comment.
+// from 1 as internal/sourcepos counts them, where the open comment begins. On
+// dialects without nesting, the first */ closes the comment.
 func VerifyCommentsTerminated(sql, dialect string) error {
 	dialect = lexicalDialect(dialect)
 	options := dialectlexer.Options(dialect)
@@ -321,18 +325,18 @@ func VerifyCommentsTerminated(sql, dialect string) error {
 
 // VerifyLineCommentEnds returns a [*PositionError] wrapping
 // [ErrCarriageReturnInLineComment] when sql, read as
-// [SplitSQLStatementsForDialect] reads it for dialect, holds a line comment
-// with a carriage return that no line feed follows, for a dialect whose line
-// comments end at a line feed alone: ClickHouse, MySQL, MariaDB and SQLite. Such a
-// server reads the text after the carriage return as part of the comment, up
-// to the next line feed, so in a file whose lines end in a carriage return
-// alone, `-- create the table\rCREATE TABLE a ...;\r` is one comment: cut
-// anyway, nothing runs, and the script reads as run. A caller that runs a
-// script refuses it before the first statement instead. The error names the
-// line and column of the carriage return. VerifyLineCommentEnds returns nil
-// for a script whose every carriage return in a line comment ends a line with
-// the line feed after it, and for a dialect where a carriage return ends a
-// line comment.
+// [SplitStatementsWithCommentsForDialect] reads it for dialect, holds a line
+// comment with a carriage return that no line feed follows, for a dialect
+// whose line comments end at a line feed alone: ClickHouse, MySQL, MariaDB
+// and SQLite. Such a server reads the text after the carriage return as part
+// of the comment, up to the next line feed, so in a file whose lines end in a
+// carriage return alone, `-- create the table\rCREATE TABLE a ...;\r` is one
+// comment: cut anyway, nothing runs, and the script reads as run. A caller
+// that runs a script refuses it before the first statement instead. The error
+// names the line and column of the carriage return. VerifyLineCommentEnds
+// returns nil for a script whose every carriage return in a line comment ends
+// a line with the line feed after it, and for a dialect where a carriage
+// return ends a line comment.
 func VerifyLineCommentEnds(sql, dialect string) error {
 	dialect = lexicalDialect(dialect)
 	options := dialectlexer.Options(dialect)
@@ -376,10 +380,11 @@ func VerifyCommentsEnd(sql, dialect string) error {
 }
 
 // VerifyRoutineBodiesEnd returns a [*PositionError] wrapping
-// [ErrAmbiguousRoutineBody] when sql, cut as [SplitSQLStatementsForDialect]
-// cuts it for dialect, leaves untold where the body of a procedure or a trigger
-// ends, for a dialect whose descriptor names Transact-SQL bodies, such as SQL
-// Server. The server reads a body to the end of its batch, so in
+// [ErrAmbiguousRoutineBody] when sql, cut as
+// [SplitStatementsWithCommentsForDialect] cuts it for dialect, leaves untold
+// where the body of a procedure or a trigger ends, for a dialect whose
+// descriptor names Transact-SQL bodies, such as SQL Server. The server reads
+// a body to the end of its batch, so in
 //
 //	CREATE PROCEDURE p AS SET NOCOUNT ON; IF 1 = 1 BEGIN SELECT 1; END;
 //	CREATE TABLE t (id int);

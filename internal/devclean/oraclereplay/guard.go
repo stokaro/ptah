@@ -19,7 +19,7 @@ type guard struct{}
 // Validate accepts local schema statements. Trust can authorize stored
 // code but cannot change the session, the lock or the scope of cleanup.
 func (guard) Validate(stmt string, scope replay.Scope) error {
-	for _, part := range sqlutil.SplitSQLStatementsForDialect(stmt, platform.Oracle) {
+	for _, part := range sqlutil.SplitStatementsWithCommentsForDialect(stmt, platform.Oracle) {
 		tokens := replay.Tokens(part, dialectlexer.Options(platform.Oracle))
 		if err := validate(tokens, scope); err != nil {
 			return err

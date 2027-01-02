@@ -63,7 +63,7 @@ func splitSQLStatementsForDialect(sql, dialect string) []string {
 // lacks it, and a comparison that reads the body back finds it changed on
 // every run.
 func statementsAsWritten(sql, dialect string) []string {
-	statements := sqlutil.SplitSQLStatementsForDialect(sql, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(sql, dialect)
 	kept := statements[:0]
 	for _, statement := range statements {
 		if statement = withoutLeadingComments(statement, dialect); statement != "" {
@@ -90,7 +90,7 @@ func withoutLeadingComments(statement, dialect string) string {
 }
 
 func splitSQLStatementsPreservingCommentsForDialect(sql, dialect string) []string {
-	statements := sqlutil.SplitSQLStatementsForDialect(sql, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(sql, dialect)
 	filtered := statements[:0]
 	for _, stmt := range statements {
 		stmt = strings.TrimSpace(stmt)

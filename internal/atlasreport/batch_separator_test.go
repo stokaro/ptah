@@ -63,7 +63,7 @@ func TestWriteMigrateDiff_BatchSeparators_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(out.String(), qt.Equals, test.want)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(out.String(), platform.SQLServer), qt.HasLen, test.wantSplit)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(out.String(), platform.SQLServer), qt.HasLen, test.wantSplit)
 		})
 	}
 }

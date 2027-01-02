@@ -26,12 +26,12 @@ import (
 // where its directives take effect.
 //
 // The scan is lexer-driven with the same SQL-standard string handling the
-// dialect-blind sqlutil.SplitStatements uses, so a `-- +ptah` sequence inside a
-// string literal or a block comment is never mistaken for a directive; the two
-// views of the file cannot disagree. A directive must additionally be a line
-// comment that begins its physical line (leading whitespace allowed), so an
-// ordinary trailing comment after a statement is not treated as a directive
-// either.
+// dialect-blind sqlutil.SplitStatementsWithoutComments uses, so a `-- +ptah`
+// sequence inside a string literal or a block comment is never mistaken for a
+// directive; the two views of the file cannot disagree. A directive must
+// additionally be a line comment that begins its physical line (leading
+// whitespace allowed), so an ordinary trailing comment after a statement is
+// not treated as a directive either.
 //
 // Ordered `-- +ptah check` directives are not part of this map and keep their
 // own, position-insensitive rule; see the migrator's ParseChecks and

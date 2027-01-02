@@ -41,7 +41,7 @@ func BenchmarkSQLDocument(b *testing.B) {
 		})
 		b.Run(fmt.Sprintf("Routines/%d", n), func(b *testing.B) {
 			for b.Loop() {
-				if got := len(sqlutil.SplitSQLStatementsForDialect(procedures.String(), "sqlserver")); got != n {
+				if got := len(sqlutil.SplitStatementsWithCommentsForDialect(procedures.String(), "sqlserver")); got != n {
 					b.Fatalf("split into %d pieces, want %d", got, n)
 				}
 			}

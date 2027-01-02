@@ -557,7 +557,7 @@ func getCurrentMigrationVersion(ctx context.Context, conn *dbschema.DatabaseConn
 }
 
 func clearMigrationRevision(ctx context.Context, conn *dbschema.DatabaseConnection, version int64) error {
-	query := sqlutil.Rebind(conn.Info().Dialect, "DELETE FROM schema_migrations WHERE version = ?")
+	query := sqlutil.Rebind("DELETE FROM schema_migrations WHERE version = ?", conn.Info().Dialect)
 	if _, err := conn.ExecContext(ctx, query, version); err != nil {
 		return fmt.Errorf("failed to delete migration revision %d: %w", version, err)
 	}

@@ -1643,7 +1643,7 @@ func (r *Renderer) writeIndexAlteration(node *ast.AlterTableNode, operation ast.
 // Putting it here puts two statements in one element of
 // [renderer.GetOrderedCreateStatements], and that list is not always split
 // before it is executed. [planner.GenerateSchemaDiffSQLStatements] runs
-// sqlutil.SplitSQLStatements over its output, which is why the planner path
+// sqlutil.SplitStatementsWithComments over its output, which is why the planner path
 // survives it; the compatibility dev-database path does not. `materializeOnDev`
 // passes each element unchanged to ExecuteSQL, and convertMySQLURL does not
 // enable go-sql-driver's multiStatements option, so materializing any desired

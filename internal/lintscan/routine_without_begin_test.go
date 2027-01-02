@@ -28,16 +28,16 @@ var beginlessRoutineStatements = []string{
 // beginlessRoutineScript is beginlessRoutineStatements as a script.
 var beginlessRoutineScript = strings.Join(beginlessRoutineStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_RoutineWithoutBegin keeps each routine
+// TestSplitStatementsWithCommentsForDialect_RoutineWithoutBegin keeps each routine
 // whole. Read only by BEGIN, a body written without it is cut at its first
 // semicolon, and END IF is sent as a statement of its own
 // (stokaro/ptah#7265).
-func TestSplitSQLStatementsForDialect_RoutineWithoutBegin(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_RoutineWithoutBegin(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(beginlessRoutineScript, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(beginlessRoutineScript, dialect)
 
 			c.Assert(statements, qt.DeepEquals, beginlessRoutineStatements)
 		})

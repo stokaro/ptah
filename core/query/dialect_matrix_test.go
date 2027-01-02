@@ -463,7 +463,7 @@ func assertAgreesWithRebind(c *qt.C, dialect string) {
 		"INSERT INTO %s (%s) VALUES (%s)",
 		sqlident.Ident(dialect, "users"),
 		sqlident.Ident(dialect, "id"),
-		sqlutil.Rebind(dialect, "?"),
+		sqlutil.Rebind("?", dialect),
 	))
 }
 
@@ -487,7 +487,7 @@ func assertRefusesButRebindKnows(c *qt.C, dialect, wantRebind string) {
 	_, _, err := query.RenderInsert(onePlaceholderInsert(), dialect)
 	c.Assert(errorText(err), qt.Equals,
 		fmt.Sprintf("query: INSERT %s %q", genericRefusalMarker, dialect))
-	c.Assert(sqlutil.Rebind(dialect, "?"), qt.Equals, wantRebind)
+	c.Assert(sqlutil.Rebind("?", dialect), qt.Equals, wantRebind)
 }
 
 // TestDMLPlaceholderAgreesWithRebind pins the DML renderer's placeholder for the

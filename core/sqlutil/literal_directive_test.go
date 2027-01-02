@@ -12,7 +12,7 @@ import (
 // directive reaches the server whole. Each row is one statement followed by a
 // second, so a directive mistaken for text-level syntax shows twice: the
 // literal loses a line, and the semicolon stops ending the first statement.
-func TestSplitStatementsForDialect_DirectiveLookingLiteral_HappyPath(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_DirectiveLookingLiteral_HappyPath(t *testing.T) {
 	tests := []struct {
 		name    string
 		dialect string
@@ -53,25 +53,25 @@ func TestSplitStatementsForDialect_DirectiveLookingLiteral_HappyPath(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitStatementsForDialect(test.dialect, test.first+";\nSELECT 1;\n")
+			got := sqlutil.SplitStatementsWithoutCommentsForDialect(test.first+";\nSELECT 1;\n", test.dialect)
 
 			c.Assert(got, qt.DeepEquals, []string{test.first, "SELECT 1"})
 		})
 	}
 }
 
-func TestSplitStatements_DirectiveLookingLiteral_HappyPath(t *testing.T) {
+func TestSplitStatementsWithoutComments_DirectiveLookingLiteral_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	first := "COMMENT ON TABLE t IS 'c\n-- atlas:delimiter $$\nd'"
 
-	got := sqlutil.SplitStatements(first + ";\nSELECT 1;\n")
+	got := sqlutil.SplitStatementsWithoutComments(first + ";\nSELECT 1;\n")
 
 	c.Assert(got, qt.DeepEquals, []string{first, "SELECT 1"})
 }
 
 // The control: the same two directives written outside a literal still select
 // the delimiter.
-func TestSplitStatementsForDialect_DirectiveOutsideALiteral_HappyPath(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_DirectiveOutsideALiteral_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string
 		script string
@@ -83,7 +83,7 @@ func TestSplitStatementsForDialect_DirectiveOutsideALiteral_HappyPath(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitStatementsForDialect("mysql", test.script)
+			got := sqlutil.SplitStatementsWithoutCommentsForDialect(test.script, "mysql")
 
 			c.Assert(got, qt.DeepEquals, []string{"SELECT 'x'", "SELECT 1", "SELECT 2"})
 		})
@@ -92,7 +92,7 @@ func TestSplitStatementsForDialect_DirectiveOutsideALiteral_HappyPath(t *testing
 
 // A dollar sign is an ordinary character in a MySQL-family name, so `a$b$` opens
 // directive between two such names is still honored.
-func TestSplitStatementsForDialect_DollarInANameBesideADirective_HappyPath(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_DollarInANameBesideADirective_HappyPath(t *testing.T) {
 	script := "SELECT a$b$ FROM t;\nDELIMITER $$\nSELECT 1; SELECT 2$$\nDELIMITER ;\nSELECT c$b$ FROM t;\n"
 	tests := []struct {
 		name    string
@@ -106,7 +106,7 @@ func TestSplitStatementsForDialect_DollarInANameBesideADirective_HappyPath(t *te
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitStatementsForDialect(test.dialect, script)
+			got := sqlutil.SplitStatementsWithoutCommentsForDialect(script, test.dialect)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
@@ -120,7 +120,7 @@ func TestSplitStatementsForDialect_DollarInANameBesideADirective_HappyPath(t *te
 // honored, and that the apostrophe inside the comment opened no literal.
 // Every row holds a directive that only the row's dialects read as text, or,
 // for the MySQL rows, as a directive.
-func TestSplitStatementsForDialect_FamilyRules_HappyPath(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_FamilyRules_HappyPath(t *testing.T) {
 	dollar := "SELECT $q$\nDELIMITER $$\n$q$;\nSELECT 2;\n"
 	hash := "# it's\nDELIMITER $$\nSELECT 1; SELECT 2$$\n"
 	bracket := "SELECT [a'b] FROM t;\nDELIMITER $$\nSELECT 1; SELECT 2$$\n"
@@ -152,7 +152,7 @@ func TestSplitStatementsForDialect_FamilyRules_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitStatementsForDialect(test.dialect, test.script)
+			got := sqlutil.SplitStatementsWithoutCommentsForDialect(test.script, test.dialect)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})

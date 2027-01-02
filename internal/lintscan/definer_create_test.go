@@ -31,15 +31,15 @@ var definerStatements = []string{
 // its semicolon.
 var definerScript = strings.Join(definerStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_DefinerCreate keeps each body whole: the
+// TestSplitStatementsWithCommentsForDialect_DefinerCreate keeps each body whole: the
 // account the DEFINER clause names is no object kind, so the CREATE stays
 // compound up to the TRIGGER, PROCEDURE or FUNCTION after it.
-func TestSplitSQLStatementsForDialect_DefinerCreate(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_DefinerCreate(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(definerScript, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(definerScript, dialect)
 
 			c.Assert(statements, qt.DeepEquals, definerStatements)
 		})

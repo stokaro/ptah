@@ -179,7 +179,7 @@ func TestSQLServerComputedColumnConstraintsLiveE2E(t *testing.T) {
 	schema := writeSQLSchema(c, columns)
 	rendered := clirun.Run(c, clirun.Ptah, clirun.Options{}, "schema", "render", "--dialect", "sqlserver", "--schema-file", schema)
 	c.Assert(rendered.ExitCode, qt.Equals, 0, historyComment(rendered))
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(rendered.Stdout, platform.SQLServer) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(rendered.Stdout, platform.SQLServer) {
 		_, err := db.ExecContext(ctx, statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}

@@ -147,7 +147,7 @@ func statementCode(sql, dialect string) string {
 // statementCode gives each.
 func migratedStatements(sql, dialect string) []string {
 	var texts []string
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(sql, dialect) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(sql, dialect) {
 		if code := statementCode(statement, dialect); code != "" {
 			texts = append(texts, code)
 		}

@@ -38,7 +38,7 @@ func TestPlanFileWithStatementsFromSQL_SQLServerRatesTheStatementsItRuns(t *test
 	for _, statement := range plan.Statements {
 		sent = append(sent, statement.SQL)
 	}
-	c.Assert(sent, qt.DeepEquals, sqlutil.SplitSQLStatementsForDialect(edited, "sqlserver"))
+	c.Assert(sent, qt.DeepEquals, sqlutil.SplitStatementsWithCommentsForDialect(edited, "sqlserver"))
 }
 
 // openRoutinePlan is a SQL Server plan whose procedure has a body that is more

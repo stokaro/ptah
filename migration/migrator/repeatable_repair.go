@@ -102,7 +102,7 @@ func (m *Migrator) deleteRepeatableRow(ctx context.Context, identity string) err
 		return nil
 	}
 	query := "DELETE FROM " + m.repeatableTable() + " WHERE " + m.repeatableIdentity() + " = ?"
-	return executeSQLOn(ctx, m.conn, sqlutil.Rebind(m.connectionDialect(), query), identity)
+	return executeSQLOn(ctx, m.conn, sqlutil.Rebind(query, m.connectionDialect()), identity)
 }
 
 func (m *Migrator) removeRepeatableRecordLocked(

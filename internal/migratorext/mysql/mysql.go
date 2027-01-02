@@ -94,7 +94,7 @@ func (catalog) PresenceQuery(table migratorext.Table) (string, []any, error) {
 // connected database.
 func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table migratorext.Table, column string) (bool, error) {
 	return migratorext.InformationSchemaColumnExists(ctx, q,
-		sqlutil.Rebind(platform.MySQL, migratorext.InformationSchemaColumnsQuery), schema(table), table, column)
+		sqlutil.Rebind(migratorext.InformationSchemaColumnsQuery, platform.MySQL), schema(table), table, column)
 }
 
 // WidenVersion widens a version column an older layout created narrower than

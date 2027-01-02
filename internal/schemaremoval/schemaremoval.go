@@ -142,7 +142,7 @@ func RefuseStatements(statements []string, current *catalog.Database, info catal
 	tables := blockedTables(current)
 	for _, sql := range statements {
 		assessed := sqlsafety.SQLForAssessment(sql, info.Dialect)
-		for _, statement := range sqlutil.SplitSQLStatementsForSession(assessed, info.Dialect, info.Capabilities) {
+		for _, statement := range sqlutil.SplitStatementsWithCommentsForSession(assessed, info.Dialect, info.Capabilities) {
 			if dropped, ok := droppedSchema(statement, info); ok {
 				for _, name := range schemas {
 					if semantics.TableIdentityKey(dropped) == semantics.TableIdentityKey(name) {

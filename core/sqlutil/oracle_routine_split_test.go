@@ -10,7 +10,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatements_KeepsAnOraclePLSQLRoutineWhole pins the boundary a
+// TestSplitStatementsWithComments_KeepsAnOraclePLSQLRoutineWhole pins the boundary a
 // PL/SQL body needs, and the declaration section is the case that decides it.
 //
 // The header of `FUNCTION f RETURN NUMBER IS x NUMBER := 0; BEGIN ... END;`
@@ -21,7 +21,7 @@ import (
 // The trigger row is here because it is the shape that already worked: a
 // trigger header carries no IS, its body is opened by BEGIN, and it must keep
 // splitting the way it did before Oracle routines were rendered at all.
-func TestSplitSQLStatements_KeepsAnOraclePLSQLRoutineWhole(t *testing.T) {
+func TestSplitStatementsWithComments_KeepsAnOraclePLSQLRoutineWhole(t *testing.T) {
 	tests := []struct {
 		name string
 		sql  string
@@ -100,34 +100,34 @@ func TestSplitSQLStatements_KeepsAnOraclePLSQLRoutineWhole(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_TheOracleRoutineOpenerIsOracleOnly is the control the
+// TestSplitStatementsWithComments_TheOracleRoutineOpenerIsOracleOnly is the control the
 // test above needs.
 //
 // IS and AS open a body in PL/SQL and not in the other dialects this splitter
 // serves. A rule applied everywhere would swallow the statements after any
 // `CREATE FUNCTION ... AS` on a target where that is not a body opener, and the
 // evidence would be a migration that stopped applying half its file.
-func TestSplitSQLStatements_TheOracleRoutineOpenerIsOracleOnly(t *testing.T) {
+func TestSplitStatementsWithComments_TheOracleRoutineOpenerIsOracleOnly(t *testing.T) {
 	// `AS` here opens nothing in PostgreSQL: the body is quoted, and the
 	// statements after it are separate.
 	const sql = "CREATE FUNCTION f() RETURNS integer AS $$ SELECT 1 $$ LANGUAGE sql;\nDROP TABLE t;"
 
 	c := qt.New(t)
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(sql, platform.Postgres), qt.HasLen, 2)
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(sql, platform.Postgres), qt.HasLen, 2)
 }
 
-// TestSplitSQLStatements_KeepsAnOraclePLSQLUnitWhole pins the units whose body
+// TestSplitStatementsWithComments_KeepsAnOraclePLSQLUnitWhole pins the units whose body
 // holds blocks of its own. A package body declares subprograms, each opening
 // and closing a block, and ends at the END of the package; split at the END of
 // its first subprogram, the server receives a package body cut in half and
 // statements it refuses. A package specification and a package body without an
 // initialization section have no BEGIN at all.
-func TestSplitSQLStatements_KeepsAnOraclePLSQLUnitWhole(t *testing.T) {
+func TestSplitStatementsWithComments_KeepsAnOraclePLSQLUnitWhole(t *testing.T) {
 	const spec = "CREATE OR REPLACE PACKAGE pkg AS\n  PROCEDURE run;\n  FUNCTION f RETURN NUMBER;\nEND pkg;"
 	const body = "CREATE OR REPLACE PACKAGE BODY pkg AS\n  PROCEDURE run IS\n  BEGIN\n    NULL;\n  END run;\n" +
 		"  FUNCTION f RETURN NUMBER IS\n    x NUMBER := 0;\n  BEGIN\n    IF x > 0 THEN\n      RETURN 1;\n    END IF;\n" +
@@ -161,16 +161,16 @@ func TestSplitSQLStatements_KeepsAnOraclePLSQLUnitWhole(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_OracleTerminatorLine reads a line holding only `/`
+// TestSplitStatementsWithComments_OracleTerminatorLine reads a line holding only `/`
 // as SQL*Plus and SQLcl do: it ends the statement before it and is sent
 // nowhere. Sent as a statement of its own, it answers ORA-00900 after the
 // block before it has been created, and the migration stops halfway.
-func TestSplitSQLStatements_OracleTerminatorLine(t *testing.T) {
+func TestSplitStatementsWithComments_OracleTerminatorLine(t *testing.T) {
 	const procedure = "CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  NULL;\nEND;"
 	const pkg = "CREATE OR REPLACE PACKAGE BODY pkg AS\n  PROCEDURE run IS\n  BEGIN\n    NULL;\n  END run;\nEND pkg;"
 	const trigger = "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW\nBEGIN\n  :new.v := 1;\nEND;"
@@ -208,17 +208,17 @@ func TestSplitSQLStatements_OracleTerminatorLine(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_TerminatorLineIsOracleOnly is the control: a dialect
+// TestSplitStatementsWithComments_TerminatorLineIsOracleOnly is the control: a dialect
 // whose descriptor declares no terminator line keeps a `/` line in the
 // statement, where its server reads it as a division.
-func TestSplitSQLStatements_TerminatorLineIsOracleOnly(t *testing.T) {
+func TestSplitStatementsWithComments_TerminatorLineIsOracleOnly(t *testing.T) {
 	c := qt.New(t)
-	c.Assert(sqlutil.SplitSQLStatementsForDialect("SELECT 4\n/\n2;", platform.Postgres), qt.DeepEquals,
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect("SELECT 4\n/\n2;", platform.Postgres), qt.DeepEquals,
 		[]string{"SELECT 4\n/\n2"})
 }
 
@@ -239,7 +239,7 @@ func TestSplitSourceStatements_OracleTerminatorLine(t *testing.T) {
 	})
 }
 
-// TestSplitSQLStatements_EndsEveryOraclePLSQLShape cuts the shapes whose IS or
+// TestSplitStatementsWithComments_EndsEveryOraclePLSQLShape cuts the shapes whose IS or
 // AS, BEFORE or END is not what it first looks like, each followed by a
 // statement that must stay its own. Kept in the unit, that statement is
 // compiled as part of it: the server reports the unit created, leaves it
@@ -253,7 +253,7 @@ func TestSplitSourceStatements_OracleTerminatorLine(t *testing.T) {
 // conditional compilation directive leave the blocks as they were. A compound
 // trigger's timing points open blocks of their own, closed by END and the
 // timing point.
-func TestSplitSQLStatements_EndsEveryOraclePLSQLShape(t *testing.T) {
+func TestSplitStatementsWithComments_EndsEveryOraclePLSQLShape(t *testing.T) {
 	const callSpecBody = "CREATE OR REPLACE PACKAGE BODY pj AS FUNCTION jf RETURN NUMBER AS LANGUAGE JAVA NAME 'X.f() return int'; " +
 		"PROCEDURE b IS BEGIN NULL; END; END pj;"
 	const javaFunction = "CREATE OR REPLACE FUNCTION jf RETURN NUMBER AS LANGUAGE JAVA NAME 'X.f() return int';"
@@ -305,18 +305,18 @@ func TestSplitSQLStatements_EndsEveryOraclePLSQLShape(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_ReadsOracleGetDDLOutput cuts what
+// TestSplitStatementsWithComments_ReadsOracleGetDDLOutput cuts what
 // DBMS_METADATA.GET_DDL returned on 23.26.3 for a package, an object type, a
 // compound trigger and a procedure, with its default transform: each unit is
 // written CREATE OR REPLACE EDITIONABLE and qualified, with no `/` line, and
 // the trigger is followed by the ALTER TRIGGER that enables it. Read past
 // EDITIONABLE, each unit ends at the END of its outermost block.
-func TestSplitSQLStatements_ReadsOracleGetDDLOutput(t *testing.T) {
+func TestSplitStatementsWithComments_ReadsOracleGetDDLOutput(t *testing.T) {
 	const spec = "CREATE OR REPLACE EDITIONABLE PACKAGE \"PTAH\".\"PK3\" AS\n  FUNCTION f(p NUMBER) RETURN NUMBER;\n" +
 		"  PROCEDURE q;\nEND pk3;"
 	const body = "CREATE OR REPLACE EDITIONABLE PACKAGE BODY \"PTAH\".\"PK3\" IS\n  c CONSTANT NUMBER := 1;\n" +
@@ -343,7 +343,7 @@ func TestSplitSQLStatements_ReadsOracleGetDDLOutput(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -412,14 +412,14 @@ func TestVerifyUnitsTerminated_FailurePath(t *testing.T) {
 	}
 }
 
-// TestSplitSQLStatements_ReadsAQuotedOracleUnitName cuts units whose name is
+// TestSplitStatementsWithComments_ReadsAQuotedOracleUnitName cuts units whose name is
 // quoted, as GET_DDL writes every name. A quoted name is not a word to the
 // body tracker, so the word after the object kind may be the IS or the AS
 // that opens the body, and a declaration section follows it.
-func TestSplitSQLStatements_ReadsAQuotedOracleUnitName(t *testing.T) {
+func TestSplitStatementsWithComments_ReadsAQuotedOracleUnitName(t *testing.T) {
 	const procedure = "CREATE OR REPLACE PROCEDURE \"S\".\"P\" AS\n  x NUMBER := 1;\nBEGIN\n  NULL;\nEND;"
 	const spec = "CREATE PACKAGE \"S\".\"PK\" IS\n  PROCEDURE p;\nEND;"
 	c := qt.New(t)
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(procedure+"\n"+spec+"\nDROP TABLE t;", platform.Oracle), qt.DeepEquals,
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(procedure+"\n"+spec+"\nDROP TABLE t;", platform.Oracle), qt.DeepEquals,
 		[]string{procedure, spec, "DROP TABLE t"})
 }

@@ -101,7 +101,7 @@ func writeCheckNameSchema(c *qt.C, schema string) string {
 func serverRefusal(c *qt.C, targetURL, dialect, schema string) string {
 	c.Helper()
 	conn := connectDevDialect(c, targetURL)
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(schema, dialect) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(schema, dialect) {
 		if strings.TrimSpace(statement) == "" {
 			continue
 		}

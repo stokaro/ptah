@@ -104,7 +104,7 @@ func TestTerminator_EndsTheStatement(t *testing.T) {
 		t.Run(statement, func(t *testing.T) {
 			c := qt.New(t)
 			script := statement + sqlscript.Terminator(statement) + " SELECT 2;"
-			c.Assert(sqlutil.SplitSQLStatements(script), qt.DeepEquals, []string{statement, "SELECT 2"})
+			c.Assert(sqlutil.SplitStatementsWithComments(script), qt.DeepEquals, []string{statement, "SELECT 2"})
 		})
 	}
 }
@@ -249,7 +249,7 @@ func TestStatementEnd_SplitsBack(t *testing.T) {
 	}
 	c := qt.New(t)
 
-	split := sqlutil.SplitSQLStatementsForDialect(script.String(), "sqlserver")
+	split := sqlutil.SplitStatementsWithCommentsForDialect(script.String(), "sqlserver")
 
 	c.Assert(split, qt.DeepEquals, statements)
 }

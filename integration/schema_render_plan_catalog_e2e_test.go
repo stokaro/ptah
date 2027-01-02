@@ -389,7 +389,7 @@ func applyAndCensus(
 	c.Assert(err, qt.IsNil)
 	defer db.Close()
 
-	statements := sqlutil.SplitSQLStatementsForDialect(surfaceSQL, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(surfaceSQL, dialect)
 
 	// Control on the split: a surface reduced to nothing would apply nothing and
 	// still census cleanly.

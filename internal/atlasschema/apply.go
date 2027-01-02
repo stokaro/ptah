@@ -1926,7 +1926,7 @@ func (e *listedStatementsError) position(executed int) int {
 // `'a\'; DROP TABLE t; -- '` would be one statement holding a string, and the
 // DROP would reach the server without passing a gate that reads statements.
 func SplitApplyStatements(sqlText string, info catalog.ServerInfo) []string {
-	statements := sqlutil.SplitSQLStatementsForSession(sqlText, info.Dialect, info.Capabilities)
+	statements := sqlutil.SplitStatementsWithCommentsForSession(sqlText, info.Dialect, info.Capabilities)
 	filtered := statements[:0]
 	for _, stmt := range statements {
 		stmt = strings.TrimSpace(sqlutil.StripCommentsForSession(stmt, info.Dialect, info.Capabilities))

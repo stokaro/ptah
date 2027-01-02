@@ -47,7 +47,7 @@ func TestSplit_BeginAndEndAsNames(t *testing.T) {
 				script := test.sql + ";\nDROP TABLE users;\n"
 
 				c.Check(lintedStatements(script, dialect), qt.DeepEquals, want)
-				c.Check(sqlutil.SplitSQLStatementsForDialect(script, dialect), qt.DeepEquals, want)
+				c.Check(sqlutil.SplitStatementsWithCommentsForDialect(script, dialect), qt.DeepEquals, want)
 			})
 		}
 	}
@@ -68,7 +68,7 @@ func TestSplit_BodyKeepsItsStatements(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			c.Check(lintedStatements(test.sql+";", test.dialect), qt.DeepEquals, []string{test.sql})
-			c.Check(sqlutil.SplitSQLStatementsForDialect(test.sql+";", test.dialect), qt.DeepEquals, []string{test.sql})
+			c.Check(sqlutil.SplitStatementsWithCommentsForDialect(test.sql+";", test.dialect), qt.DeepEquals, []string{test.sql})
 		})
 	}
 }

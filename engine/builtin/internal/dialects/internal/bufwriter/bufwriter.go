@@ -173,7 +173,7 @@ func (w *Writer) Reset() {
 func JoinAlterTable(text, prefix, dialect string, caps capability.Capabilities) (string, bool) {
 	var comments strings.Builder
 	var clauses []string
-	for _, statement := range sqlutil.SplitSQLStatementsForSession(text, dialect, caps) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForSession(text, dialect, caps) {
 		for strings.HasPrefix(statement, "-- ") {
 			line, rest, _ := strings.Cut(statement, "\n")
 			comments.WriteString(line + "\n")

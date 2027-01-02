@@ -216,8 +216,8 @@ func assertIssue269Revisions(
 		err = conn.QueryRowContext(
 			context.Background(),
 			sqlutil.Rebind(
-				conn.Info().Dialect,
 				fmt.Sprintf("SELECT version, state, applied, total FROM %s WHERE version = ?", names.migrationsTable),
+				conn.Info().Dialect,
 			),
 			wantRevision.Version,
 		).Scan(&got.Version, &got.State, &got.Applied, &got.Total)

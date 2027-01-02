@@ -621,7 +621,7 @@ func TestMySQLWriter_UtilityMethods(t *testing.T) {
 		for _, test := range tests {
 			t.Run(test.name, func(t *testing.T) {
 				c := qt.New(t)
-				result := sqlutil.SplitSQLStatements(test.input)
+				result := sqlutil.SplitStatementsWithComments(test.input)
 				c.Assert(result, qt.DeepEquals, test.expected)
 			})
 		}

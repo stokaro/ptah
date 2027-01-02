@@ -817,7 +817,7 @@ func classifyPlanStatements(
 //
 // caps is the session the text is cut for; see [SplitApplyStatements].
 func splitPlanStatements(sqlText, dialect string, caps capability.Capabilities) []string {
-	raw := sqlutil.SplitSQLStatementsForSession(sqlText, dialect, caps)
+	raw := sqlutil.SplitStatementsWithCommentsForSession(sqlText, dialect, caps)
 	statements := make([]string, 0, len(raw))
 	for _, statement := range raw {
 		statement = strings.TrimSpace(statement)

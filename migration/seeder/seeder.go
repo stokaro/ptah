@@ -402,7 +402,7 @@ func applySeed(ctx context.Context, conn *dbschema.DatabaseConnection, fsys fs.F
 	// Split with the connection's dialect so a semicolon inside a backslash-
 	// escaped string literal (valid on MySQL/MariaDB/ClickHouse) is not
 	// mis-split into a separately-executed statement.
-	statements := sqlutil.SplitStatementsForDialect(conn.Info().Dialect, string(data))
+	statements := sqlutil.SplitStatementsWithoutCommentsForDialect(string(data), conn.Info().Dialect)
 
 	if !described.Seeds.Transactional {
 		return applySeedWithoutTransaction(ctx, conn, seed, statements, opts)
@@ -653,7 +653,7 @@ func ledgerNamedIn(ctx context.Context, conn *dbschema.DatabaseConnection, schem
 		return false, fmt.Errorf("look for the %s table in %q: %w", name, schema, err)
 	}
 	var count int64
-	if err := conn.QueryRowContext(ctx, sqlutil.Rebind(dialect, query), args...).Scan(&count); err != nil {
+	if err := conn.QueryRowContext(ctx, sqlutil.Rebind(query, dialect), args...).Scan(&count); err != nil {
 		return false, fmt.Errorf("look for the %s table in %q: %w", name, schema, err)
 	}
 	return count > 0, nil
@@ -768,13 +768,13 @@ func appliedSeeds(ctx context.Context, conn *dbschema.DatabaseConnection) (map[s
 }
 
 func recordSeed(ctx context.Context, conn *dbschema.DatabaseConnection, seed SeedFile, opts Options) error {
-	deleteSQL := sqlutil.Rebind(conn.Info().Dialect, "DELETE FROM "+trackerTable(conn)+" WHERE seed_path = ?")
+	deleteSQL := sqlutil.Rebind("DELETE FROM "+trackerTable(conn)+" WHERE seed_path = ?", conn.Info().Dialect)
 	if err := conn.Writer().ExecuteSQL(ctx, deleteSQL, seed.Path); err != nil {
 		return err
 	}
 
-	insertSQL := sqlutil.Rebind(conn.Info().Dialect,
-		"INSERT INTO "+trackerTable(conn)+" ("+strings.Join(ledgerColumns, ", ")+") VALUES (?, ?, ?, ?)")
+	insertSQL := sqlutil.Rebind("INSERT INTO "+trackerTable(conn)+" ("+strings.Join(ledgerColumns, ", ")+") VALUES (?, ?, ?, ?)",
+		conn.Info().Dialect)
 	return conn.Writer().ExecuteSQL(ctx, insertSQL, seed.Path, opts.Env, seed.Checksum, time.Now())
 }
 
@@ -887,7 +887,7 @@ func existingTables(ctx context.Context, conn *dbschema.DatabaseConnection) ([]s
 	query := described.Seeds.TablesQuery
 	var args []any
 	if query == "" {
-		query = sqlutil.Rebind(conn.Info().Dialect, "SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'")
+		query = sqlutil.Rebind("SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE'", conn.Info().Dialect)
 		args = append(args, conn.Info().Schema)
 	}
 

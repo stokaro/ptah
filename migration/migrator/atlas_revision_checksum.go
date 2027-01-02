@@ -616,7 +616,7 @@ func (m *Migrator) reconcileAppliedMigrationChecksums(
 	if len(updates) == 0 {
 		return nil
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.updateRevisionChecksumSQL())
+	query := sqlutil.Rebind(m.updateRevisionChecksumSQL(), m.conn.Info().Dialect)
 	if m.revisionsMutate() {
 		if len(updates) > 1 {
 			return fmt.Errorf(

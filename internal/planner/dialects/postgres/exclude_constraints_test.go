@@ -547,7 +547,7 @@ func TestPlanner_GenerateMigrationAST_ConstraintsRemoved(t *testing.T) {
 	c.Assert(sql, qt.Contains, "constraint_name = 'old_constraint'")
 	c.Assert(sql, qt.Contains, "ALTER TABLE %I DROP CONSTRAINT IF EXISTS %I")
 	c.Assert(sql, qt.Contains, "$ptah$")
-	// The DO block MUST end with a semicolon. SplitSQLStatements is what the
+	// The DO block MUST end with a semicolon. SplitStatementsWithComments is what the
 	// migrator uses to chop a migration into individual db.Exec calls, and it
 	// tokenizes on `;`. A DO block whose dollar-quoted body ends at `$tag$`
 	// without a trailing `;` merges with the following statement and Postgres

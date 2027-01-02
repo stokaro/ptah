@@ -151,7 +151,7 @@ func plannedStatements(c *qt.C, stdout string) []string {
 // timeouts are left out with the rest.
 func sqlStatements(script string) []string {
 	statements := make([]string, 0)
-	for _, statement := range sqlutil.SplitSQLStatements(script) {
+	for _, statement := range sqlutil.SplitStatementsWithComments(script) {
 		statements = append(statements, strings.TrimSpace(sqlutil.StripComments(statement)))
 	}
 	return slices.DeleteFunc(statements, func(statement string) bool { return statement == "" })

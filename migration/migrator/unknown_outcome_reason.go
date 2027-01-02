@@ -45,7 +45,7 @@ func (m *Migrator) recordUnknownOutcomeReason(
 		return nil
 	}
 	dialect := m.connectionDialect()
-	query := sqlutil.Rebind(dialect, revisionUpdateSQL(dialect, m.qualifiedMigrationsTable(), "error = ?"))
+	query := sqlutil.Rebind(revisionUpdateSQL(dialect, m.qualifiedMigrationsTable(), "error = ?"), dialect)
 	return executeSQLOn(recordCtx, m.conn, query, recordedText(reason), m.migrationRevisionVersionArg(migration))
 }
 

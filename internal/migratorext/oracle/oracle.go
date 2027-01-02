@@ -103,9 +103,9 @@ WHERE owner = ? AND table_name = ?`, []any{table.ConfiguredOrConnectionSchema(),
 // unquoted, so the catalog holds their upper-case fold; the table name is
 // quoted and kept as given.
 func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table migratorext.Table, column string) (bool, error) {
-	query := sqlutil.Rebind(platform.Oracle, `SELECT COUNT(*)
+	query := sqlutil.Rebind(`SELECT COUNT(*)
 FROM all_tab_columns
-WHERE owner = ? AND table_name = ? AND column_name = ?`)
+WHERE owner = ? AND table_name = ? AND column_name = ?`, platform.Oracle)
 	var count int
 	if err := q.QueryRowContext(
 		ctx,

@@ -8,7 +8,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-func TestSplitStatementsForDialect_PostgresRuleActions(t *testing.T) {
+func TestSplitStatementsWithoutCommentsForDialect_PostgresRuleActions(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		rule string
@@ -18,7 +18,7 @@ func TestSplitStatementsForDialect_PostgresRuleActions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := qt.New(t)
-			got := sqlutil.SplitStatementsForDialect("postgres", "SELECT 1; "+tc.rule+"; SELECT 2;")
+			got := sqlutil.SplitStatementsWithoutCommentsForDialect("SELECT 1; "+tc.rule+"; SELECT 2;", "postgres")
 			c.Assert(got, qt.DeepEquals, []string{"SELECT 1", tc.rule, "SELECT 2"})
 		})
 	}

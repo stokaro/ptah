@@ -120,7 +120,7 @@ func (f typeSourceFixture) qualify(sql string) string {
 
 func (f typeSourceFixture) apply(c *qt.C, sql string) {
 	c.Helper()
-	for _, statement := range sqlutil.SplitStatementsForDialect("postgres", sql) {
+	for _, statement := range sqlutil.SplitStatementsWithoutCommentsForDialect(sql, "postgres") {
 		_, err := f.conn.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement: %s", statement))
 	}

@@ -296,8 +296,8 @@ func (r residueReader) readTaken(ctx context.Context, sequences []sequenceRef, v
 		if !sequence.Cached || !value.Called {
 			continue
 		}
-		err := r.session.QueryRowContext(ctx, sqlutil.Rebind(platform.Postgres,
-			"SELECT pg_catalog.currval(?::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass)"),
+		err := r.session.QueryRowContext(ctx, sqlutil.Rebind("SELECT pg_catalog.currval(?::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass)",
+			platform.Postgres),
 			sequence.OID,
 		).Scan(&value.Taken)
 		if state, _ := servercode.Read(err); state == undefinedCurrval {
@@ -359,8 +359,8 @@ func (r sessionResidue) restore(ctx context.Context, reader residueReader) error
 			continue
 		}
 		last, called := before.setBack()
-		if _, err := session.ExecContext(ctx, sqlutil.Rebind(platform.Postgres,
-			"SELECT pg_catalog.setval(?::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass, ?, ?)"),
+		if _, err := session.ExecContext(ctx, sqlutil.Rebind("SELECT pg_catalog.setval(?::pg_catalog.int8::pg_catalog.oid::pg_catalog.regclass, ?, ?)",
+			platform.Postgres),
 			sequence.OID, last, called,
 		); err != nil {
 			return fmt.Errorf("set sequence %s back to %d: %w", sequence.Name, last, err)
@@ -391,7 +391,7 @@ func (l advisoryLock) release(ctx context.Context, session migratorext.Queryer) 
 	query, args := l.unlock()
 	for {
 		var released bool
-		if err := session.QueryRowContext(ctx, sqlutil.Rebind(platform.Postgres, query), args...).Scan(&released); err != nil {
+		if err := session.QueryRowContext(ctx, sqlutil.Rebind(query, platform.Postgres), args...).Scan(&released); err != nil {
 			return fmt.Errorf("release advisory lock %s: %w", l, err)
 		}
 		if !released {

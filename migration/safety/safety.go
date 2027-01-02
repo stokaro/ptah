@@ -491,7 +491,7 @@ func judgeNullFillPair(assessment *StatementAssessment, statement, target string
 //
 // On a target whose text is T-SQL, such as sqlserver, a statement's words are
 // read statement by statement as the server runs them. The text is cut where
-// the migrator cuts it ([sqlutil.SplitSQLStatementsForDialect]), and every
+// the migrator cuts it ([sqlutil.SplitStatementsWithCommentsForDialect]), and every
 // statement the server finds in each piece is classified, those an IF, a WHILE
 // or a BEGIN ... END block runs included; the most severe decides. T-SQL needs
 // no separator between statements, so `CREATE TABLE a (id int) TRUNCATE TABLE
@@ -575,7 +575,7 @@ func assessText(sql, target string, assessment StatementAssessment, known nodeKn
 	mode := lintscan.ForDialect(target)
 	readsTransactSQL := sqlserverbatch.Reads(target)
 	if readsTransactSQL {
-		pieces = sqlutil.SplitSQLStatementsForDialect(sql, target)
+		pieces = sqlutil.SplitStatementsWithCommentsForDialect(sql, target)
 	}
 	for _, piece := range pieces {
 		// The renderer's batch that changes a default is an EXEC of text the
@@ -1817,7 +1817,7 @@ func renderedFragmentStatements(result renderer.Result, index int, dialect strin
 		}
 		return []string{fragment}
 	}
-	statements := sqlutil.SplitSQLStatementsForDialect(fragment, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(fragment, dialect)
 	if len(statements) == 0 && strings.TrimSpace(fragment) != "" {
 		return []string{strings.TrimSpace(fragment)}
 	}

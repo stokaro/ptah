@@ -53,10 +53,10 @@ WHERE s.name = ? AND t.name = ?`, []any{table.ConfiguredOrConnectionSchema(), ta
 // Turkish collations, lowercase information_schema does not resolve to
 // INFORMATION_SCHEMA even when the catalog is case-insensitive.
 func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table migratorext.Table, column string) (bool, error) {
-	query := sqlutil.Rebind(platform.SQLServer, `
+	query := sqlutil.Rebind(`
 SELECT COUNT(*)
 FROM INFORMATION_SCHEMA.COLUMNS
-WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`)
+WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`, platform.SQLServer)
 	return migratorext.InformationSchemaColumnExists(ctx, q, query, table.ConfiguredSchema, table, column)
 }
 

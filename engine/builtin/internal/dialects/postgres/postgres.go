@@ -4123,7 +4123,7 @@ func (r *Renderer) renderRevokePrivilege(node *ast.RevokePrivilegeNode) error {
 // renderRawSQL renders a literal SQL fragment verbatim and appends a trailing
 // semicolon if the fragment doesn't already end with one. The caller owns
 // correctness of the embedded SQL. The trailing `;` is essential — downstream
-// SplitSQLStatements (used by the migrator to apply each statement separately
+// SplitStatementsWithComments (used by the migrator to apply each statement separately
 // for MySQL compatibility) tokenizes on semicolons, and a dollar-quoted body
 // that ends with `$tag$\n` would otherwise merge with the following statement
 // into one chunk that Postgres rejects with `syntax error at or near "DO"`.

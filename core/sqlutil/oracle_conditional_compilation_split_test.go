@@ -9,13 +9,13 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatements_ReadsASubprogramAfterAConditionalCompilationDirective
+// TestSplitStatementsWithComments_ReadsASubprogramAfterAConditionalCompilationDirective
 // cuts PL/SQL units whose declaration section holds a conditional compilation
 // directive before a FUNCTION or a PROCEDURE declaration. The server compiles
 // one branch of a $IF, so each branch is read from the state the $IF found,
 // and a subprogram after $END is a declaration as it would be without the
 // directive. SQL*Plus runs each script as two statements.
-func TestSplitSQLStatements_ReadsASubprogramAfterAConditionalCompilationDirective(t *testing.T) {
+func TestSplitStatementsWithComments_ReadsASubprogramAfterAConditionalCompilationDirective(t *testing.T) {
 	const guarded = "CREATE OR REPLACE PACKAGE BODY ccpk AS\n  $IF DBMS_DB_VERSION.VER_LE_19 $THEN\n" +
 		"  PROCEDURE old_p IS BEGIN NULL; END old_p;\n  $END\n  PROCEDURE p IS BEGIN NULL; END p;\nEND ccpk;"
 	const errorGuard = "CREATE OR REPLACE PACKAGE BODY epk AS\n" +
@@ -62,18 +62,18 @@ func TestSplitSQLStatements_ReadsASubprogramAfterAConditionalCompilationDirectiv
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_KeepsAUnitWhoseBranchesEachEndIt keeps one unit whose
+// TestSplitStatementsWithComments_KeepsAUnitWhoseBranchesEachEndIt keeps one unit whose
 // conditional compilation branches each close its outermost block. The server
 // compiles one branch, so a semicolon inside a branch ends nothing, and the
 // unit runs to the terminator line after $END. Cut at the first END;, the
 // rest of the unit was sent as three statements of its own, one of them an
 // END read as a transaction control statement.
-func TestSplitSQLStatements_KeepsAUnitWhoseBranchesEachEndIt(t *testing.T) {
+func TestSplitStatementsWithComments_KeepsAUnitWhoseBranchesEachEndIt(t *testing.T) {
 	const twoBranches = "CREATE FUNCTION f3 RETURN NUMBER IS\nBEGIN\n" +
 		"  $IF $$flag $THEN RETURN 1; END;\n  $ELSE RETURN 2; END;\n  $END"
 	const threeBranches = "CREATE OR REPLACE PROCEDURE p3 IS\nBEGIN\n" +
@@ -95,17 +95,17 @@ func TestSplitSQLStatements_KeepsAUnitWhoseBranchesEachEndIt(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatements_ReadsAnAsInsideAStandaloneUnitsParameters cuts
+// TestSplitStatementsWithComments_ReadsAnAsInsideAStandaloneUnitsParameters cuts
 // standalone units whose parameter defaults hold an AS or an IS: the AS of a
 // CAST and the IS of a CASE condition open no body, so the subprogram the
 // declaration section declares is a declaration and the unit ends at the END
 // of its own block.
-func TestSplitSQLStatements_ReadsAnAsInsideAStandaloneUnitsParameters(t *testing.T) {
+func TestSplitStatementsWithComments_ReadsAnAsInsideAStandaloneUnitsParameters(t *testing.T) {
 	const cast = "CREATE FUNCTION f(p NUMBER DEFAULT CAST(1 AS NUMBER)) RETURN NUMBER IS " +
 		"FUNCTION g RETURN NUMBER IS BEGIN RETURN 1; END; BEGIN RETURN g; END;"
 	const quotedName = "CREATE PROCEDURE \"APP\".\"P\"(p VARCHAR2 DEFAULT CASE WHEN USER IS NULL THEN 'a' END) AS " +
@@ -122,7 +122,7 @@ func TestSplitSQLStatements_ReadsAnAsInsideAStandaloneUnitsParameters(t *testing
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }

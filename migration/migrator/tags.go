@@ -139,7 +139,7 @@ func (m *Migrator) RecordMigrationTag(ctx context.Context, tag string, version i
 		return err
 	}
 	now := time.Now().UTC()
-	statement := sqlutil.Rebind(m.connectionDialect(), m.upsertMigrationTagSQL())
+	statement := sqlutil.Rebind(m.upsertMigrationTagSQL(), m.connectionDialect())
 	args := []any{normalized, version}
 	if !m.revisionTable().TagServerTime {
 		args = append(args, now)
@@ -332,8 +332,8 @@ func (m *Migrator) resolveMigrationTag(ctx context.Context, tag string) (int64, 
 
 func (m *Migrator) readMigrationTag(ctx context.Context, normalized string) (int64, error) {
 	var version int64
-	query := sqlutil.Rebind(m.connectionDialect(),
-		fmt.Sprintf("SELECT version FROM %s%s WHERE %s", m.qualifiedMigrationTagsTable(), m.revisionTable().TagReadSuffix, m.tagMatch()))
+	query := sqlutil.Rebind(fmt.Sprintf("SELECT version FROM %s%s WHERE %s", m.qualifiedMigrationTagsTable(), m.revisionTable().TagReadSuffix, m.tagMatch()),
+		m.connectionDialect())
 	switch err := m.conn.QueryRowContext(ctx, query, normalized).Scan(&version); {
 	case errors.Is(err, sql.ErrNoRows):
 		return 0, fmt.Errorf("%w: %q", ErrMigrationTagNotFound, normalized)
@@ -424,7 +424,7 @@ func (m *Migrator) DeleteMigrationTag(ctx context.Context, tag string) error {
 			return err
 		}
 		statement = strings.ReplaceAll(statement, "{table}", m.qualifiedMigrationTagsTable())
-		statement = sqlutil.Rebind(m.connectionDialect(), statement)
+		statement = sqlutil.Rebind(statement, m.connectionDialect())
 		args := []any{normalized}
 		if !m.revisionTable().TagServerTime {
 			args = append(args, time.Now().UTC())
@@ -434,8 +434,8 @@ func (m *Migrator) DeleteMigrationTag(ctx context.Context, tag string) error {
 		}
 		return nil
 	}
-	query := sqlutil.Rebind(m.connectionDialect(), fmt.Sprintf("%sDELETE FROM %s WHERE %s",
-		m.revisionTable().CountedWritePrefix, m.qualifiedMigrationTagsTable(), m.tagMatch()))
+	query := sqlutil.Rebind(fmt.Sprintf("%sDELETE FROM %s WHERE %s",
+		m.revisionTable().CountedWritePrefix, m.qualifiedMigrationTagsTable(), m.tagMatch()), m.connectionDialect())
 	result, err := m.conn.ExecContext(ctx, query, normalized)
 	if err != nil {
 		return fmt.Errorf("delete migration tag %q: %w", normalized, err)

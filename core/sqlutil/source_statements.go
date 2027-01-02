@@ -57,8 +57,9 @@ func marksScript(sql string, options lexer.Options) bool {
 
 // SplitSourceStatements returns each statement's source text.
 //
-// [SplitSQLStatementsForDialect] answers a different question and cannot be
-// post-processed into this one: it trims the statement on both sides, so
+// [SplitStatementsWithCommentsForDialect] answers a different question and
+// cannot be post-processed into this one: it trims the statement on both
+// sides, so
 //
 //	CREATE TABLE q (id int)
 //	;
@@ -68,12 +69,12 @@ func marksScript(sql string, options lexer.Options) bool {
 // statement text needs to tell those apart, because the two spell different
 // bytes and therefore different digests.
 //
-// The statements are cut where [SplitSQLStatementsForDialect] cuts them, and
-// a piece with nothing but comments in it is left out. On SQL Server that
-// includes the GO lines: a GO line belongs to no statement, the statements of
-// a batch GO repeats come back once per run, and those of a batch GO 0
-// discards do not come back. A SQL Server piece that a statement opening its
-// batch ends, with no semicolon before it, is not Terminated.
+// The statements are cut where [SplitStatementsWithCommentsForDialect] cuts
+// them, and a piece with nothing but comments in it is left out. On SQL
+// Server that includes the GO lines: a GO line belongs to no statement, the
+// statements of a batch GO repeats come back once per run, and those of a
+// batch GO 0 discards do not come back. A SQL Server piece that a statement
+// opening its batch ends, with no semicolon before it, is not Terminated.
 func SplitSourceStatements(sql, dialect string) []SourceStatement {
 	statements := splitSourceStatements(sql, dialect)
 	if marksScript(sql, dialectlexer.Options(dialect)) {
@@ -102,10 +103,10 @@ func splitSourceStatements(sql, dialect string) []SourceStatement {
 	var statements []SourceStatement
 	var current strings.Builder
 	// A dump restriction line belongs to no statement, as it does in
-	// [SplitSQLStatementsForDialect], so the two lists keep their positions.
+	// [SplitStatementsWithCommentsForDialect], so the two lists keep their positions.
 	skippingLine, started := false, false
 	// A statement the script delimits itself is cut where
-	// [SplitSQLStatementsForDialect] cuts it, at its delimiter.
+	// [SplitStatementsWithCommentsForDialect] cuts it, at its delimiter.
 	delimiters := delimitedCut{script: script}
 	for {
 		token := lexr.NextToken()

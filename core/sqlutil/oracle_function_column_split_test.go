@@ -9,7 +9,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatements_ReadsFunctionAsAColumnInAPLSQLStatement cuts PL/SQL
+// TestSplitStatementsWithComments_ReadsFunctionAsAColumnInAPLSQLStatement cuts PL/SQL
 // units whose statements name a column FUNCTION or PROCEDURE, neither of which
 // SQL reserves. Read as a subprogram's header, the word made the IS of IS NULL
 // open a block nothing closes, and the unit took every statement after it.
@@ -17,7 +17,7 @@ import (
 // after its modifiers: a nested procedure, a type body's MEMBER and
 // CONSTRUCTOR functions and a package body's functions still open their
 // blocks, and a cursor's query, which starts with CURSOR, opens none.
-func TestSplitSQLStatements_ReadsFunctionAsAColumnInAPLSQLStatement(t *testing.T) {
+func TestSplitStatementsWithComments_ReadsFunctionAsAColumnInAPLSQLStatement(t *testing.T) {
 	const packageBody = "CREATE OR REPLACE PACKAGE BODY fpkg AS\n  FUNCTION g RETURN NUMBER IS v NUMBER;\n  BEGIN\n" +
 		"    SELECT function INTO v FROM fcol WHERE id IS NULL AND ROWNUM = 1;\n    RETURN v;\n  END g;\nEND fpkg;"
 	const procedureColumn = "CREATE PROCEDURE pcol AS\nBEGIN\n  UPDATE fcol SET procedure = 1 WHERE procedure IS NULL;\nEND;"
@@ -47,7 +47,7 @@ func TestSplitSQLStatements_ReadsFunctionAsAColumnInAPLSQLStatement(t *testing.T
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, platform.Oracle), qt.DeepEquals, test.want)
 		})
 	}
 }

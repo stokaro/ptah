@@ -13,7 +13,7 @@ import (
 // sent on its own. A body that opens with a block ends at the semicolon after
 // its END, whatever its header writes, and no body holds a statement that must
 // open its batch. ALTER states a body as CREATE does.
-func TestSplitSQLStatementsForDialect_SQLServerRoutineBody(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerRoutineBody(t *testing.T) {
 	const (
 		trigger = "CREATE TRIGGER trg ON t AFTER UPDATE AS\nIF @@ROWCOUNT = 0\nBEGIN\n  RETURN;\nEND\n" +
 			"UPDATE t SET n = 1;\nUPDATE t SET n = 2;"
@@ -72,7 +72,7 @@ func TestSplitSQLStatementsForDialect_SQLServerRoutineBody(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitSQLStatementsForDialect(test.script, "sqlserver")
+			got := sqlutil.SplitStatementsWithCommentsForDialect(test.script, "sqlserver")
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})

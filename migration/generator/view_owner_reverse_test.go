@@ -50,11 +50,11 @@ func TestPlanBidirectionalSchemaDiff_ChangesViewOwnersInPlaceBothWays(t *testing
 	down, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
 
-	c.Assert(sqlutil.SplitSQLStatements(up), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithComments(up), qt.DeepEquals, []string{
 		`ALTER VIEW "v" OWNER TO "reporting"`,
 		`ALTER MATERIALIZED VIEW "m" OWNER TO "Report Owner"`,
 	}, qt.Commentf("%s", up))
-	c.Assert(sqlutil.SplitSQLStatements(down), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithComments(down), qt.DeepEquals, []string{
 		`ALTER VIEW "public"."v" OWNER TO "app"`,
 		`ALTER MATERIALIZED VIEW "public"."m" OWNER TO "app"`,
 	}, qt.Commentf("%s", down))
@@ -89,8 +89,8 @@ func TestPlanBidirectionalSchemaDiff_RebuildsAViewWithItsOwnerBothWays(t *testin
 	down, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
 
-	c.Assert(sqlutil.SplitSQLStatements(up), qt.Contains, `ALTER MATERIALIZED VIEW "m" OWNER TO "app"`, qt.Commentf("%s", up))
-	c.Assert(sqlutil.SplitSQLStatements(down), qt.Contains, `ALTER MATERIALIZED VIEW "public"."m" OWNER TO "app"`, qt.Commentf("%s", down))
+	c.Assert(sqlutil.SplitStatementsWithComments(up), qt.Contains, `ALTER MATERIALIZED VIEW "m" OWNER TO "app"`, qt.Commentf("%s", up))
+	c.Assert(sqlutil.SplitStatementsWithComments(down), qt.Contains, `ALTER MATERIALIZED VIEW "public"."m" OWNER TO "app"`, qt.Commentf("%s", down))
 }
 
 // TestPlanBidirectionalSchemaDiff_RebuildsARollbackWithTheOwnerItGivesBack
@@ -121,7 +121,7 @@ func TestPlanBidirectionalSchemaDiff_RebuildsARollbackWithTheOwnerItGivesBack(t 
 	down, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
 
-	statements := sqlutil.SplitSQLStatements(down)
+	statements := sqlutil.SplitStatementsWithComments(down)
 	c.Assert(statements, qt.Contains, `DROP VIEW IF EXISTS "public"."v" CASCADE`, qt.Commentf("%s", down))
 	c.Assert(statements, qt.Contains, `ALTER VIEW "public"."v" OWNER TO "app"`, qt.Commentf("%s", down))
 	c.Assert(statements, qt.Not(qt.Contains), `ALTER VIEW "public"."v" OWNER TO "reporting"`, qt.Commentf("%s", down))
