@@ -375,7 +375,8 @@ rounded: the step refuses one that the column would change.
 A `csv` dataset loads every `*.csv` file under `src`, a path relative to the test
 file. As for `file()`, the directory has to lie inside the one that holds the test
 file: Ptah refuses an absolute path, a path that leaves through `..`, and a link that
-points outside. A file is named `<table>.csv`, `<schema>.<table>.csv` or
+points outside. A missing directory is refused when a case that runs loads it. A file
+is named `<table>.csv`, `<schema>.<table>.csv` or
 `<database>.<schema>.<table>.csv`, and the database part is not used. `include` and
 `exclude` are patterns matched against `<table>` and `<schema>.<table>`. `\N` is
 `NULL`. An empty field is `NULL` too, except in a text, enum or JSON column.
