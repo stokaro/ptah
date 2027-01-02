@@ -1838,11 +1838,22 @@ ordered-set aggregate has `ORDER BY` in its argument list, and in HCL one
 An aggregate is identified by its schema, name and argument types, as a function
 is, so a schema may declare several under one name. An option the declaration
 leaves out has the server's default, and an aggregate the schema leaves out is
-dropped. An argument name one side leaves out is not compared. One that an
-extension installed belongs to the extension.
+dropped. An argument name the declaration leaves out is not compared, and the
+aggregate keeps it. `IN` in front of an argument is read and left out, since the
+server does not keep it. An aggregate that an extension installed belongs to the
+extension.
 
-Ptah creates an aggregate after the functions it calls and before the functions
-and views that call it, whatever order the file has.
+Ptah creates an aggregate after the functions it calls and before the functions,
+aggregates and views that call it, whatever order the file has. It drops one after
+the functions and views that call it, and before the functions it calls.
+
+An aggregate and a function of the same name and argument types cannot exist
+together. A schema that declares one in place of the other drops the old one first.
+When a view reads it, Ptah refuses the plan: make the change in two migrations.
+
+`SORTOP` may name an operator you created. Ptah does not model operators, so a
+read and a comparison name each one of the database as left out. Create such an
+operator in a migration.
 
 `CREATE OR REPLACE AGGREGATE` changes an option in place, and the views that
 call the aggregate stay. The server replaces no aggregate whose result type,
