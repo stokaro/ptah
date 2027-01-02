@@ -246,6 +246,7 @@
   "/versioned/reference-data/",
   "/versioned/repeatable/",
   "/versioned/rollback/",
+  "/versioned/stored-schemas/",
   "/workflows/api-schema-export/",
   "/workflows/atlas-cli/",
   "/workflows/checkpoints/",

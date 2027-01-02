@@ -87,6 +87,7 @@ const splitProject = `env "split" {
 const cleanTarget = `Dialect: sqlite
 Revision table: "atlas_schema_revisions"
 Current version: 20240102000000
+Expected schema: replayed on the shadow database
 Pending migrations: 0
 
 No drift: the database matches the schema its 2 applied migrations produce.
@@ -97,6 +98,7 @@ No drift: the database matches the schema its 2 applied migrations produce.
 const driftedTarget = `Dialect: sqlite
 Revision table: "atlas_schema_revisions"
 Current version: 20240102000000
+Expected schema: replayed on the shadow database
 Pending migrations: 0
 
 Drift: the database differs from the schema its 2 applied migrations produce:
@@ -211,6 +213,7 @@ Instance 2 of env "split": sqlite://b.db
 Dialect: sqlite
 Revision table: "atlas_schema_revisions"
 Current version: 20240101000000
+Expected schema: replayed on the shadow database
 Pending migrations: 0
 
 No drift: the database matches the schema its 1 applied migration produces.
@@ -235,6 +238,7 @@ func TestCompatMigrateDrift_HappyPathReadsTheDirectoryOfTheFlagForEveryTarget(t 
 Dialect: sqlite
 Revision table: "atlas_schema_revisions"
 Current version: 20240101000000
+Expected schema: replayed on the shadow database
 Pending migrations: 1
 `)
 }

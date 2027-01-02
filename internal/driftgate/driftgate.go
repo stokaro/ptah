@@ -40,6 +40,7 @@ import (
 	"ptah.run/internal/planstyle"
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemaselection"
+	"ptah.run/internal/storedschema"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/shadow"
@@ -66,6 +67,9 @@ type HistoryReader interface {
 
 // Options configures a [Check].
 type Options struct {
+	// Stored is the stored schema of the applied history, from [FindStored]. It
+	// takes the place of the replay, and ShadowURL is not read.
+	Stored *storedschema.Stored
 	// ShadowURL is the disposable database the applied history is replayed
 	// on. It must be empty and distinct from the target.
 	ShadowURL string
@@ -248,18 +252,14 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		return Result{}, true, nil
 	}
 
-	info := c.opts.Conn.Info()
-	if c.opts.Selection.Diagnostics != nil {
-		schemas := c.opts.Selection.Schemas
-		if len(schemas) == 0 {
-			if scope := schemaselection.FromURL(info.URL).Scope; scope != "" {
-				schemas = []string{scope}
-			}
-		}
-		if len(schemas) > 0 {
-			fmt.Fprintf(c.opts.Selection.Diagnostics, "Drift comparison covers schemas %s.\n", strings.Join(schemas, ", "))
-		}
+	expected, stored, err := c.stored(history)
+	if err != nil {
+		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "history", "history_changed", err.Error()
+		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
+
+	info := c.opts.Conn.Info()
+	c.reportScope(info)
 	// The selectors that matched nothing join the check whatever it finds, so
 	// a drifted or an undecided check says which exclusion left nothing out.
 	var unmatched []string
@@ -267,6 +267,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	var replayed *schemamodel.Database
 	result, err := shadow.VerifyApplied(c.opts.Selection.ReadContext(ctx, c.opts.Runtime.Selections()), shadow.AppliedVerifyOptions{
 		Runtime:           c.opts.Runtime,
+		Stored:            stored,
 		ShadowDatabaseURL: c.opts.ShadowURL,
 		TargetConn:        c.opts.Conn,
 		Migrations:        history.Migrations,
@@ -292,7 +293,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		}
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
-	check.NotPlanned = result.NotPlanned
+	check.ExpectedSchema, check.NotPlanned = expected, result.NotPlanned
 	if err := c.opts.DiffPolicy.RefuseUndecidedDrops(c.opts.Runtime, result.Diff, replayed, info.Dialect); err != nil {
 		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "scope", "undecided_drops", err.Error()
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
@@ -315,6 +316,72 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		check.Outcome = migrator.DriftClean
 		return Result{Check: check}, false, nil
 	}
+}
+
+// stored is the stored schema of the check, where it has one. The caller chose
+// the schema before it held the migration lock, so the history read under the
+// lock has to be the one the schema is for.
+func (c *Check) stored(history migrator.AppliedHistory) (migrator.ExpectedSchema, *shadow.ReplayedSchema, error) {
+	if c.opts.Stored == nil {
+		return migrator.ExpectedReplayed, nil, nil
+	}
+	fingerprint, err := history.Fingerprint()
+	if err != nil {
+		return "", nil, err
+	}
+	if fingerprint != c.opts.Stored.Fingerprint {
+		return "", nil, errors.New("the applied migrations changed while the check started; run it again")
+	}
+	return migrator.ExpectedStored, &c.opts.Stored.Schema, nil
+}
+
+// reportScope says which schemas the comparison covers, where it does not cover
+// the whole database.
+func (c *Check) reportScope(info catalog.ServerInfo) {
+	out, schemas := c.opts.Selection.Diagnostics, c.opts.Selection.Schemas
+	if out == nil {
+		return
+	}
+	if scope := schemaselection.FromURL(info.URL).Scope; len(schemas) == 0 && scope != "" {
+		schemas = []string{scope}
+	}
+	if len(schemas) > 0 {
+		fmt.Fprintf(out, "Drift comparison covers schemas %s.\n", strings.Join(schemas, ", "))
+	}
+}
+
+// FindStored returns the schema that schemas, the file of stored schemas of the
+// migration directory, holds for the history reader reads, or a
+// [*storedschema.MismatchError] that says why a check needs a shadow database.
+// conn is the target, and requested are the schemas the check names.
+//
+// It runs before the migration lock is taken, because a shadow database is
+// provisioned before it too. The check compares the history it reads under the
+// lock with the one the schema is for.
+func FindStored(
+	ctx context.Context, schemas []byte, runtime *engine.Runtime, reader HistoryReader,
+	conn *dbschema.DatabaseConnection, requested []string,
+) (*storedschema.Stored, error) {
+	if schemas == nil {
+		return nil, &storedschema.MismatchError{Reason: "the migration directory has no stored schemas"}
+	}
+	history, err := reader.AppliedHistory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return storedschema.Find(ctx, schemas, runtime.Codecs(), history, conn.Info(), requested)
+}
+
+// ExpectedSchemaLine tells a person where the check took the expected schema
+// from. It is empty for a check that compared none.
+func ExpectedSchemaLine(check migrator.DriftCheck) string {
+	switch check.ExpectedSchema {
+	case migrator.ExpectedStored:
+		return "Expected schema: stored with the migration directory\n"
+	case migrator.ExpectedReplayed:
+		return "Expected schema: replayed on the shadow database\n"
+	}
+	return ""
 }
 
 // WriteNotPlanned tells a person which orders of enum values the check left out

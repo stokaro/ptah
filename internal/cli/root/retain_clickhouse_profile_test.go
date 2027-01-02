@@ -13,16 +13,23 @@ import (
 	"ptah.run/internal/replaytrust"
 )
 
+// pushReference is the argument `migrations push` requires.
+const pushReference = "oci://127.0.0.1:1/app/migrations:v1"
+
 // replayingCommands returns the path below the root of every native command
 // that takes --trust-replay-sql, which are the commands that run SQL on a dev
-// or shadow database.
+// or shadow database, with the argument the command requires.
 func replayingCommands(c *qt.C) [][]string {
 	c.Helper()
 	var paths [][]string
 	var walk func(command *cobra.Command)
 	walk = func(command *cobra.Command) {
 		if command.Flags().Lookup(replaytrust.FlagName) != nil {
-			paths = append(paths, strings.Fields(command.CommandPath())[1:])
+			path := strings.Fields(command.CommandPath())[1:]
+			if strings.Contains(command.Use, "<oci-reference") {
+				path = append(path, pushReference)
+			}
+			paths = append(paths, path)
 		}
 		for _, child := range command.Commands() {
 			walk(child)
@@ -101,6 +108,7 @@ func TestReplayingCommandRefusesARetainedSettingWithoutADatabase_FailurePath(t *
 		{"migrations lint", []string{"migrations", "lint", "--migrations-dir", "."}, "with --dev-url"},
 		{"migrations validate", []string{"migrations", "validate"}, "with --dev-url"},
 		{"migrations generate", []string{"migrations", "generate", "--db-url", target}, "with --shadow-db or --dev-url"},
+		{"migrations push", []string{"migrations", "push", pushReference}, "by --store-schemas"},
 		{"schema apply", []string{"schema", "apply", "--db-url", target, "--schema-file", "schema.sql"}, "with --dev-url"},
 		{"schema diff", []string{"schema", "diff", "--from", target, "--to", "file://schema.sql"}, "with --dev-url"},
 		{"schema inspect", []string{"schema", "inspect", "--db-url", target}, "with --dev-url"},

@@ -126,7 +126,7 @@ func TestMigrateUpCheckDriftHappyPathDocumentsTheCheck(t *testing.T) {
 	c.Assert(code, qt.Equals, 0)
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeApplied)
 	c.Assert(result.DriftCheck, qt.DeepEquals, &migrator.DriftCheck{
-		Outcome: migrator.DriftClean, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
+		Outcome: migrator.DriftClean, ExpectedSchema: migrator.ExpectedReplayed, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
 	})
 }
 
@@ -306,7 +306,7 @@ func TestMigrateUpCheckDriftFailurePathDocumentsTheDrift(t *testing.T) {
 	c.Assert(result.Outcome, qt.Equals, migrator.RunOutcomeFailed)
 	c.Assert(result.Applied, qt.HasLen, 0)
 	c.Assert(result.DriftCheck, qt.DeepEquals, &migrator.DriftCheck{
-		Outcome: migrator.DriftDrifted, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
+		Outcome: migrator.DriftDrifted, ExpectedSchema: migrator.ExpectedReplayed, Replayed: []int64{1, 2}, ReplayedKeys: []string{"1", "2"},
 		Findings: []migrator.DriftFinding{{
 			Kind: "extra_column", Object: "users.nickname", Table: "users", Column: "nickname", Message: "extra column users.nickname",
 		}},

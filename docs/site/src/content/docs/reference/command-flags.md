@@ -1197,14 +1197,22 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--atlas-env` | `string` | — | `PTAH_ATLAS_ENV` | — |
 | `--backup` | `stringArray` | `[]` | `PTAH_BACKUP` | — |
+| `--connect-timeout` | `string` | `10s` | `PTAH_CONNECT_TIMEOUT` | — |
 | `--dir-format` | `string` | `auto` | `PTAH_DIR_FORMAT` | — |
 | `--format` | `string` | `text` | `PTAH_FORMAT` | — |
 | `--generated-version` | `bool` | `false` | `PTAH_GENERATED_VERSION` | — |
 | `--latest` | `bool` | `false` | — | — |
 | `--migrations-dir` | `string` | `./migrations` | `PTAH_MIGRATIONS_DIR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
+| `--retain-clickhouse-profile-setting` | `stringSlice` | `[]` | — | — |
+| `--runner` | `string` | `ptah` | `PTAH_RUNNER` | — |
+| `--schemas` | `string` | — | `PTAH_SCHEMAS` | — |
+| `--shadow-db` | `string` | — | `PTAH_SHADOW_DB` | — |
+| `--store-schemas` | `bool` | `false` | `PTAH_STORE_SCHEMAS` | — |
 | `--tag` | `stringArray` | `[]` | `PTAH_TAG` | — |
+| `--trust-replay-sql` | `bool` | `false` | `PTAH_TRUST_REPLAY_SQL` | — |
 | `--verify-sum` | `bool` | `false` | `PTAH_VERIFY_SUM` | — |
 | `--version` | `string` | — | `PTAH_PUSH_VERSION` | — |
 

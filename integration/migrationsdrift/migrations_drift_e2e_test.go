@@ -92,9 +92,8 @@ func newDriftRun(c *qt.C, engine driftEngine, version string, outOfBand ...strin
 	return newDriftRunApplying(c, engine, []string{"--to-version", version}, outOfBand...)
 }
 
-// newDriftRunApplying is newDriftRun with the flags of the `migrations up`
-// that migrates the target.
-func newDriftRunApplying(c *qt.C, engine driftEngine, upFlags []string, outOfBand ...string) driftRun {
+// emptyDriftRun is a target and a shadow database that hold nothing.
+func emptyDriftRun(c *qt.C, engine driftEngine) driftRun {
 	c.Helper()
 	address := dbtarget.URL(c, engine.admin)
 	admin, err := dbschema.ConnectToDatabase(c.Context(), address)
@@ -116,7 +115,14 @@ func newDriftRunApplying(c *qt.C, engine driftEngine, upFlags []string, outOfBan
 		}
 		dbschema.CloseAndWarn(admin)
 	})
-	run := driftRun{engine: engine, dir: c.TempDir(), target: urls[0], shadow: urls[1], targetName: names[0]}
+	return driftRun{engine: engine, dir: c.TempDir(), target: urls[0], shadow: urls[1], targetName: names[0]}
+}
+
+// newDriftRunApplying is newDriftRun with the flags of the `migrations up`
+// that migrates the target.
+func newDriftRunApplying(c *qt.C, engine driftEngine, upFlags []string, outOfBand ...string) driftRun {
+	c.Helper()
+	run := emptyDriftRun(c, engine)
 	for name, content := range driftMigrations {
 		c.Assert(os.WriteFile(filepath.Join(run.dir, name), []byte(content), 0o600), qt.IsNil)
 	}

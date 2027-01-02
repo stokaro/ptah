@@ -200,8 +200,9 @@ var verbs = map[string]Verb{
 		"reads the target or replays migrations on a disposable dev database and resets it after planning"},
 	"migrations pull": {TargetNone, ScratchNone,
 		"downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk"},
-	"migrations push": {TargetNone, ScratchNone,
-		"uploads a migration directory from disk to an OCI registry"},
+	"migrations push": {TargetNone, ScratchRewrites,
+		"uploads a migration directory from disk to a registry or a bucket; with `--store-schemas` it first replays the " +
+			"directory into `--shadow-db`, which is emptied before and after"},
 	"migrations rebase": {TargetReads, ScratchNone,
 		"re-timestamps a migration to the end of history and re-hashes the directory; the " +
 			"target is read to check whether the migration has been applied"},

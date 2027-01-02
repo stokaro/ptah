@@ -51,7 +51,8 @@ makes before it applies, reported on its own.
 Give the database, the migration directory and a shadow database. The shadow
 database must be empty and must not be the target under another name; the
 report empties it again when it ends. A `docker://` URL starts a disposable
-container for the run, and a project's `dev_url` is the default.
+container for the run, and a project's `dev_url` is the default. A directory that
+was [pushed with its schemas](../stored-schemas/) needs no shadow database.
 
 ```console
 ptah migrations drift --db-url "$DATABASE_URL" --migrations-dir ./migrations --shadow-db "$SHADOW_URL"
@@ -64,6 +65,7 @@ status 0:
 Dialect: postgres
 Revision table: "public"."schema_migrations"
 Current version: 1
+Expected schema: replayed on the shadow database
 Pending migrations: 1
   - 2
 
@@ -78,6 +80,7 @@ the statements that would bring it back to its history, and exits with status
 Dialect: postgres
 Revision table: "public"."schema_migrations"
 Current version: 1
+Expected schema: replayed on the shadow database
 Pending migrations: 1
   - 2
 
@@ -122,13 +125,16 @@ selectors that matched nothing on that target.
 
 | Field | What it holds |
 | --- | --- |
-| `check` | The result, in the shape the run document of `migrations up --check-drift` carries in `drift_check`: `outcome` is `clean`, `drifted` or `unable`, `replayed` lists the versions replayed, `findings` lists the differences, and `unmatched_exclude` the exclude selectors that matched nothing. |
+| `check` | The result, in the shape the run document of `migrations up --check-drift` carries in `drift_check`: `outcome` is `clean`, `drifted` or `unable`, `expected_schema` says where the schema came from, `replayed` lists its versions, `findings` lists the differences, and `unmatched_exclude` the exclude selectors that matched nothing. |
 | `revision_table` | The table the history was read from, quoted and qualified as the engine names it. |
 | `current_version`, `pending` | Where the database stands. |
 | `diff`, `statements` | The change that brings the database back, and the statements that make it. Present only on drift. |
 | `plan_error` | Replaces `statements` when the change could not be planned; the drift still stands. |
 | `undecided` | The objects the comparison could not decide on, each with the reason. Present only when there are some. |
 | `warnings` | What to know before acting on the report; see [below](#a-history-the-report-cannot-find). Present only when there are some. |
+
+`expected_schema` is `replayed`, or `stored` when the directory was
+[pushed with its schemas](../stored-schemas/).
 
 A change the plan leaves out is a warning on standard error, as
 `ptah schema compare` reports it. The `diff` below is shortened to the part
@@ -144,6 +150,7 @@ that changed:
   "pending": ["2"],
   "check": {
     "outcome": "drifted",
+    "expected_schema": "replayed",
     "replayed": [1],
     "replayed_keys": ["1"],
     "findings": [

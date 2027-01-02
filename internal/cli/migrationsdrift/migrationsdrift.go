@@ -10,6 +10,7 @@
 package migrationsdrift
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -258,13 +259,8 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 	if opts.migrationsDir == "" {
 		return settings{}, dbcli.MissingProjectValue(projectCfg, errors.New("migrations directory is required"))
 	}
-	if strings.TrimSpace(opts.shadowDB) == "" {
-		name := opts.advice.DevFlag
-		if name == "" {
-			name = shadowDBFlag
-		}
-		return settings{}, dbcli.MissingProjectValue(projectCfg, fmt.Errorf(
-			"--%s is required: the applied history is replayed on a disposable shadow database", name))
+	if strings.TrimSpace(opts.shadowDB) == "" && !migrationsource.MayStoreSchemas(cmd.Context(), opts.migrationsDir) {
+		return settings{}, dbcli.MissingProjectValue(projectCfg, opts.missingShadow(""))
 	}
 	dirFormat, err := migrationfile.ParseDirFormat(opts.dirFormat)
 	if err != nil {
@@ -316,6 +312,16 @@ func parseSettings(cmd *cobra.Command, opts options, projectCfg projectconfig.Co
 		lockName:             lockName,
 		lockRequests:         requests,
 	}, nil
+}
+
+// missingShadow refuses a run without a shadow database. reason, where it is not
+// empty, says why no stored schema stands in for it.
+func (o options) missingShadow(reason string) error {
+	if reason != "" {
+		reason = "; " + reason
+	}
+	return fmt.Errorf("--%s is required: the applied history is replayed on a disposable shadow database%s",
+		cmp.Or(o.advice.DevFlag, shadowDBFlag), reason)
 }
 
 // noteUnacquiredLockName says on w that the lock name the run was given is
@@ -516,14 +522,6 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 	if err != nil {
 		return result, err
 	}
-	// Before the migration lock, so the lock is not held while a container
-	// starts.
-	shadowURL, releaseShadow, err := dbcli.ResolveShadowDB(ctx, opts.shadowDB)
-	if err != nil {
-		return result, err
-	}
-	defer releaseShadow()
-
 	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, set.connectTimeout)
 	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
 	cancelConnect()
@@ -570,8 +568,18 @@ func (r driftRun) target(ctx context.Context, projectCfg projectconfig.Config) (
 		selection.Diagnostics = nil
 		selection.Unmatched = r.unmatched.record(excludeSources)
 	}
+	baseline, releaseShadow, err := dbcli.ResolveDriftBaseline(ctx, dbcli.DriftBaselineRequest{
+		StoredSchemas: source.Schemas, ShadowURL: opts.shadowDB, ShadowGiven: cmd.Flags().Changed(shadowDBFlag),
+		Missing: func(reason string) error { return dbcli.MissingProjectValue(projectCfg, opts.missingShadow(reason)) },
+		Runtime: runtime, History: mig, Conn: conn, Schemas: selection.Schemas, Diagnostics: cmd.ErrOrStderr(),
+	})
+	if err != nil {
+		return result, err
+	}
+	defer releaseShadow()
 	check, err := driftgate.New(driftgate.Options{
-		ShadowURL:         shadowURL,
+		Stored:            baseline.Stored,
+		ShadowURL:         baseline.ShadowURL,
 		Selection:         selection,
 		ConnectTimeout:    set.connectTimeout,
 		Runtime:           runtime,
@@ -1059,6 +1067,7 @@ func writeText(w io.Writer, document Document) error {
 	}
 	fmt.Fprintf(&b, "Revision table: %s\n", document.RevisionTable)
 	fmt.Fprintf(&b, "Current version: %s\n", current)
+	b.WriteString(driftgate.ExpectedSchemaLine(document.Check))
 	fmt.Fprintf(&b, "Pending migrations: %d\n", len(document.Pending))
 	for _, version := range document.Pending {
 		fmt.Fprintf(&b, "  - %s\n", version)

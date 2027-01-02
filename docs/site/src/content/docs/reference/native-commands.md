@@ -121,7 +121,7 @@ rather than a person.
 | `ptah migrations ls` | Lists the migration files in a directory, reading nothing but the directory | — |
 | `ptah migrations plan` | Reads the target or replays migrations on a disposable dev database and resets it after planning | — |
 | `ptah migrations pull` | Downloads a migration directory from an OCI registry, a Git repository or an HTTPS URL and writes it to disk | — |
-| `ptah migrations push` | Uploads a migration directory from disk to an OCI registry | — |
+| `ptah migrations push` | Uploads a migration directory from disk to a registry or a bucket; with `--store-schemas` it first replays the directory into `--shadow-db`, which is emptied before and after | — |
 | `ptah migrations rebase` | Re-timestamps a migration to the end of history and re-hashes the directory; the target is read to check whether the migration has been applied | — |
 | `ptah migrations repair` | Rewrites revision metadata in the target's tracking table | — |
 | `ptah migrations rm` | Deletes a migration's file pair and re-hashes the directory; the target is read to check whether the migration has been applied | — |

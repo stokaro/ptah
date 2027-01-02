@@ -49,7 +49,7 @@ func Names(raw string) bool {
 // an `atlas://` reference is read from.
 func Open(ctx context.Context, reference string, storage atlasregistry.Storage) fs.FS {
 	return &lazyFS{
-		fetch: func() (fs.FS, error) { return pull(ctx, strings.TrimSpace(reference), storage) },
+		fetch: func() (fs.FS, []byte, error) { return pull(ctx, strings.TrimSpace(reference), storage) },
 	}
 }
 
@@ -65,16 +65,16 @@ var bucketLimits = artifactstore.DirectoryLimits{
 // left in the bucket. Like [Open], it reads nothing until the filesystem is
 // read, and reads the bucket once.
 func OpenBucket(ctx context.Context, ref artifactstore.Reference) fs.FS {
-	return &lazyFS{fetch: func() (fs.FS, error) {
+	return &lazyFS{fetch: func() (fs.FS, []byte, error) {
 		files, err := artifactstore.ReadDirectory(ctx, ref, migrationsnapshot.Covers, bucketLimits)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		snapshot, err := fsnapshot.TakeFiles(files)
 		if err != nil {
-			return nil, fmt.Errorf("read directory %s: %w", ref, err)
+			return nil, nil, fmt.Errorf("read directory %s: %w", ref, err)
 		}
-		return snapshot, nil
+		return snapshot, nil, nil
 	}}
 }
 
@@ -88,48 +88,49 @@ func OpenBucket(ctx context.Context, ref artifactstore.Reference) fs.FS {
 // The storage still decides its backups: a location beneath the repo block's
 // url is mirrored by the block's backups as the `atlas://` reference naming
 // it would be, so spelling the location out does not lose the fallback.
-func pull(ctx context.Context, reference string, storage atlasregistry.Storage) (fs.FS, error) {
+func pull(ctx context.Context, reference string, storage atlasregistry.Storage) (directory fs.FS, schemas []byte, err error) {
 	location := strings.TrimSpace(reference)
 	var backups []string
 	if atlasregistry.IsReference(location) {
 		resolved, err := atlasregistry.ResolveIn(reference, storage)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		location = resolved.Location
 		backups = resolved.Backups
 	} else {
 		mirrors, err := atlasregistry.BackupsFor(location, storage)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		backups = mirrors
 	}
 	plainHTTP, err := atlasregistry.PlainHTTP.Resolve()
 	if err != nil {
-		return nil, fmt.Errorf("reading the registry transport setting: %w", err)
+		return nil, nil, fmt.Errorf("reading the registry transport setting: %w", err)
 	}
 	client, err := ociartifact.NewClient(ociartifact.ClientOptions{PlainHTTP: plainHTTP, Backups: backups})
 	if err != nil {
-		return nil, fmt.Errorf("opening the registry client: %w", err)
+		return nil, nil, fmt.Errorf("opening the registry client: %w", err)
 	}
 	artifact, err := migrationartifact.Pull(ctx, client, location)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return artifact.FileSystem, nil
+	return artifact.FileSystem, artifact.Schemas, nil
 }
 
 // lazyFS resolves and pulls on first read.
 type lazyFS struct {
-	once  sync.Once
-	fetch func() (fs.FS, error)
-	fsys  fs.FS
-	err   error
+	once    sync.Once
+	fetch   func() (directory fs.FS, schemas []byte, err error)
+	fsys    fs.FS
+	schemas []byte
+	err     error
 }
 
 func (l *lazyFS) resolve() (fs.FS, error) {
-	l.once.Do(func() { l.fsys, l.err = l.fetch() })
+	l.once.Do(func() { l.fsys, l.schemas, l.err = l.fetch() })
 	return l.fsys, l.err
 }
 
@@ -139,6 +140,13 @@ func (l *lazyFS) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 	return fsys.Open(name)
+}
+
+// StoredSchemas returns the schemas stored with the directory, or nil; see
+// [migrationartifact.SchemaSource].
+func (l *lazyFS) StoredSchemas() ([]byte, error) {
+	_, err := l.resolve()
+	return l.schemas, err
 }
 
 // ReadDir keeps the fast path a directory read would otherwise lose: without

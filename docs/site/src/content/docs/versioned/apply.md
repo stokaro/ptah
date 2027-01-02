@@ -477,7 +477,8 @@ The shadow database must be empty and must not be the target, which the check
 recognizes under another URL too, and the check empties it again when it ends.
 A `docker://` URL starts a disposable container for the run, and a project's
 `dev_url` is the default. `--shadow-db` and `--drift-exclude` without
-`--check-drift` are refused.
+`--check-drift` are refused. A directory that was
+[pushed with its schemas](../stored-schemas/) needs no shadow database.
 
 `--drift-exclude`, which can be repeated, leaves out objects the migrations do
 not manage, such as a table another tool owns, with the selectors

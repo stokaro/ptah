@@ -567,7 +567,8 @@ func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectc
 	// After the shadow database is resolved, so a project dev_url satisfies
 	// --check-drift, and before the hook is authorized for a run it refuses.
 	if err := validateDriftFlags(
-		opts.checkDrift, cmd.Flags().Changed(shadowDBFlag), cmd.Flags().Changed(driftExcludeFlag),
+		opts.checkDrift, migrationsource.MayStoreSchemas(cmd.Context(), opts.migrationsDir),
+		cmd.Flags().Changed(shadowDBFlag), cmd.Flags().Changed(driftExcludeFlag),
 		opts.replay.Typed(cmd), opts.shadowDB, opts.driftDeclared,
 	); err != nil {
 		return opts, err
@@ -755,7 +756,7 @@ func migrateUpCommand(cmd *cobra.Command, opts *options, document *migraterun.Do
 		return err
 	}
 
-	drift, releaseShadow, err := prepareDriftCheck(cmd, resolvedOpts, projectCfg, dbURL, settings, conn, mig)
+	drift, releaseShadow, err := prepareDriftCheck(cmd, resolvedOpts, projectCfg, dbURL, settings, source.Schemas, conn, mig)
 	if err != nil {
 		return err
 	}

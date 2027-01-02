@@ -37,6 +37,10 @@ type DirectoryPushOptions struct {
 	// none. It is opt-in for the same reason, and because a tag that exists
 	// only because a default created it is one nothing refers to.
 	GeneratedVersion bool
+	// Schemas returns the file of stored schemas for the captured directory,
+	// after it passed VerifySum and before anything is written to the registry.
+	// Nil stores none.
+	Schemas func(ctx context.Context, directory fs.FS) ([]byte, error)
 }
 
 // DirectoryPushResult describes the immutable version written by a push.
@@ -82,10 +86,17 @@ func PushDirectory(ctx context.Context, opts DirectoryPushOptions) (DirectoryPus
 	if err != nil {
 		return DirectoryPushResult{}, err
 	}
+	var schemas []byte
+	if opts.Schemas != nil {
+		if schemas, err = opts.Schemas(ctx, prepared.FileSystem); err != nil {
+			return DirectoryPushResult{}, err
+		}
+	}
 	result, err := Push(ctx, client, opts.Reference, prepared.FileSystem, PushOptions{
 		Tags:          prepared.Tags,
 		WriteOnceTags: prepared.writeOnceTags(),
 		DirFormat:     opts.DirFormat,
+		Schemas:       schemas,
 	})
 	if err != nil {
 		return DirectoryPushResult{}, err

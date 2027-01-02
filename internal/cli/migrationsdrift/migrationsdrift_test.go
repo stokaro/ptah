@@ -230,7 +230,7 @@ func TestMigrationsDrift_HappyPathText(t *testing.T) {
 	stdout, stderr, code := tgt.drift(c)
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
-	c.Assert(stdout, qt.Equals, "Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 1\n"+
+	c.Assert(stdout, qt.Equals, "Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 1\nExpected schema: replayed on the shadow database\n"+
 		"Pending migrations: 1\n  - 2\n\n"+
 		"No drift: the database matches the schema its 1 applied migration produces.\n")
 	c.Assert(stderr, qt.Equals, "")
@@ -293,7 +293,7 @@ func TestMigrationsDrift_FailurePathReportsDriftText(t *testing.T) {
 	stdout, stderr, code := tgt.drift(c)
 
 	c.Assert(code, qt.Equals, 1, qt.Commentf("%s", stderr))
-	c.Assert(stdout, qt.Equals, "Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 2\nPending migrations: 0\n\n"+
+	c.Assert(stdout, qt.Equals, "Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 2\nExpected schema: replayed on the shadow database\nPending migrations: 0\n\n"+
 		"Drift: the database differs from the schema its 2 applied migrations produce:\n"+
 		"  - missing index users.users_email\n\n"+
 		"Statements that would bring the database back to its history (review them; nothing ran):\n"+

@@ -656,6 +656,14 @@ gate covers exactly the bytes named on the command line. Applied to a tag, it
 covers whatever the tag resolved to at pull time, and `up` prints that digest
 alongside the `@sha256:` reference to pin it.
 
+`ptah migrations push --store-schemas --shadow-db <url>` replays the directory once
+and adds the schema of each version to the artifact, in a layer with the media type
+`application/vnd.stokaro.ptah.migration.schemas.v1+json.zst`. `ptah migrations drift`
+and `ptah migrations up --check-drift` then compare a database with the stored schema
+of its applied migrations. Where none stands for a replay, they ask for a shadow
+database. See
+[Check drift without a shadow database](site/src/content/docs/versioned/stored-schemas.md).
+
 To reconstruct the captured directory:
 
 ```bash

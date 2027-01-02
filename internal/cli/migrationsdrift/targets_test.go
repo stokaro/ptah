@@ -217,7 +217,7 @@ func TestMigrationsDrift_FailurePathReportsEveryTargetText(t *testing.T) {
 
 	c.Assert(code, qt.Equals, 2)
 	c.Assert(stdout, qt.Equals, "Instance 1 of env \"tenants\": "+drifted.url+"\n"+
-		"Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 2\nPending migrations: 0\n\n"+
+		"Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 2\nExpected schema: replayed on the shadow database\nPending migrations: 0\n\n"+
 		"Drift: the database differs from the schema its 2 applied migrations produce:\n"+
 		"  - missing index users.users_email\n\n"+
 		"Statements that would bring the database back to its history (review them; nothing ran):\n"+
@@ -241,10 +241,10 @@ func TestMigrationsDrift_HappyPathReportsEveryEnvBlockOfOneName(t *testing.T) {
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	c.Assert(stdout, qt.Equals, "Env \"tenants\": "+first.url+"\n"+
-		"Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 1\nPending migrations: 1\n  - 2\n\n"+
+		"Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 1\nExpected schema: replayed on the shadow database\nPending migrations: 1\n  - 2\n\n"+
 		"No drift: the database matches the schema its 1 applied migration produces.\n\n"+
 		"Env \"tenants\": "+second.url+"\n"+
-		"Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 2\nPending migrations: 0\n\n"+
+		"Dialect: sqlite\nRevision table: \"schema_migrations\"\nCurrent version: 2\nExpected schema: replayed on the shadow database\nPending migrations: 0\n\n"+
 		"No drift: the database matches the schema its 2 applied migrations produce.\n\n"+
 		"Summary: 2 targets: 2 without drift, 0 with drift, 0 not compared.\n")
 }

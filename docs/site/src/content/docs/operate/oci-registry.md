@@ -234,6 +234,10 @@ It does not replace `--verify-sum` on the consuming verbs: a separate call
 resolves the tag in its own process, so a movable tag can select different bytes
 before `up` or `down` resolves it again.
 
+`--store-schemas` on the push adds the schema of each version, so a
+[drift check](../../versioned/stored-schemas/) of the published directory needs no
+shadow database.
+
 ## Reconstruct a migration directory
 
 ```bash

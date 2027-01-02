@@ -12,6 +12,7 @@ import (
 	"ptah.run/config"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/dbschema"
 	"ptah.run/internal/convert/dbschematogo"
@@ -268,7 +269,10 @@ func validateBaselineTargetIdentifierSemantics(
 	shadowConn *dbschema.DatabaseConnection,
 	opts BaselineVerifyOptions,
 ) (*catalog.Database, error) {
-	targetSchema, err := readTargetSchema(ctx, shadowConn, targetRead{
+	agrees := func(ctx context.Context, semantics identifier.Semantics) (bool, error) {
+		return identifierSemanticsAgree(ctx, shadowConn, opts.Dialect, semantics)
+	}
+	targetSchema, err := readTargetSchema(ctx, agrees, targetRead{
 		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
 	})
 	if err != nil {
@@ -287,15 +291,15 @@ type targetRead struct {
 }
 
 // readTargetSchema reads the target and refuses a shadow database whose
-// identifier semantics differ from the target's catalog: a comparison between
-// the two would then report names that only fold differently.
+// identifier semantics differ from the target's catalog, as agrees reports: a
+// comparison between the two would then report names that only fold differently.
 //
 // It asks the target only how it compares the names the target holds. What the
 // read could not describe is no obstacle to that question: the comparison with
 // the replay reports it, for the objects the replay created.
 func readTargetSchema(
 	ctx context.Context,
-	shadowConn *dbschema.DatabaseConnection,
+	agrees func(ctx context.Context, semantics identifier.Semantics) (bool, error),
 	target targetRead,
 ) (*catalog.Database, *VerificationError) {
 	targetSchema, err := dbschema.ReadSchemaWithSchemasContext(ctx, target.conn, target.schemas)
@@ -315,7 +319,7 @@ func readTargetSchema(
 			err,
 		)
 	}
-	identifierSemanticsMatch, err := identifierSemanticsAgree(ctx, shadowConn, target.dialect, semantics)
+	identifierSemanticsMatch, err := agrees(ctx, semantics)
 	if err != nil {
 		return nil, newVerificationError(
 			"identifier-semantics-check",

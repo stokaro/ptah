@@ -47,9 +47,10 @@ func resolveDriftRequest(cmd *cobra.Command, opts options, projectCfg projectcon
 }
 
 // prepareDriftCheck is the check --check-drift or the atlas.hcl drift block
-// asks for, with its shadow database provisioned when the URL is a docker://
-// one, or nil when neither asked for it. The release function is always safe
-// to call.
+// asks for, or nil when neither asked for it. storedSchemas are the schemas the
+// migration directory was published with; [dbcli.ResolveDriftBaseline] says
+// when they take the place of the shadow database. The release function is
+// always safe to call.
 //
 // The check leaves the extensions of ignore_extensions alone, and leaves out
 // the project's exclude list together with
@@ -65,6 +66,7 @@ func prepareDriftCheck(
 	projectCfg projectconfig.Config,
 	dbURL string,
 	settings parsedMigrationSettings,
+	storedSchemas []byte,
 	conn *dbschema.DatabaseConnection,
 	mig *migrator.Migrator,
 ) (*driftgate.Check, func(), error) {
@@ -95,14 +97,17 @@ func prepareDriftCheck(
 	if err != nil {
 		return nil, func() {}, err
 	}
-	// Before the migration lock, so the lock is not held while a container
-	// starts.
-	shadowURL, release, err := dbcli.ResolveShadowDB(ctx, opts.shadowDB)
+	baseline, release, err := dbcli.ResolveDriftBaseline(ctx, dbcli.DriftBaselineRequest{
+		StoredSchemas: storedSchemas, ShadowURL: opts.shadowDB, ShadowGiven: cmd.Flags().Changed(shadowDBFlag),
+		Missing: func(reason string) error { return missingShadow(opts.driftDeclared, reason) },
+		Runtime: runtime, History: mig, Conn: conn, Schemas: selection.Schemas, Diagnostics: cmd.ErrOrStderr(),
+	})
 	if err != nil {
 		return nil, func() {}, err
 	}
 	check, err := driftgate.New(driftgate.Options{
-		ShadowURL:         shadowURL,
+		Stored:            baseline.Stored,
+		ShadowURL:         baseline.ShadowURL,
 		Selection:         selection,
 		ConnectTimeout:    settings.connectTimeout,
 		Runtime:           runtime,
@@ -121,23 +126,20 @@ func prepareDriftCheck(
 
 // validateDriftFlags refuses a drift setting that would be silently ignored:
 // a shadow database, an exclusion or a flag of the replay typed without
-// --check-drift, and the check without a shadow database to replay into.
+// --check-drift, and the check without a shadow database to replay into, unless
+// the migration directory mayStore schemas, which only reading it answers.
 // replayTyped names that flag, or is empty. shadowURL is the resolved value,
 // which a project's dev_url may supply. declared is the drift check the
 // atlas.hcl env declares, named in the refusal when it is what asked for the
 // check.
 func validateDriftFlags(
-	checkDrift, shadowTyped, excludeTyped bool,
+	checkDrift, mayStore, shadowTyped, excludeTyped bool,
 	replayTyped, shadowURL string,
 	declared *projectconfig.PreApplyDrift,
 ) error {
 	switch {
-	case checkDrift && strings.TrimSpace(shadowURL) == "" && declared != nil:
-		return fmt.Errorf("%s needs the env's dev database, or --%s: the applied history is replayed on it",
-			declared.Origin(), shadowDBFlag)
-	case checkDrift && strings.TrimSpace(shadowURL) == "":
-		return fmt.Errorf("--%s requires --%s: the applied history is replayed on a disposable shadow database",
-			checkDriftFlag, shadowDBFlag)
+	case checkDrift && !mayStore && strings.TrimSpace(shadowURL) == "":
+		return missingShadow(declared, "")
 	case !checkDrift && shadowTyped:
 		return fmt.Errorf("--%s is used only by --%s", shadowDBFlag, checkDriftFlag)
 	case !checkDrift && excludeTyped:
@@ -147,6 +149,20 @@ func validateDriftFlags(
 			replayTyped, checkDriftFlag)
 	}
 	return nil
+}
+
+// missingShadow refuses a check without a shadow database. reason, where it is
+// not empty, says why no stored schema stands in for it.
+func missingShadow(declared *projectconfig.PreApplyDrift, reason string) error {
+	if reason != "" {
+		reason = "; " + reason
+	}
+	if declared != nil {
+		return fmt.Errorf("%s needs the env's dev database, or --%s: the applied history is replayed on it%s",
+			declared.Origin(), shadowDBFlag, reason)
+	}
+	return fmt.Errorf("--%s requires --%s: the applied history is replayed on a disposable shadow database%s",
+		checkDriftFlag, shadowDBFlag, reason)
 }
 
 // planGuards are the checks a selection must pass before anything runs: the
@@ -193,6 +209,11 @@ func reportDriftCheck(cmd *cobra.Command, emit cliobs.Emitter, drift *driftgate.
 		driftgate.WriteReport(cmd.ErrOrStderr(), *check, drift.OnDrift())
 	case drift.OnDrift() == driftgate.Continue:
 		driftgate.WriteUnavailable(cmd.ErrOrStderr(), *reporttext.DriftCheck(cmd.Context(), check))
+	}
+	if check != nil && check.Outcome == migrator.DriftClean {
+		emit.Printf("%s", driftgate.ExpectedSchemaLine(*check))
+	} else if check != nil {
+		fmt.Fprint(cmd.ErrOrStderr(), driftgate.ExpectedSchemaLine(*check))
 	}
 }
 

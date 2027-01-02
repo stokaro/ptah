@@ -96,6 +96,7 @@ export const sidebar = [
       { slug: 'versioned/generate' },
       { slug: 'versioned/apply' },
       { slug: 'versioned/drift' },
+      { slug: 'versioned/stored-schemas' },
       { slug: 'versioned/repeatable' },
       { slug: 'versioned/rollback' },
       { slug: 'versioned/integrity-and-safety' },

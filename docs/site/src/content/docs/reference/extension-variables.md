@@ -69,6 +69,7 @@ community CLI does on the same input.
 | [`PTAH_ATLAS_REPEATABLE_MIGRATIONS`](#ptah_atlas_repeatable_migrations) | Run `R__<identity>.sql` again whenever it changes |
 | [`PTAH_ATLAS_SECURITY_SCAN`](#ptah_atlas_security_scan) | Run the server vulnerability scan as `security scan` |
 | [`PTAH_ATLAS_MIGRATE_DRIFT`](#ptah_atlas_migrate_drift) | Report drift from the applied history as `migrate drift` |
+| [`PTAH_ATLAS_STORE_SCHEMAS`](#ptah_atlas_store_schemas) | Store the schema of each version with `migrate push` |
 | [`PTAH_POSTGRES_INDEX_STORAGE_PARAMS`](#ptah_postgres_index_storage_params) | Write every storage parameter of a PostgreSQL index to HCL |
 | [`PTAH_ATLAS_APPLY_WITHOUT_DEV_URL`](#ptah_atlas_apply_without_dev_url) | Apply a schema file or directory with no dev database |
 | [`PTAH_ATLAS_IGNORE_ENV_SCHEMAS`](#ptah_atlas_ignore_env_schemas) | Describe every schema although the `atlas.hcl` env lists some |
@@ -503,15 +504,12 @@ the root's help.
 
 Set it to `1` and `ptah-compat security scan` runs the
 [server vulnerability scan](../../operate/vulnerability-scan/#from-ptah-compat),
-`ptah db vulnerabilities`, with Atlas-style flags: `-u`/`--url` names a database
-and repeats, `--env` reads the `url` of an `atlas.hcl` environment, and
-`--format '{{ json . }}'` prints the JSON report. `--fail-on`, `--min-severity`
-and `--ignore` take the Atlas values. The scan's other options are read from the
-native command's variables, such as `PTAH_ADVISORIES`. A database that a provider serves needs that provider
-installed, or named by the manifest in
+`ptah db vulnerabilities`, with the Atlas-style flags that page lists. Its other
+options are read from the native command's variables, such as `PTAH_ADVISORIES`. A
+database that a provider serves needs that provider installed, or named by the manifest in
 [`PTAH_PROVIDER_CONFIG`](../../extend/executable-providers/#use-a-provider-from-ptah-compat).
-The community CLI has no security command, so strict mode refuses the enabled
-value and its command tree has no `security` group.
+Strict mode refuses the enabled value and has no `security` group, as the
+community CLI has none.
 
 ## `PTAH_ATLAS_MIGRATE_DRIFT`
 
@@ -524,6 +522,12 @@ unknown, and `help migrate drift` prints the group help. Set it to `1` and
 `atlas.hcl` env with `for_each`. A value that is not a boolean is refused by
 every spelling of `migrate drift`. The community CLI has no `migrate drift`, so
 strict mode refuses the enabled value and its command tree has no such verb.
+
+## `PTAH_ATLAS_STORE_SCHEMAS`
+
+Set it to `1` and `ptah-compat migrate push`
+[stores the schema of each version](../../versioned/stored-schemas/). Strict mode
+refuses it.
 
 ## `PTAH_POSTGRES_INDEX_STORAGE_PARAMS`
 
