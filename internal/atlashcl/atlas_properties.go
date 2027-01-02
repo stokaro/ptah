@@ -83,9 +83,19 @@ func atlasProperties(overrides map[string]map[string]string, block propertyBlock
 }
 
 // ColumnOverrides maps direct column settings to the same target overrides
-// as an HCL read. The artifact writer uses it to produce stable bytes.
-func ColumnOverrides(overrides map[string]map[string]string, settings map[string]string) map[string]map[string]string {
-	return atlasProperties(overrides, columnProperties, settings)
+// as an HCL read. The artifact writer uses it to produce stable bytes. rest is
+// the names of settings that no target reads as a property of a column.
+func ColumnOverrides(overrides map[string]map[string]string, settings map[string]string) (joined map[string]map[string]string, rest []string) {
+	return atlasProperties(overrides, columnProperties, settings), unreadProperties(columnProperties, settings)
+}
+
+// TableOverrides is [ColumnOverrides] for the direct settings of a table.
+func TableOverrides(overrides map[string]map[string]string, settings map[string]string) (joined map[string]map[string]string, rest []string) {
+	return atlasProperties(overrides, tableProperties, settings), unreadProperties(tableProperties, settings)
+}
+
+func unreadProperties(block propertyBlock, settings map[string]string) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(settings)), func(name string) bool { return len(propertyTargets.Get()[block][name]) > 0 })
 }
 
 // IndexOverrides maps direct index settings to the target overrides

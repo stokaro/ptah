@@ -1109,7 +1109,7 @@ func (p *parser) applyMySQLProperties(field *schemamodel.Field, block *hclsyntax
 	if err != nil {
 		return err
 	}
-	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
+	field.Overrides = atlasProperties(field.Overrides, columnProperties, map[string]string{
 		"charset":          p.optionalString(block.Body.Attributes["charset"]),
 		"on_update":        p.optionalSQLExpression(block.Body.Attributes["on_update"]),
 		secondaryAttribute: secondary,

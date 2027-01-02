@@ -79,6 +79,29 @@ type ownerSlot struct {
 	losses     []string
 }
 
+// texts are the attributes by name, each as the text a platform property holds.
+func (s ownerSlot) texts() map[string]string {
+	texts := make(map[string]string, len(s.attributes))
+	for name, value := range s.attributes {
+		texts[name] = value.Text
+		if value.Kind == hclext.Bool {
+			texts[name] = strconv.FormatBool(value.Bool)
+		}
+	}
+	return texts
+}
+
+// with is the slot with the attributes names alone.
+func (s ownerSlot) with(names []string) ownerSlot {
+	kept := ownerSlot{attributes: make(map[string]hclext.Value, len(names)), overrides: s.overrides, losses: s.losses}
+	for _, attribute := range s.ordered {
+		if slices.Contains(names, attribute.Name) {
+			kept.attributes[attribute.Name], kept.ordered = attribute.Value, append(kept.ordered, attribute)
+		}
+	}
+	return kept
+}
+
 // slotTable names a table as the owners are handed it.
 func slotTable(table schemamodel.Table) hclext.Table {
 	return hclext.Table{Schema: table.Schema, Name: table.Name, Struct: table.StructName}
