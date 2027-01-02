@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -384,6 +385,63 @@ func TestGenerateUsesProjectDevForReplay(t *testing.T) {
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 			c.Assert(out, qt.Contains, "UP:")
 		})
+	}
+}
+
+// runReplay runs a replay of the directory dir, which a project of the given
+// format names, over the table it creates and the schema that adds a column.
+func runReplay(c *qt.C, format, command string, flags ...string) (string, error) {
+	c.Helper()
+	c.Chdir(c.TempDir())
+	for name, text := range map[string]string{
+		"s.sql":                         "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n",
+		"ptah.yaml":                     "dev: sqlite://dev.db\nmigration:\n  dir: dir\n  format: " + format + "\n",
+		"dir/0000000001_users.up.sql":   "CREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+		"dir/0000000001_users.down.sql": "DROP TABLE users;\n",
+	} {
+		c.Assert(os.MkdirAll(filepath.Dir(name), 0o700), qt.IsNil)
+		c.Assert(os.WriteFile(name, []byte(text), 0o600), qt.IsNil)
+	}
+	cmd := root.NewRootCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(append([]string{"migrations", command, "--replay", "--schema-file", "s.sql"}, flags...))
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+// A plan reads the migration directory the way the generation does: in the
+// format the project gives it. A format that Ptah does not read is refused,
+// because the files of another tool read as something else. The flag replaces
+// the format of the project.
+func TestReplayReadsTheDirectoryFormatOfTheProject_HappyPath(t *testing.T) {
+	for _, command := range [][]string{{"plan"}, {"generate", "--name", "named"}} {
+		for _, test := range []struct {
+			name, format string
+			flags        []string
+		}{
+			{"the format of the project", "ptah", nil},
+			{"the flag over the project", "goose", []string{"--dir-format", "ptah"}},
+		} {
+			t.Run(command[0]+"/"+test.name, func(t *testing.T) {
+				c := qt.New(t)
+				out, err := runReplay(c, test.format, command[0], slices.Concat(command[1:], test.flags)...)
+				c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
+			})
+		}
+	}
+}
+
+func TestReplayReadsTheDirectoryFormatOfTheProject_FailurePath(t *testing.T) {
+	for _, command := range [][]string{{"plan"}, {"generate", "--name", "named"}} {
+		for _, format := range []string{"goose", "golang-migrate"} {
+			t.Run(command[0]+"/"+format, func(t *testing.T) {
+				c := qt.New(t)
+				_, err := runReplay(c, format, command[0], command[1:]...)
+				c.Assert(err, qt.ErrorMatches, `unknown migration directory format "`+format+`": expected auto, ptah, or atlas`)
+			})
+		}
 	}
 }
 

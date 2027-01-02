@@ -80,9 +80,6 @@ const (
 type options struct {
 	replay           bool
 	devURL           string
-	migrationsDir    string
-	dirFormat        string
-	atlasEnv         string
 	rootDirs         []string
 	schemaFiles      []string
 	schemaCmd        string
@@ -149,9 +146,9 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL to inspect unless --replay selects the migration directory")
 	flags.BoolVar(&opts.replay, generateReplayFlag, false, "Plan against the state built by replaying the migration directory on --dev-url")
 	flags.StringVar(&opts.devURL, generateDevURLFlag, "", "Disposable database for --replay. Ptah resets it after replay")
-	flags.StringVar(&opts.migrationsDir, generateMigrationsDirFlag, "", "Directory of migrations to read with --replay")
-	flags.StringVar(&opts.dirFormat, generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format for --replay (auto, ptah or atlas)")
-	flags.StringVar(&opts.atlasEnv, "atlas-env", "", "Value exposed as .Env when rendering Atlas SQL template migrations")
+	flags.String(generateMigrationsDirFlag, "", "Directory of migrations to read with --replay")
+	flags.String(generateDirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format for --replay (auto, ptah or atlas)")
+	flags.String(revisiontarget.AtlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	dbcli.RegisterReplayFlags(flags, new(dbcli.ReplayFlags))
 	flags.BoolVar(&opts.checkDestructive, checkDestructiveFlag, false, "Fail when generated migration SQL contains destructive statements")
 	flags.BoolVar(&opts.allowDestructive, allowDestructiveFlag, false, "Allow destructive statements when --check-destructive is set")
@@ -336,22 +333,24 @@ func resolvePlanReplay(cmd *cobra.Command, opts *options, cfg projectconfig.Conf
 	if err = variables.replay.RequireDatabase(generateDevURLFlag, devURL); err != nil {
 		return replay, nil, err
 	}
-	dir, err := dbcli.EffectiveMigrationDir(cmd, generateMigrationsDirFlag, opts.migrationsDir, cfg)
-	if err != nil {
+	// The directory and its format come from the same place as for `generate`, so
+	// a plan reads the directory that the generated migration joins.
+	target := revisiontarget.Read(cmd.Flags())
+	if err := target.ApplyProject(cmd, cfg); err != nil {
 		return replay, nil, err
 	}
-	if ociartifact.IsArtifactRef(dir) {
+	if ociartifact.IsArtifactRef(target.MigrationsDir) {
 		return replay, nil, fmt.Errorf("--migrations-dir requires a local directory for --replay")
 	}
-	replay.migrationsDir, err = resolveGenerateOutputDir(dir, cfg)
+	replay.migrationsDir, err = resolveGenerateOutputDir(target.MigrationsDir, cfg)
 	if err != nil {
 		return replay, nil, err
 	}
-	replay.dirFormat, err = migrationfile.ParseDirFormat(opts.dirFormat)
+	replay.dirFormat, err = migrationfile.ParseDirFormat(target.DirFormat)
 	if err != nil {
 		return replay, nil, err
 	}
-	replay.atlasEnv = dbcli.EffectiveString(cmd, "atlas-env", opts.atlasEnv, cfg.StringValue(projectconfig.StringEnvName))
+	replay.atlasEnv = target.AtlasEnv
 	replay.policy = variables.integrity
 	databases, err := resolveGenerateDatabases(cmd.Context(), devURL, "", variables.devServerDisposable)
 	if err != nil {
