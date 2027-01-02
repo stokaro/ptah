@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"ptah.run/internal/fsnapshot"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/pathguard"
+	"ptah.run/internal/schemaprep"
 )
 
 const (
@@ -138,6 +140,26 @@ type preparedPush struct {
 	Tags        []string
 	Version     string
 	Annotations map[string]string
+}
+
+// withKeptKeyNames returns db without the names of primary keys that a server of
+// dialect does not keep. MySQL takes CONSTRAINT k PRIMARY KEY and calls the key
+// PRIMARY, and the HCL reader refuses a label there that asks for another name.
+func withKeptKeyNames(db *schemamodel.Database, dialect string) *schemamodel.Database {
+	lost := func(table schemamodel.Table) bool {
+		return schemaprep.PrimaryKeyNameRefusal(dialect, table.PrimaryKeyName) != ""
+	}
+	if db == nil || !slices.ContainsFunc(db.Tables, lost) {
+		return db
+	}
+	kept := *db
+	kept.Tables = slices.Clone(db.Tables)
+	for i, table := range kept.Tables {
+		if lost(table) {
+			kept.Tables[i].PrimaryKeyName = ""
+		}
+	}
+	return &kept
 }
 
 // Capture renders db into a lossless canonical HCL snapshot, with the layers
@@ -425,7 +447,7 @@ func prepare(ctx context.Context,
 	db *schemamodel.Database,
 	opts PushOptions,
 ) (preparedPush, error) {
-	snapshot, err := Capture(ctx, db, opts.Checks, opts.CoverageVocabulary, opts.HCL)
+	snapshot, err := Capture(ctx, withKeptKeyNames(db, opts.Dialect), opts.Checks, opts.CoverageVocabulary, opts.HCL)
 	if err == nil {
 		err = refuseSecrets(snapshot, opts.Checks, opts.Dialect)
 	}

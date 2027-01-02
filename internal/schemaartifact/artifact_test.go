@@ -19,6 +19,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/engine"
 	"ptah.run/feature/pgextension"
+	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/builtintest"
 	"ptah.run/internal/ociartifact"
 	"ptah.run/internal/schemaartifact"
@@ -255,6 +256,33 @@ func TestCaptureSQLSettings(t *testing.T) {
 			snapshot, err := schemaartifact.Capture(t.Context(), &db, nil, coverage.Vocabulary{}, runtime.HCL())
 			c.Assert(err, qt.IsNil)
 			c.Assert(snapshot, qt.IsNotNil)
+		})
+	}
+}
+
+// A pulled schema names its primary key as the source does, where a server of the
+// dialect keeps the name, and the HCL is read for the same dialect.
+func TestPushToPullFrom_KeepsThePrimaryKeyName(t *testing.T) {
+	for dialect, want := range map[string]string{
+		"postgres": "pk_orders", "sqlserver": "pk_orders", "oracle": "pk_orders", "sqlite": "pk_orders", "mysql": "", "mariadb": "",
+	} {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			runtime := builtintest.Runtime()
+			db, _, err := sqlschema.ReadWith(t.Context(), []byte("CREATE TABLE orders (id INT NOT NULL, CONSTRAINT pk_orders PRIMARY KEY (id));"),
+				dialect, nil, sqlschema.Options{Owners: runtime.SQL()})
+			c.Assert(err, qt.IsNil)
+			store := memory.New()
+
+			_, err = schemaartifact.PushTo(t.Context(), store, &db, schemaartifact.PushOptions{Version: "v1", Dialect: dialect, HCL: runtime.HCL()})
+			c.Assert(err, qt.IsNil)
+			pulled, err := schemaartifact.PullFrom(t.Context(), store, "v1", coverage.Vocabulary{}, runtime.HCL())
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(pulled.Database.Tables[0].PrimaryKeyName, qt.Equals, want)
+			data := must.Must(fs.ReadFile(pulled.FileSystem, schemaartifact.FileName))
+			_, err = atlashcl.ParseWithOptions(t.Context(), data, schemaartifact.FileName, atlashcl.Options{Dialect: dialect, HCL: runtime.HCL()})
+			c.Assert(err, qt.IsNil)
 		})
 	}
 }

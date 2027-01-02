@@ -1271,7 +1271,8 @@ func (r *renderer) renderPrimaryKey(slot ownerSlot, table schemamodel.Table, fie
 		return
 	}
 	columns := primaryKeyColumns(table, fields)
-	if primaryKeyNames.Get(r.dialect) && table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
+	// A canonical document names no dialect, and the name belongs to the schema.
+	if (r.canonical || primaryKeyNames.Get(r.dialect)) && table.PrimaryKeyName != "" && !table.PrimaryKeyServerNamed {
 		r.linef(`  primary_key %s {`, quote(table.PrimaryKeyName))
 	} else {
 		r.line("  primary_key {")
