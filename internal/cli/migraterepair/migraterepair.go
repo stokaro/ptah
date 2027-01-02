@@ -5,7 +5,6 @@ package migraterepair
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -18,6 +17,7 @@ import (
 	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/migrationintegrity"
 	"ptah.run/migration/migrationfile"
 	"ptah.run/migration/migrator"
@@ -35,23 +35,14 @@ const (
 )
 
 type options struct {
-	dbURL               string
-	migrationsDir       string
-	version             string
-	dirFormat           string
-	atlasEnv            string
-	force               bool
-	resumeFrom          string
-	repeatable          string
-	runner              string
-	connectTimeout      string
-	configPath          string
-	envName             string
-	migrationsSchema    string
-	migrationsTable     string
-	migrationsEngine    string
-	revisionTableFormat string
-	migrationLockName   string
+	revisiontarget.Options
+
+	version           string
+	force             bool
+	resumeFrom        string
+	repeatable        string
+	runner            string
+	migrationLockName string
 }
 
 func NewMigrateRepairCommand() *cobra.Command {
@@ -110,11 +101,9 @@ created stays. A row whose file is still in the directory is removed only with
 
 func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Directory containing migration files (required)")
+	opts.RegisterFlags(flags)
+	opts.RegisterDirectoryFlags(flags, "Directory containing migration files (required)")
 	flags.StringVar(&opts.version, versionFlag, "", "Migration version to repair; required unless --repeatable is given")
-	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.BoolVar(&opts.force, forceFlag, false, "Allow metadata-only repair: record an incomplete up migration applied without running SQL, "+
 		"or rewrite or create its revision row; with --resume-from, resume although the outcome of the failed statement is unknown, "+
 		"which you have established in the database; with --repeatable, remove the row of a repeatable migration whose file is still in the directory")
@@ -126,13 +115,7 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	// The flag was registered above, so the lookup cannot fail.
 	_ = cmdflags.DisableEnvBinding(flags, repeatableFlag)
 	dbcli.RegisterRunnerFlag(flags, &opts.runner)
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 	migratelock.RegisterNameFlag(flags, &opts.migrationLockName)
 }
 
@@ -140,27 +123,11 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 // `migrations set` reads it, and resolves the runner as `migrations up` and
 // `migrations down` do.
 func resolveProjectOptions(cmd *cobra.Command, opts options, projectCfg projectconfig.Config) (options, migrateflags.Runner, error) {
-	effectiveString := func(flagName, flagValue string, field projectconfig.StringField) string {
-		return dbcli.EffectiveString(cmd, flagName, flagValue, projectCfg.StringValue(field))
-	}
-	opts.dbURL = effectiveString(dbURLFlag, opts.dbURL, projectconfig.StringDatabaseURL)
-	migrationsDir, err := dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
-	if err != nil {
+	if err := opts.ApplyProject(cmd, projectCfg); err != nil {
 		return options{}, "", err
 	}
-	opts.migrationsDir = migrationsDir
-	opts.dirFormat = effectiveString(dirFormatFlag, opts.dirFormat, projectconfig.StringMigrationFormat)
-	opts.atlasEnv = effectiveString(atlasEnvFlag, opts.atlasEnv, projectconfig.StringEnvName)
-	opts.migrationsSchema = effectiveString(
-		dbcli.MigrationsSchemaFlagName, opts.migrationsSchema, projectconfig.StringMigrationRevisionsSchema)
-	opts.migrationsTable = effectiveString(
-		dbcli.MigrationsTableFlagName, opts.migrationsTable, projectconfig.StringMigrationRevisionsTable)
-	opts.revisionTableFormat = effectiveString(
-		dbcli.RevisionTableFormatFlagName, opts.revisionTableFormat, projectconfig.StringMigrationRevisionFormat)
-	opts.connectTimeout = effectiveString(
-		dbcli.ConnectTimeoutFlagName, opts.connectTimeout, projectconfig.StringMigrationConnectTimeout)
-	opts.migrationLockName = effectiveString(
-		migratelock.NameFlag, opts.migrationLockName, projectconfig.StringMigrationMigrationLockName)
+	opts.migrationLockName = dbcli.EffectiveString(cmd, migratelock.NameFlag, opts.migrationLockName,
+		projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName))
 	runner, err := dbcli.ResolveRunner(cmd, opts.runner, projectCfg)
 	if err != nil {
 		return options{}, "", err
@@ -180,7 +147,7 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.ConfigPath)
 	if err != nil {
 		return err
 	}
@@ -191,16 +158,13 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 	opts = &resolved
-	lockRequest := lockNameRequest(cmd, projectCfg, opts.dbURL)
+	lockRequest := lockNameRequest(cmd, projectCfg, opts.DatabaseURL)
 	lockName, err := migratelock.ResolveName(lockRequest, opts.migrationLockName)
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(opts.dbURL) == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
-	}
-	if strings.TrimSpace(opts.migrationsDir) == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
+	if err := opts.RequireSource(projectCfg); err != nil {
+		return err
 	}
 	if err := settleRepeatableSelection(cmd, opts); err != nil {
 		return err
@@ -209,15 +173,7 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	if err != nil {
 		return err
 	}
-	dirFormat, err := migrationfile.ParseDirFormat(opts.dirFormat)
-	if err != nil {
-		return err
-	}
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
-	if err != nil {
-		return err
-	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(opts.connectTimeout)
+	settings, err := opts.Parse()
 	if err != nil {
 		return err
 	}
@@ -227,7 +183,7 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 		return err
 	}
 
-	source, err := migrationsource.CaptureLocal(opts.migrationsDir, migrationsource.LocalOptions{})
+	source, err := migrationsource.CaptureLocal(opts.MigrationsDir, migrationsource.LocalOptions{})
 	if err != nil {
 		return fmt.Errorf("error registering migrations: %w", err)
 	}
@@ -246,14 +202,14 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	// elsewhere.
 	if resumeFrom > 0 {
 		if _, err := migrationintegrity.GateWithPolicy(
-			cmd.Context(), cmd.ErrOrStderr(), source.FileSystem, dirFormat, integrityPolicy, migrationintegrity.Options{},
+			cmd.Context(), cmd.ErrOrStderr(), source.FileSystem, settings.DirFormat, integrityPolicy, migrationintegrity.Options{},
 		); err != nil {
 			return err
 		}
 	}
 	providerOptions := []migrator.FSProviderOption{
-		migrator.WithMigrationDirFormat(dirFormat),
-		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.atlasEnv}),
+		migrator.WithMigrationDirFormat(settings.DirFormat),
+		migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: opts.AtlasEnv}),
 	}
 	// The directory is read the way its runner runs it, so a file that opens
 	// its own transactions is repaired with them, as it was applied or
@@ -268,7 +224,7 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 	// the repair asks; without it every row of that record reads as one no
 	// file carries.
 	switch {
-	case target.repeatable != "" && dirFormat == migrationfile.DirFormatAtlas:
+	case target.repeatable != "" && settings.DirFormat == migrationfile.DirFormatAtlas:
 		providerOptions = append(providerOptions, migrator.WithAtlasRepeatableMigrations())
 	case target.repeatable != "":
 		providerOptions = append(providerOptions, migrator.WithRepeatableMigrations())
@@ -276,11 +232,9 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 		providerOptions = append(providerOptions, migrator.WithoutRepeatableMigrations())
 	}
 	ctx := cmd.Context()
-	connectCtx, cancelConnect := dbcli.ConnectContext(ctx, connectTimeout)
-	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
-	cancelConnect()
+	conn, err := revisiontarget.Connect(ctx, opts.DatabaseURL, settings.ConnectTimeout)
 	if err != nil {
-		return fmt.Errorf("error connecting to database: %w", err)
+		return err
 	}
 	defer dbschema.CloseAndWarn(conn)
 	// The directory is read with the migration formats of the engine the
@@ -299,9 +253,9 @@ func migrateRepairCommand(cmd *cobra.Command, opts *options) error {
 
 	mig := migrator.NewMigrator(conn, provider).
 		WithMigrationLog(projectCfg.Migration.MigrationLogEnabled()).
-		WithMigrationsTable(opts.migrationsSchema, opts.migrationsTable).
-		WithMigrationsEngine(opts.migrationsEngine).
-		WithRevisionTableFormat(revisionFormat).
+		WithMigrationsTable(opts.MigrationsSchema, opts.MigrationsTable).
+		WithMigrationsEngine(opts.MigrationsEngine).
+		WithRevisionTableFormat(settings.RevisionFormat).
 		WithMigrationLockName(lockName.Value)
 
 	if target.repeatable != "" {

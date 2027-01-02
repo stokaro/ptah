@@ -109,15 +109,15 @@ func prepareDriftCheck(
 		Stored:            baseline.Stored,
 		ShadowURL:         baseline.ShadowURL,
 		Selection:         selection,
-		ConnectTimeout:    settings.connectTimeout,
+		ConnectTimeout:    settings.ConnectTimeout,
 		Runtime:           runtime,
 		Conn:              conn,
 		History:           mig,
-		MetadataTables:    revisiontable.ConfiguredIn(string(settings.revisionFormat), opts.migrationsSchema, opts.migrationsTable),
+		MetadataTables:    revisiontable.ConfiguredIn(string(settings.RevisionFormat), opts.MigrationsSchema, opts.MigrationsTable),
 		IgnoredExtensions: ignored,
 		OnDrift:           opts.driftOnDrift,
 		Trust:             dbcli.ShadowReplayTrust(cmd.Context()),
-		MigrationsEngine:  opts.migrationsEngine,
+		MigrationsEngine:  opts.MigrationsEngine,
 
 		DiffPolicy: atlasschema.ProjectDiffPolicy(projectCfg),
 	})

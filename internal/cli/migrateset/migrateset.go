@@ -16,10 +16,9 @@ import (
 	"ptah.run/internal/atlasmigrate"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
-	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
-	"ptah.run/migration/migrationfile"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/migration/migrator"
 )
 
@@ -33,19 +32,11 @@ const (
 )
 
 type options struct {
-	dbURL               string
-	migrationsDir       string
-	version             string
-	dirFormat           string
-	atlasEnv            string
-	dryRun              bool
-	connectTimeout      string
-	configPath          string
-	envName             string
-	migrationsSchema    string
-	migrationsTable     string
-	revisionTableFormat string
-	migrationLockName   string
+	revisiontarget.Options
+
+	version           string
+	dryRun            bool
+	migrationLockName string
 }
 
 // NewMigrateSetCommand returns the migrations set command.
@@ -78,68 +69,23 @@ other commands use, or set does not wait for them.`,
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory containing migration files (required)")
+	opts.RegisterFlags(flags)
+	opts.RegisterDirectoryFlags(flags, "Local directory containing migration files (required)")
 	flags.StringVar(&opts.version, versionFlag, "", "Migration version the revision boundary is moved to (required)")
-	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
 	flags.BoolVar(&opts.dryRun, dryRunFlag, false, "Validate inputs and report the target version without changing revision metadata")
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
 	migratelock.RegisterNameFlag(flags, &opts.migrationLockName)
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.NoPositionalArgs)
 	return cmd
 }
 
 func runMigrateSet(cmd *cobra.Command, opts options) error {
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.ConfigPath)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	opts.dbURL = dbcli.EffectiveString(
-		cmd,
-		dbURLFlag,
-		opts.dbURL,
-		projectCfg.StringValue(projectconfig.StringDatabaseURL),
-	)
-	opts.migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, migrationsFlag, opts.migrationsDir, projectCfg)
-	if err != nil {
+	if err := opts.ApplyProject(cmd, projectCfg); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	opts.dirFormat = dbcli.EffectiveString(
-		cmd,
-		dirFormatFlag,
-		opts.dirFormat,
-		projectCfg.StringValue(projectconfig.StringMigrationFormat),
-	)
-	opts.atlasEnv = dbcli.EffectiveString(
-		cmd,
-		atlasEnvFlag,
-		opts.atlasEnv,
-		projectCfg.StringValue(projectconfig.StringEnvName),
-	)
-	opts.migrationsSchema = dbcli.EffectiveString(
-		cmd,
-		dbcli.MigrationsSchemaFlagName,
-		opts.migrationsSchema,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema),
-	)
-	opts.migrationsTable = dbcli.EffectiveString(
-		cmd,
-		dbcli.MigrationsTableFlagName,
-		opts.migrationsTable,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable),
-	)
-	opts.revisionTableFormat = dbcli.EffectiveString(
-		cmd,
-		dbcli.RevisionTableFormatFlagName,
-		opts.revisionTableFormat,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat),
-	)
 	opts.migrationLockName = dbcli.EffectiveString(
 		cmd,
 		migratelock.NameFlag,
@@ -147,53 +93,33 @@ func runMigrateSet(cmd *cobra.Command, opts options) error {
 		projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName),
 	)
 	lockRequest := migratelock.NameRequest(
-		cmd, projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName).Present, opts.dbURL)
+		cmd, projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName).Present, opts.DatabaseURL)
 	lockName, err := migratelock.ResolveName(lockRequest, opts.migrationLockName)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	connectTimeoutValue := dbcli.EffectiveString(
-		cmd,
-		dbcli.ConnectTimeoutFlagName,
-		opts.connectTimeout,
-		projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout),
-	)
-
-	if strings.TrimSpace(opts.dbURL) == "" {
-		return cmdutil.Fail(cmd, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required")))
-	}
-	if strings.TrimSpace(opts.migrationsDir) == "" {
-		return cmdutil.Fail(cmd, dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required")))
+	if err := opts.RequireSource(projectCfg); err != nil {
+		return cmdutil.Fail(cmd, err)
 	}
 	version, err := parseSetVersion(opts.version)
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	dirFormat, err := migrationfile.ParseDirFormat(opts.dirFormat)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(opts.revisionTableFormat)
-	if err != nil {
-		return cmdutil.Fail(cmd, err)
-	}
-	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
+	settings, err := opts.Parse()
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 	if err := lockRequest.DecideFromURL(); err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
-	source, err := migrationsource.CaptureLocal(opts.migrationsDir, migrationsource.LocalOptions{})
+	source, err := migrationsource.CaptureLocal(opts.MigrationsDir, migrationsource.LocalOptions{})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)
 	}
 
-	connectCtx, cancel := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	defer cancel()
-	conn, err := dbschema.ConnectToDatabase(connectCtx, opts.dbURL)
+	conn, err := revisiontarget.Connect(cmd.Context(), opts.DatabaseURL, settings.ConnectTimeout)
 	if err != nil {
-		return cmdutil.Fail(cmd, fmt.Errorf("error connecting to database: %w", err))
+		return cmdutil.Fail(cmd, err)
 	}
 	defer dbschema.CloseAndWarn(conn)
 	if err := lockRequest.DecideSession(conn); err != nil {
@@ -206,12 +132,12 @@ func runMigrateSet(cmd *cobra.Command, opts options) error {
 		Version:             version,
 		Dir:                 source.Display,
 		FS:                  source.FileSystem,
-		AtlasEnv:            opts.atlasEnv,
-		RevisionsSchema:     opts.migrationsSchema,
+		AtlasEnv:            opts.AtlasEnv,
+		RevisionsSchema:     opts.MigrationsSchema,
 		MigrationLockName:   lockName.Value,
-		RevisionsTable:      opts.migrationsTable,
-		DirFormat:           dirFormat,
-		RevisionFormat:      revisionFormat,
+		RevisionsTable:      opts.MigrationsTable,
+		DirFormat:           settings.DirFormat,
+		RevisionFormat:      settings.RevisionFormat,
 	})
 	if err != nil {
 		return cmdutil.Fail(cmd, err)

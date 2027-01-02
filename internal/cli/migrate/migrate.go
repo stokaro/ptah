@@ -31,6 +31,7 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/engineruntime"
 	"ptah.run/internal/cli/internal/movedtables"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/cli/internal/secretrotation"
 	"ptah.run/internal/cli/internal/tablerebuild"
 	"ptah.run/internal/cli/internal/valuerounding"
@@ -284,7 +285,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 		fmt.Fprintln(out)
 	}
 
-	bookkeeping, err := revisionTables(cmd, projectCfg)
+	bookkeeping, err := planRevisionTables(cmd, projectCfg)
 	if err != nil {
 		return err
 	}
@@ -315,11 +316,9 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 	}
 	// 1. Connect first: the server names the dialect a SQL schema file is read
 	// in, because a postgres:// URL reaches CockroachDB too (stokaro/ptah#3952).
-	connectCtx, cancelConnect := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	conn, err := dbschema.ConnectToDatabase(connectCtx, dbURL)
-	cancelConnect()
+	conn, err := revisiontarget.Connect(cmd.Context(), dbURL, connectTimeout)
 	if err != nil {
-		return fmt.Errorf("error connecting to database: %w", err)
+		return err
 	}
 	defer dbschema.CloseAndWarn(conn)
 

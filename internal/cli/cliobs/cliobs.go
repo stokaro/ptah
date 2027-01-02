@@ -247,6 +247,17 @@ func (r *Runtime) HumanOutput() bool {
 	return r == nil || r.human
 }
 
+// Stop shuts the runtime of a command down when the run ends, within
+// [ShutdownTimeout], and logs a warning when that fails. The export belongs to
+// the run that ended, so it outlives the context of the command.
+func (r *Runtime) Stop() {
+	ctx, cancel := context.WithTimeout(context.Background(), ShutdownTimeout)
+	defer cancel()
+	if err := r.Shutdown(ctx); err != nil {
+		r.Logger().Warn("failed to shut down observability", "error", err)
+	}
+}
+
 // Shutdown flushes and closes observability resources.
 func (r *Runtime) Shutdown(ctx context.Context) error {
 	if r == nil || r.shutdown == nil {

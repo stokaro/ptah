@@ -22,10 +22,10 @@ import (
 	"ptah.run/internal/cli/internal/dbcli"
 	"ptah.run/internal/cli/internal/dirtyhint"
 	"ptah.run/internal/cli/internal/exitcode"
-	"ptah.run/internal/cli/internal/migrateflags"
 	"ptah.run/internal/cli/internal/migratelock"
 	"ptah.run/internal/cli/internal/migrationsource"
 	"ptah.run/internal/cli/internal/reporttext"
+	"ptah.run/internal/cli/internal/revisiontarget"
 	"ptah.run/internal/dblock"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/errorkind"
@@ -50,26 +50,17 @@ const (
 )
 
 type options struct {
-	migrationLockName   string
-	dbURL               string
-	migrationsDir       string
-	dirFormat           string
-	atlasEnv            string
-	verbose             bool
-	jsonOutput          bool
-	exitOnPending       bool
-	plainHTTP           bool
-	verifySum           bool
-	connectTimeout      string
-	configPath          string
-	envName             string
-	migrationsSchema    string
-	migrationsTable     string
-	migrationsEngine    string
-	revisionTableFormat string
-	logFormat           string
-	logLevel            string
-	metricsAddr         string
+	revisiontarget.Options
+
+	migrationLockName string
+	verbose           bool
+	jsonOutput        bool
+	exitOnPending     bool
+	plainHTTP         bool
+	verifySum         bool
+	logFormat         string
+	logLevel          string
+	metricsAddr       string
 }
 
 func NewMigrateStatusCommand() *cobra.Command {
@@ -166,10 +157,8 @@ func (d *statusDocument) writeFailure(ctx context.Context, err error) error {
 
 func registerFlags(cmd *cobra.Command, opts *options) {
 	flags := cmd.Flags()
-	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Database URL (required). Example: postgres://localhost:5432/dbname")
-	flags.StringVar(&opts.migrationsDir, migrationsFlag, "", "Local directory, or an oci://, ecr://, s3://, gs:// or azureblob:// reference containing migration files (required)")
-	flags.StringVar(&opts.dirFormat, dirFormatFlag, string(migrationfile.DirFormatAuto), "Migration directory format: auto, ptah, or atlas")
-	flags.StringVar(&opts.atlasEnv, atlasEnvFlag, "", "Value exposed as .Env when rendering Atlas SQL template migrations")
+	opts.RegisterFlags(flags)
+	opts.RegisterDirectoryFlags(flags, revisiontarget.PublishedDirUsage)
 	flags.BoolVar(&opts.verbose, verboseFlag, false, "Enable verbose output with detailed migration information")
 	flags.BoolVar(&opts.jsonOutput, jsonFlag, false,
 		"Print the status as one JSON document, or the failure when the status cannot be read")
@@ -189,83 +178,27 @@ func registerFlags(cmd *cobra.Command, opts *options) {
 	flags.StringVar(&opts.logFormat, cliobs.LogFormatFlagName, "text", "Log format: text or json")
 	flags.StringVar(&opts.logLevel, cliobs.LogLevelFlagName, "info", "Log level: debug, info, warn, or error")
 	flags.StringVar(&opts.metricsAddr, cliobs.MetricsAddrFlagName, "", "Address for the Prometheus /metrics endpoint, such as :9090")
-	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
-	dbcli.RegisterConfigFlag(flags, &opts.configPath)
-	dbcli.RegisterEnvFlag(flags, &opts.envName)
 	dbcli.RegisterAtlasProjectInternalFlags(flags)
-	dbcli.RegisterMigrationsSchemaFlag(flags, &opts.migrationsSchema)
 	migratelock.RegisterNameFlag(flags, &opts.migrationLockName)
-	dbcli.RegisterMigrationsTableFlag(flags, &opts.migrationsTable)
-	dbcli.RegisterMigrationsEngineFlag(flags, &opts.migrationsEngine)
-	dbcli.RegisterRevisionTableFormatFlag(flags, &opts.revisionTableFormat)
+	dbcli.RegisterMigrationsEngineFlag(flags, &opts.MigrationsEngine)
 }
 
 //nolint:gocyclo // The status formats share one revision read and error handling.
 func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDocument) error {
-	dbURL := opts.dbURL
-	migrationsDir := opts.migrationsDir
-	dirFormatValue := opts.dirFormat
-	atlasEnv := opts.atlasEnv
-	migrationsSchema := opts.migrationsSchema
-	migrationsTable := opts.migrationsTable
-	revisionFormatValue := opts.revisionTableFormat
-
-	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.configPath)
+	projectCfg, err := dbcli.LoadProjectConfig(cmd, opts.ConfigPath)
 	if err != nil {
 		return err
 	}
-	dbURL = dbcli.EffectiveString(
-		cmd,
-		dbURLFlag,
-		dbURL,
-		projectCfg.StringValue(projectconfig.StringDatabaseURL),
-	)
+	merged := opts.Options
+	if err := merged.ApplyProject(cmd, projectCfg); err != nil {
+		return err
+	}
 	lockConfig := projectCfg.StringValue(projectconfig.StringMigrationMigrationLockName)
-	lockRequest := migratelock.NameRequest(cmd, lockConfig.Present, dbURL)
+	lockRequest := migratelock.NameRequest(cmd, lockConfig.Present, merged.DatabaseURL)
 	lockName, err := migratelock.ResolveName(lockRequest, dbcli.EffectiveString(cmd, migratelock.NameFlag, opts.migrationLockName, lockConfig))
 	if err != nil {
 		return err
 	}
-	migrationsDir, err = dbcli.EffectiveMigrationDir(cmd, migrationsFlag, migrationsDir, projectCfg)
-	if err != nil {
-		return err
-	}
-	dirFormatValue = dbcli.EffectiveString(
-		cmd,
-		dirFormatFlag,
-		dirFormatValue,
-		projectCfg.StringValue(projectconfig.StringMigrationFormat),
-	)
-	atlasEnv = dbcli.EffectiveString(
-		cmd,
-		atlasEnvFlag,
-		atlasEnv,
-		projectCfg.StringValue(projectconfig.StringEnvName),
-	)
-	migrationsSchema = dbcli.EffectiveString(
-		cmd,
-		dbcli.MigrationsSchemaFlagName,
-		migrationsSchema,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionsSchema),
-	)
-	migrationsTable = dbcli.EffectiveString(
-		cmd,
-		dbcli.MigrationsTableFlagName,
-		migrationsTable,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionsTable),
-	)
-	revisionFormatValue = dbcli.EffectiveString(
-		cmd,
-		dbcli.RevisionTableFormatFlagName,
-		revisionFormatValue,
-		projectCfg.StringValue(projectconfig.StringMigrationRevisionFormat),
-	)
-	connectTimeoutValue := dbcli.EffectiveString(
-		cmd,
-		dbcli.ConnectTimeoutFlagName,
-		opts.connectTimeout,
-		projectCfg.StringValue(projectconfig.StringMigrationConnectTimeout),
-	)
 
 	runtime, err := cliobs.Start(context.WithoutCancel(cmd.Context()), cliobs.Options{
 		Command:     "migrations.status",
@@ -277,31 +210,26 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 	if err != nil {
 		return err
 	}
-	defer shutdownObservability(runtime)
+	defer runtime.Stop()
 	runtime.ShareWithRun(cmd.Context())
 	emit := cliobs.NewEmitter(cmd.OutOrStdout(), runtime)
 
-	if dbURL == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("database URL is required"))
+	if err := merged.RequireSource(projectCfg); err != nil {
+		return err
 	}
-
-	if migrationsDir == "" {
-		return dbcli.MissingProjectValue(projectCfg, fmt.Errorf("migrations directory is required"))
-	}
-
-	dirFormat, err := migrationfile.ParseDirFormat(dirFormatValue)
+	settings, err := merged.Parse()
 	if err != nil {
 		return err
 	}
-	source, err := migrationsource.Resolve(cmd.Context(), migrationsDir, migrationsource.Options{
-		DirFormat: dirFormat,
+	source, err := migrationsource.Resolve(cmd.Context(), merged.MigrationsDir, migrationsource.Options{
+		DirFormat: settings.DirFormat,
 		PlainHTTP: opts.plainHTTP,
 	})
 	if err != nil {
 		return err
 	}
 	migrationsFS := source.FileSystem
-	dirFormat = source.DirFormat
+	dirFormat := source.DirFormat
 
 	// The gate runs ONLY when the operator asked for it.
 	//
@@ -349,21 +277,9 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 		migrationintegrity.ReportUncoveredIn(cmd.Context(), cmd.ErrOrStderr(), source.FileSystem, dirFormat)
 	}
 
-	revisionFormat, err := migrateflags.ParseRevisionTableFormat(revisionFormatValue)
+	conn, err := revisiontarget.Connect(cmd.Context(), merged.DatabaseURL, settings.ConnectTimeout)
 	if err != nil {
 		return err
-	}
-
-	connectTimeout, err := dbcli.ParseConnectTimeout(connectTimeoutValue)
-	if err != nil {
-		return err
-	}
-
-	connectCtx, cancelConnect := dbcli.ConnectContext(cmd.Context(), connectTimeout)
-	conn, err := dbschema.ConnectToDatabase(connectCtx, dbURL)
-	cancelConnect()
-	if err != nil {
-		return fmt.Errorf("error connecting to database: %w", errorkind.TargetConnection(err))
 	}
 	defer dbschema.CloseAndWarn(conn)
 	document.dialect = conn.Info().Dialect
@@ -385,16 +301,16 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 			conn,
 			migrationsFS,
 			migrator.WithMigrationDirFormat(dirFormat),
-			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: atlasEnv}),
+			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: merged.AtlasEnv}),
 			migrator.WithRepeatableMigrations(),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("error registering migrations: %w", err)
 		}
-		return mig.WithMigrationsTable(migrationsSchema, migrationsTable).
-			WithMigrationsEngine(opts.migrationsEngine).
+		return mig.WithMigrationsTable(merged.MigrationsSchema, merged.MigrationsTable).
+			WithMigrationsEngine(opts.MigrationsEngine).
 			WithMigrationLockName(lockName.Value).
-			WithRevisionTableFormat(revisionFormat).
+			WithRevisionTableFormat(settings.RevisionFormat).
 			WithLogger(slog.New(rundiag.WarnFloor(runtime.Logger().Handler()))).
 			WithObserver(runtime.Observer()), nil
 	}
@@ -419,16 +335,16 @@ func migrateStatusCommand(cmd *cobra.Command, opts *options, document *statusDoc
 			return err
 		}
 	} else if err := outputHuman(emit, status, conn, humanStatusSource{
-		dbURL:    dbURL,
+		dbURL:    merged.DatabaseURL,
 		migrator: mig,
 		// The flags a recovery command needs to read what this command read:
 		// the inputs the migrator above was built from.
 		reading: dirtyhint.Reading{
 			Dir:            migrationsFS,
 			DirFormat:      dirFormat,
-			RevisionFormat: revisionFormat,
-			Schema:         migrationsSchema,
-			Table:          migrationsTable,
+			RevisionFormat: settings.RevisionFormat,
+			Schema:         merged.MigrationsSchema,
+			Table:          merged.MigrationsTable,
 		},
 	}, opts.verbose); err != nil {
 		return err
@@ -455,14 +371,6 @@ func integrityEmitter(cmd *cobra.Command, runtime *cliobs.Runtime, opts *options
 		return cliobs.NewEmitter(cmd.ErrOrStderr(), runtime)
 	}
 	return cliobs.NewEmitter(cmd.OutOrStdout(), runtime)
-}
-
-func shutdownObservability(runtime *cliobs.Runtime) {
-	ctx, cancel := context.WithTimeout(context.Background(), cliobs.ShutdownTimeout)
-	defer cancel()
-	if err := runtime.Shutdown(ctx); err != nil {
-		runtime.Logger().Warn("failed to shut down observability", "error", err)
-	}
 }
 
 // notUpToDateExitCode answers the --exit-code question: is this database up to
