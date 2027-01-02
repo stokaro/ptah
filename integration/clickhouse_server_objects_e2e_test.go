@@ -395,7 +395,7 @@ func TestClickHouseNamedCollectionValuesStaySecretE2E(t *testing.T) {
 	for _, line := range clickHouseLines {
 		t.Run(line.name, func(t *testing.T) {
 			c := qt.New(t)
-			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source", "DROP NAMED COLLECTION IF EXISTS P_written")
+			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source", "DROP NAMED COLLECTION IF EXISTS P_written", "DROP USER IF EXISTS P_user")
 			dev := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			derived := "PTAH_SECRET_COLLECTION_" + strings.ToUpper(run.prefix) + "SOURCE_"
 			run.env = append(run.env, "PTAH_LOG_LEVEL=debug", "PTAH_SECRET_TOKEN="+variableSecret, derived+"PASSWORD="+literalSecret, derived+"HOST=localhost")
@@ -443,6 +443,17 @@ func TestClickHouseNamedCollectionValuesStaySecretE2E(t *testing.T) {
 			record("run a migration the server cannot read", clirun.Ptah, false, "migrations", "up", "--db-url", run.url, "--migrations-dir", hand, "--allow-dirty")
 			record("apply a schema Ptah cannot read", clirun.Ptah, false, "schema", "apply", "--db-url", run.url, "--auto-approve",
 				"--schema-file", run.file(c, "input/broken.sql", "CREATE NAMED COLLECTION P_source AS token = "+literal+" "+literal+";\n"))
+
+			// An account that may not write Ptah's own logs: each failure is then
+			// reported by a warning that carries the error of the log's INSERT.
+			unlogged := run.as(c, "P_user")
+			rebuildExec(c, connectDevDialect(c, run.url), run.text("CREATE USER P_user IDENTIFIED WITH plaintext_password BY 'pw'"), run.text("GRANT ALL ON "+databaseNameOf(c, run.url)+".* TO P_user"),
+				run.text("GRANT SHOW DATABASES, SHOW TABLES, SHOW COLUMNS ON *.* TO P_user"), run.text("GRANT SELECT ON system.* TO P_user"), run.text("GRANT SHOW NAMED COLLECTIONS ON * TO P_user"),
+				run.text("REVOKE INSERT ON "+databaseNameOf(c, run.url)+".schema_migrations_log FROM P_user"), run.text("REVOKE INSERT ON "+databaseNameOf(c, run.url)+".ptah_schema_apply_log FROM P_user"))
+			c.Assert(record("run a migration the server cannot read, without the log", clirun.Ptah, false, "migrations", "up", "--db-url", unlogged, "--migrations-dir", hand, "--allow-dirty"),
+				qt.Contains, "Could not append to the migration log")
+			c.Assert(record("apply a collection the server refuses, without the log", clirun.Ptah, false, "schema", "apply", "--db-url", unlogged, "--auto-approve",
+				"--schema-file", run.file(c, "input/refused.sql", "CREATE NAMED COLLECTION P_refused AS token = "+literal+";\n")), qt.Contains, "Could not append to the schema apply log")
 
 			conn := connectDevDialect(c, run.url)
 			outputs["the files"] = filesBelow(c, run.dir, "input")
