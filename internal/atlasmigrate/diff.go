@@ -1044,7 +1044,7 @@ func compareReplayedState(
 	if err != nil {
 		return replayedComparison{}, fmt.Errorf("read dev database schema: %w", err)
 	}
-	replayed, err := runtime.readDevSchema(ctx, replayConn, readNames, defaultSchema)
+	replayed, err := runtime.readDevSchema(baseline.ReadContext(ctx, selected.Codecs().ServerObjectKinds()), replayConn, readNames, defaultSchema)
 	if err != nil {
 		return replayedComparison{}, err
 	}

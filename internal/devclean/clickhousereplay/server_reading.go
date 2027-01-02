@@ -11,6 +11,7 @@ import (
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/core/platform"
+	"ptah.run/internal/chnamedcollection"
 	"ptah.run/internal/devclean/replay"
 	"ptah.run/internal/lexer"
 )
@@ -91,8 +92,11 @@ type serverReader struct {
 	settings settingCatalog
 }
 
-// read returns the server's printed reading of stmt.
+// read returns the server's printed reading of stmt. The values of a named
+// collection are not asked about: a statement names a variable in their place,
+// which the server cannot read, and nothing the guard decides rests on them.
 func (r serverReader) read(stmt string) (string, error) {
+	stmt = chnamedcollection.WithoutValues(stmt)
 	var printed string
 	if err := r.session.QueryRowContext(probeContext(r.ctx, stmt), formatQueryStatement, stmt).Scan(&printed); err != nil {
 		return "", err

@@ -188,6 +188,31 @@ aggregate "place" {
 			}}},
 		},
 		{
+			name: "names and types in quotes, and the mode IN",
+			sql:  `CREATE AGGREGATE pick("My X" IN "My T", IN y int, "double precision") (SFUNC = f, STYPE = "My T");`,
+			hcl: `schema "public" {}
+aggregate "pick" {
+  state_func = "f"
+  state_type = sql("\"My T\"")
+  arg "My X" {
+    type = sql("\"My T\"")
+  }
+  arg "y" {
+    type = int
+  }
+  arg {
+    type = sql("\"double precision\"")
+  }
+}`,
+			yaml: `aggregates:
+  pick: {params: '"My X" "My T", y int, "double precision"', state_func: f, state_type: '"My T"'}
+`,
+			directive: `//ptah:schema:aggregate name="pick" params="IN \"My X\" \"My T\", y int, \"double precision\"" state_func="f" state_type="\"My T\""`,
+			want: declaration{Name: `pick("My T", integer, "double precision")`, Targets: targets, Value: pgaggregate.Desired{Definition: pgaggregate.Definition{
+				Arguments: `"My X" "My T", y int, "double precision"`, StateFunc: "f", StateType: `"My T"`,
+			}}},
+		},
+		{
 			name: "an aggregate over no argument",
 			sql:  `CREATE AGGREGATE rows_seen(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0');`,
 			hcl: `schema "public" {}
@@ -234,6 +259,7 @@ func TestFormats_FailurePath(t *testing.T) {
 		{"an unknown word", `//ptah:schema:aggregate name="a" state_func="f" state_type="int" parallel="MAYBE"`, `.*(?i:parallel).*MAYBE.*`, fromGo},
 		{"no state type", `//ptah:schema:aggregate name="a" state_func="f"`, `.*state_type.*`, fromGo},
 		{"an unknown HCL mode", "schema \"public\" {}\naggregate \"a\" {\n  state_func = \"f\"\n  state_type = int\n  arg {\n    type = int\n    mode = OUT\n  }\n}", `.*OUT.*`, fromHCL},
+		{"an argument that returns a value", "CREATE AGGREGATE a(x INOUT int) (SFUNC = f, STYPE = int);", `.*argument x INOUT int of an aggregate cannot have the mode INOUT.*`, fromSQL},
 		{"an unknown SQL option", "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int, SPEED = 3);", `.*(?i:speed).*`, fromSQL},
 		{"an option stated twice", "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int, SFUNC = g);", `.*SFUNC.*`, fromSQL},
 		{"a comment on an aggregate nobody declares", "COMMENT ON AGGREGATE a(int) IS 'x';", `.*names an aggregate this schema does not declare.*`, fromSQL},

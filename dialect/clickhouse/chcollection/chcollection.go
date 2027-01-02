@@ -68,6 +68,10 @@ type Held struct {
 	Overridable *bool `json:"overridable,omitempty"`
 
 	matches Matcher
+	// stated is the item of the declaration the collection was converted from,
+	// nil for one a server holds. Two declarations are compared by what they
+	// state, and no server hides it.
+	stated *Item
 }
 
 // Matcher tells whether the server holds text under a key. known is false
@@ -156,14 +160,20 @@ func (v *Observed) Equal(other schemaext.Value) bool {
 }
 
 // Desired captures an observation as the declaration that keeps it. Each value
-// is read from the variable of its key. A nil receiver remains nil.
+// is read from the variable of its key, or stated as the declaration the
+// observation was converted from states it. A nil receiver remains nil.
 func (v *Observed) Desired() *Desired {
 	if v == nil {
 		return nil
 	}
 	declared := &Desired{Items: make([]Item, len(v.Items))}
 	for i, item := range v.Items {
-		declared.Items[i] = Item{Key: item.Key, Overridable: item.Overridable}.copied()
+		kept := Item{}
+		if item.stated != nil {
+			kept = *item.stated
+		}
+		kept.Key, kept.Overridable = item.Key, item.Overridable
+		declared.Items[i] = kept.copied()
 	}
 	return declared
 }
@@ -176,7 +186,7 @@ func (v *Desired) Observed() *Observed {
 	}
 	held := &Observed{Items: make([]Held, len(v.Items))}
 	for i, item := range v.Items {
-		held.Items[i] = Held{Key: item.Key, Overridable: item.copied().Overridable}
+		held.Items[i] = Held{Key: item.Key, Overridable: item.copied().Overridable, stated: &item}
 	}
 	return held
 }
@@ -318,7 +328,7 @@ func (v *Desired) ComposeDeclaration(other schemaext.Value) (schemaext.Value, er
 		return nil, refused("incompatible named collection declaration")
 	}
 	if !slices.EqualFunc(v.Items, right.Items, Item.equal) {
-		return nil, schemaext.ErrDuplicate
+		return nil, fmt.Errorf("%w: conflicting definitions", schemaext.ErrDuplicate)
 	}
 	return v.Copy(), nil
 }

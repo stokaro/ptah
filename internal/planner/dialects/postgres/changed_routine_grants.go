@@ -30,7 +30,7 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 		restored := grant
 		restored.ObjectName = change.Desired.Name
 		restored.ObjectType = routineObjectType(change.Desired.Kind)
-		restored.Arguments = routineargs.InputTypes(change.Desired.Parameters)
+		restored.Arguments = routineargs.AddressedTypes(change.Desired.Parameters)
 		removed := routineGrantIn(diff.GrantsRemoved, grant, semantics) || routineGrantIn(diff.GrantsRemoved, restored, semantics)
 		if grant.Role == "PUBLIC" && grant.Privilege == "EXECUTE" && !removed {
 			public = true
@@ -48,10 +48,10 @@ func changedRoutineGrants(change difftypes.FunctionDiff, diff *difftypes.SchemaD
 	// was revoked; the new routine must not reopen that access.
 	if diff.CurrentGrants != nil && !public {
 		nodes = append(nodes, ast.NewRevokePrivilege("PUBLIC", routineObjectType(change.Desired.Kind), change.Desired.Name, []string{"EXECUTE"}).
-			SetArguments(routineargs.InputTypes(change.Desired.Parameters)))
+			SetArguments(routineargs.AddressedTypes(change.Desired.Parameters)))
 	}
 	replacement := heldRoutine{RoutineChange: difftypes.RoutineChange{Function: change.Desired, Signature: &change.Desired.Parameters}}
-	return append(nodes, surplusRoutinePrivileges(diff, change.Desired, routineargs.InputTypes(change.Desired.Parameters),
+	return append(nodes, surplusRoutinePrivileges(diff, change.Desired, routineargs.AddressedTypes(change.Desired.Parameters),
 		heldRoutineOwner(diff, change.Desired.Kind, held.Name, *change.CurrentSignature, semantics),
 		func(grant difftypes.GrantRef) bool {
 			// A revoke on the replacement runs in the grant phase. A revoke

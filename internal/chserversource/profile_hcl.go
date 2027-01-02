@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
@@ -117,7 +118,8 @@ func (profileBlocks) EncodeHCL(ctx context.Context, request hclext.EncodeRequest
 			return hclext.EncodeResult{}, err
 		}
 		block := hclext.EncodedBlock{Type: profileBlock, Placement: hclext.AfterTables, SchemaRole: hclext.SchemaAddress, Name: object.Ref.Name.Source, Object: object.Ref,
-			Path: "settings_profiles." + object.Ref.Name.Source}
+			Targets: []string{platform.ClickHouse},
+			Path:    "settings_profiles." + object.Ref.Name.Source}
 		add := func(name string, value hclext.Value, written bool) {
 			if written {
 				block.Attributes = append(block.Attributes, hclext.EncodedAttribute{Name: name, Value: value})

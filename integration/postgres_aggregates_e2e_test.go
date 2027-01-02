@@ -4,8 +4,10 @@ package integration_test
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -169,6 +171,107 @@ func TestApplyKeepsAFunctionAnAggregateCallsE2E(t *testing.T) {
 			c.Assert(aggregateAnswers(c, database, "SELECT count(*)::text FROM pg_class WHERE relname = 'never'"), qt.DeepEquals, []string{"0"})
 		})
 	}
+}
+
+// TestApplyPostgreSQLAggregateOrderE2E creates and drops aggregates that depend on
+// more than a function of a table: a state function that calls another aggregate,
+// one that reads a view, and a table default that calls an aggregate through a
+// function. The server refuses each statement that comes too early.
+func TestApplyPostgreSQLAggregateOrderE2E(t *testing.T) {
+	const (
+		tables  = "CREATE TABLE readings (x float8);\n"
+		objects = "CREATE AGGREGATE b_outer(float8) (SFUNC = step, STYPE = float8);\n" +
+			"CREATE FUNCTION step(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT a_inner(x) FROM readings)';\n" +
+			"CREATE AGGREGATE a_inner(\"My X\" float8) (SFUNC = add, STYPE = float8);\n" +
+			"CREATE FUNCTION add(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT count(*) FROM all_readings)';\n" +
+			"CREATE VIEW all_readings AS SELECT x FROM readings;\n" +
+			"CREATE VIEW a_reader AS SELECT b_outer(x) AS s FROM readings;\n"
+		defaulted = "CREATE FUNCTION biggest() RETURNS float8 LANGUAGE sql STABLE AS 'SELECT top(x) FROM readings';\n" +
+			"CREATE AGGREGATE top(IN x float8) (SFUNC = float8larger, STYPE = float8);\n" +
+			"CREATE TABLE peaks (x float8 DEFAULT biggest());\n"
+		names = "SELECT proname::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
+	)
+	for _, server := range aggregateEngines {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, server.engine)
+			whole := writeDeclaredSchemaFile(c, "whole.sql", tables+objects+defaulted)
+
+			applyAggregates(c, database, whole)
+
+			c.Assert(aggregateAnswers(c, database, names), qt.DeepEquals, []string{"a_inner", "add", "b_outer", "biggest", "step", "top"})
+			c.Assert(applyAggregates(c, database, whole), qt.Contains, "Schema is synced, no changes to be made")
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "hcl")
+			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+			c.Assert(inspected.Stdout, qt.Contains, `arg "My X" {`)
+			copied := declaredSchemaTarget(c, server.engine)
+			applyAggregates(c, copied, writeDeclaredSchemaFile(c, "inspected.hcl", inspected.Stdout))
+			c.Assert(aggregatesHeld(c, copied), qt.DeepEquals, aggregatesHeld(c, database))
+
+			applyAggregates(c, database, writeDeclaredSchemaFile(c, "tables.sql", tables))
+			c.Assert(aggregateAnswers(c, database, names), qt.HasLen, 0)
+		})
+	}
+}
+
+// TestMigrateAPostgreSQLAggregateInUseE2E runs generated migrations both ways
+// over what the server holds an aggregate for: a function whose body it parsed
+// when it was created, an argument name, and a function of the same name.
+func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
+	const (
+		table  = "CREATE TABLE readings (x float8);\n"
+		total  = "CREATE AGGREGATE total(float8) (SFUNC = float8pl, STYPE = float8);\n"
+		holder = "CREATE FUNCTION a_total() RETURNS float8 LANGUAGE sql BEGIN ATOMIC SELECT total(x) FROM readings; END;\n"
+		kinds  = "SELECT proname || ' ' || prokind::text || ' ' || pg_get_function_identity_arguments(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
+	)
+	for _, test := range []struct {
+		name, held, declared string
+		up, down             []string
+	}{
+		{name: "dropped with its caller", held: table + total + holder, declared: table, up: make([]string, 0), down: []string{"a_total f ", "total a double precision"}},
+		{name: "an argument gains a name", held: table + total, declared: table + "CREATE AGGREGATE total(x float8) (SFUNC = float8pl, STYPE = float8);\n",
+			up: []string{"total a x double precision"}, down: []string{"total a double precision"}},
+		{name: "a function takes its place", held: table + total, declared: table + "CREATE FUNCTION total(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';\n",
+			up: []string{"total f double precision"}, down: []string{"total a double precision"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+			declaredSchemaExec(c, database, test.held)
+			migrations := c.TempDir()
+			run := func(args ...string) {
+				result := runPtahIn(c, args...)
+				c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", result.Stdout, result.Stderr))
+			}
+
+			run("migrations", "generate", "--db-url", database, "--schema-file", writeDeclaredSchemaFile(c, "schema.sql", test.declared), "--migrations-dir", migrations, "--name", "change")
+			run("migrations", "up", "--db-url", database, "--migrations-dir", migrations, "--allow-destructive")
+			c.Assert(aggregateAnswers(c, database, kinds), qt.DeepEquals, test.up)
+			run("migrations", "down", "--db-url", database, "--migrations-dir", migrations, "--target", "0", "--confirm")
+			c.Assert(aggregateAnswers(c, database, kinds), qt.DeepEquals, test.down)
+		})
+	}
+}
+
+// TestInspectNamesWhatAnAggregateNeedsE2E inspects an aggregate that a role may
+// execute and that sorts by an operator of the user's. The document defines the
+// role it grants to, and the run names the operator the document leaves out.
+func TestInspectNamesWhatAnAggregateNeedsE2E(t *testing.T) {
+	c := qt.New(t)
+	role := fmt.Sprintf("ptah_aggregate_%d", time.Now().UnixNano())
+	database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+	declaredSchemaExec(c, database, "CREATE ROLE "+role+"; CREATE FUNCTION before(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT $1 < $2'; "+
+		"CREATE OPERATOR <<< (LEFTARG = int, RIGHTARG = int, FUNCTION = before); "+
+		"CREATE AGGREGATE lowest(int) (SFUNC = int4smaller, STYPE = int, SORTOP = <<<); GRANT EXECUTE ON FUNCTION lowest(int) TO "+role+";")
+	defer declaredSchemaExec(c, database, "REVOKE ALL ON FUNCTION lowest(int) FROM "+role+"; DROP ROLE "+role+";")
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "sql")
+
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, `CREATE ROLE "`+role+`"`)
+	c.Assert(inspected.Stdout, qt.Contains, `GRANT EXECUTE ON FUNCTION "lowest"(integer) TO "`+role+`"`)
+	c.Assert(inspected.Stderr, qt.Contains, `operator "<<<(integer, integer)" in the database is left out: Ptah does not compare this object kind`)
 }
 
 // TestApplyAggregateOnCockroachDBE2E_FailurePath declares an aggregate for

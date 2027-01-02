@@ -191,21 +191,30 @@ func captureCommonSequence(tables schemamodel.Database, target string, lowering 
 }
 
 // readRoutines adds to the metadata of each CREATE FUNCTION whose body the
-// server resolves when it runs the statement a read of each routine an owner
-// defines that the body names, such as an aggregate, which orders the statement
-// after the owner's. A view needs none: an owner orders its routine before the
-// views.
+// server resolves when it runs the statement, and of each CREATE VIEW, a read of
+// each routine an owner defines that the body names, such as an aggregate. The
+// read orders the statement after the owner's.
 func (s commonSequence) readRoutines(defined []schemaext.DefinedRoutine, resolves deporder.BodyResolution) {
 	if resolves == nil || len(defined) == 0 {
 		return
 	}
 	for i, node := range s.nodes {
-		function, ok := node.(*ast.CreateFunctionNode)
-		if !ok || len(s.metadata[i].Effects) == 0 || !resolves(schemamodel.Function{Language: function.Language}) {
+		var body string
+		switch created := node.(type) {
+		case *ast.CreateFunctionNode:
+			if resolves(schemamodel.Function{Language: created.Language}) {
+				body = created.Body
+			}
+		case *ast.CreateViewNode:
+			body = created.Body
+		case *ast.CreateMaterializedViewNode:
+			body = created.Body
+		}
+		if body == "" || len(s.metadata[i].Effects) == 0 {
 			continue
 		}
 		for _, routine := range defined {
-			if deporder.ReferencesIdentifier(function.Body, routine.ID.Name.Source) {
+			if deporder.ReferencesIdentifier(body, routine.ID.Name.Source) {
 				s.metadata[i].Effects = append(s.metadata[i].Effects, plangraph.Effect{Subject: routine.ID, Action: plangraph.Read})
 			}
 		}

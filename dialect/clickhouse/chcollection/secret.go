@@ -89,6 +89,12 @@ func (i Item) equal(other Item) bool {
 	return i.Key == other.Key && i.Variable == other.Variable && sameFlag(i.Overridable, other.Overridable) && i.declared.Equal(other.declared)
 }
 
+// statesValueOf reports whether both items state one value, or name one variable
+// for it.
+func (i Item) statesValueOf(other Item) bool {
+	return i.Variable == other.Variable && i.declared.Equal(other.declared)
+}
+
 func (i Item) copied() Item {
 	if i.Overridable != nil {
 		i.Overridable = new(*i.Overridable)

@@ -913,6 +913,23 @@ func (r *renderer) renderAssumptions(table schemamodel.Table) {
 	}
 }
 
+// tableOverrides returns the platform overrides of a table, joined with the ones
+// its owner states, and the attributes that stand directly in its block. The
+// canonical form writes an attribute the frontend reads back as an override as
+// one.
+func (r *renderer) tableOverrides(
+	overrides map[string]map[string]string, owner hclext.Table, slot ownerSlot,
+) (map[string]map[string]string, ownerSlot) {
+	if joined, found := r.overrides[hclext.Slot{Kind: hclext.SlotTable, Table: owner}]; found {
+		overrides = joined
+	}
+	if !r.canonical {
+		return overrides, slot
+	}
+	overrides, rest := atlashcl.TableOverrides(overrides, slot.texts())
+	return overrides, slot.with(rest)
+}
+
 func (r *renderer) renderTable(
 	table schemamodel.Table,
 	fields []schemamodel.Field,
@@ -923,6 +940,7 @@ func (r *renderer) renderTable(
 	owner := slotTable(table)
 	slot := r.ownerSlot(hclext.Slot{Kind: hclext.SlotTable, Table: owner}, table.Facets)
 	r.reportSlotLosses("table."+table.QualifiedName(), slot)
+	overrides, slot := r.tableOverrides(table.Overrides, owner, slot)
 	r.linef(`table %s {`, quote(table.Name))
 	r.renderTableMode(table)
 	r.renderFullText(table)
@@ -954,10 +972,6 @@ func (r *renderer) renderTable(
 		r.rawAttr(1, "checks", stringList(table.Checks))
 	}
 	r.stringAttr(1, "custom", table.CustomSQL)
-	overrides := table.Overrides
-	if joined, found := r.overrides[hclext.Slot{Kind: hclext.SlotTable, Table: owner}]; found {
-		overrides = joined
-	}
 	r.renderPlatformOverrides(1, overrides)
 	r.renderRowSecurity(rlsEnabled)
 	r.renderOwnerBlocks(hclext.WithinTable, &owner)
@@ -1043,12 +1057,11 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field, mode *s
 	}
 	r.reportSlotLosses("column."+field.StructName+"."+field.Name, slot)
 	if r.canonical {
-		field.Overrides = atlashcl.ColumnOverrides(field.Overrides, map[string]string{
-			"on_update": slot.attributes["on_update"].Text, "charset": slot.attributes["charset"].Text,
-		})
-	} else {
-		r.slotAttr(2, slot, "on_update")
+		var rest []string
+		field.Overrides, rest = atlashcl.ColumnOverrides(field.Overrides, slot.texts())
+		slot = slot.with(rest)
 	}
+	r.slotAttr(2, slot, "on_update")
 	if field.GeneratedExpression != "" {
 		r.line("    as {")
 		r.stringAttr(3, "expr", field.GeneratedExpression)
@@ -1074,9 +1087,7 @@ func (r *renderer) renderColumn(slot ownerSlot, field schemamodel.Field, mode *s
 	}
 	r.stringAttr(2, "check", field.Check)
 	r.stringAttr(2, "check_name", field.CheckName)
-	if !r.canonical {
-		r.slotAttr(2, slot, "charset")
-	}
+	r.slotAttr(2, slot, "charset")
 	r.stringAttr(2, "collate", field.Collate)
 	r.stringAttr(2, "comment", field.Comment)
 	r.slotOthers(2, slot, hclext.SlotColumn)

@@ -1251,7 +1251,7 @@ func (p *Planner) removeTableColumnsFromDiff(result []ast.Node, diff *difftypes.
 		if earlyColumns[tableDiff.TableName+"\x00"+column.Name] {
 			continue
 		}
-		result = p.appendRoutineDrops(result, ahead.ofColumn(tableDiff.TableName, column.Name))
+		result = p.appendRoutineDrops(result, ahead, ahead.ofColumn(tableDiff.TableName, column.Name))
 		cascade := p.cascades(columnDropRelies(diff, tableDiff, droppedPolicies))
 		dropOp := &ast.DropColumnOperation{
 			ColumnName: column.Name,
@@ -1383,7 +1383,7 @@ func (p *Planner) removeEarlyGeneratedColumns(result []ast.Node, diff *difftypes
 			if !earlyColumns[table.TableName+"\x00"+column.Name] {
 				continue
 			}
-			result = p.appendRoutineDrops(result, ahead.ofColumn(table.TableName, column.Name))
+			result = p.appendRoutineDrops(result, ahead, ahead.ofColumn(table.TableName, column.Name))
 			result = append(result, &ast.AlterTableNode{Name: table.TableName, Operations: []ast.AlterOperation{
 				&ast.DropColumnOperation{ColumnName: column.Name},
 			}})
@@ -1575,7 +1575,7 @@ func (p *Planner) removeTablesHoldingTypes(result []ast.Node, diff *difftypes.Sc
 	holding, _ := p.removedTablesAroundTypes(diff, ahead)
 	result = p.removeTableGroups(result, diff, holding, ahead, droppedPolicies)
 	for _, name := range typesOverRemovedRows(diff) {
-		result = p.appendRoutineDrops(result, ahead.of(name))
+		result = p.appendRoutineDrops(result, ahead, ahead.of(name))
 	}
 	return result
 }
@@ -1586,7 +1586,7 @@ func (p *Planner) removeTableGroups(result []ast.Node, diff *difftypes.SchemaDif
 	dropped := ahead.tablesDropped
 	for _, group := range groups {
 		for _, tableName := range group {
-			result = p.appendRoutineDrops(result, ahead.of(tableName))
+			result = p.appendRoutineDrops(result, ahead, ahead.of(tableName))
 		}
 		dropTableNode := ast.NewDropTable(group[0]).SetNames(group).
 			SetIfExists()
@@ -2105,7 +2105,7 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	result = append(result, features.afterColumns...)
 	droppedPolicies := policiesDroppedBeforeRelations(slices.Concat(aheadOfRebuild, features.aheadOfColumns, features.afterColumns), diff)
 	earlyColumns := p.columnsLeavingEarly(diff)
-	ahead, err := p.routinesAheadOf(diff, rebuild, earlyColumns, droppedPolicies)
+	ahead, err := p.routinesAheadOf(diff, rebuild, earlyColumns, droppedPolicies, &windows.Objects)
 	if err != nil {
 		return nil, err
 	}
@@ -2188,6 +2188,9 @@ func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.
 	prerequisites.Removal = len(result)
 	windows.Prerequisites = prerequisites
 	windows.Types = types
+	if err := placeCreatedRoutines(result, diff, windows, semantics); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -2508,17 +2511,23 @@ const (
 
 // removeFunctions drops the routines the declaration no longer holds, other
 // than the ones dropped already: ahead of the relation they name, or by a view
-// rebuild.
+// rebuild. A routine an owner drops and no removed routine calls stays in the
+// window the owner's other drops have, after the views and before the tables.
 func (p *Planner) removeFunctions(result []ast.Node, diff *difftypes.SchemaDiff, rebuild viewRebuild, ahead routinesAhead, phase routineRemovalPhase) []ast.Node {
 	groups := slices.DeleteFunc(slices.Clone(ahead.rest), func(group removedRoutineGroup) bool {
-		return group.afterTypes != (phase == routinesAfterTypes)
+		return group.afterTypes != (phase == routinesAfterTypes) || group.owned != nil && !group.called
 	})
-	return p.appendRoutineDrops(result, groups)
+	return p.appendRoutineDrops(result, ahead, groups)
 }
 
-// appendRoutineDrops appends one statement for each group.
-func (p *Planner) appendRoutineDrops(result []ast.Node, groups []removedRoutineGroup) []ast.Node {
+// appendRoutineDrops appends one statement for each group, and records the
+// place of a routine whose statement is its owner's.
+func (p *Planner) appendRoutineDrops(result []ast.Node, ahead routinesAhead, groups []removedRoutineGroup) []ast.Node {
 	for _, group := range groups {
+		if group.owned != nil {
+			*ahead.placed = append(*ahead.placed, featurehost.ObjectWindow{Subject: *group.owned, At: len(result)})
+			continue
+		}
 		node := p.dropRoutineNode(group.routines[0], group.kind)
 		for _, other := range group.routines[1:] {
 			node.Others = append(node.Others, ast.DropFunctionTarget{Name: other.Name, Parameters: other.Signature})
@@ -2743,18 +2752,19 @@ func (p *Planner) addNewViewLikeObjects(
 		}
 	}
 	routineNodes := routines.nodes
+	owned := schemaext.DefinedRoutines(diff.Features.DesiredObjects)
 	var last []ast.Node
 	for _, view := range diff.ViewsAdded {
 		// The body travels WITH the change, so the dependency order this
 		// computes does not depend on finding the view again.
-		if object := (deporder.ViewLike{Name: view.Name, Body: view.Body}); !deferred.has(object) {
+		if object := (deporder.ViewLike{Name: view.Name, Body: view.Body, DependsOn: deporder.CalledThrough(view.Body, owned)}); !deferred.has(object) {
 			objects = append(objects, object)
 		}
 	}
 	for _, view := range diff.MaterializedViewsAdded {
 		// The body travels WITH the change, so the dependency order this
 		// computes does not depend on finding the view again.
-		if object := (deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true}); !deferred.has(object) {
+		if object := (deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true, DependsOn: deporder.CalledThrough(view.Body, owned)}); !deferred.has(object) {
 			objects = append(objects, object)
 		}
 	}
@@ -3056,7 +3066,7 @@ func (p *Planner) removedViewOrder(diff *difftypes.SchemaDiff, rebuild viewRebui
 // reads the object and still exists.
 func (p *Planner) removeViewLikes(result []ast.Node, diff *difftypes.SchemaDiff, rebuild viewRebuild, ahead routinesAhead, droppedPolicies map[objectidentity.Key]bool) []ast.Node {
 	for _, object := range p.removedViewOrder(diff, rebuild, ahead) {
-		result = p.appendRoutineDrops(result, ahead.of(object.Name))
+		result = p.appendRoutineDrops(result, ahead, ahead.of(object.Name))
 		result = append(result, p.dropViewLikeNode(object, p.cascades(removedTableReadsExcept(diff, object.Name, nil, droppedPolicies))))
 	}
 	return result

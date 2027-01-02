@@ -289,6 +289,7 @@ func migrateCommandWithOptions(cmd *cobra.Command, opts *options) error {
 
 	request := migrationstate.Request{
 		Targets:              runtime,
+		ServerObjects:        runtime.Codecs().ServerObjectKinds(),
 		Selections:           runtime.Selections(),
 		Schemas:              requested,
 		RevisionTables:       bookkeeping.Names,

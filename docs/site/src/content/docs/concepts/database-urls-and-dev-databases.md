@@ -1218,8 +1218,8 @@ accepts:
   constant,
   `BACKUP`, `RESTORE`, `BULK INSERT`, the functions that read a file on the
   server or a remote source, and `ADD SIGNATURE` and `ADD COUNTER SIGNATURE`;
-- on ClickHouse, SQL functions, databases, users, roles, row policies, settings
-  profiles, named collections, `GRANT`, `REVOKE`, `ON CLUSTER`, a statement the replay does not
+- on ClickHouse, SQL functions, databases, users, roles, row policies, named
+  collections, `GRANT`, `REVOKE`, `ON CLUSTER`, a statement the replay does not
   know, writes to another database or through a table function, any table
   engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, a query setting whose
@@ -1248,7 +1248,8 @@ guard. SQLite keeps
 `ATTACH`, `load_extension` and a pragma that changes state refused.
 
 On ClickHouse, `KILL` and `MOVE`, which act on the whole server, stay refused
-under trust. So do a query parameter, set or used, a statement the server
+under trust. So do a statement about a settings profile, a quota, a workload or
+a resource, which limits or schedules the run's own work, a query parameter, set or used, a statement the server
 reads otherwise than the guard, a `SET dialect` to a language other than
 `clickhouse`, and `allow_settings_after_format_in_insert` or
 `implicit_select` turned on: the guard cannot say where such a statement acts.

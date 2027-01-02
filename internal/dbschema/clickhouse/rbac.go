@@ -10,6 +10,7 @@ import (
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 
 	"ptah.run/catalog"
+	"ptah.run/core/schemaext"
 )
 
 // grantsQuery reads the grants this description owns: rows held by a ROLE, on
@@ -174,12 +175,12 @@ const configuredRoleStorage = "users_xml"
 // readRBACInto fills the description's roles and grants.
 //
 // Grants are read first because the roles the description defines are derived
-// from them: a role is described exactly when a grant this read describes names
+// from them, and from the row policies and the settings profiles schema holds
+// already ([namedRoles]): a role is described exactly when one of these names
 // it, which is the rule the PostgreSQL reader states as "a role is described
 // exactly when some other statement in the same description can name it". Taking
-// the set from the described grants themselves rather than re-deriving it in SQL
-// is what keeps the two from disagreeing about scope -- there is one definition
-// of "described", and it is the grant list.
+// the set from what the read describes rather than re-deriving it in SQL is what
+// keeps the two from disagreeing about scope.
 func (r *Reader) readRBACInto(ctx context.Context, dbName string, schema *catalog.Database) error {
 	return r.readDatabasePrivileges(ctx, []string{dbName}, schema)
 }
@@ -196,7 +197,7 @@ func (r *Reader) readDatabasePrivileges(ctx context.Context, names []string, sch
 		}
 		grants = append(grants, part...)
 	}
-	described, outOfScope, err := r.readRoles(ctx, grants)
+	described, outOfScope, err := r.readRoles(ctx, grants, schema.FeatureObjects)
 	if err != nil {
 		return err
 	}
@@ -345,7 +346,8 @@ func liveGrant(role, privilege, database, table string, grantOption, partialRevo
 //
 // Two reasons put a role in the second list, and they are different facts:
 //
-//   - It holds no grant this read described. The description would otherwise
+//   - Nothing this read described names it: no grant, no row policy and no
+//     settings profile; see [namedRoles]. The description would otherwise
 //     create a role nothing else in it refers to, and ClickHouse roles are
 //     server-wide, so on a shared server it would name every other tenant's
 //     roles as well. That is the rule stokaro/ptah#1267 established for
@@ -359,21 +361,24 @@ func liveGrant(role, privilege, database, table string, grantOption, partialRevo
 // a CREATE ROLE for a role the server already has. Granting to a role that does
 // not exist fails at Code 511 (UNKNOWN_ROLE), so that distinction is what stands
 // between a plan and a refused statement.
-func (r *Reader) readRoles(ctx context.Context, grants []catalog.Grant) (described, outOfScope []catalog.Role, err error) {
+func (r *Reader) readRoles(ctx context.Context, grants []catalog.Grant, objects schemaext.Objects) (described, outOfScope []catalog.Role, err error) {
+	named, err := namedRoles(objects, grants)
+	if err != nil {
+		return nil, nil, err
+	}
 	rows, err := r.db.QueryContext(ctx, rolesQuery)
 	if err != nil {
 		return nil, nil, fmt.Errorf("clickhouse: read roles%s: %w", r.onServer(), err)
 	}
 	defer rows.Close()
 
-	granted := grantedRoleNames(grants)
 	for rows.Next() {
 		var name, storage string
 		if err := rows.Scan(&name, &storage); err != nil {
 			return nil, nil, fmt.Errorf("clickhouse: scan role%s: %w", r.onServer(), err)
 		}
 		role := liveRole(name)
-		if storage == configuredRoleStorage || !granted[name] {
+		if storage == configuredRoleStorage || !named[name] {
 			outOfScope = append(outOfScope, role)
 			continue
 		}
@@ -400,17 +405,31 @@ func liveRole(name string) catalog.Role {
 	return catalog.Role{Name: name, Inherit: true, PasswordState: catalog.RolePasswordAbsent}
 }
 
-// grantedRoleNames is the set of roles the described grants name. A grant that
-// a description leaves out, a wildcard one or one on an object no table read
-// names, defines no role in it.
-func grantedRoleNames(grants []catalog.Grant) map[string]bool {
+// namedRoles is the set of names the described grants, row policies and settings
+// profiles give a role by. A grant that a description leaves out, a wildcard one
+// or one on an object no table read names, names no role in it. A policy and a
+// profile may name a user as well, which is no role of the read.
+func namedRoles(objects schemaext.Objects, grants []catalog.Grant) (map[string]bool, error) {
 	names := make(map[string]bool, len(grants))
 	for _, grant := range grants {
 		if !grant.Wildcard && !grant.UndescribedObject {
 			names[grant.Role] = true
 		}
 	}
-	return names
+	all, err := objects.All()
+	if err != nil {
+		return nil, err
+	}
+	for _, object := range all {
+		namer, ok := object.Value.(schemaext.RoleNamer)
+		if !ok {
+			continue
+		}
+		for _, name := range namer.NamedRoles() {
+			names[name] = true
+		}
+	}
+	return names, nil
 }
 
 // onServer names the server version in a diagnostic, when the reader was told

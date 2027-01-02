@@ -148,6 +148,42 @@ func TestCompareObjects_NoChange(t *testing.T) {
 	}
 }
 
+// Two declarations, such as two schema files, are compared by what they state:
+// the value, or the variable that holds it. No server hides either.
+func TestCompareObjects_TwoDeclarations(t *testing.T) {
+	const written = "ALTER NAMED COLLECTION db SET k = $PTAH_SECRET_COLLECTION_DB_K;"
+	tests := []struct {
+		name     string
+		from, to chcollection.Item
+		want     []string
+	}{
+		{"another value", chcollection.NewItem("k", "old"), chcollection.NewItem("k", secret), []string{written}},
+		{"one value", chcollection.NewItem("k", secret), chcollection.NewItem("k", secret), make([]string, 0)},
+		{"a variable for a value", chcollection.NewItem("k", secret), chcollection.NewItem("k", "$PTAH_SECRET_K"), []string{"ALTER NAMED COLLECTION db SET k = $PTAH_SECRET_K;"}},
+		{"a value for a variable", chcollection.NewItem("k", "$PTAH_SECRET_K"), chcollection.NewItem("k", secret), []string{written}},
+		{"one variable", chcollection.NewItem("k", "$PTAH_SECRET_K"), chcollection.NewItem("k", "$PTAH_SECRET_K"), make([]string, 0)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result := compare(c, declared(test.to), declared(test.from).Observed())
+
+			c.Assert(result.Undecided, qt.HasLen, 0)
+			c.Assert(append(make([]string, 0), statements(c, result.Changes)...), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// The declaration a comparison started from comes back whole, for the plan that
+// takes the change back.
+func TestObserved_KeepsWhatTheDeclarationStates(t *testing.T) {
+	c := qt.New(t)
+	stated := declared(chcollection.NewItem("k", secret), chcollection.Item{Key: "v", Variable: "PTAH_SECRET_V", Overridable: new(true)})
+
+	c.Assert(stated.Observed().Desired().Equal(stated), qt.IsTrue)
+}
+
 // A collection the declaration does not name is kept and reported, one a
 // configuration file defines is undecided where it is declared, and a new one
 // is created.

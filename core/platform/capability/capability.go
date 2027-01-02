@@ -2059,10 +2059,10 @@ const (
 	// whether the server is a HeatWave cluster.
 	//
 	// Measured: MySQL 5.7.44 and 8.0.12 refuse both clauses with error 1064.
-	// 8.0.13 and 8.0.14 take the option and refuse the column attribute, and
-	// 8.0.16 takes both and reports neither in information_schema. 8.0.17,
-	// 8.4.13 and 26.10.0 take both and report them in TABLES.CREATE_OPTIONS and
-	// COLUMNS.EXTRA. MariaDB 10.11.20 and 12.3.3 refuse the attribute with
+	// 8.0.13, 8.0.14 and 8.0.15 take the option and refuse the column
+	// attribute. 8.0.16 takes both and shows them in SHOW CREATE TABLE alone.
+	// 8.0.17, 8.4.13 and 26.10.0 take both and report them in
+	// TABLES.CREATE_OPTIONS and COLUMNS.EXTRA. MariaDB 10.11.20 and 12.3.3 refuse the attribute with
 	// error 1064 and the option with error 1911. Without the key, the renderer
 	// refuses a declared clause by name.
 	SecondaryEngine Capability = "secondary_engine"
@@ -2782,7 +2782,7 @@ var registry = map[Capability]spec{
 		doc: "Ptah declares, reads and changes a table's partitions inside its definition, and plans ADD, DROP and REORGANIZE PARTITION (MySQL and MariaDB PARTITION BY)",
 	},
 	SecondaryEngine: {
-		doc: "Ptah declares, reads and plans a table's secondary engine and the columns kept out of it (MySQL HeatWave's SECONDARY_ENGINE and NOT SECONDARY, 8.0.17 and later)",
+		doc: "Ptah declares, reads and plans a table's secondary engine and the columns kept out of it (MySQL HeatWave's SECONDARY_ENGINE and NOT SECONDARY, 8.0.16 and later)",
 	},
 	ReadReplicas: {
 		doc: "Ptah declares, reads and changes a row table's read replicas (YDB's READ_REPLICAS_SETTINGS)",
@@ -3316,28 +3316,16 @@ func buildMySQL82() Capabilities {
 	return MySQL8029().With(ExternalRoutineLanguages, true)
 }
 
-// MySQL8017 is the preset for MySQL 8.0.17 and 8.0.18: CHECK constraints are
+// MySQL8016 is the preset for MySQL 8.0.16–8.0.18: CHECK constraints are
 // enforced, but the generic DROP CONSTRAINT clause does not exist yet (CHECK
 // drops must use ALTER TABLE ... DROP CHECK).
-func MySQL8017() Capabilities { return presetMySQL8017() }
-
-var presetMySQL8017 = sync.OnceValue(buildMySQL8017)
-
-// buildMySQL8017 builds the [MySQL8017] set; the preset builds it once and shares it.
-func buildMySQL8017() Capabilities {
-	return MySQL8019().With(DropConstraintGeneric, false)
-}
-
-// MySQL8016 is the preset for MySQL 8.0.16: the same set as [MySQL8017]
-// without [SecondaryEngine], whose clauses 8.0.16 does not report in its
-// catalog.
 func MySQL8016() Capabilities { return presetMySQL8016() }
 
 var presetMySQL8016 = sync.OnceValue(buildMySQL8016)
 
 // buildMySQL8016 builds the [MySQL8016] set; the preset builds it once and shares it.
 func buildMySQL8016() Capabilities {
-	return MySQL8017().With(SecondaryEngine, false)
+	return MySQL8019().With(DropConstraintGeneric, false)
 }
 
 // MySQLLegacy is the preset for MySQL before 8.0. Role grants need
@@ -3362,13 +3350,14 @@ var presetMySQL80 = sync.OnceValue(func() Capabilities {
 		With(ExpressionDefaults, false).With(CommonTableExpressions, false)
 })
 
-// MySQL8013 describes MySQL 8.0.13 through 8.0.15. CHECK enforcement and
-// DROP CHECK start at 8.0.16.
+// MySQL8013 describes MySQL 8.0.13 through 8.0.15. CHECK enforcement, DROP
+// CHECK and NOT SECONDARY columns start at 8.0.16.
 func MySQL8013() Capabilities { return presetMySQL8013() }
 
 var presetMySQL8013 = sync.OnceValue(func() Capabilities {
 	return MySQL8016().With(CheckConstraintsEnforced, false).
-		With(NotEnforcedChecks, false).With(DropCheckClause, false)
+		With(NotEnforcedChecks, false).With(DropCheckClause, false).
+		With(SecondaryEngine, false)
 })
 
 // MariaDB1011 is the preset for the current MariaDB LTS line (10.6+ /
@@ -5346,7 +5335,6 @@ func NamedPresets() []NamedPreset {
 		{"MySQL80", MySQL80()},
 		{"MySQL8013", MySQL8013()},
 		{"MySQL8016", MySQL8016()},
-		{"MySQL8017", MySQL8017()},
 		{"MySQL8019", MySQL8019()},
 		{"MySQL8020", MySQL8020()},
 		{"MySQL8029", MySQL8029()},

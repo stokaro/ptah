@@ -89,3 +89,18 @@ func TestLiterals(t *testing.T) {
 		})
 	}
 }
+
+func TestWithoutValues(t *testing.T) {
+	for _, test := range [][2]string{
+		{"CREATE NAMED COLLECTION c AS host = $PTAH_SECRET_H, port = -5 NOT OVERRIDABLE, pw = 'it\\'s'", "CREATE NAMED COLLECTION c AS host = 'value', port = 'value' NOT OVERRIDABLE, pw = 'value'"},
+		{"/* x */ ALTER NAMED COLLECTION c SET k = ${PTAH_SECRET_H} DELETE other; SELECT 'a = b'", "/* x */ ALTER NAMED COLLECTION c SET k = 'value' DELETE other; SELECT 'a = b'"},
+		{"SELECT 1 AS named_collection WHERE a = 'x'", "SELECT 1 AS named_collection WHERE a = 'x'"},
+		{"DROP NAMED COLLECTION c", "DROP NAMED COLLECTION c"},
+	} {
+		t.Run(test[0], func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(chnamedcollection.WithoutValues(test[0]), qt.Equals, test[1])
+		})
+	}
+}

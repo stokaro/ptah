@@ -50,3 +50,14 @@ func serverObjectKind(prototype Payload) *ServerObjectKind {
 	}
 	return new(declared.ServerObjectKind())
 }
+
+// RoleNamer is a value of an object that names roles, such as the ones a
+// ClickHouse row policy or settings profile applies to. A read describes a role
+// such an object names, and a read that leaves the object out needs the role for
+// nothing.
+type RoleNamer interface {
+	Value
+	// NamedRoles returns the names, in no order. A name can be a user's where the
+	// engine takes either.
+	NamedRoles() []string
+}

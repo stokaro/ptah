@@ -74,14 +74,6 @@ func (r *Reader) readServer(ctx context.Context) (*catalog.Database, error) {
 	if err := r.readLambdas(ctx, server); err != nil {
 		return nil, err
 	}
-	if r.caps.Has(capability.RoleManagement) {
-		if err := r.readDatabasePrivileges(ctx, selected, server); err != nil {
-			if !isAccessDenied(err) {
-				return nil, err
-			}
-			server.NotDescribed = server.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
-		}
-	}
 	if readscope.Needs(ctx, readscope.Owned(chschema.WorkloadEntityKind)) {
 		if err := r.readWorkloadEntityState(ctx, server); err != nil {
 			return nil, err
@@ -89,6 +81,14 @@ func (r *Reader) readServer(ctx context.Context) (*catalog.Database, error) {
 	}
 	if err := r.readServerWideObjects(ctx, server); err != nil {
 		return nil, err
+	}
+	if r.caps.Has(capability.RoleManagement) {
+		if err := r.readDatabasePrivileges(ctx, selected, server); err != nil {
+			if !isAccessDenied(err) {
+				return nil, err
+			}
+			server.NotDescribed = server.NotDescribed.With(coverage.Refused(coverage.Role), coverage.Refused(coverage.RoleMembership))
+		}
 	}
 	if readscope.IsSnapshot(ctx) {
 		if err := snapshotRefusal(ctx, server, nil); err != nil {

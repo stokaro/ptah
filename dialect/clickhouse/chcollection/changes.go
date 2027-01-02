@@ -236,8 +236,8 @@ var reserved = map[string]bool{
 func quote(name string) string { return chddl.Quote(name, reserved) }
 
 // Codecs returns the version-one desired and observed collection codecs, the
-// change codec and the operation codec. None of them writes a value. A decoder
-// accepts only what the encoder writes. Every refusal is a
+// change codec, the operation codec and the command codec. None of them writes a
+// value. A decoder accepts only what the encoder writes. Every refusal is a
 // [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
 	definition := json.RawMessage(`{"$id":"ptah.run/chcollection/v1","items":"[{key, variable, overridable}]; the variable holds the value, which is never here",` +
@@ -253,7 +253,7 @@ func Codecs() []schemaext.Codec {
 		Validate: ValidateObserved,
 	}.Codec()
 	change := changeCodec(desired, observed)
-	return []schemaext.Codec{desired, observed, change, operationCodec(change)}
+	return []schemaext.Codec{desired, observed, change, operationCodec(change), commandCodec()}
 }
 
 func shapeOf(shape schemaext.ObjectShape) func(json.RawMessage) error {

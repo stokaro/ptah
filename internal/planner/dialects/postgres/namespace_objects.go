@@ -5,6 +5,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/tableref"
@@ -41,6 +42,11 @@ func namespaceTypeCreation(payload ast.ExtensionPayload) namespaceObject {
 		return namespaceObject{space: "type", kind: "composite type", name: operation.Target.QualifiedName()}
 	case *pgtype.CreateRange:
 		return namespaceObject{space: "type", kind: "range type", name: operation.Target.QualifiedName()}
+	case *pgaggregate.Operation:
+		if operation.Action == pgaggregate.Create {
+			return aggregateNamespace(operation)
+		}
+		return namespaceObject{}
 	default:
 		return namespaceObject{}
 	}
@@ -85,7 +91,17 @@ func namespaceRemoval(node ast.Node) ([]namespaceObject, ast.Node) {
 	}
 }
 
+// aggregateNamespace is an aggregate among the routines, whose names and argument
+// types are one namespace.
+func aggregateNamespace(operation *pgaggregate.Operation) namespaceObject {
+	return namespaceObject{space: "routine", kind: "aggregate", name: tableref.CanonicalExact(operation.Schema, operation.Name),
+		arguments: routineargs.InputTypes(schemaext.DefinedRoutine{ID: operation.Subject()}.Arguments())}
+}
+
 func namespaceTypeRemoval(node *ast.ExtensionStatement) ([]namespaceObject, ast.Node) {
+	if operation, ok := node.Payload.(*pgaggregate.Operation); ok && operation.Action == pgaggregate.Drop {
+		return []namespaceObject{aggregateNamespace(operation)}, node
+	}
 	drop, ok := node.Payload.(*pgtype.Drop)
 	if !ok || drop.Rebuild {
 		return nil, nil

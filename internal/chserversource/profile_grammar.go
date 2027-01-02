@@ -65,6 +65,49 @@ func readProfiles(text string) (profiles, error) {
 	return read, p.End()
 }
 
+// readProfileCommand reads one statement of these forms, measured on 24.10 and
+// 26.12:
+//
+//	ALTER SETTINGS PROFILE [IF EXISTS] name [SETTINGS ...] [TO ...]
+//	DROP SETTINGS PROFILE [IF EXISTS] name
+//
+// The server takes more: several names, RENAME TO, and the forms that change one
+// setting. Those are refused, so a check that reads the statement says that it
+// did not.
+func readProfileCommand(text string) (*chprofile.Command, error) {
+	p := profileReader{chddl.Read(profileLabel, text)}
+	if err := p.Invalid(); err != nil {
+		return nil, err
+	}
+	alter := p.Keyword("ALTER")
+	if !alter && !p.Keyword("DROP") || !p.Keywords("SETTINGS", "PROFILE") {
+		return nil, p.Fail("expected ALTER or DROP SETTINGS PROFILE")
+	}
+	name, err := existingName(p.Reader, p.NameOrText)
+	if err != nil {
+		return nil, err
+	}
+	if !alter {
+		return &chprofile.Command{Name: name, Drop: true}, p.End()
+	}
+	var read profiles
+	settings := p.Keyword("SETTINGS")
+	if settings {
+		if err := p.elements(&read); err != nil {
+			return nil, err
+		}
+	}
+	if !settings && !p.PeekKeyword("TO") {
+		return nil, p.Fail("expected SETTINGS or TO after the name")
+	}
+	if p.Keyword("TO") {
+		if _, err := p.targets(); err != nil {
+			return nil, err
+		}
+	}
+	return &chprofile.Command{Name: name}, p.End()
+}
+
 type profileReader struct{ *chddl.Reader }
 
 // refuseForms refuses a clause that stands beside the name and states no

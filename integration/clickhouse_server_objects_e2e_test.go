@@ -155,6 +155,33 @@ func TestApplyClickHouseSettingsProfilesE2E(t *testing.T) {
 	}
 }
 
+// TestInspectClickHouseProfileRolesE2E inspects a database whose settings
+// profile applies to one role and leaves out another, where nothing else names
+// either role. The document creates both roles, so it applies to the server once
+// the roles and the profile are gone.
+func TestInspectClickHouseProfileRolesE2E(t *testing.T) {
+	for _, line := range clickHouseLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newServerObjectRun(c, line.engine, "DROP SETTINGS PROFILE IF EXISTS P_analyst", "DROP SETTINGS PROFILE IF EXISTS P_others",
+				"DROP ROLE IF EXISTS P_reader, P_writer, P_unused")
+			conn := connectDevDialect(c, run.url)
+			rebuildExec(c, conn, run.text("CREATE ROLE P_reader, P_writer, P_unused"), run.text("CREATE SETTINGS PROFILE P_analyst SETTINGS max_threads = 4 TO P_reader"),
+				run.text("CREATE SETTINGS PROFILE P_others SETTINGS max_threads = 5 TO ALL EXCEPT P_writer"))
+
+			inspected := run.ptah(c, "schema", "inspect", "--db-url", run.url, "--format", "sql")
+
+			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+			c.Assert(strings.Count(inspected.Stdout, run.text("CREATE ROLE IF NOT EXISTS `P_")), qt.Equals, 2, qt.Commentf("%s", inspected.Stdout))
+			c.Assert(inspected.Stdout, qt.Not(qt.Contains), run.text("CREATE ROLE IF NOT EXISTS `P_unused`"))
+			rebuildExec(c, conn, run.text("DROP SETTINGS PROFILE P_analyst, P_others"), run.text("DROP ROLE P_reader, P_writer"))
+			run.apply(c, run.url, inspected.Stdout)
+			c.Assert(catalogReadBack(c, run.url, run.profileReads()[:1]), qt.DeepEquals,
+				[][]string{{run.text("P_analyst TO ['P_reader'] EXCEPT []"), run.text("P_others TO ALL[] EXCEPT ['P_writer']")}})
+		})
+	}
+}
+
 // pingURL answers Ok. to any client inside the server, and any other path of the
 // same server refuses the request. So a query that reads the URL of a named
 // collection tells which value the server holds, where no catalog shows it.
@@ -218,6 +245,52 @@ func TestApplyClickHouseNamedCollectionsE2E(t *testing.T) {
 			c.Assert(catalogReadBack(c, run.url, reads[:1]), qt.DeepEquals, [][]string{{run.text("P_other: a")}})
 		})
 	}
+}
+
+// TestReplayClickHouseNamedCollectionMigrationsE2E replays migrations that hold a
+// reference to a variable in place of each value of a collection, the form Ptah
+// writes them in: to plan the next migration, and to write a checkpoint. The
+// replay needs the variables, since the dev server stores what they hold.
+func TestReplayClickHouseNamedCollectionMigrationsE2E(t *testing.T) {
+	c := qt.New(t)
+	run := newServerObjectRun(c, dbtarget.ClickHouse, "DROP NAMED COLLECTION IF EXISTS P_source")
+	conn := connectDevDialect(c, run.url)
+	collection := "CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_SOURCE_URL, format = $PTAH_SECRET_SOURCE_FORMAT;\n"
+	document := func(name, columns string) string {
+		return "file://" + filepath.ToSlash(run.file(c, name, collection+"CREATE TABLE t ("+columns+") ENGINE = MergeTree ORDER BY id;\n"))
+	}
+	migrations := filepath.Join(run.dir, "migrations")
+	c.Assert(os.Mkdir(migrations, 0o755), qt.IsNil)
+	diff := func(name, to string) clirun.Result {
+		return clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: run.env}, "migrate", "diff", name,
+			"--dir", "file://"+filepath.ToSlash(migrations), "--to", to, "--dev-url", run.url)
+	}
+	first := diff("first", document("first.sql", "id UInt64"))
+	c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("%s", first.Stderr))
+	run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1")
+	unset := diff("second", document("second.sql", "id UInt64, b UInt8"))
+	c.Assert(unset.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(unset.Stderr, qt.Contains, "a value of a named collection comes from the environment variable PTAH_SECRET_SOURCE_URL, which is not set")
+	run.env = append(run.env, "PTAH_SECRET_SOURCE_URL="+pingURL, "PTAH_SECRET_SOURCE_FORMAT=TSV")
+
+	second := diff("second", document("second.sql", "id UInt64, b UInt8"))
+
+	c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("%s", second.Stderr))
+	written, err := filepath.Glob(filepath.Join(migrations, "*_second.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(written, qt.HasLen, 1)
+	text, err := os.ReadFile(written[0])
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(text), qt.Contains, "ALTER TABLE `t` ADD COLUMN `b` UInt8")
+	c.Assert(string(text), qt.Not(qt.Contains), "NAMED COLLECTION")
+	c.Assert(reachesPing(c, run.url, run.text("P_source")), qt.IsNil)
+
+	rebuildExec(c, conn, run.text("DROP NAMED COLLECTION P_source"))
+	native := filepath.Dir(run.file(c, "native/0000000001_first.up.sql", collection))
+	run.file(c, "native/0000000001_first.down.sql", "DROP NAMED COLLECTION P_source;\n")
+	checkpoint := run.ptah(c, "migrations", "checkpoint", "--migrations-dir", native, "--shadow-db", run.url, "--dry-run")
+	c.Assert(checkpoint.ExitCode, qt.Equals, 0, qt.Commentf("%s", checkpoint.Stderr))
+	c.Assert(checkpoint.Stdout, qt.Contains, run.text("CREATE NAMED COLLECTION P_source AS "))
 }
 
 // TestInspectNamedCollectionOnTrustedDevServerE2E inspects a file through a dev
@@ -322,7 +395,7 @@ func TestClickHouseNamedCollectionValuesStaySecretE2E(t *testing.T) {
 	for _, line := range clickHouseLines {
 		t.Run(line.name, func(t *testing.T) {
 			c := qt.New(t)
-			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source", "DROP NAMED COLLECTION IF EXISTS P_written")
+			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source", "DROP NAMED COLLECTION IF EXISTS P_written", "DROP USER IF EXISTS P_user")
 			dev := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
 			derived := "PTAH_SECRET_COLLECTION_" + strings.ToUpper(run.prefix) + "SOURCE_"
 			run.env = append(run.env, "PTAH_LOG_LEVEL=debug", "PTAH_SECRET_TOKEN="+variableSecret, derived+"PASSWORD="+literalSecret, derived+"HOST=localhost")
@@ -370,6 +443,17 @@ func TestClickHouseNamedCollectionValuesStaySecretE2E(t *testing.T) {
 			record("run a migration the server cannot read", clirun.Ptah, false, "migrations", "up", "--db-url", run.url, "--migrations-dir", hand, "--allow-dirty")
 			record("apply a schema Ptah cannot read", clirun.Ptah, false, "schema", "apply", "--db-url", run.url, "--auto-approve",
 				"--schema-file", run.file(c, "input/broken.sql", "CREATE NAMED COLLECTION P_source AS token = "+literal+" "+literal+";\n"))
+
+			// An account that may not write Ptah's own logs: each failure is then
+			// reported by a warning that carries the error of the log's INSERT.
+			unlogged := run.as(c, "P_user")
+			rebuildExec(c, connectDevDialect(c, run.url), run.text("CREATE USER P_user IDENTIFIED WITH plaintext_password BY 'pw'"), run.text("GRANT ALL ON "+databaseNameOf(c, run.url)+".* TO P_user"),
+				run.text("GRANT SHOW DATABASES, SHOW TABLES, SHOW COLUMNS ON *.* TO P_user"), run.text("GRANT SELECT ON system.* TO P_user"), run.text("GRANT SHOW NAMED COLLECTIONS ON * TO P_user"),
+				run.text("REVOKE INSERT ON "+databaseNameOf(c, run.url)+".schema_migrations_log FROM P_user"), run.text("REVOKE INSERT ON "+databaseNameOf(c, run.url)+".ptah_schema_apply_log FROM P_user"))
+			c.Assert(record("run a migration the server cannot read, without the log", clirun.Ptah, false, "migrations", "up", "--db-url", unlogged, "--migrations-dir", hand, "--allow-dirty"),
+				qt.Contains, "Could not append to the migration log")
+			c.Assert(record("apply a collection the server refuses, without the log", clirun.Ptah, false, "schema", "apply", "--db-url", unlogged, "--auto-approve",
+				"--schema-file", run.file(c, "input/refused.sql", "CREATE NAMED COLLECTION P_refused AS token = "+literal+";\n")), qt.Contains, "Could not append to the schema apply log")
 
 			conn := connectDevDialect(c, run.url)
 			outputs["the files"] = filesBelow(c, run.dir, "input")

@@ -18,6 +18,7 @@ import (
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/routineargs"
 	"ptah.run/internal/routinebody"
@@ -112,6 +113,8 @@ type routinesAhead struct {
 	tablesAfter map[string][]string
 	// tablesDropped is the removed tables the plan has written a drop for so far.
 	tablesDropped map[string]bool
+	// placed collects the places of the routines an owner drops.
+	placed *[]featurehost.ObjectWindow
 }
 
 // columnsLeavingEarly is the generated columns the exact style drops ahead of
@@ -158,7 +161,7 @@ func earlyGeneratedColumns(diff *difftypes.SchemaDiff) map[string]bool {
 // routinesAheadOf works out where the plan drops each removed routine; see
 // [routinesAhead]. It refuses a plan in which something that calls a routine
 // cannot leave before what that routine depends on.
-func (p *Planner) routinesAheadOf(diff *difftypes.SchemaDiff, rebuild viewRebuild, earlyColumns map[string]bool, droppedPolicies map[objectidentity.Key]bool) (routinesAhead, error) {
+func (p *Planner) routinesAheadOf(diff *difftypes.SchemaDiff, rebuild viewRebuild, earlyColumns map[string]bool, droppedPolicies map[objectidentity.Key]bool, placed *[]featurehost.ObjectWindow) (routinesAhead, error) {
 	ahead := routinesAhead{
 		byRelation:  make(map[string][]removedRoutineGroup),
 		byColumn:    make(map[string][]removedRoutineGroup),
@@ -166,8 +169,12 @@ func (p *Planner) routinesAheadOf(diff *difftypes.SchemaDiff, rebuild viewRebuil
 		tablesAfter: make(map[string][]string),
 
 		tablesDropped: make(map[string]bool),
+		placed:        placed,
 	}
-	groups := p.removedRoutineGroups(diff, rebuild)
+	groups, err := p.removedRoutineGroups(diff, rebuild)
+	if err != nil {
+		return routinesAhead{}, err
+	}
 	if !p.exact() {
 		ahead.rest = groups
 		return ahead, nil
@@ -507,6 +514,51 @@ type removedRoutineGroup struct {
 	afterTypes bool
 	// calls is the routine keys of the functions the group's routines call.
 	calls []string
+	// owned is the identity of a routine a feature owner drops, such as an
+	// aggregate, which is a group of its own. Its statement is the owner's, and
+	// the group says where it goes.
+	owned *objectidentity.ID
+	// called says that another removed routine calls one of the group.
+	called bool
+}
+
+// droppedRoutine is a routine the plan drops. owned is the identity of one a
+// feature owner drops, nil for a function or a procedure of the common model.
+type droppedRoutine struct {
+	routine difftypes.RoutineChange
+	kind    string
+	owned   *objectidentity.ID
+}
+
+// droppedRoutines returns the routines the plan drops by their keys, and the
+// keys in plan order: the functions, the procedures, then the routines of the
+// feature owners. A routine the view rebuild drops is not among them.
+func droppedRoutines(diff *difftypes.SchemaDiff, rebuild viewRebuild) ([]string, map[string]droppedRoutine, error) {
+	byKey := make(map[string]droppedRoutine)
+	var keys []string
+	add := func(routine droppedRoutine) {
+		key := routineKey(routine.routine)
+		byKey[key] = routine
+		keys = append(keys, key)
+	}
+	for _, routines := range []struct {
+		changes difftypes.FunctionChanges
+		kind    string
+	}{{diff.FunctionsRemoved, schemamodel.FunctionKindFunction}, {diff.ProceduresRemoved, schemamodel.FunctionKindProcedure}} {
+		for _, routine := range routines.changes {
+			if !rebuild.ownsRoutine(routine.Name) {
+				add(droppedRoutine{routine: routine, kind: routines.kind})
+			}
+		}
+	}
+	owned, err := schemaext.RemovedRoutines(diff.FeatureChanges)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, defined := range owned {
+		add(droppedRoutine{routine: ownedRoutine(defined), kind: schemamodel.FunctionKindFunction, owned: &defined.ID})
+	}
+	return keys, byKey, nil
 }
 
 // removedRoutineGroups is the routines the routine step drops, in the order the
@@ -520,43 +572,31 @@ type removedRoutineGroup struct {
 // CREATE OR REPLACE lets a SQL-standard body call its own caller, and neither
 // drop runs first without CASCADE, which would also take a reader nobody
 // declared. Nothing calls a procedure, so a procedure is never part of a cycle.
-func (p *Planner) removedRoutineGroups(diff *difftypes.SchemaDiff, rebuild viewRebuild) []removedRoutineGroup {
-	type dropped struct {
-		routine difftypes.RoutineChange
-		kind    string
-	}
-	byKey := make(map[string]dropped)
-	var keys []string
-	var functions []difftypes.RoutineChange
-	for _, routines := range []struct {
-		changes difftypes.FunctionChanges
-		kind    string
-	}{{diff.FunctionsRemoved, schemamodel.FunctionKindFunction}, {diff.ProceduresRemoved, schemamodel.FunctionKindProcedure}} {
-		for _, routine := range routines.changes {
-			if rebuild.ownsRoutine(routine.Name) {
-				continue
-			}
-			key := routineKey(routine)
-			byKey[key] = dropped{routine: routine, kind: routines.kind}
-			keys = append(keys, key)
-			if routines.kind == schemamodel.FunctionKindFunction {
-				functions = append(functions, routine)
-			}
-		}
+//
+// A routine a feature owner drops is among them, because a function may call an
+// aggregate and the aggregate another function.
+func (p *Planner) removedRoutineGroups(diff *difftypes.SchemaDiff, rebuild viewRebuild) ([]removedRoutineGroup, error) {
+	keys, byKey, err := droppedRoutines(diff, rebuild)
+	if err != nil {
+		return nil, err
 	}
 	calls := make(map[string][]string, len(keys))
+	called := make(map[string]bool)
 	for _, key := range keys {
-		for _, function := range functions {
-			if callee := routineKey(function); callee != key && p.routineHolds(byKey[key].routine, function, diff) {
+		for _, callee := range keys {
+			// Nothing calls a procedure.
+			if callee != key && byKey[callee].kind == schemamodel.FunctionKindFunction && p.routineHolds(byKey[key].routine, byKey[callee].routine, diff) {
 				calls[key] = append(calls[key], callee)
+				called[callee] = true
 			}
 		}
 	}
 	held := make(map[string]bool)
 	var groups []removedRoutineGroup
 	for _, members := range deporder.StableReverseDependencyGroups(keys, calls) {
-		group := removedRoutineGroup{kind: byKey[members[0]].kind}
+		group := removedRoutineGroup{kind: byKey[members[0]].kind, owned: byKey[members[0]].owned}
 		for _, key := range members {
+			group.called = group.called || called[key]
 			group.routines = append(group.routines, byKey[key].routine)
 			group.calls = append(group.calls, calls[key]...)
 			group.afterTypes = group.afterTypes || held[key] || removedDomainCallsRoutine(diff, byKey[key].routine)
@@ -570,7 +610,29 @@ func (p *Planner) removedRoutineGroups(diff *difftypes.SchemaDiff, rebuild viewR
 		}
 		groups = append(groups, group)
 	}
-	return groups
+	return groups, nil
+}
+
+// ownedRoutine is a routine a feature owner drops as the ordering reads a
+// function: its argument types, the other types it names as its result, and a
+// body that calls what it calls, which the server records as it records a
+// SQL-standard body.
+func ownedRoutine(defined schemaext.DefinedRoutine) difftypes.RoutineChange {
+	arguments := defined.Arguments()
+	routine := difftypes.RoutineChange{Signature: &arguments}
+	routine.Name, routine.Kind = tableref.CanonicalExact(defined.ID.Schema.Source, defined.ID.Name.Source), schemamodel.FunctionKindFunction
+	routine.Language, routine.Parameters = "sql", arguments
+	columns := make([]string, len(defined.Types))
+	for i, typ := range defined.Types {
+		columns[i] = fmt.Sprintf("t%d %s", i, typ)
+	}
+	routine.Returns = "TABLE(" + strings.Join(columns, ", ") + ")"
+	calls := make([]string, len(defined.Calls))
+	for i, name := range defined.Calls {
+		calls[i] = "SELECT " + name + "();"
+	}
+	routine.Body = "BEGIN ATOMIC " + strings.Join(calls, " ") + " END"
+	return routine
 }
 
 // routineHolds reports whether the server refuses to drop callee while caller

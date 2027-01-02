@@ -1933,7 +1933,6 @@ func appendTableStatements(
 			Expressions: deporder.TableExpressions(table.Checks, entry.fields, entry.constraints),
 		})
 	}
-	creations = append(creations, deporder.OwnedRoutineCreations(schemaext.DefinedRoutines(database.FeatureObjects))...)
 	steps := deporder.TablesWithRoutinesForCreate(creations, routines, database.FunctionDependencies, targetPlatform, resolves)
 
 	created := make(map[string]bool)
@@ -2302,12 +2301,13 @@ func appendOrderedViewLikeStatements(
 		}
 		routinesByName[function.Name] = append(routinesByName[function.Name], function)
 	}
+	owned := schemaext.DefinedRoutines(database.FeatureObjects)
 	for _, view := range database.Views {
-		objects = append(objects, deporder.ViewLike{Name: view.Name, Body: view.Body, DependsOn: view.DependsOn})
+		objects = append(objects, deporder.ViewLike{Name: view.Name, Body: view.Body, DependsOn: slices.Concat(view.DependsOn, deporder.CalledThrough(view.Body, owned))})
 		viewsByName[view.Name] = view
 	}
 	for _, view := range database.MaterializedViews {
-		objects = append(objects, deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true, DependsOn: view.DependsOn})
+		objects = append(objects, deporder.ViewLike{Name: view.Name, Body: view.Body, Materialized: true, DependsOn: slices.Concat(view.DependsOn, deporder.CalledThrough(view.Body, owned))})
 		materializedViewsByName[view.Name] = view
 	}
 

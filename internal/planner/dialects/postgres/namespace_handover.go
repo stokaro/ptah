@@ -76,6 +76,9 @@ func namesakeHasReader(diff *difftypes.SchemaDiff, old namespaceObject, dialect 
 				return true
 			}
 		}
+		if viewNamesakeHasReader(diff, same, func(query string) bool { return deporder.ReferencesRelation(query, old.name, semantics) }, semantics) {
+			return true
+		}
 		return slices.ContainsFunc(diff.DeclaredTriggers, func(trigger schemamodel.Trigger) bool { return same(trigger.ExecuteFunction) })
 	case "relation":
 		return relationNamesakeHasReader(diff, old, dialect, semantics, same)
@@ -88,13 +91,24 @@ func relationNamesakeHasReader(diff *difftypes.SchemaDiff, old namespaceObject, 
 	if old.kind == "index" {
 		return false
 	}
+	return viewNamesakeHasReader(diff, same, func(query string) bool { return deporder.QueryReadsRelation(query, old.name, dialect, semantics) }, semantics) ||
+		old.kind == "table" && (tableDropRelies(diff, old.name, nil, nil) ||
+			slices.ContainsFunc(diff.DeclaredForeignKeys, func(key difftypes.ForeignKeyDeclaration) bool {
+				return !same(key.TableName) && same(key.ForeignTable)
+			}))
+}
+
+// viewNamesakeHasReader reports whether a view or a materialized view the plan
+// keeps or removes reads the object same names. A view the plan adds reads the new
+// object.
+func viewNamesakeHasReader(diff *difftypes.SchemaDiff, same, named func(string) bool, semantics identifier.Semantics) bool {
 	newViews := make(map[string]bool)
 	for _, name := range append(diff.ViewsAdded.Names(), diff.MaterializedViewsAdded.Names()...) {
 		newViews[semantics.QualifiedTableIdentityKey(name)] = true
 	}
 	reads := func(view, query string, dependencies []string) bool {
 		return !same(view) && !newViews[semantics.QualifiedTableIdentityKey(view)] &&
-			(slices.ContainsFunc(dependencies, same) || deporder.QueryReadsRelation(query, old.name, dialect, semantics))
+			(slices.ContainsFunc(dependencies, same) || named(query))
 	}
 	for _, view := range diff.DeclaredViewLikes.Views {
 		if reads(view.Name, view.Body, view.DependsOn) {
@@ -111,10 +125,7 @@ func relationNamesakeHasReader(diff *difftypes.SchemaDiff, old namespaceObject, 
 			return true
 		}
 	}
-	return old.kind == "table" && (tableDropRelies(diff, old.name, nil, nil) ||
-		slices.ContainsFunc(diff.DeclaredForeignKeys, func(key difftypes.ForeignKeyDeclaration) bool {
-			return !same(key.TableName) && same(key.ForeignTable)
-		}))
+	return false
 }
 
 func hasNamesakeRevoke(nodes []ast.Node, old namespaceObject, semantics identifier.Semantics) bool {

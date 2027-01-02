@@ -32,6 +32,7 @@ import (
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemafile"
 	"ptah.run/internal/schemastate"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrationfile"
@@ -718,7 +719,11 @@ func materializeOnLockedDev(
 		if err := executeApplyStatements(rolepassword.With(ctx, secrets), materializedConn.Writer(), statements); err != nil {
 			return fmt.Errorf("materialize schema on dev database: %w", err)
 		}
-		return consume(materializedConn, baseline)
+		run, err := serverwide.Of(materializedConn.Info().Dialect, statements).Declaring(desired.FeatureObjects)
+		if err != nil {
+			return err
+		}
+		return consume(materializedConn, baseline.WithRun(run))
 	})
 }
 
@@ -882,8 +887,12 @@ func readValidatedInspectDevSchema(
 	devConn *dbschema.DatabaseConnection,
 	opts inspectDevReadOptions,
 ) (*catalog.Database, InspectOptions, error) {
-	schema, names, err := readInspectSchemaWithNames(readscope.Authored(ctx), devConn, opts.inspect.Schemas)
+	kinds := opts.inspect.Runtime.Codecs().ServerObjectKinds()
+	schema, names, err := readInspectSchemaWithNames(opts.baseline.ReadContext(readscope.Authored(ctx), kinds), devConn, opts.inspect.Schemas)
 	if err != nil {
+		return nil, InspectOptions{}, fmt.Errorf("read dev database schema: %w", err)
+	}
+	if err := opts.baseline.RefuseUnread(schema, kinds); err != nil {
 		return nil, InspectOptions{}, fmt.Errorf("read dev database schema: %w", err)
 	}
 	if err := opts.baseline.RestorePreview(schema); err != nil {

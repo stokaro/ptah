@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlitevirtual"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -286,7 +287,7 @@ func (o AppliedVerifyOptions) readReplayedSchema(ctx context.Context, shadowConn
 	if err != nil {
 		return nil, appliedError("re-introspect", "shadow_scope_error", "resolve shadow schemas", err)
 	}
-	predicted, err := dbschema.ReadSchemaWithSchemasContext(readscope.Authored(ctx), shadowConn, schemas)
+	predicted, err := readReplayed(ctx, o.Runtime, shadowConn, schemas, o.Migrations, o.Repeatables)
 	if err != nil {
 		return nil, appliedError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
@@ -308,6 +309,34 @@ func (o AppliedVerifyOptions) convertReplayed(
 		return nil, nil, appliedError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
 	return replayed, replayedGrantPatterns(targetSchema, predicted), nil
+}
+
+// readReplayed reads the schema a replay of migrations and repeatables built on
+// shadow. What the shadow server holds beside the objects the history writes is
+// no part of it; see [serverwide].
+func readReplayed(
+	ctx context.Context,
+	runtime schemaext.ModelRuntime,
+	shadow *dbschema.DatabaseConnection,
+	schemas []string,
+	migrations []*migrator.Migration,
+	repeatables []migrator.AppliedRepeatable,
+) (*catalog.Database, error) {
+	history := make([]string, 0, len(migrations)+len(repeatables))
+	for _, migration := range migrations {
+		history = append(history, migration.UpSQL)
+	}
+	for _, repeatable := range repeatables {
+		if repeatable.Migration != nil {
+			history = append(history, repeatable.Migration.UpSQL)
+		}
+	}
+	run, kinds := serverwide.Of(shadow.Info().Dialect, history), runtime.Codecs().ServerObjectKinds()
+	schema, err := dbschema.ReadSchemaWithSchemasContext(run.ReadContext(readscope.Authored(ctx), kinds), shadow, schemas)
+	if err != nil {
+		return nil, err
+	}
+	return schema, run.RefuseUnread(schema, kinds)
 }
 
 func (o AppliedVerifyOptions) readSchemas(ctx context.Context, conn *dbschema.DatabaseConnection) ([]string, error) {

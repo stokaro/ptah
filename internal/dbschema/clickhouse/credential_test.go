@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -141,6 +142,16 @@ func TestWriterExecuteSQL_WritesAValueOfANamedCollection(t *testing.T) {
 	var redactor serverdiag.Redactor
 	c.Assert(err, qt.ErrorAs, &redactor)
 	c.Assert(redactor.RedactServerText("near 'S3cret\\'wo"), qt.Equals, "near ***")
+	// The error keeps the values, to take them out of a text. Logging it shows
+	// its message, in the text and in the JSON form.
+	var logged bytes.Buffer
+	for _, handler := range []slog.Handler{slog.NewTextHandler(&logged, nil), slog.NewJSONHandler(&logged, nil)} {
+		slog.New(handler).Warn("the statement failed", "error", err)
+		slog.New(handler).Warn("the statement failed", slog.Group("run", "error", fmt.Errorf("wrapped: %w", err)))
+	}
+	c.Assert(strings.Count(logged.String(), "SQL: CREATE NAMED COLLECTION c AS pw = $PTAH_SECRET_PW"), qt.Equals, 4)
+	c.Assert(logged.String(), qt.Not(qt.Contains), "S3cret")
+	c.Assert(logged.String(), qt.Not(qt.Contains), "word")
 }
 
 func TestWriterCheckStatement_NamedCollection(t *testing.T) {

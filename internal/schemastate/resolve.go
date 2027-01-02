@@ -491,8 +491,11 @@ func (o ResolveOptions) DevState(ctx context.Context, conn *dbschema.DatabaseCon
 	if err := schemaext.RequireRuntime(ctx, o.Runtime); err != nil {
 		return State{}, err
 	}
-	read, err := o.readSource(readscope.Authored(ctx), conn)
+	read, err := o.readSource(baseline.ReadContext(readscope.Authored(ctx), o.Runtime.Codecs().ServerObjectKinds()), conn)
 	if err != nil {
+		return State{}, fmt.Errorf("read dev database schema: %w", err)
+	}
+	if err := baseline.RefuseUnread(read.schema, o.Runtime.Codecs().ServerObjectKinds()); err != nil {
 		return State{}, fmt.Errorf("read dev database schema: %w", err)
 	}
 	if err := baseline.RestorePreview(read.schema); err != nil {

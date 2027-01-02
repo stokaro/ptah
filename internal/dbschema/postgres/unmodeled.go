@@ -59,6 +59,14 @@ func (r *Reader) readUnmodeledInSchema(ctx context.Context, database *catalog.Da
 			UNION ALL
 			SELECT 'conversion', conname, '', connamespace FROM pg_catalog.pg_conversion
 			UNION ALL
+			SELECT 'operator', o.oprname || '(' || CASE WHEN o.oprleft = 0 THEN 'NONE' ELSE format_type(o.oprleft, NULL) END || ', ' ||
+			    CASE WHEN o.oprright = 0 THEN 'NONE' ELSE format_type(o.oprright, NULL) END || ')', '', o.oprnamespace
+			FROM pg_catalog.pg_operator o
+			WHERE NOT EXISTS (
+			    SELECT 1 FROM pg_catalog.pg_depend d
+			    WHERE d.classid = 'pg_catalog.pg_operator'::regclass AND d.objid = o.oid AND d.deptype = 'e'
+			)
+			UNION ALL
 			SELECT a.kind, p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')', '', p.pronamespace
 			FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang
 			CROSS JOIN LATERAL (VALUES

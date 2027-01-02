@@ -209,8 +209,8 @@ they read across databases.
 
 A declared database may state its engine and a comment. SQL takes both as
 `SHOW CREATE DATABASE` prints them, HCL as `engine = Atomic` or
-`engine = sql("Lazy(60)")` in a `schema` block, and Go as
-`//ptah:schema:schema name="raw" engine="Lazy(60)"`. YAML declares no databases.
+`engine = sql("SQLite('archive.db')")` in a `schema` block, and Go as
+`//ptah:schema:schema name="raw" engine="Atomic"`. YAML declares no databases.
 
 ```sql
 CREATE DATABASE raw ENGINE = Atomic COMMENT 'landing zone';
@@ -221,7 +221,7 @@ change of either on a database that exists. Where the server holds another engin
 or comment, the comparison says so and the plan goes on:
 
 ```text
-UNMANAGED: database raw: the engine Atomic is kept, and the schema declares Lazy; no plan changes the engine of a database
+UNMANAGED: database raw: the engine Atomic is kept, and the schema declares Memory; no plan changes the engine of a database
 ```
 
 An inspection leaves out `Atomic`, the engine a database has when its statement
@@ -4402,8 +4402,11 @@ A declaration refuses `IF NOT EXISTS`, `OR REPLACE`, `ON CLUSTER`,
 `IN <access storage>` and `TO CURRENT_USER`. The selector
 `*[type=settings_profile]` leaves every profile out of a run, and so does
 `settings_profiles = false` in the `mode "clickhouse"` block of `atlas.hcl`. Dev-database
-replay refuses `CREATE SETTINGS PROFILE`, because a profile can limit the run's
-own work.
+replay refuses `CREATE SETTINGS PROFILE`, with [trust](../../concepts/database-urls-and-dev-databases/#sql-you-trust)
+too, because a profile can limit the run's own work.
+
+`ptah schema inspect` also describes the roles a profile names, so the document can
+be applied to a server that has neither the profile nor the roles.
 
 ## Named collections
 
@@ -4487,6 +4490,11 @@ reads each from the environment. The variable of a literal is
 `PTAH_SECRET_COLLECTION_`, the name of the collection and the key, in upper case and
 with an underscore for every other character.
 
+A reference stands without quotes, as `$PTAH_SECRET_ORDERS_PASSWORD`. Every schema
+format refuses `${PTAH_SECRET_ORDERS_PASSWORD}` and a prefix in lower case, and a SQL
+file refuses a reference inside quotes, because the server would store that text as
+the value.
+
 A run checks the variables before its first statement, and is refused when one is
 not set. ClickHouse itself refuses a statement with a reference, so a migration file
 run without Ptah stores nothing wrong. A migration written by hand may hold a
@@ -4518,7 +4526,13 @@ ALTER NAMED COLLECTION orders_db SET password = $PTAH_SECRET_ORDERS_PASSWORD;
 ```
 
 Ptah does not fetch values for the comparison. It asks the server for a salted
-digest of each. `ptah schema inspect` writes a reference for every value.
+digest of each. `ptah schema inspect` writes a reference for every value, and so does
+`ptah schema export`. An export of Go annotations that state a value themselves names
+the variable to set, and refuses `--cleanup-go-annotations`, which would remove the
+one copy of the value.
+
+`ptah schema diff` between two schema files compares what the files state. Another
+literal is a change, and so is another variable.
 
 A plan does not change the `OVERRIDABLE` flag of a key when the declaration states
 none. ClickHouse 24.10 does not show the flag, so a declared one is reported as not
@@ -4541,14 +4555,34 @@ inspected, and a collection it does not see is not planned. ClickHouse 24.10 doe
 not say whether the list is whole. There Ptah plans the collection as new, and the
 server refuses the statement if the name is taken.
 
+ClickHouse 24.10 also does not say whether a statement created a collection or a
+configuration file defines it. Ptah describes the collection there and warns about it.
+Leave a collection of a configuration file out of the schema: a statement that changes
+one fails.
+
+### On a dev database
+
+Settings profiles and named collections belong to the whole dev server. A command that
+replays migrations or a schema file on a dev database describes the ones the migrations
+or the file write, and no other object of that server. A rehearsal of a plan leaves out
+each one of the target that the plan does not write. So the two servers need not hold
+the same objects, and an account that may not list them stops a run only where the
+schema or a migration names one.
+
 `ptah schema inspect --schema-file` with a `--dev-url` refuses a file that declares a
 collection or a settings profile the dev server does not hold, so no credential is
 left on a shared dev server. It is accepted on a server the run owns, such as one of
-a `docker://` URL, or trusts the SQL on.
+a `docker://` URL. A named collection is also accepted on a server the run trusts the
+SQL on.
 
-A command that reads a dev database back takes the profiles and the collections of
-the dev server as declared. Use a dev server that holds none, or leave them out with
-`--exclude '*[type=settings_profile]'` and `--exclude '*[type=named_collection]'`.
+Such a replay needs the variables of the values, since the dev server stores them. The
+collection stays on a server the run does not own, and the next replay of the same
+migrations fails because the name is taken. Drop it, or use a `docker://` URL. A
+checkpoint names the variable of the collection and the key, whatever variable the
+migrations name.
+
+A table that uses a collection needs it on the dev server. Create the collection there
+before a rehearsal of a plan that changes the table.
 
 ## The revision table's storage engine
 

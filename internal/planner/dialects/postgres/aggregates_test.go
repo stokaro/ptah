@@ -25,6 +25,8 @@ const (
 	aggregateSum      = "CREATE AGGREGATE sumsq(float8) (SFUNC = sf, STYPE = float8, INITCOND = '0');\n"
 	aggregateFunction = "CREATE FUNCTION total() RETURNS float8 LANGUAGE sql STABLE AS 'SELECT sumsq(x) FROM t';\n"
 	aggregateView     = "CREATE VIEW v AS SELECT sumsq(x) AS s FROM t;\n"
+	// The server records what a body it parses at creation calls.
+	aggregateHolder = "CREATE FUNCTION a_total() RETURNS float8 LANGUAGE sql BEGIN ATOMIC SELECT sumsq(x) FROM t; END;\n"
 )
 
 func aggregateSchema(c *qt.C, text string) *schemamodel.Database {
@@ -109,6 +111,51 @@ func TestPlan_Aggregates(t *testing.T) {
 			name: "dropped with what it calls and what calls it", held: everything, declared: aggregateTable,
 			up:   []string{`DROP VIEW IF EXISTS "v" CASCADE`, dropSum, dropState, `DROP FUNCTION IF EXISTS "total"`},
 			down: []string{createState, createSum, createFunction, createView},
+		},
+		{
+			name: "dropped after a function that holds it and before the function it calls", held: aggregateTable + aggregateState + aggregateSum + aggregateHolder, declared: aggregateTable,
+			up:   []string{`DROP FUNCTION IF EXISTS "a_total"`, dropSum, dropState},
+			down: []string{createState, createSum, `CREATE FUNCTION "a_total"() RETURNS float8 LANGUAGE sql VOLATILE BEGIN ATOMIC SELECT sumsq(x) FROM t; END`},
+		},
+		{
+			name: "a state function that calls another new aggregate", held: aggregateTable,
+			declared: aggregateTable + "CREATE AGGREGATE outer_sum(float8) (SFUNC = step, STYPE = float8);\n" +
+				"CREATE FUNCTION step(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT sumsq(x) FROM t)';\n" +
+				aggregateSum + aggregateState + "CREATE VIEW v AS SELECT outer_sum(x) AS s FROM t;",
+			up: []string{createState, createSum, `CREATE FUNCTION "step"(float8, float8) RETURNS float8 AS $$`, `CREATE AGGREGATE "outer_sum"(float8) (`, createView},
+			down: []string{`DROP VIEW IF EXISTS "v" CASCADE`, `DROP AGGREGATE IF EXISTS "outer_sum"(float8)`, dropSum,
+				dropState, `DROP FUNCTION IF EXISTS "step"(float8, float8)`},
+		},
+		{
+			name: "a state function that reads a view", held: aggregateTable,
+			declared: aggregateTable + "CREATE VIEW factors AS SELECT x FROM t;\nCREATE VIEW a_reader AS SELECT sumsq(x) AS s FROM t;\n" +
+				"CREATE FUNCTION sf(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT max(x) FROM factors)';\n" + aggregateSum,
+			up:   []string{`CREATE VIEW "factors" AS`, createState, createSum, `CREATE VIEW "a_reader" AS`},
+			down: []string{`DROP VIEW IF EXISTS "a_reader" CASCADE`, `DROP VIEW IF EXISTS "factors" CASCADE`, dropSum, dropState},
+		},
+		{
+			name: "a table whose default calls a function that calls it", held: aggregateTable,
+			declared: aggregateTable + "CREATE TABLE d (x float8 DEFAULT total());\n" + aggregateFunction + aggregateSum + aggregateState,
+			up:       []string{createState, createSum, createFunction, `CREATE TABLE "d" (`},
+			down:     []string{dropSum, `DROP TABLE IF EXISTS "d" CASCADE`, dropState, `DROP FUNCTION IF EXISTS "total"()`},
+		},
+		{
+			name: "a function in place of an aggregate of its name", held: aggregateSum + aggregateState,
+			declared: aggregateState + "CREATE FUNCTION sumsq(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';",
+			up:       []string{dropSum, `CREATE FUNCTION "sumsq"(float8) RETURNS float8 AS $$`},
+			down:     []string{`DROP FUNCTION IF EXISTS "sumsq"(float8)`, createSum},
+		},
+		{
+			name: "an argument that gains a name, which the server gives in place and does not take back", held: aggregateState + aggregateSum,
+			declared: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8, INITCOND = '0');",
+			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
+			down:     []string{`DROP AGGREGATE "sumsq"(float8)`, grantSum},
+		},
+		{
+			name: "another option of an aggregate whose argument name the document leaves out", held: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8);",
+			declared: aggregateState + "CREATE AGGREGATE sumsq(IN float8) (SFUNC = sf, STYPE = float8, INITCOND = '1');",
+			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
+			down:     []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
 		},
 		{
 			name: "a state function that reads a table the plan creates",
@@ -203,4 +250,16 @@ func TestRender_AggregateFollowsItsSchema(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(heads(statements), qt.DeepEquals, []string{`CREATE SCHEMA IF NOT EXISTS "app"`, `CREATE AGGREGATE "app"."total"(int) (`})
+}
+
+// A view that stays calls the aggregate by its definition, so the server drops
+// neither it nor the function that takes its name's place.
+func TestPlan_AFunctionInPlaceOfAnAggregateAViewReads_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	_, _, _, err := aggregatePlan(c, aggregateTable+aggregateState+aggregateSum+aggregateView,
+		aggregateTable+aggregateState+aggregateView+"CREATE FUNCTION sumsq(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';")
+
+	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
+	c.Assert(err, qt.ErrorMatches, `.*cannot release aggregate sumsq ahead of creating function sumsq while the old object has dependent operations; make the change in two migrations.*`)
 }

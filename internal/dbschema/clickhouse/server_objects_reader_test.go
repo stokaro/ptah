@@ -157,6 +157,7 @@ func TestReaderReadSchema_ReadsNamedCollectionsWithoutTheirValues(t *testing.T) 
 	c.Assert(found, qt.IsTrue)
 	c.Assert(held.Value.Equal(&chcollection.Observed{Items: []chcollection.Held{{Key: "host"}, {Key: "password", Overridable: new(false)}}}), qt.IsTrue)
 	c.Assert(schema.FeatureObjects.Has(chcollection.Ref("from_file")), qt.IsFalse)
+	c.Assert(schema.UnmodeledObjects, qt.HasLen, 0)
 	c.Assert(schema.FeatureCoverage.Lookup(chcollection.Kind, chcollection.Ref("from_file")).Reason, qt.Contains, "a configuration file of the server defines this named collection")
 	c.Assert(schema.FeatureCoverage.Lookup(chcollection.Kind, chcollection.Ref("missing")).State, qt.Equals, schemaext.Complete)
 	for _, statement := range sent {
@@ -200,7 +201,7 @@ func TestReaderReadSchema_ReadsNamedCollectionsOfAnOlderRelease(t *testing.T) {
 	schema, sent := readServerObjects(c, serverObjects{
 		columns: []string{"name", "collection"}, unchecked: &clickhousedriver.Exception{Code: 62, Name: "SYNTAX_ERROR"},
 		collections: func(salt string) [][]driver.Value {
-			return [][]driver.Value{{"db", "SQL", "", []string{"host"}, []string{saltedDigestOf(salt, "h")}}}
+			return [][]driver.Value{{"db", "", "", []string{"host"}, []string{saltedDigestOf(salt, "h")}}}
 		},
 	})
 
@@ -208,6 +209,10 @@ func TestReaderReadSchema_ReadsNamedCollectionsOfAnOlderRelease(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(held.Value.Equal(&chcollection.Observed{Items: []chcollection.Held{{Key: "host"}}, Flagless: true}), qt.IsTrue)
 	c.Assert(strings.Join(sent, "\n"), qt.Not(qt.Contains), "toString(source)")
+	c.Assert(schema.UnmodeledObjects, qt.HasLen, 1)
+	c.Assert(schema.UnmodeledObjects[0].Name, qt.Equals, "db")
+	c.Assert(schema.UnmodeledObjects[0].PropertyOf, qt.Equals, "named_collection")
+	c.Assert(schema.UnmodeledObjects[0].Reason, qt.Contains, "a configuration file of the server defines it")
 	c.Assert(schema.FeatureCoverage.Lookup(chcollection.Kind, chcollection.Ref("missing")).State, qt.Equals, schemaext.Complete)
 }
 

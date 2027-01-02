@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/planrefusal"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemacompare"
+	"ptah.run/internal/serverwide"
 	"ptah.run/internal/tableref"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrator"
@@ -218,7 +219,8 @@ func RehearsePlanStatements(
 		Desired:  desired,
 		Include:  opts.Include,
 		Exclude:  opts.Exclude,
-		baseline: dev.baseline,
+		baseline: dev.baseline.WithRun(serverwide.Of(conn.Info().Dialect, statements)),
+		target:   current,
 		naming:   naming,
 	})
 	if err != nil {

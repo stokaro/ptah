@@ -1,6 +1,7 @@
 package schemaext
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -148,6 +149,10 @@ func combineDeclaration(held, declared Object) (Object, error) {
 		return Object{}, fmt.Errorf("%w: declaration clone loses composition for %s", ErrInvalidValue, held.Ref)
 	}
 	combined, err := composer.ComposeDeclaration(right.Value)
+	if errors.Is(err, ErrDuplicate) {
+		// The value does not know which object it declares.
+		return Object{}, fmt.Errorf("%w of %s", err, declared.Ref)
+	}
 	if err != nil {
 		return Object{}, err
 	}

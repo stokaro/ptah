@@ -35,7 +35,9 @@ var model = serverobject.Model[*Desired, *Observed]{Kind: kind, ValidateDesired:
 // server hides, and a declared OVERRIDABLE flag it does not show, as undecided, or
 // with the change of the collection's other keys.
 // A declaration that names a variable states no value, so nothing is left to
-// compare.
+// compare. Where the other side is a declaration as well, as in a comparison of
+// two schema files, the two are compared by what they state: the same value, or
+// the same variable.
 type CompareService struct{}
 
 // CompareObjects returns one change for each declared collection that differs,
@@ -118,7 +120,10 @@ func compareItems(declared *Desired, held *Observed) (change *Change, unread str
 		}
 		current := held.Items[index]
 		same, known := true, item.declared.IsZero()
-		if !known && current.matches != nil {
+		switch {
+		case current.stated != nil:
+			same, known = item.statesValueOf(*current.stated), true
+		case !known && current.matches != nil:
 			same, known = current.matches(item.declared.Reveal())
 		}
 		if !known {

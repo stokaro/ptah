@@ -604,7 +604,7 @@ func (r *Reader) readDatabase(
 		return nil, err
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, partitioned...)
-	if err := claimSecondaryEngine(account, schema); err != nil {
+	if err := r.recordSecondaryClauses(ctx, account, definitions, schema); err != nil {
 		return nil, err
 	}
 	schema.UnmodeledObjects = append(schema.UnmodeledObjects, tableCatalog.storageNotes...)

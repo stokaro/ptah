@@ -2,14 +2,18 @@ package postgres
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/deporder"
+	"ptah.run/internal/planner/featurehost"
+	"ptah.run/internal/tableref"
 )
 
 // ResolvesBodyAtCreate reports whether the PostgreSQL family resolves the
@@ -248,12 +252,9 @@ func (p *Planner) refuseRecreatedFunctionInUse(diff *difftypes.SchemaDiff) error
 // tableCreations are the tables the table phase creates, in dependency order,
 // and the existing tables gaining columns: their column defaults are added
 // before the view-likes too, so a routine one calls has to come first as well.
-// A routine an owner declares joins them, since the plan creates it right after
-// the tables; see [deporder.OwnedRoutineCreations].
 func tableCreations(diff *difftypes.SchemaDiff) []deporder.TableCreation {
 	creations := diff.TablesAdded.Qualified(diff.DeclaredUserTypes, DialectName).InDependencyOrder()
-	owned := deporder.OwnedRoutineCreations(schemaext.DefinedRoutines(diff.Features.DesiredObjects))
-	tables := make([]deporder.TableCreation, 0, len(creations)+len(diff.TablesModified)+len(owned))
+	tables := make([]deporder.TableCreation, 0, len(creations)+len(diff.TablesModified))
 	for _, creation := range creations {
 		tables = append(tables, deporder.TableCreation{
 			Name:        creation.Name,
@@ -270,5 +271,36 @@ func tableCreations(diff *difftypes.SchemaDiff) []deporder.TableCreation {
 			Existing:    true,
 		})
 	}
-	return append(tables, owned...)
+	return tables
+}
+
+// placeCreatedRoutines gives a routine an owner creates a place of its own where
+// the creation window does not serve it: after a routine it calls that waits for
+// a view, or ahead of a routine a new table calls that calls it in turn. result
+// is the whole common sequence.
+func placeCreatedRoutines(result []ast.Node, diff *difftypes.SchemaDiff, windows *featurehost.Windows, semantics identifier.Semantics) error {
+	created, err := schemaext.CreatedRoutines(diff.FeatureChanges)
+	if err != nil {
+		return err
+	}
+	for _, defined := range created {
+		calls := strings.Join(append(slices.Clone(defined.Calls), ""), "();")
+		name := tableref.CanonicalExact(defined.ID.Schema.Source, defined.ID.Name.Source)
+		at := windows.Creation
+		for i, node := range slices.Backward(result[:windows.Creation]) {
+			if function, ok := node.(*ast.CreateFunctionNode); ok && ResolvesBodyAtCreate(schemamodel.Function{Language: function.Language}) &&
+				deporder.ReferencesRelation(function.Body+" "+function.Parameters, name, semantics) {
+				at = i
+			}
+		}
+		for i, node := range result[windows.Creation:] {
+			if function, ok := node.(*ast.CreateFunctionNode); ok && deporder.ReferencesRelation(calls, function.Name, semantics) {
+				at = windows.Creation + i + 1
+			}
+		}
+		if at != windows.Creation {
+			windows.Objects = append(windows.Objects, featurehost.ObjectWindow{Subject: defined.ID, At: at})
+		}
+	}
+	return nil
 }

@@ -1053,8 +1053,8 @@ const inlinePartitionsKeyCarried = "the key names what Ptah's model holds, which
 // secondaryEngineKeyCarried is why the secondary engine key is carried on
 // every measured line: the run named there predates it.
 const secondaryEngineKeyCarried = "this run predates the key. Measured separately: `CREATE TABLE t (id int NOT NULL PRIMARY KEY, " +
-	"n int NOT SECONDARY) SECONDARY_ENGINE=RAPID` is accepted on MySQL 8.0.17, 8.4.13 and 26.10.0, and is error 1064 on " +
-	"MySQL 8.0.13, MariaDB 10.11.20 and MariaDB 12.3.3; no other engine has either clause"
+	"n int NOT SECONDARY) SECONDARY_ENGINE=RAPID` is accepted on MySQL 8.0.16, 8.4.13 and 26.10.0, and is error 1064 on " +
+	"MySQL 8.0.15, MariaDB 10.11.20 and MariaDB 12.3.3; no other engine has either clause"
 
 // userAggregatesKeyCarried is why the user aggregates key is carried on every
 // measured line: the run named there predates it.

@@ -151,7 +151,7 @@ func TestAC102_ValidStatementsThatMeetAParserGapStayGreen(t *testing.T) {
 		dialect   string
 		statement string
 	}{
-		{dialect: "postgres", statement: "DROP AGGREGATE a(int);"},
+		{dialect: "postgres", statement: "ALTER AGGREGATE a(int) RENAME TO b;"},
 		{dialect: "postgres", statement: "CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq);"},
 		{dialect: "postgres", statement: "CREATE TABLE t3 (LIKE t INCLUDING ALL);"},
 		{dialect: "mysql", statement: "ALTER TABLE t ENGINE=InnoDB;"},

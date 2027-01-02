@@ -59,6 +59,15 @@ func (v *Change) CreatedRoutine(subject objectidentity.ID) (schemaext.DefinedRou
 	return created, true
 }
 
+// RemovedRoutine reports the aggregate a change drops for good; see
+// [schemaext.RoutineRemover].
+func (v *Change) RemovedRoutine(subject objectidentity.ID) (schemaext.DefinedRoutine, bool) {
+	if !v.RemovesState() || v.Before == nil {
+		return schemaext.DefinedRoutine{}, false
+	}
+	return v.Before.DefinedRoutine(subject), true
+}
+
 // ValidateChange requires an operand, valid operands over the same argument
 // types, and both of them for a recreation.
 func ValidateChange(v *Change) error {
@@ -167,7 +176,7 @@ func argumentNames(arguments string) []string {
 	list := ParseArguments(arguments)
 	var names []string
 	for _, argument := range slices.Concat(list.Direct, list.Aggregated) {
-		names = append(names, argumentName(argument.Name))
+		names = append(names, argument.StoredName())
 	}
 	return names
 }
@@ -204,6 +213,40 @@ func addsArgumentName(declared, held string) bool {
 		}
 	}
 	return false
+}
+
+// takesArgumentName reports whether declared leaves out or changes a name an
+// argument of held has, which CREATE OR REPLACE AGGREGATE refuses.
+func takesArgumentName(declared, held string) bool {
+	wanted, current := argumentNames(declared), argumentNames(held)
+	for i := range min(len(wanted), len(current)) {
+		if current[i] != "" && wanted[i] != current[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// withHeldNames is the argument list declared with the name held gives each
+// argument that declared leaves without one. A declaration without a name leaves
+// it to the database, and a replacement has to state the name the database
+// holds.
+func withHeldNames(declared, held string) string {
+	if !takesArgumentName(declared, held) {
+		return declared
+	}
+	wanted, current := ParseArguments(declared), ParseArguments(held)
+	if len(wanted.Direct) != len(current.Direct) || len(wanted.Aggregated) != len(current.Aggregated) {
+		return declared
+	}
+	for _, pair := range [][2][]Argument{{wanted.Direct, current.Direct}, {wanted.Aggregated, current.Aggregated}} {
+		for i := range pair[0] {
+			if pair[0][i].Name == "" {
+				pair[0][i].Name = pair[1][i].Name
+			}
+		}
+	}
+	return wanted.String()
 }
 
 // sameType reports whether two spellings name one type: `float8` and `double
@@ -322,6 +365,7 @@ func Codecs() []schemaext.Codec {
 		}.Codec(),
 		changeCodec(),
 		operationCodec(),
+		dropCommandCodec(),
 	}
 }
 

@@ -992,6 +992,55 @@ type SchemaObjects struct{}
 	assertFileBytes(c, output, outputData)
 }
 
+// The objects of a ClickHouse server and a PostgreSQL aggregate export and read
+// back. A value an annotation states for a named collection is not in the
+// document, and the export says so.
+func TestExport_HappyPath_ObjectsOfFeatureOwners(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	output := filepath.Join(root, "schema.hcl")
+	c.Assert(os.WriteFile(filepath.Join(root, "model.go"), []byte(`package models
+
+//ptah:schema:role name="analyst"
+//ptah:schema:settingsprofile name="limits" settings="max_threads = 8 MAX 9 CONST, log_comment = 'x'" to="analyst"
+//ptah:schema:namedcollection name="orders" items="host = 'db.internal', password = $PTAH_SECRET_ORDERS"
+//ptah:schema:aggregate name="total" params="x int" state_func="int4pl" state_type="int"
+type SchemaObjects struct{}
+`), 0o600), qt.IsNil)
+
+	result, err := goannotationexport.Export(t.Context(), goannotationexport.Options{HCL: builtintest.Runtime().HCL(),
+		Annotations: builtintest.Annotations(), RootDir: root, OutputPath: output})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.Diagnostics, qt.HasLen, 1)
+	c.Assert(result.Diagnostics[0].Message, qt.Equals,
+		"a secret the annotation states is not written; the exported schema reads it from the environment variable PTAH_SECRET_COLLECTION_ORDERS_HOST")
+	data, err := os.ReadFile(output)
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(data), qt.Not(qt.Contains), "db.internal")
+	for _, block := range []string{`settings_profile "limits" {`, `named_collection "orders" {`, `aggregate "total" {`} {
+		c.Assert(string(data), qt.Contains, block)
+	}
+}
+
+// A cleanup would delete the one place that holds the value of a named
+// collection.
+func TestExport_FailurePath_StatedSecretRefusesCleanup(t *testing.T) {
+	c := qt.New(t)
+	root := t.TempDir()
+	source := filepath.Join(root, "model.go")
+	sourceData := []byte("package models\n\n//ptah:schema:namedcollection name=\"orders\" items=\"password = 'hunter2'\"\ntype SchemaObjects struct{}\n")
+	c.Assert(os.WriteFile(source, sourceData, 0o600), qt.IsNil)
+
+	_, err := goannotationexport.Export(t.Context(), goannotationexport.Options{HCL: builtintest.Runtime().HCL(),
+		Annotations: builtintest.Annotations(), RootDir: root, OutputPath: filepath.Join(root, "schema.hcl"), Cleanup: true})
+
+	c.Assert(err, qt.ErrorIs, goannotationexport.ErrLossyCleanup)
+	c.Assert(err.Error(), qt.Contains, "PTAH_SECRET_COLLECTION_ORDERS_PASSWORD")
+	c.Assert(err.Error(), qt.Not(qt.Contains), "hunter2")
+	assertFileBytes(c, source, sourceData)
+}
+
 func TestExport_HappyPath_OpaqueSQLWarningDoesNotDuplicateRendererDiagnostic(t *testing.T) {
 	c := qt.New(t)
 	root := t.TempDir()

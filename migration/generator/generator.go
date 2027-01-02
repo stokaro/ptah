@@ -487,6 +487,7 @@ func PlanMigration(ctx context.Context, opts GenerateMigrationOptions) (*Migrati
 	// the statements this plan writes.
 	states, err := migrationstate.Read(ctx, conn, desired, migrationstate.Request{
 		Targets:              opts.Runtime,
+		ServerObjects:        opts.Runtime.Codecs().ServerObjectKinds(),
 		Selections:           selectionsOf(opts.Runtime),
 		Schemas:              opts.Schemas,
 		RevisionTables:       opts.RevisionTables,

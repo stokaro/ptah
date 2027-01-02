@@ -955,12 +955,14 @@ render create a routine whose signature names such a type after the type, as
 they do for an enum.
 
 `schemaext.RoutineDefiner` is a value whose object defines a routine a query
-calls by name, such as a PostgreSQL aggregate, and `schemaext.RoutineCreator` is
-a change that creates one. Each answers with a `schemaext.DefinedRoutine`: the
-routine's identity under `objectidentity.KindFunction`, a label, and the
-functions its definition calls. `schemaext.DefinedRoutines` and
-`schemaext.CreatedRoutines` collect the answers. A plan and a whole-schema render
-create the routine after those functions and before the functions that call it.
+calls by name, such as a PostgreSQL aggregate. `schemaext.RoutineCreator` is a
+change that creates one, and `schemaext.RoutineRemover` a change that drops one.
+Each answers with a `schemaext.DefinedRoutine`: the routine's identity under
+`objectidentity.KindFunction`, a label, and the routines and the types its
+definition names. `schemaext.DefinedRoutines`, `schemaext.CreatedRoutines` and
+`schemaext.RemovedRoutines` collect the answers. A plan and a whole-schema render
+create the routine after those it calls and before the functions and views that
+call it. A plan drops it in the opposite order.
 `catalog.Database.RoutineUses` holds the calls a read found, one
 `catalog.RoutineUse` for each. A comparison keeps a function that such a routine
 calls, and `difftypes.FunctionDiff.CalledBy` names the caller of a changed one.
@@ -2599,6 +2601,13 @@ the run that executes a plan of the same schema. `schemaext.ServerObject` is a
 declared value of an object that belongs to the whole server, which a dev database
 cannot hold a copy of. `Registry.ServerObjectKinds` lists those kinds, each with the
 words its statements use, which tell whether a saved plan writes the kind.
+`schemaext.RoleNamer` is a value that names roles, such as a settings profile or a row
+policy, and a read describes a role that such a value names.
+
+`chcollection.Command`, `chprofile.Command` and `pgaggregate.DropCommand` are the
+`ALTER` and `DROP` statements of a migration file. Lint reads the change each makes. They
+hold no state of the object and no value, a schema file refuses them, and no target
+renders them.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and

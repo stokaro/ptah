@@ -24,17 +24,20 @@ const (
 	createPattern  = "create-aggregate"
 	replacePattern = "create-or-replace-aggregate"
 	commentPattern = "comment-aggregate"
+	dropPattern    = "drop-aggregate"
 )
 
 // SQL reads CREATE [OR REPLACE] AGGREGATE and COMMENT ON AGGREGATE. A later
 // CREATE OR REPLACE of a declared aggregate takes its place and keeps its
-// comment, as the server's does.
+// comment, as the server's does. DROP AGGREGATE is read as the command of a
+// migration, which no schema file declares an aggregate with.
 func SQL() sqlext.Extension {
 	return sqlext.Extension{Owner: pgaggregate.Owner, Targets: pgaggregate.Targets(), Kinds: []schemaext.Kind{pgaggregate.Kind},
 		Patterns: []sqlext.Pattern{
 			{Name: createPattern, Site: sqlext.Statement, Words: []string{"CREATE", "AGGREGATE"}},
 			{Name: replacePattern, Site: sqlext.Statement, Words: []string{"CREATE", "OR", "REPLACE", "AGGREGATE"}},
 			{Name: commentPattern, Site: sqlext.Statement, Words: []string{"COMMENT", "ON", "AGGREGATE"}},
+			{Name: dropPattern, Site: sqlext.Statement, Words: []string{"DROP", "AGGREGATE"}},
 		},
 		Parser:   statements{},
 		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return complete() },
@@ -62,9 +65,12 @@ func (statements) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.
 		statement := newStatement(request.Target, claim)
 		var value sqlext.Value
 		var err error
-		if claim.Pattern == commentPattern {
+		switch claim.Pattern {
+		case commentPattern:
 			value, err = statement.comment(known)
-		} else {
+		case dropPattern:
+			value, err = statement.drop()
+		default:
 			value, err = statement.create(claim.Pattern, known)
 		}
 		if err != nil {
@@ -462,4 +468,37 @@ func (s *statement) comment(known map[objectidentity.Key]schemaext.Object) (sqle
 	held.Value = commented
 	operation := &pgaggregate.Operation{Action: pgaggregate.SetComment, Schema: schema, Name: name, Aggregate: *commented}
 	return sqlext.Value{Statement: operation, Replaces: []schemaext.Object{held}}, nil
+}
+
+// drop reads DROP AGGREGATE [IF EXISTS] name (arguments) [CASCADE | RESTRICT]
+// of one aggregate.
+func (s *statement) drop() (sqlext.Value, error) {
+	s.skipWords(2)
+	if token := s.current(); token.MatchIdentifierValue("IF") {
+		s.skipWords(1)
+		if token := s.current(); !token.MatchIdentifierValue("EXISTS") {
+			return sqlext.Value{}, s.errorf("expected EXISTS after DROP AGGREGATE IF")
+		}
+		s.skipWords(1)
+	}
+	schema, name, err := s.name()
+	if err != nil {
+		return sqlext.Value{}, err
+	}
+	elements, err := s.group("argument list")
+	if err != nil {
+		return sqlext.Value{}, err
+	}
+	arguments, err := s.argumentsOnPath(s.argumentList(elements))
+	if err != nil {
+		return sqlext.Value{}, ptaherr.At(s.offset, err)
+	}
+	if token := s.current(); token.MatchIdentifierValue("CASCADE") || token.MatchIdentifierValue("RESTRICT") {
+		s.pos++
+	}
+	if s.current().Type != lexer.TokenEOF {
+		return sqlext.Value{}, s.errorf("unexpected %q after DROP AGGREGATE %s", s.current().Value, name)
+	}
+	return sqlext.Value{Statement: &pgaggregate.DropCommand{Schema: schema, Name: name, Arguments: arguments},
+		UnmodeledReason: "DROP AGGREGATE is a migration operation; a schema file leaves the aggregate out"}, nil
 }

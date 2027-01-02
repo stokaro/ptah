@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/core/annotation"
 	"ptah.run/core/hclext"
+	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/yamlext"
@@ -181,7 +182,8 @@ func (collectionBlocks) EncodeHCL(ctx context.Context, request hclext.EncodeRequ
 			return hclext.EncodeResult{}, err
 		}
 		name := object.Ref.Name.Source
-		block := hclext.EncodedBlock{Type: collectionBlock, Placement: hclext.AfterTables, SchemaRole: hclext.SchemaAddress, Name: name, Object: object.Ref, Path: "named_collections." + name}
+		block := hclext.EncodedBlock{Type: collectionBlock, Placement: hclext.AfterTables, SchemaRole: hclext.SchemaAddress, Name: name, Object: object.Ref,
+			Targets: []string{platform.ClickHouse}, Path: "named_collections." + name}
 		for _, item := range declared.Items {
 			child := hclext.EncodedChild{Type: itemBlock, Name: item.Key, Attributes: []hclext.EncodedAttribute{
 				{Name: "value", Value: hclext.Value{Kind: hclext.String, Text: "$" + chcollection.VariableOf(name, item)}}}}
