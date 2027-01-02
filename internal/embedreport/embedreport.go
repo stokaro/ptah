@@ -430,6 +430,49 @@ func ReadStatus(
 	return StatusOf(run, mode), nil
 }
 
+// Event is one entry of a run's audit trail.
+//
+// It carries the counts at that moment and no token numbers, which the run alone
+// keeps.
+type Event struct {
+	// Sequence is the entry's place in the trail, from 1.
+	Sequence     int64  `json:"sequence"`
+	At           string `json:"at"`
+	Kind         string `json:"kind"`
+	Actor        string `json:"actor,omitempty"`
+	FencingToken int64  `json:"fencing_token"`
+	// FromPhase is present on a transition, and ToPhase is the phase after the
+	// event.
+	FromPhase        string `json:"from_phase,omitempty"`
+	ToPhase          string `json:"to_phase,omitempty"`
+	Detail           string `json:"detail,omitempty"`
+	RowsScanned      int64  `json:"rows_scanned"`
+	RowsEmbedded     int64  `json:"rows_embedded"`
+	RowsSkipped      int64  `json:"rows_skipped"`
+	RowsDeleted      int64  `json:"rows_deleted"`
+	BatchesCommitted int64  `json:"batches_committed"`
+}
+
+// ReadEvents reads the newest entries of a run's audit trail, oldest first.
+func ReadEvents(ctx context.Context, store embedstore.Store, runID string, newest int) ([]Event, error) {
+	stored, err := store.Events(ctx, runID, newest)
+	if err != nil {
+		return nil, err
+	}
+	events := make([]Event, 0, len(stored))
+	for _, event := range stored {
+		events = append(events, Event{
+			Sequence: event.Sequence, At: event.At.UTC().Format(timeLayout), Kind: string(event.Kind),
+			Actor: event.Actor, FencingToken: event.FencingToken,
+			FromPhase: string(event.FromPhase), ToPhase: string(event.ToPhase), Detail: event.Detail,
+			RowsScanned: event.Counts.RowsScanned, RowsEmbedded: event.Counts.RowsEmbedded,
+			RowsSkipped: event.Counts.RowsSkipped, RowsDeleted: event.Counts.RowsDeleted,
+			BatchesCommitted: event.Counts.BatchesCommitted,
+		})
+	}
+	return events, nil
+}
+
 // StatusOf renders a stored run under the mode its specification declares.
 func StatusOf(run embedrun.Run, mode embedcatchup.Mode) Status {
 	status := Status{

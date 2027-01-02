@@ -236,7 +236,7 @@ func scanEvent(source row) (embedrun.Event, error) {
 	var event embedrun.Event
 	var kind, from, to string
 	if err := source.Scan(
-		&event.RunID, &kind, &event.At, &event.Actor, &event.FencingToken,
+		&event.Sequence, &event.RunID, &kind, &event.At, &event.Actor, &event.FencingToken,
 		&from, &to, &event.Detail,
 		&event.Counts.RowsScanned, &event.Counts.RowsEmbedded, &event.Counts.RowsSkipped,
 		&event.Counts.RowsDeleted, &event.Counts.BatchesCommitted); err != nil {

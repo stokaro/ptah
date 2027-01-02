@@ -433,6 +433,7 @@ and detail for a failure.
 | Flag | Meaning |
 | --- | --- |
 | `--format` | `text` or `json` |
+| `--events` | Newest audit events to show, 20 by default. `0` shows none |
 | `--require-ready` | Return 1 unless the generation is verified and ready to cut over |
 
 The JSON report includes the build platform, Ptah version and policy digest.
@@ -444,6 +445,10 @@ checkpoint and the run counts any token usage the provider reported.
 The verification, cutover plan and approval references identify the
 measurement, plan and approval by digest. An absent approval leaves its
 reference empty.
+
+The report ends with the run's [audit
+trail](../run-status-and-findings/#the-audit-trail). JSON has the same entries in
+`events`.
 
 `active_pointer` identifies the generation serving the target now.
 `rollback_eligible` checks the previous generation against the maintenance

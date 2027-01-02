@@ -258,7 +258,7 @@ func (e *Engine) recordWalkEnd(
 		// healthy takeover surfaced as a failed backfill naming a bookkeeping
 		// call, which is neither what happened nor something an operator can
 		// act on.
-		return e.reload(ctx, run.ID, ErrFenced)
+		return e.refused(ctx, run.ID, run.FencingToken)
 	}
 	if err != nil {
 		return run, fmt.Errorf("record the end of the walk: %w", err)
@@ -466,7 +466,7 @@ func (e *Engine) commitProgress(
 		if errors.Is(err, embedstore.ErrConflict) {
 			// Another worker holds the run. This one's transaction did not
 			// land, and what it must not do is keep going.
-			return e.reload(ctx, run.ID, ErrFenced)
+			return e.refused(ctx, run.ID, token)
 		}
 		// The vectors and the checkpoint were one transaction, so neither
 		// landed. The in-memory run has already advanced past them, which is
@@ -485,7 +485,7 @@ func (e *Engine) commitProgress(
 	// one entry that says it did.
 	if err := e.Store.AppendEvent(context.WithoutCancel(ctx),
 		embedrun.NewEvent(&run, embedrun.EventCheckpoint, e.Worker, "")); err != nil {
-		return run, fmt.Errorf("append event: %w", err)
+		return run, fmt.Errorf("the batch is committed, and its audit event was not written: %w", err)
 	}
 	return run, nil
 }
@@ -621,7 +621,7 @@ func (e *Engine) failAfter(
 		return run, errors.Join(cause, fmt.Errorf("reload run %s: %w", run.ID, err))
 	}
 	if err := stored.Fail(token, class, cause.Error()); err != nil {
-		return stored, errors.Join(cause, err)
+		return stored, errors.Join(cause, err, e.recordRefusal(recording, stored, token))
 	}
 	stored.AddUsage(spent)
 	stored.UpdatedAt = time.Now()
@@ -630,7 +630,7 @@ func (e *Engine) failAfter(
 	}
 	if err := e.Store.AppendEvent(recording,
 		embedrun.NewEvent(&stored, embedrun.EventFailed, e.Worker, cause.Error())); err != nil {
-		return stored, errors.Join(cause, err)
+		return stored, errors.Join(cause, fmt.Errorf("the failure is recorded on the run, and its audit event was not written: %w", err))
 	}
 	return stored, fmt.Errorf("%s: %w", class, cause)
 }
@@ -651,6 +651,29 @@ func (e *Engine) abort(
 		return stored, errors.Join(cause, fmt.Errorf("count the tokens spent: %w", err))
 	}
 	return stored, cause
+}
+
+// refused answers a worker whose write the store did not accept, and records
+// that it was turned away.
+func (e *Engine) refused(ctx context.Context, runID string, token int64) (embedrun.Run, error) {
+	stored, cause := e.reload(ctx, runID, ErrFenced)
+	return stored, errors.Join(cause, e.recordRefusal(ctx, stored, token))
+}
+
+// recordRefusal writes the evidence that two workers believed they held one run:
+// the token this one offered, and the one the run is at. It writes nothing when
+// no later claim is the reason.
+func (e *Engine) recordRefusal(ctx context.Context, stored embedrun.Run, token int64) error {
+	if stored.FencingToken <= token {
+		return nil
+	}
+	event := embedrun.NewEvent(&stored, embedrun.EventFenced, e.Worker, fmt.Sprintf(
+		"a write under fencing token %d was refused, because the run is at %d", token, stored.FencingToken))
+	event.FencingToken = token
+	if err := e.Store.AppendEvent(context.WithoutCancel(ctx), event); err != nil {
+		return fmt.Errorf("the refusal of this worker was not written to the audit trail: %w", err)
+	}
+	return nil
 }
 
 // reload returns what the store holds, with the reason the loop stopped.

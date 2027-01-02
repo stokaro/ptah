@@ -143,7 +143,7 @@ func eventRecord(event embedrun.Event) *protocol.EmbeddingEvent {
 func eventOf(record *protocol.EmbeddingEvent) embedrun.Event {
 	counts := record.GetCounts()
 	return embedrun.Event{
-		RunID: record.GetRunId(), Kind: embedrun.EventKind(record.GetKind()), At: instant(record.GetAt()), Actor: record.GetActor(),
+		RunID: record.GetRunId(), Sequence: record.GetSequence(), Kind: embedrun.EventKind(record.GetKind()), At: instant(record.GetAt()), Actor: record.GetActor(),
 		FencingToken: record.GetFencingToken(), FromPhase: embedrun.Phase(record.GetFromPhase()), ToPhase: embedrun.Phase(record.GetToPhase()),
 		Detail: record.GetDetail(),
 		Counts: embedrun.Progress{

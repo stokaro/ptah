@@ -156,6 +156,9 @@ type Pointer struct {
 type CutoverMove struct {
 	CutOverAt               time.Time
 	PreviousMaintainedUntil time.Time
+	// Runs are the runs whose phase the move recorded: the run that authorized
+	// a cutover, or the runs a rollback displaced.
+	Runs []embedrun.Transition
 }
 
 // QualifiedName names a target the way a diagnostic should say it.
@@ -270,8 +273,10 @@ type Store interface {
 
 	// AppendEvent records what happened.
 	AppendEvent(ctx context.Context, event embedrun.Event) error
-	// Events reads a run's history in order.
-	Events(ctx context.Context, runID string) ([]embedrun.Event, error)
+	// Events reads the newest events of a run's history, oldest first. A
+	// backfill writes one event per batch, so a caller that shows the history
+	// bounds it; zero reads all of it.
+	Events(ctx context.Context, runID string, newest int) ([]embedrun.Event, error)
 
 	// Pointer reads which generation a target's queries currently read.
 	Pointer(ctx context.Context, targetSchema, targetTable string) (Pointer, error)
@@ -308,9 +313,10 @@ type Store interface {
 	// followed by a failed run update. The store samples the move time after it
 	// holds the lifecycle locks, rechecks both the exact maintenance deadline and
 	// eligibilityNotAfter, records that sampled time on the pointer, and returns
-	// it. A zero eligibilityNotAfter means the policy has no independent expiry.
+	// it with the runs it moved. A zero eligibilityNotAfter means the policy has
+	// no independent expiry.
 	MovePointerWithRollback(
 		ctx context.Context, pointer Pointer, expectedActive string,
 		expectedMaintainedUntil, eligibilityNotAfter time.Time,
-	) (time.Time, error)
+	) (CutoverMove, error)
 }

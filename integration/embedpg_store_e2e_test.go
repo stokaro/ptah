@@ -1224,12 +1224,12 @@ func assertRollbackIsAtomicAndRevalidatesMaintenance(
 	maintainedUntil := rollbackStart.Add(time.Hour)
 	c.Assert(store.Maintain(ctx, destination, maintainedUntil), qt.IsNil)
 
-	rolledBackAt, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
+	back, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
 		TargetSchema: "public", TargetTable: "rollback_articles",
 		Active: destination, Previous: active,
 	}, active, maintainedUntil, rollbackStart.Add(30*time.Minute))
 	c.Assert(err, qt.IsNil)
-	c.Assert(rolledBackAt.Before(maintainedUntil), qt.IsTrue)
+	c.Assert(back.CutOverAt.Before(maintainedUntil), qt.IsTrue)
 	rolledBack, err := store.Run(ctx, live.ID)
 	c.Assert(err, qt.IsNil)
 	c.Assert(rolledBack.Phase, qt.Equals, embedrun.PhaseRolledBack)
@@ -1242,7 +1242,7 @@ func assertRollbackIsAtomicAndRevalidatesMaintenance(
 	c.Assert(terminal.Phase, qt.Equals, embedrun.PhaseCutOver)
 	pointer, err := store.Pointer(ctx, "public", "rollback_articles")
 	c.Assert(err, qt.IsNil)
-	c.Assert(pointer.CutOverAt, qt.Equals, rolledBackAt)
+	c.Assert(pointer.CutOverAt, qt.Equals, back.CutOverAt)
 
 	// Clear the window while holding the same lifecycle lock. The rollback is
 	// known to be waiting on that lock before the clear commits, so this proves
@@ -1328,10 +1328,10 @@ func assertBlockedRollbackExpires(
 	}
 	rollbackResult := make(chan result, 1)
 	go func() {
-		movedAt, callErr := store.MovePointerWithRollback(ctx, embedstore.Pointer{
+		move, callErr := store.MovePointerWithRollback(ctx, embedstore.Pointer{
 			TargetSchema: "public", TargetTable: table, Active: destination, Previous: active,
 		}, active, maintainedUntil, eligibilityNotAfter)
-		rollbackResult <- result{movedAt: movedAt, err: callErr}
+		rollbackResult <- result{movedAt: move.CutOverAt, err: callErr}
 	}()
 	waitForBlockedQuery(c, ctx, db, "pg_advisory_xact_lock")
 	waitUntilDatabaseTime(c, ctx, db, startedAt.Add(waitFor))
@@ -1382,7 +1382,7 @@ func assertEventTrailIsOrdered(c *qt.C, ctx context.Context, store *embedpg.Stor
 		}), qt.IsNil)
 	}
 
-	events, err := store.Events(ctx, "events")
+	events, err := store.Events(ctx, "events", 0)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.HasLen, 4)
@@ -1392,6 +1392,27 @@ func assertEventTrailIsOrdered(c *qt.C, ctx context.Context, store *embedpg.Stor
 	c.Assert(events[3].Kind, qt.Equals, embedrun.EventPaused)
 	c.Assert(events[2].Counts.RowsScanned, qt.Equals, int64(2))
 	c.Assert(events[1].At, qt.Equals, liveAt.Add(time.Minute))
+	c.Assert(events[3].Sequence, qt.Equals, int64(4))
+	newest, err := store.Events(ctx, "events", 2)
+	c.Assert(err, qt.IsNil)
+	c.Assert(detailsOfEvents(newest), qt.DeepEquals, []string{"event 2", "event 3"})
+
+	// Workers that append at once choose the same sequence. Every event lands,
+	// each with a place of its own.
+	const writers = 12
+	failures := make(chan error, writers)
+	for range writers {
+		go func() {
+			failures <- store.AppendEvent(ctx, embedrun.Event{RunID: "events", Kind: embedrun.EventFenced, At: liveAt})
+		}()
+	}
+	for range writers {
+		c.Assert(<-failures, qt.IsNil)
+	}
+	all, err := store.Events(ctx, "events", 0)
+	c.Assert(err, qt.IsNil)
+	c.Assert(all, qt.HasLen, 4+writers)
+	c.Assert(all[len(all)-1].Sequence, qt.Equals, int64(4+writers))
 }
 
 // assertAbsenceIsNotEmptiness keeps a missing row from reading as an empty one.
@@ -1405,7 +1426,7 @@ func assertAbsenceIsNotEmptiness(
 	c.Assert(err, qt.ErrorIs, embedstore.ErrNotFound)
 	_, err = store.Pointer(ctx, "public", "nothing")
 	c.Assert(err, qt.ErrorIs, embedstore.ErrNotFound)
-	_, err = store.Events(ctx, "nothing")
+	_, err = store.Events(ctx, "nothing", 0)
 	c.Assert(err, qt.ErrorIs, embedstore.ErrNotFound)
 	c.Assert(store.SaveRun(ctx, liveRun("nothing")), qt.ErrorIs, embedstore.ErrNotFound)
 	missingGeneration := liveRun("missing-generation-abandon")

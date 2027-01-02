@@ -3,6 +3,8 @@ package embedpg
 import (
 	"fmt"
 	"time"
+
+	"ptah.run/internal/embedrun"
 )
 
 // OutboxRelease is what a retirement did about the change capture on a source.
@@ -16,6 +18,8 @@ type OutboxRelease struct {
 	// its terminalized runs. It is sampled after lifecycle locks are held, so
 	// evidence reports the durable instant rather than a caller's stale clock.
 	RetiredAt time.Time
+	// Runs are the runs the retirement completed.
+	Runs []embedrun.Transition
 	// StorageGone is whether the generation's vector columns were gone before
 	// the retirement, which then destroyed no vector.
 	StorageGone bool

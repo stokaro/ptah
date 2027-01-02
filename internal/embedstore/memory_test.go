@@ -531,7 +531,7 @@ func TestMemory_TheEventTrailIsOrdered(t *testing.T) {
 		RunID: "run-1", Kind: "checkpointed", At: at.Add(time.Minute),
 	}), qt.IsNil)
 
-	events, err := store.Events(ctx, "run-1")
+	events, err := store.Events(ctx, "run-1", 0)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.HasLen, 2)
@@ -571,7 +571,7 @@ func TestMemory_AbsenceIsItsOwnAnswer(t *testing.T) {
 		{
 			name: "events for a run that does not exist",
 			call: func(ctx context.Context, s *embedstore.Memory) error {
-				_, err := s.Events(ctx, "nothing")
+				_, err := s.Events(ctx, "nothing", 0)
 				return err
 			},
 		},
@@ -633,7 +633,7 @@ func TestMemory_SatisfiesTheStoreContract(t *testing.T) {
 	run, err := store.Run(ctx, "run-1")
 	c.Assert(err, qt.IsNil)
 	c.Assert(run.ID, qt.Equals, "run-1")
-	events, err := store.Events(ctx, "run-1")
+	events, err := store.Events(ctx, "run-1", 0)
 	c.Assert(err, qt.IsNil)
 	c.Assert(events, qt.HasLen, 1)
 	pointer, err := store.Pointer(ctx, "public", "articles")
@@ -655,13 +655,13 @@ func TestMemory_AReadEventTrailDoesNotShareTheStoresSlice(t *testing.T) {
 	c.Assert(store.AppendEvent(ctx, embedrun.Event{
 		RunID: "run-1", Kind: "paused", At: at, Detail: "the provider was unreachable",
 	}), qt.IsNil)
-	events, err := store.Events(ctx, "run-1")
+	events, err := store.Events(ctx, "run-1", 0)
 	c.Assert(err, qt.IsNil)
 
 	events[0].Detail = "redacted"
 	events[0].Kind = "started"
 
-	again, err := store.Events(ctx, "run-1")
+	again, err := store.Events(ctx, "run-1", 0)
 	c.Assert(err, qt.IsNil)
 	c.Assert(again[0].Detail, qt.Equals, "the provider was unreachable")
 	c.Assert(string(again[0].Kind), qt.Equals, "paused")
@@ -1299,12 +1299,12 @@ func TestMemory_RollbackSkipsAnAbandonedDuplicateAndFencesTheLiveRun(t *testing.
 	abandonedBefore, err := store.Run(ctx, abandoned.ID)
 	c.Assert(err, qt.IsNil)
 
-	rolledBackAt, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
+	move, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
 		TargetSchema: "public", TargetTable: "articles", Active: previous.Identity,
 		Previous: active.Identity,
 	}, active.Identity, previous.MaintainedUntil, at.Add(2*time.Hour))
 	c.Assert(err, qt.IsNil)
-	c.Assert(rolledBackAt, qt.Equals, moveAt)
+	c.Assert(move.CutOverAt, qt.Equals, moveAt)
 
 	storedAbandoned, err := store.Run(ctx, abandoned.ID)
 	c.Assert(err, qt.IsNil)
@@ -1395,13 +1395,13 @@ func TestMemory_RollbackCannotOutwaitItsDeadlines(t *testing.T) {
 				Previous: destination.Identity, CutOverAt: at,
 			}, destination.Identity), qt.IsNil)
 
-			movedAt, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
+			move, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
 				TargetSchema: "public", TargetTable: "articles", Active: destination.Identity,
 				Previous: active.Identity,
 			}, active.Identity, test.maintainedUntil, test.eligibilityNotAfter)
 
 			c.Assert(err, qt.ErrorIs, embedstore.ErrConflict)
-			c.Assert(movedAt.IsZero(), qt.IsTrue)
+			c.Assert(move.CutOverAt.IsZero(), qt.IsTrue)
 			pointer, readErr := store.Pointer(ctx, "public", "articles")
 			c.Assert(readErr, qt.IsNil)
 			c.Assert(pointer.Active, qt.Equals, active.Identity)
@@ -1437,13 +1437,13 @@ func TestMemory_RollbackAcceptsTheExactDeadline(t *testing.T) {
 		Previous: destination.Identity, CutOverAt: at,
 	}, destination.Identity), qt.IsNil)
 
-	movedAt, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
+	move, err := store.MovePointerWithRollback(ctx, embedstore.Pointer{
 		TargetSchema: "public", TargetTable: "articles", Active: destination.Identity,
 		Previous: active.Identity,
 	}, active.Identity, deadline, deadline)
 
 	c.Assert(err, qt.IsNil)
-	c.Assert(movedAt, qt.Equals, deadline)
+	c.Assert(move.CutOverAt, qt.Equals, deadline)
 	pointer, err := store.Pointer(ctx, "public", "articles")
 	c.Assert(err, qt.IsNil)
 	c.Assert(pointer.Active, qt.Equals, destination.Identity)

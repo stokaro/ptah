@@ -146,7 +146,7 @@ func (b *Backend) Outbox(ctx context.Context, spec embedgen.Spec) (embedbackend.
 // EnsureRunIndex builds the index and records the run's index phase.
 func (b *Backend) EnsureRunIndex(
 	ctx context.Context, runID string, spec embedgen.Spec,
-) (embedbackend.IndexOutcome, error) {
+) (embedbackend.IndexOutcome, embedrun.Transition, error) {
 	return b.store.EnsureRunIndex(ctx, runID, spec)
 }
 
@@ -198,7 +198,7 @@ func (b *Backend) RetireGeneration(
 	if err != nil {
 		return embedbackend.Retirement{}, err
 	}
-	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt}
+	retirement := embedbackend.Retirement{RetiredAt: release.RetiredAt, Runs: release.Runs}
 	if release.StorageGone {
 		retirement.Notes = append(retirement.Notes, "the generation's vector columns were already gone, so this run destroyed no vector")
 	}

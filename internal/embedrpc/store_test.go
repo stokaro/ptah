@@ -302,7 +302,7 @@ func TestStore_EventsReadsEveryPage(t *testing.T) {
 		{RunId: "run-1", Exists: true, Events: []*protocol.EmbeddingEvent{event(3, "committed")}, Complete: true},
 	}}
 
-	events, err := backendOver(store).Store().Events(c.Context(), "run-1")
+	events, err := backendOver(store).Store().Events(c.Context(), "run-1", 0)
 
 	c.Assert(err, qt.IsNil)
 	kinds := make([]string, len(events))
@@ -329,7 +329,7 @@ func TestStore_EventsFailurePath(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			events, err := backendOver(&pagedEvents{pages: []*protocol.EmbeddingEventPage{test.page}}).Store().Events(c.Context(), "run-1")
+			events, err := backendOver(&pagedEvents{pages: []*protocol.EmbeddingEventPage{test.page}}).Store().Events(c.Context(), "run-1", 0)
 			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(events, qt.IsNil)
 		})
@@ -374,7 +374,10 @@ func TestStore_DecidesAboutOneRunOverThatRun(t *testing.T) {
 	c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.IsNil)
 	_, _, err := backend.Store().ClaimRun(c.Context(), "run-1", "worker", created.Add(time.Minute))
 	c.Assert(err, qt.IsNil)
-	c.Assert(backend.Store().ReachPhase(c.Context(), "run-1", embedrun.PhaseBackfilled), qt.IsNil)
+	change, err := backend.Store().ReachPhase(c.Context(), "run-1", embedrun.PhaseBackfilled)
+	c.Assert(err, qt.IsNil)
+	c.Assert(change.From, qt.Equals, embedrun.PhaseBackfilling)
+	c.Assert(change.Run.Phase, qt.Equals, embedrun.PhaseBackfilled)
 
 	c.Assert(store.mutations, qt.HasLen, 3)
 	for _, mutation := range store.mutations {
@@ -439,14 +442,14 @@ func TestStore_PointerMovesAnswerWhatTheEngineStored(t *testing.T) {
 	c.Assert(move.PreviousMaintainedUntil, qt.Equals, previous.MaintainedUntil)
 	c.Assert(move.PreviousMaintainedUntil.IsZero(), qt.IsFalse)
 
-	at, err := backend.Store().MovePointerWithRollback(c.Context(),
+	back, err := backend.Store().MovePointerWithRollback(c.Context(),
 		embedstore.Pointer{TargetTable: "articles", Active: "gen-1", Previous: "gen-2"}, "gen-2", previous.MaintainedUntil, time.Time{})
 	c.Assert(err, qt.IsNil)
 	rolledBack, err := backend.Store().Pointer(c.Context(), "", "articles")
 	c.Assert(err, qt.IsNil)
 	c.Assert(rolledBack.Active, qt.Equals, "gen-1")
-	c.Assert(at, qt.Equals, rolledBack.CutOverAt)
-	c.Assert(at.IsZero(), qt.IsFalse)
+	c.Assert(back.CutOverAt, qt.Equals, rolledBack.CutOverAt)
+	c.Assert(back.CutOverAt.IsZero(), qt.IsFalse)
 }
 
 func TestStore_BindsTheModelOnceAcrossCheckpoints(t *testing.T) {
@@ -465,7 +468,8 @@ func TestStore_BindsTheModelOnceAcrossCheckpoints(t *testing.T) {
 	c.Assert(records.GetRuns()[0].GetResolvedModel(), qt.Equals, saved.ResolvedModel)
 	saved.Progress.RetryCount++
 	c.Assert(backend.Store().SaveRun(c.Context(), saved), qt.IsNil)
-	c.Assert(backend.Store().ReachPhase(c.Context(), saved.ID, embedrun.PhaseBackfilled), qt.IsNil)
+	_, err := backend.Store().ReachPhase(c.Context(), saved.ID, embedrun.PhaseBackfilled)
+	c.Assert(err, qt.IsNil)
 	c.Assert(store.mutations, qt.HasLen, 3)
 	for _, mutation := range store.mutations[1:] {
 		c.Assert(mutation.GetScope().GetRun(), qt.Equals, saved.ID)

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/embedaudit"
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedconnect"
 	"ptah.run/internal/embeddigest"
@@ -115,10 +116,29 @@ func open(ctx context.Context, options commonOptions) (*session, error) {
 		_ = backend.Close()
 		return nil, err
 	}
+	audited := embedaudit.Wrap(backend, operator, options.spec.reportGap)
 	return &session{
-		loaded: loaded, backend: backend, store: backend.Store(),
+		loaded: loaded, backend: audited, store: audited.Store(),
 		source: source, target: target,
 	}, nil
+}
+
+// operator is the name this command line leaves in a lease and in the audit
+// trail where its caller gives none.
+const operator = "ptah-cli"
+
+// reportGap tells the operator that an audit event is missing. It goes to the
+// notice stream, because the step itself is done and its report is the answer.
+func (s *specSource) reportGap(sentence string) {
+	if s.notices != nil {
+		reportAuditGap(s.notices(), sentence)
+	}
+}
+
+// reportAuditGap writes the sentence about a missing audit event. Nothing is
+// left to do when the stream does not take it.
+func reportAuditGap(notices io.Writer, sentence string) {
+	_, _ = fmt.Fprintln(notices, "warning: "+sentence)
 }
 
 // validateDatabaseURL checks the part of a database connection that does not

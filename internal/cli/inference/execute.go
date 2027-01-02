@@ -153,7 +153,7 @@ func runBackfill(ctx context.Context, out io.Writer, options executeOptions) err
 	//
 	// Reaching a phase the run has passed is a no-op, so a resumed backfill
 	// asks for this and is told nothing new.
-	if err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseBackfilling); err != nil {
+	if _, err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseBackfilling); err != nil {
 		return err
 	}
 	run, pass, err := engine.Backfill(ctx, options.runID)
@@ -163,7 +163,7 @@ func runBackfill(ctx context.Context, out io.Writer, options executeOptions) err
 	// And this is the fact nothing recorded: the walk reached the end of the
 	// snapshot. An interrupted backfill returns above and never gets here, which
 	// is the answer -- it did not.
-	if err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseBackfilled); err != nil {
+	if _, err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseBackfilled); err != nil {
 		return err
 	}
 	// A mode that records no changes has nothing for catch-up to process, so
@@ -178,7 +178,7 @@ func runBackfill(ctx context.Context, out io.Writer, options executeOptions) err
 	// snapshot" -- a statement about a backfill that had finished
 	// (stokaro/ptah#2632).
 	if !opened.loaded.Mode.RecordsChanges() {
-		if err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseCaughtUp); err != nil {
+		if _, err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseCaughtUp); err != nil {
 			return err
 		}
 	}
@@ -231,7 +231,7 @@ func runCatchUp(ctx context.Context, out io.Writer, options executeOptions) erro
 		}
 		return reportRun(out, run, err)
 	}
-	if err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseCaughtUp); err != nil {
+	if _, err := opened.store.ReachPhase(ctx, options.runID, embedrun.PhaseCaughtUp); err != nil {
 		return err
 	}
 	// This pass's changed rows. The run's counters already include the
@@ -463,7 +463,7 @@ func buildEngine(
 		Bounds: embedrun.BatchBounds{
 			MaxRows: options.batchRows, MaxInputs: options.batchSize, MaxBytes: options.batchBytes,
 		},
-		Worker: "ptah-cli",
+		Worker: operator,
 	}, nil
 }
 

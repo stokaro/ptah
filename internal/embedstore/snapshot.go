@@ -71,19 +71,23 @@ func (m *Memory) Snapshot() Snapshot {
 // offered, because the caller is an operator running a command rather than a
 // worker holding a lease; the fence exists to stop a worker the run has moved
 // past from committing. It mirrors the PostgreSQL store's ReachPhase.
-func (m *Memory) ReachPhase(ctx context.Context, runID string, to embedrun.Phase) error {
+func (m *Memory) ReachPhase(ctx context.Context, runID string, to embedrun.Phase) (embedrun.Transition, error) {
 	run, err := m.Run(ctx, runID)
 	if err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
 	before := run.Phase
 	if err := run.Reach(run.FencingToken, to); err != nil {
-		return err
+		return embedrun.Transition{}, err
 	}
-	if run.Phase == before {
-		return nil
+	change := embedrun.Transition{From: before, Run: run}
+	if !change.Moved() {
+		return change, nil
 	}
-	return m.SaveRun(ctx, run)
+	if err := m.SaveRun(ctx, run); err != nil {
+		return embedrun.Transition{}, err
+	}
+	return change, nil
 }
 
 // RetireGeneration records that a generation was destroyed: it completes every

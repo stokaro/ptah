@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"ptah.run/internal/embedaudit"
 	"ptah.run/internal/embedconnect"
 	"ptah.run/internal/embedengine"
 	"ptah.run/internal/embedrun"
@@ -47,7 +48,7 @@ on, and "why did this stop" is the first question its operator asks.`,
 	addCommonFlags(cmd, &options)
 	cmd.Flags().StringVar(&runID, "run-id", "", "Identifier of the run (required)")
 	cmd.Flags().StringVar(&reason, "reason", "", "Why the run is being stopped (required)")
-	cmd.Flags().StringVar(&worker, "worker", "ptah-cli", "Name recorded as the lease holder")
+	cmd.Flags().StringVar(&worker, "worker", operator, "Name recorded as the lease holder")
 	return cmd
 }
 
@@ -80,7 +81,7 @@ by name rather than quietly set to running.`,
 	}
 	addCommonFlags(cmd, &options)
 	cmd.Flags().StringVar(&runID, "run-id", "", "Identifier of the run (required)")
-	cmd.Flags().StringVar(&worker, "worker", "ptah-cli", "Name recorded as the lease holder")
+	cmd.Flags().StringVar(&worker, "worker", operator, "Name recorded as the lease holder")
 	return cmd
 }
 
@@ -109,7 +110,7 @@ The reason is required and appears in status. This command needs the run-state
 database and run identifier, not the original specification.`,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runAbandon(cmd.Context(), cmd.OutOrStdout(), dbURL, runID, reason)
+			return runAbandon(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), dbURL, runID, reason)
 		},
 	}
 	addDatabaseFlag(cmd, &dbURL)
@@ -163,7 +164,7 @@ func runResume(
 
 // runAbandon ends one run and reports what remains.
 func runAbandon(
-	ctx context.Context, out io.Writer, dbURL, runID, reason string,
+	ctx context.Context, out, notices io.Writer, dbURL, runID, reason string,
 ) error {
 	if runID == "" {
 		return fmt.Errorf("--run-id is required")
@@ -174,10 +175,11 @@ func runAbandon(
 	if err := validateDatabaseURL(ctx, dbURL); err != nil {
 		return err
 	}
-	backend, err := embedconnect.Open(ctx, dbURL)
+	connected, err := embedconnect.Open(ctx, dbURL)
 	if err != nil {
 		return err
 	}
+	backend := embedaudit.Wrap(connected, operator, func(sentence string) { reportAuditGap(notices, sentence) })
 	defer func() { _ = backend.Close() }()
 
 	run, err := (embedengine.Runs{Store: backend.Store()}).Abandon(ctx, runID, reason)

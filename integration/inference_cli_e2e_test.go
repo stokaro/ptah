@@ -1481,8 +1481,9 @@ func assertResumeReturnsItToRunning(c *qt.C, ctx context.Context, specPath, dbUR
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID)
 	c.Assert(output, qt.Contains, "resumed run "+cliRunID)
 
+	// Without the audit trail, which keeps the pause and its reason.
 	status := runInference(c, ctx, "status",
-		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID)
+		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--events", "0")
 	c.Assert(status, qt.Not(qt.Contains), "paused")
 	// And the reason goes with it. This asserts what an operator SEES: status
 	// prints a reason for a paused run, so a resumed one shows none either way.

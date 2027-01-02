@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/internal/embedbackend"
 	"ptah.run/internal/embedgen"
+	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 )
@@ -66,6 +67,9 @@ func TestBackend_RetireGeneration_DropsWhatTheApprovalNames(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(retirement.RetiredAt.IsZero(), qt.IsFalse)
+			c.Assert(retirement.Runs, qt.HasLen, 1)
+			c.Assert(retirement.Runs[0].From, qt.Equals, embedrun.PhaseBoundaryCaptured)
+			c.Assert(retirement.Runs[0].Run.Status, qt.Equals, embedrun.StatusComplete)
 			c.Assert(store.mutations, qt.HasLen, 1)
 			c.Assert(store.mutations[0].GetRecords().GetGenerations()[0].GetRetiredAt(), qt.IsNotNil)
 			c.Assert(store.drops, qt.HasLen, 1)

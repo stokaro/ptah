@@ -82,10 +82,12 @@ func TestBackend_EnsureRunIndexRecordsThePhase(t *testing.T) {
 	c.Assert(backend.Store().CreateRun(c.Context(), caughtUp), qt.IsNil)
 	store.mutations = nil
 
-	outcome, err := backend.EnsureRunIndex(c.Context(), "run-1", spec)
+	outcome, change, err := backend.EnsureRunIndex(c.Context(), "run-1", spec)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(outcome, qt.Equals, embedbackend.IndexNotDeclared)
+	c.Assert(change.From, qt.Equals, embedrun.PhaseCaughtUp)
+	c.Assert(change.Run.Phase, qt.Equals, embedrun.PhaseIndexed)
 	c.Assert(store.built, qt.Equals, 1)
 	c.Assert(store.mutations, qt.HasLen, 1)
 	recorded := store.mutations[0].GetRecords().GetRuns()[0]

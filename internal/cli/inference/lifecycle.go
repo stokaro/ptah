@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -54,7 +55,7 @@ for; a second generation needs a run of its own.`,
 	}
 	addCommonFlags(cmd, &options)
 	cmd.Flags().StringVar(&runID, "run-id", "", "Identifier for this run (required)")
-	cmd.Flags().StringVar(&worker, "worker", "ptah-cli", "Name recorded as the lease holder")
+	cmd.Flags().StringVar(&worker, "worker", operator, "Name recorded as the lease holder")
 	return cmd
 }
 
@@ -201,7 +202,7 @@ func runIndex(ctx context.Context, out io.Writer, options commonOptions, runID s
 	// CREATE INDEX CONCURRENTLY cannot be in the run transaction. The store's
 	// generation lock prevents abandonment or retirement between them, and its
 	// fenced row update preserves a checkpoint committed during the build.
-	outcome, err := opened.backend.EnsureRunIndex(ctx, runID, opened.loaded.Spec)
+	outcome, _, err := opened.backend.EnsureRunIndex(ctx, runID, opened.loaded.Spec)
 	if err != nil {
 		return err
 	}
@@ -243,6 +244,10 @@ coincidence is one that will eventually let a deployment proceed against a
 generation the cutover then refuses. Both cost what verify costs, which is a
 read of the target.
 
+The audit trail comes last: who took the run, each phase it reached, a worker
+that was refused, and every move of the pointer queries read. --events bounds it,
+because a backfill writes one event per batch.
+
 Cutover readiness excludes the approval. An approval nobody has given yet is not
 a defect in the state, and a rollout gate waiting for one would wait forever
 under the policy most production environments run; the answer says separately
@@ -259,6 +264,8 @@ failing is the whole of the gate.`,
 	addCommonFlags(cmd, &options.commonOptions)
 	cmd.Flags().StringVar(&options.runID, "run-id", "", "Identifier of the run (required)")
 	outputformat.Register(cmd.Flags(), &options.format, "text", "Output format: text or json")
+	cmd.Flags().IntVar(&options.events, "events", 20, "Newest audit events to show; 0 shows none")
+	envbinding.BindAs(cmd.Flags().Lookup("events"), "status-events")
 	cmd.Flags().BoolVar(&options.requireReady, "require-ready", false,
 		"Return 1 unless the generation is verified and ready to cut over; errors still return 2")
 	return cmd
@@ -272,6 +279,8 @@ type statusOptions struct {
 	commonOptions
 	runID  string
 	format string
+	// events is how many of the newest audit events are shown.
+	events int
 	// requireReady turns the two conditions into the process's exit status.
 	requireReady bool
 }
@@ -284,12 +293,18 @@ type statusOptions struct {
 type statusDocument struct {
 	Run       embedreport.Status    `json:"run"`
 	Readiness embedreport.Readiness `json:"readiness"`
+	// Events are the newest events of the run's audit trail, oldest first. The
+	// sequence of the last one is the length of the trail.
+	Events []embedreport.Event `json:"events"`
 }
 
 // runStatus prints one run.
 func runStatus(ctx context.Context, out io.Writer, options statusOptions) error {
 	if options.runID == "" {
 		return fmt.Errorf("--run-id is required")
+	}
+	if options.events < 0 {
+		return fmt.Errorf("--events must not be negative")
 	}
 	format, err := readFormat(options.format)
 	if err != nil {
@@ -318,7 +333,13 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 	if err != nil {
 		return err
 	}
-	if err := reportStatus(out, options.format, status, readiness); err != nil {
+	document := statusDocument{Run: status, Readiness: readiness, Events: make([]embedreport.Event, 0)}
+	if options.events > 0 {
+		if document.Events, err = embedreport.ReadEvents(ctx, opened.store, options.runID, options.events); err != nil {
+			return err
+		}
+	}
+	if err := reportStatus(out, options.format, document); err != nil {
 		return err
 	}
 	if !options.requireReady {
@@ -328,16 +349,50 @@ func runStatus(ctx context.Context, out io.Writer, options statusOptions) error 
 }
 
 // reportStatus writes the answer in whichever form was asked for.
-func reportStatus(
-	out io.Writer, format string, status embedreport.Status, readiness embedreport.Readiness,
-) error {
+func reportStatus(out io.Writer, format string, document statusDocument) error {
 	if format == "json" {
-		return writeJSON(out, statusDocument{Run: status, Readiness: readiness})
+		return writeJSON(out, document)
 	}
-	if err := printStatus(out, status); err != nil {
+	if err := printStatus(out, document.Run); err != nil {
 		return err
 	}
-	return printReadiness(out, readiness)
+	if err := printReadiness(out, document.Readiness); err != nil {
+		return err
+	}
+	return printEvents(out, document.Events)
+}
+
+// printEvents renders the audit trail, and says how much of it is not shown.
+func printEvents(out io.Writer, events []embedreport.Event) error {
+	if len(events) == 0 {
+		return nil
+	}
+	lines := []string{section(fmt.Sprintf("audit trail, newest %d of %d:", len(events), events[len(events)-1].Sequence))}
+	for _, event := range events {
+		lines = append(lines, bullet(eventText(event)))
+	}
+	return writeLines(out, lines...)
+}
+
+// eventText renders one event on one line: when, what, who and why.
+func eventText(event embedreport.Event) string {
+	var text strings.Builder
+	fmt.Fprintf(&text, "%s %s", event.At, event.Kind)
+	switch {
+	case event.FromPhase != "":
+		fmt.Fprintf(&text, " %s -> %s", event.FromPhase, event.ToPhase)
+	case event.ToPhase != "":
+		fmt.Fprintf(&text, " at %s", event.ToPhase)
+	}
+	if event.Actor != "" {
+		fmt.Fprintf(&text, " by %s", event.Actor)
+	}
+	fmt.Fprintf(&text, ", fencing token %d", event.FencingToken)
+	if event.Detail != "" {
+		// A provider's message can span lines, and the trail is one line each.
+		text.WriteString(": " + strings.Join(strings.Fields(event.Detail), " "))
+	}
+	return text.String()
 }
 
 // gateOnReadiness turns the two conditions into the exit code a rollout waits
@@ -586,9 +641,9 @@ func runRollback(
 		return refusal(out, "rollback refused", eligibility.Blockers)
 	}
 
-	rolledBackAt, err := opened.store.MovePointerWithRollback(ctx, embedstore.Pointer{
+	move, err := opened.store.MovePointerWithRollback(ctx, embedstore.Pointer{
 		TargetSchema: schema, TargetTable: table, Active: toGeneration, Previous: pointer.Active,
-		CutOverBy: "ptah-cli",
+		CutOverBy: operator,
 	}, pointer.Active, destination.MaintainedUntil, eligibility.Expires)
 	if err != nil {
 		return err
@@ -602,7 +657,7 @@ func runRollback(
 		Target:     opened.loaded.Spec.Target.Table,
 		Maintained: state.Maintained, VerifiedAt: state.VerifiedAt,
 		StaleRows: state.StaleRows, MissingRows: state.MissingRows,
-		Expires: eligibility.Expires, RolledBackAt: rolledBackAt,
+		Expires: eligibility.Expires, RolledBackAt: move.CutOverAt,
 	}, evidence)
 }
 

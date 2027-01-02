@@ -66,7 +66,8 @@ func (s *Store) RetireGenerationObjects(
 	if err != nil {
 		return OutboxRelease{}, err
 	}
-	if err := terminalizeGenerationRuns(ctx, tx, identity, retiredAt); err != nil {
+	completed, err := terminalizeGenerationRuns(ctx, tx, identity, retiredAt)
+	if err != nil {
 		return OutboxRelease{}, err
 	}
 	if err := lockGenerationRelations(ctx, tx, generation); err != nil {
@@ -99,7 +100,7 @@ func (s *Store) RetireGenerationObjects(
 	if err := tx.Commit(); err != nil {
 		return OutboxRelease{}, fmt.Errorf("retire generation %s: %w", identity, err)
 	}
-	release.RetiredAt = retiredAt
+	release.RetiredAt, release.Runs = retiredAt, completed
 	release.StorageGone = destruction.Missing.Both()
 	return release, nil
 }
@@ -469,31 +470,35 @@ func refuseMovedCapture(
 		embedstore.ErrConflict, generation.Identity, source, table)
 }
 
+// terminalizeGenerationRuns completes every run of a generation and returns each
+// with the phase it came from.
 func terminalizeGenerationRuns(
 	ctx context.Context, tx *sql.Tx, identity string, at time.Time,
-) error {
+) ([]embedrun.Transition, error) {
 	rows, err := tx.QueryContext(ctx, selectRunsForGenerationForUpdateSQL, identity)
 	if err != nil {
-		return fmt.Errorf("read runs for retirement of generation %s: %w", identity, err)
+		return nil, fmt.Errorf("read runs for retirement of generation %s: %w", identity, err)
 	}
 	runs := make([]embedrun.Run, 0)
 	for rows.Next() {
 		run, scanErr := scanRun(rows, identity)
 		if scanErr != nil {
 			_ = rows.Close()
-			return scanErr
+			return nil, scanErr
 		}
 		runs = append(runs, run)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return fmt.Errorf("read runs for retirement of generation %s: %w", identity, err)
+		return nil, fmt.Errorf("read runs for retirement of generation %s: %w", identity, err)
 	}
 	if err := rows.Close(); err != nil {
-		return fmt.Errorf("read runs for retirement of generation %s: %w", identity, err)
+		return nil, fmt.Errorf("read runs for retirement of generation %s: %w", identity, err)
 	}
 
+	completed := make([]embedrun.Transition, 0, len(runs))
 	for _, run := range runs {
+		before := run.Phase
 		run.FencingToken++
 		if run.Phase.LeadsTo(embedrun.PhaseRetired) {
 			run.Phase = embedrun.PhaseRetired
@@ -505,22 +510,23 @@ func terminalizeGenerationRuns(
 		run.UpdatedAt = at.UTC()
 		cursor, err := encodeCursor(run.Cursor)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		result, err := tx.ExecContext(ctx, retireGenerationRunSQL, runArguments(run, cursor)...)
 		if err != nil {
-			return fmt.Errorf("complete run %s while retiring generation %s: %w",
+			return nil, fmt.Errorf("complete run %s while retiring generation %s: %w",
 				run.ID, identity, err)
 		}
 		changed, err := result.RowsAffected()
 		if err != nil {
-			return fmt.Errorf("complete run %s while retiring generation %s: %w",
+			return nil, fmt.Errorf("complete run %s while retiring generation %s: %w",
 				run.ID, identity, err)
 		}
 		if changed != 1 {
-			return fmt.Errorf("complete run %s while retiring generation %s: %w",
+			return nil, fmt.Errorf("complete run %s while retiring generation %s: %w",
 				run.ID, identity, embedstore.ErrConflict)
 		}
+		completed = append(completed, embedrun.Transition{From: before, Run: run})
 	}
-	return nil
+	return completed, nil
 }

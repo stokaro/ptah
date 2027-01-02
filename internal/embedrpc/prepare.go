@@ -148,24 +148,25 @@ var indexOutcomes = map[protocol.EmbeddingWriteResult_IndexOutcome]embedbackend.
 // holding its pre-build lease cannot write a batch the index was not built
 // over. A run abandoned or a generation retired during the build is seen when
 // the phase is recorded, and the record is refused then.
-func (b *Backend) EnsureRunIndex(ctx context.Context, runID string, spec embedgen.Spec) (embedbackend.IndexOutcome, error) {
+func (b *Backend) EnsureRunIndex(ctx context.Context, runID string, spec embedgen.Spec) (embedbackend.IndexOutcome, embedrun.Transition, error) {
 	identity := spec.Identity().Digest
 	initial, err := b.store.Run(ctx, runID)
 	if err != nil {
-		return "", err
+		return "", embedrun.Transition{}, err
 	}
 	if _, err := embedbackend.IndexedRun(initial, identity, clock()); err != nil {
-		return "", err
+		return "", embedrun.Transition{}, err
 	}
 	record, err := specRecord(spec)
 	if err != nil {
-		return "", err
+		return "", embedrun.Transition{}, err
 	}
 	result, err := b.session.Store.BuildEmbeddingIndex(ctx, &protocol.BuildEmbeddingIndexRequest{SessionId: b.session.ID, RequestId: requestID(), Spec: record})
 	if err := writeError("build the index of generation "+spec.Identity().Short()+" on "+b.engineName(), result, err); err != nil {
-		return "", err
+		return "", embedrun.Transition{}, err
 	}
 	outcome := indexOutcomes[result.GetIndexOutcome()]
+	var change embedrun.Transition
 	if _, err := b.store.decide(ctx, oneRun(runID), "record the index phase of run "+runID, func(memory *embedstore.Memory) error {
 		stored, err := memory.Run(ctx, runID)
 		if err != nil {
@@ -175,9 +176,10 @@ func (b *Backend) EnsureRunIndex(ctx context.Context, runID string, spec embedge
 		if err != nil {
 			return err
 		}
+		change = embedrun.Transition{From: stored.Phase, Run: indexed}
 		return memory.SaveRun(ctx, indexed)
 	}); err != nil {
-		return "", fmt.Errorf("the index operation completed as %q, but run %s did not record its index phase: %w", outcome, runID, err)
+		return "", embedrun.Transition{}, fmt.Errorf("the index operation completed as %q, but run %s did not record its index phase: %w", outcome, runID, err)
 	}
-	return outcome, nil
+	return outcome, change, nil
 }
