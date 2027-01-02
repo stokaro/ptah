@@ -529,6 +529,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if place, used := firstStepOfKind(opts.Cases, stepKindMigrateTo); used && strings.TrimSpace(opts.MigrationsDir) == "" {
 		return nil, fmt.Errorf("%s: migrate_to requires a migrations directory", place)
 	}
+	isolation := isolationOf(opts.Profile != nil, opts.IsolateEachCase, opts.Cases)
 	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
@@ -575,7 +576,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	// own migrations via migrate_to.
 	return runCases(ctx, runPlan{
 		dbURL: opts.DBURL, kind: "MIGRATION", cases: opts.Cases, parallelism: opts.Parallelism,
-		isolateEachCase: opts.Profile != nil || opts.IsolateEachCase && !anyParallel(opts.Cases),
+		isolation: isolation,
 	}, nil, run)
 }
 
@@ -599,12 +600,42 @@ type runPlan struct {
 	dbURL, kind string
 	cases       []Case
 	parallelism int
-	// isolateEachCase runs every case, one at a time, in a database of its
-	// own on the server dbURL names, whether or not the case asks for
-	// parallel. Profiling sets it: the collector instruments only a
-	// database the run created, and a case measured while another runs
-	// beside it on the same server measures both.
-	isolateEachCase bool
+	isolation   isolation
+}
+
+// isolation says which cases run, one at a time, in a database of their own on
+// the server the run names, whether or not they ask for parallel. The collector
+// of a profile instruments only a database the run created, and a case measured
+// while another runs beside it on the same server measures both.
+type isolation int
+
+const (
+	// isolateParallel leaves that to the cases that ask for parallel.
+	isolateParallel isolation = iota
+	// isolateMeasured adds the cases with a step that carries limits of its own.
+	// The others share the caller's database, as in a run without such a case.
+	isolateMeasured
+	// isolateEvery holds for every case.
+	isolateEvery
+)
+
+// isolationOf reads the isolation of a run from the caller's wishes and its
+// cases, before limits that the steps carry turn profiling on. A caller that asks
+// for a profile gets a run that writes nothing into the database it names. Once a
+// case asks for parallel, every case has a database of its own already.
+func isolationOf(profile, each bool, cases []Case) isolation {
+	parallel := anyParallel(cases)
+	limited := func(c Case) bool { return !c.Skip && slices.ContainsFunc(c.Steps, Step.limited) }
+	shared := func(c Case) bool { return !c.Skip && !limited(c) }
+	switch {
+	case profile, each && !parallel:
+		return isolateEvery
+	case !slices.ContainsFunc(cases, limited):
+		return isolateParallel
+	case parallel, !slices.ContainsFunc(cases, shared):
+		return isolateEvery
+	}
+	return isolateMeasured
 }
 
 // provisionFunc sets up a freshly connected database once, before any case runs
@@ -631,7 +662,7 @@ func runCases(
 	run caseRunner,
 ) (*Report, error) {
 	dbURL, kind, cases, parallelism := plan.dbURL, plan.kind, plan.cases, plan.parallelism
-	if plan.isolateEachCase {
+	if plan.isolation == isolateEvery {
 		return runIsolatedCases(ctx, plan, provision, run)
 	}
 	// A file that asks for parallel opts into per-case isolation, and that is
@@ -647,7 +678,7 @@ func runCases(
 		return runParallelCases(ctx, kind, cases, dbURL, parallelism, provision, run)
 	}
 	if dbURL != "" {
-		return runExplicitCases(ctx, dbURL, kind, cases, provision, run)
+		return runExplicitCases(ctx, plan, provision, run)
 	}
 
 	return runIsolatedCases(ctx, plan, provision, run)
@@ -694,20 +725,13 @@ func (l leftover) Error() string { return "warning: " + string(l) }
 // command line does, that this part of the error is not about the cancellation.
 func (l leftover) LeftOnServer() bool { return true }
 
-func runExplicitCases(
-	ctx context.Context,
-	dbURL,
-	kind string,
-	cases []Case,
-	provision provisionFunc,
-	run caseRunner,
-) (*Report, error) {
-	database, err := shadowdb.Open(ctx, dbURL, "")
+func runExplicitCases(ctx context.Context, plan runPlan, provision provisionFunc, run caseRunner) (*Report, error) {
+	database, err := shadowdb.Open(ctx, plan.dbURL, "")
 	if err != nil {
 		return nil, fmt.Errorf("connect to test database: %w", err)
 	}
 
-	report, runErr := runConnectedCases(ctx, caseTarget{conn: database.Connection(), url: dbURL}, kind, cases, provision, run)
+	report, runErr := runConnectedCases(ctx, database.Connection(), plan, provision, run)
 	closeErr := database.Close()
 	if closeErr != nil {
 		closeErr = fmt.Errorf("close test database: %w", closeErr)
@@ -718,27 +742,34 @@ func runExplicitCases(
 	return report, nil
 }
 
+// runConnectedCases runs the cases in document order on conn, the connection to
+// the database plan.dbURL names, and each case the plan isolates in one of its own.
 func runConnectedCases(
 	ctx context.Context,
-	target caseTarget,
-	kind string,
-	cases []Case,
+	conn *dbschema.DatabaseConnection,
+	plan runPlan,
 	provision provisionFunc,
 	run caseRunner,
 ) (*Report, error) {
 	if provision != nil {
-		if err := provision(ctx, target.conn); err != nil {
+		if err := provision(ctx, conn); err != nil {
 			return nil, err
 		}
 	}
 
-	report := &Report{Cases: make([]CaseResult, 0, len(cases)), kind: kind}
-	for i := range cases {
-		if cases[i].Skip {
-			report.Cases = append(report.Cases, skippedCaseResult(cases[i]))
+	report := &Report{Cases: make([]CaseResult, 0, len(plan.cases)), kind: plan.kind}
+	for _, c := range plan.cases {
+		if c.Skip {
+			report.Cases = append(report.Cases, skippedCaseResult(c))
 			continue
 		}
-		result, err := run(ctx, target, cases[i])
+		var result CaseResult
+		var err error
+		if plan.isolation == isolateMeasured && c.measured() {
+			result, err = runEphemeralCase(ctx, c, plan.dbURL, provision, run)
+		} else {
+			result, err = run(ctx, caseTarget{conn: conn, url: plan.dbURL}, c)
+		}
 		if err != nil {
 			return nil, withWarnings(err, append(report.Cases, result))
 		}

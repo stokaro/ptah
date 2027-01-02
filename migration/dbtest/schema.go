@@ -134,6 +134,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 			return nil, err
 		}
 	}
+	isolation := isolationOf(opts.Profile != nil, opts.IsolateEachCase, opts.Cases)
 	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
@@ -203,7 +204,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 	}
 	return runCases(ctx, runPlan{
 		dbURL: opts.DBURL, kind: kind, cases: opts.Cases, parallelism: opts.Parallelism,
-		isolateEachCase: opts.Profile != nil || opts.IsolateEachCase && !anyParallel(opts.Cases),
+		isolation: isolation,
 	}, provision, run)
 }
 

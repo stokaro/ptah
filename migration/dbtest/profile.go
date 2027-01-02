@@ -77,7 +77,11 @@ func withImpliedProfile(profile *ProfileOptions, cases []Case) (*ProfileOptions,
 }
 
 // measured reports whether a profiled run measures the step.
-func (s Step) measured() bool { return s.Profile || s.ProfileLimits != nil }
+func (s Step) measured() bool { return s.Profile || s.limited() }
+
+// limited reports whether the step carries limits, which have every run measure
+// it.
+func (s Step) limited() bool { return s.ProfileLimits != nil }
 
 // measured reports whether a profiled run measures a step of the case. A skipped
 // case runs nothing, so it marks nothing.

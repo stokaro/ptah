@@ -5760,7 +5760,12 @@ the zero value, serial cases share the explicit URL.
 `dbtest.Step.ProfileLimits` holds a step to the limits of a profile on every run,
 also on one without `Options.Profile`. A non-nil empty value sets no limit and
 still has the step measured. Such a run is profiled, so the conditions of
-`ProfileOptions` apply to it and `ErrProfileRefused` is its refusal.
+`ProfileOptions` apply to it and `ErrProfileRefused` is its refusal. A case with
+such a step gets a database of its own, and the other cases share the explicit URL
+as they do without it.
+
+`dbtest.ObservedLock.Workload` marks a lock that a session of the step's workload
+held. `ProfileLimits.MaxBlocking` does not count it.
 
 `dbtest.DatasetStep.Definition` is a dataset that a `.test.hcl` file declares.
 `dbtest.ParseAtlasTestCases` sets it, and an embedder has no way to build one; name

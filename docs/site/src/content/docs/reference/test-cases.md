@@ -127,7 +127,8 @@ A step can carry limits of its own in `profile_limits`:
 They mean what the [profiling flags](#profiling-flags) of the same name mean.
 Ptah checks them on every run, with or without `--profile`, so the run needs a
 server that can be profiled. Where a flag sets the same limit, the lower one
-decides.
+decides. A case with such a step runs in a [database of its own](#isolation), so it
+has to prepare its tables itself.
 
 Beside a [workload](#run-application-queries-beside-a-step), `max_blocking` counts
 the locks of the step and not those of the workload, which the report marks.
@@ -265,7 +266,10 @@ measured: with `--profile` it is recorded as preparation.
 ## Isolation
 
 Without `--db-url`, every case gets a separate ephemeral SQLite database.
-Parallel cases and profiling runs also use isolated databases. In a step,
+Parallel cases and the cases of a run with `--profile` also use isolated databases.
+So does a case with a step that has `profile_limits`, or in HCL `profile = true` or
+an `expect "profile"` block. The cases beside it keep sharing the database that
+`--db-url` names, and neither side sees the tables of the other. In a step,
 `self.dev_url` names the database provisioned for that case, including in
 cleanup steps. Other native runs with `--db-url` share the explicit
 caller-owned database and the caller
