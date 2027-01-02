@@ -1,6 +1,7 @@
 package tablelookup_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -204,6 +205,51 @@ func TestWrittenReference(t *testing.T) {
 	}
 }
 
+// TestWrittenReference_Oracle writes the references of a document with tables of
+// two accounts. Oracle reads a bare name in the schema of the session, the
+// connected user's, which holds the tables declared without a schema. Offline
+// that schema has no name. A name only another account declares is written with
+// the account, so the plan runs as any user.
+func TestWrittenReference_Oracle(t *testing.T) {
+	bare := schemamodel.Table{Name: "users"}
+	named := schemamodel.Table{Schema: "ptah", Name: "users"}
+	other := schemamodel.Table{Schema: "app", Name: "users"}
+	hr := schemamodel.Table{Schema: "hr", Name: "users"}
+	orders := schemamodel.Table{Schema: "app", Name: "orders"}
+	notes := schemamodel.Table{Name: "notes"}
+	offline := tablelookup.ScopeOf("oracle", "")
+	connected := tablelookup.ScopeOf("oracle", "PTAH")
+	tests := []struct {
+		name      string
+		tables    []schemamodel.Table
+		current   schemamodel.Table
+		reference string
+		scope     tablelookup.Scope
+		want      string
+	}{
+		{name: "both declared, offline", tables: []schemamodel.Table{bare, other}, current: orders, reference: "users", scope: offline, want: "users"},
+		{name: "both declared, connected", tables: []schemamodel.Table{other, bare}, current: orders, reference: "users", scope: connected, want: "users"},
+		{name: "both declared with a schema, connected", tables: []schemamodel.Table{other, named}, current: orders, reference: "users", scope: connected, want: "ptah.users"},
+		{name: "the session's alone", tables: []schemamodel.Table{bare}, current: orders, reference: "users", scope: offline, want: "users"},
+		{name: "the other account's alone, offline", tables: []schemamodel.Table{other}, current: notes, reference: "users", scope: offline, want: "app.users"},
+		{name: "the other account's alone, connected", tables: []schemamodel.Table{other}, current: notes, reference: "users", scope: connected, want: "app.users"},
+		{name: "two other accounts', the table's own first", tables: []schemamodel.Table{hr, other}, current: orders, reference: "users", scope: connected, want: "app.users"},
+		{name: "two other accounts' and none of the table's", tables: []schemamodel.Table{hr, other}, current: notes, reference: "users", scope: connected, want: "users"},
+		{name: "a schema written out", tables: []schemamodel.Table{bare, other}, current: notes, reference: "app.users", scope: offline, want: "app.users"},
+		{name: "the session's schema written out", tables: []schemamodel.Table{bare, other}, current: orders, reference: "ptah.users", scope: connected, want: "users"},
+		{name: "one schema, written on each table", tables: []schemamodel.Table{named}, current: schemamodel.Table{Schema: "ptah", Name: "orders"}, reference: "users", scope: offline, want: "ptah.users"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got := tablelookup.WrittenReference(slices.Concat(test.tables, []schemamodel.Table{test.current}), test.current, test.reference, test.scope)
+
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
 // TestResolveReference_CaseInsensitiveCatalog resolves a reference written in
 // another case than the declared table. SQL Server under a case-insensitive
 // collation, the one it installs by default, reads REFERENCES u as dbo.U, so
@@ -266,6 +312,11 @@ func TestSessionSchemaHint(t *testing.T) {
 				"in that order, and the schema declares u in s1: write s1.u to name it",
 		},
 		{name: "a table on the path", tables: []schemamodel.Table{appU}, scope: session, want: ""},
+		{
+			name: "a session whose schema has no name", tables: []schemamodel.Table{s1U, appU}, scope: tablelookup.ScopeOf("oracle", ""),
+			want: "; the target reads a reference without a schema in the session's default schema, " +
+				"and the schema declares u in s1: write s1.u to name it",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

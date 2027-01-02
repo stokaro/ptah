@@ -25,7 +25,12 @@ type Schemas struct {
 	// family through the search path. A plan then writes such a reference
 	// without a schema, as declared, and a comparison reads it in the first
 	// schema of the connection's search path that declares the table. A
-	// reference that names a schema keeps it. False where the server reads it
+	// reference that names a schema keeps it. On an engine with no
+	// DefaultSchema, such as Oracle, the schema is the connected user's: a
+	// table declared without a schema is in it, and a plan writes the table the
+	// reference finds, with the schema the table is declared with. A reference
+	// that no table of the session answers is then the table of the referencing
+	// table's schema, or the only one of its name. False where the server reads it
 	// in the referencing table's own schema, and where that has not been
 	// measured: a plan resolves the reference against the declared tables,
 	// the referencing table's schema first.
