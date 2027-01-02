@@ -67,11 +67,11 @@ type DynamicRollbackOptions struct {
 	RevisionTableFormat migrator.RevisionTableFormat
 	// ConnectTimeout bounds the dev database connection attempt.
 	ConnectTimeout time.Duration
-	// MetadataTables names the target's own revision table, as the migrator was
-	// configured with it. The plan leaves it alone, and with it the tables the
-	// migrator keeps beside it: its operation log, its record of repeatable
-	// migrations and the migration tags. The tables under the default names are
-	// always left alone.
+	// MetadataTables are the target's own bookkeeping tables, which no
+	// migration creates: the revision table and the ones beside it, as
+	// [migrator.Migrator.MetadataTables] lists them. The plan leaves them
+	// alone, and the tables under the default names with them. A table that is
+	// not listed is planned like any other.
 	MetadataTables []string
 	// MetadataSchema names the schema this run was configured to keep those
 	// tables in. Empty is the target connection's own schema. A table with the
@@ -323,7 +323,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		// the ones this run configured, the dev database in the default ones.
 		// Compared, the target's tables read as tables the rollback drops, and
 		// the record of every applied migration goes with them.
-		HistoryTables:          revisiontable.NamedIn(string(opts.RevisionTableFormat), opts.MetadataSchema, revisiontable.WithCompanions(opts.MetadataTables)),
+		HistoryTables:          revisiontable.NamedIn(string(opts.RevisionTableFormat), opts.MetadataSchema, opts.MetadataTables),
 		ExcludeSources:         opts.ExcludeSources,
 		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
 		Diagnostics:            opts.Diagnostics,

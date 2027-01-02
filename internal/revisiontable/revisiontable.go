@@ -213,22 +213,6 @@ func Configured(format, table string) []string {
 	return []string{table, table + LogSuffix, table + RepeatableSuffix, Tags}
 }
 
-// WithCompanions returns names with the tables the migrator keeps beside a
-// revision table of each name, and the [Tags] table. An empty list stays empty:
-// the readers leave the default names out themselves.
-func WithCompanions(names []string) []string {
-	if len(names) == 0 {
-		return nil
-	}
-	all := slices.Clone(names)
-	for _, name := range names {
-		all = append(all, name+LogSuffix, name+RepeatableSuffix)
-	}
-	all = append(all, Tags)
-	slices.Sort(all)
-	return slices.Compact(all)
-}
-
 // Tables are bookkeeping tables by name and by the place they stand in, for a
 // comparison that leaves them out. A user's table can share a configured name
 // in another schema, and it is compared like any other.

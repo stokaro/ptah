@@ -1286,6 +1286,15 @@ func (m *Migrator) MigrationsTableIdentifier() string {
 	return m.qualifiedMigrationsTable()
 }
 
+// MetadataTables returns the names of the tables this migrator keeps its
+// records in, without a schema and without quotes: the revision table, in
+// Ptah's own format the operation log and the record of repeatable migrations
+// beside it, and the table of migration tags. A comparison of the database with
+// a schema leaves them out.
+func (m *Migrator) MetadataTables() []string {
+	return revisiontable.Configured(string(m.revisionTableFormat), m.migrationsTableName())
+}
+
 // migrationsSchemaStatement creates the schema the migrator's tables are
 // configured to live in, in the spelling the engine's revision table states,
 // or is empty when there is no schema to create.

@@ -69,12 +69,11 @@ type AppliedVerifyOptions struct {
 	Schemas []string
 	// ReadURLScope resolves the scope from each connection URL when Schemas is empty.
 	ReadURLScope bool
-	// MetadataTables names the target's own revision table, as the migrator was
-	// configured with it, and any other bookkeeping table no migration creates.
-	// They are left out of the target read before the comparison, and so are the
-	// tables the migrator keeps beside a revision table: its operation log, its
-	// record of repeatable migrations and the migration tags. The readers
-	// already leave out the default names.
+	// MetadataTables are the target's own bookkeeping tables, which no
+	// migration creates: the revision table and the ones beside it, as
+	// [migrator.Migrator.MetadataTables] lists them. They are left out of the
+	// target read before the comparison. The readers already leave out the
+	// default names.
 	MetadataTables []string
 	// Scope, when set, projects both sides of the comparison: the target read
 	// and the schema the replay produced. A caller that excludes objects from
@@ -241,7 +240,7 @@ func (o AppliedVerifyOptions) compare(
 	if err != nil {
 		return AppliedResult{}, err
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, revisiontable.WithCompanions(o.MetadataTables), o.TargetConnection.Info())
+	targetSchema = revisiontable.WithoutOn(targetSchema, o.MetadataTables, o.TargetConnection.Info())
 	if o.Scope != nil {
 		targetSchema, replayed, err = o.Scope(ctx, targetSchema, replayed)
 		if err != nil {

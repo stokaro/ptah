@@ -109,20 +109,39 @@ func TestPlanDynamicRollback_MetadataTables(t *testing.T) {
 	}
 }
 
-// TestPlanDynamicRollback_CompanionsOfARevisionTable names the revision table
-// alone: the log and the record of repeatable migrations beside it stay too.
-func TestPlanDynamicRollback_CompanionsOfARevisionTable(t *testing.T) {
-	c := qt.New(t)
-	opts := dynamicRollbackOptions(c, "", []string{"external_audit"})
-	_, err := opts.TargetConnection.ExecContext(c.Context(), "CREATE TABLE app_revisions (id INTEGER); "+
-		"CREATE TABLE app_revisions_log (id INTEGER); CREATE TABLE app_revisions_repeatable (id INTEGER);")
-	c.Assert(err, qt.IsNil)
-	opts.MetadataTables = []string{"app_revisions"}
+// TestPlanDynamicRollback_MetadataTablesOfAMigrator lists the tables as the
+// migrator names them. In Ptah's format the log and the record of repeatable
+// migrations stay. The Atlas format keeps neither, so a table with such a name
+// is the user's, and the rollback drops it.
+func TestPlanDynamicRollback_MetadataTablesOfAMigrator(t *testing.T) {
+	tests := []struct {
+		format migrator.RevisionTableFormat
+		want   []string
+	}{
+		{format: migrator.RevisionTableFormatPtah, want: []string{`DROP TABLE "posts"`}},
+		{
+			format: migrator.RevisionTableFormatAtlas,
+			want:   []string{`DROP TABLE "app_log"`, `DROP TABLE "app_repeatable"`, `DROP TABLE "posts"`},
+		},
+	}
 
-	plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
+	for _, test := range tests {
+		t.Run(string(test.format), func(t *testing.T) {
+			c := qt.New(t)
+			opts := dynamicRollbackOptions(c, "", []string{"external_audit"})
+			_, err := opts.TargetConnection.ExecContext(c.Context(), "CREATE TABLE app (id INTEGER); "+
+				"CREATE TABLE app_log (id INTEGER); CREATE TABLE app_repeatable (id INTEGER);")
+			c.Assert(err, qt.IsNil)
+			opts.RevisionTableFormat = test.format
+			opts.MetadataTables = migrator.NewMigrator(opts.TargetConnection, migrator.NewRegisteredMigrationProvider()).
+				WithRevisionTableFormat(test.format).WithMigrationsTable("", "app").MetadataTables()
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(plan.Statements, qt.DeepEquals, []string{`DROP TABLE "posts"`})
+			plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(plan.Statements, qt.ContentEquals, test.want)
+		})
+	}
 }
 
 // TestPlanDynamicRollbackExclude_FailurePath refuses a malformed selector
