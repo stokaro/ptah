@@ -273,6 +273,38 @@ func TestMySQLSecondaryEngineMigrationRollsBackE2E(t *testing.T) {
 	}
 }
 
+// TestSchemaApplyReadsThePrintOfAPartitionedMySQLSecondaryTableE2E declares a
+// partitioned table with the text SHOW CREATE TABLE prints, which has the
+// partitioning in a version guard behind the secondary engine. The plan is
+// empty on the database it came from, and an empty database gets both.
+func TestSchemaApplyReadsThePrintOfAPartitionedMySQLSecondaryTableE2E(t *testing.T) {
+	for _, server := range secondaryEngineServers {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			scratch := newMySQLFamilyScratch(c, server.server)
+			name, database := scratch.database(c, "secondary")
+			copied, copyURL := scratch.database(c, "secondary_copy")
+			_, err := scratch.admin.ExecContext(c.Context(), "CREATE TABLE "+name+".orders (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(20) NOT SECONDARY) "+
+				"SECONDARY_ENGINE = RAPID PARTITION BY HASH (id) PARTITIONS 4")
+			c.Assert(err, qt.IsNil)
+			var table, printed string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), "SHOW CREATE TABLE "+name+".orders").Scan(&table, &printed), qt.IsNil)
+			c.Assert(printed, qt.Matches, "(?s).* SECONDARY_ENGINE=RAPID\n/\\*!50100 PARTITION BY HASH .*")
+			declared := writeSecondarySchema(c, "printed.sql", printed+";\n")
+
+			planned := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", declared, "--dry-run")
+			applied := runPtahIn(c, "schema", "apply", "--db-url", copyURL, "--schema-file", declared, "--auto-approve")
+
+			c.Assert(planned.ExitCode, qt.Equals, 0, historyComment(planned))
+			c.Assert(planned.Stdout, qt.Equals, "Schema is synced, no changes to be made.\n", historyComment(planned))
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			var reprinted string
+			c.Assert(scratch.admin.QueryRowContext(c.Context(), "SHOW CREATE TABLE "+copied+".orders").Scan(&table, &reprinted), qt.IsNil)
+			c.Assert(reprinted, qt.Equals, printed)
+		})
+	}
+}
+
 // TestSchemaApplyRefusesASecondaryEngineOnMariaDBE2E holds both clauses
 // refused on MariaDB, whose server answers ERROR 1064 and 1911 to them, before
 // any statement runs.
