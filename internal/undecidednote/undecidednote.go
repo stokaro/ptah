@@ -110,12 +110,28 @@ func Report(
 				" and the creation Ptah renders for it cannot safely converge from an unknown current state",
 			display, desiredDescription, cause))
 	}
-	for _, entry := range Entries(schemadiff.Diagnostics{Features: undecided.Features}, currentDescription) {
-		display := entry.Kind + " " + entry.Name
-		raise(ctx, diagnostics, display, entry.Reason, fmt.Sprintf("%s could not be compared between %s and %s: %s",
-			display, currentDescription, desiredDescription, entry.Reason))
+	for _, limits := range []struct {
+		features schemadiff.Diagnostics
+		verdict  string
+	}{{schemadiff.Diagnostics{Features: undecided.Unknown().Features}, "could not be compared"}, {undecided.Partial(), "was compared in part"}} {
+		for _, entry := range Entries(limits.features, currentDescription) {
+			display := entry.Kind + " " + entry.Name
+			raise(ctx, diagnostics, display, entry.Reason, fmt.Sprintf("%s %s between %s and %s: %s",
+				display, limits.verdict, currentDescription, desiredDescription, entry.Reason))
+		}
 	}
 	rundiag.Settle(ctx, rundiag.UndecidedObjects)
+}
+
+// Err is the error of a run that needs the two sides to agree and has said on
+// diagnostics what it could not compare. It is nil where every limit is on a part
+// of an object whose other parts match. A run with nowhere to say it gets the
+// error of any limit.
+func Err(diagnostics io.Writer, undecided schemadiff.Diagnostics) error {
+	if diagnostics == nil {
+		return undecided.Err()
+	}
+	return undecided.Unknown().Err()
 }
 
 // raise raises one undecided object, keyed by its whole line, so a second

@@ -4535,6 +4535,18 @@ one copy of the value.
 `ptah schema diff` between two schema files compares what the files state. Another
 literal is a change, and so is another variable.
 
+A dev server hides the values too. `ptah migrations generate --shadow-db`,
+`ptah-compat migrate diff` and a plan check on a dev database compare the keys, and a
+warning names the keys whose values they did not compare. `ptah schema drift`,
+`ptah schema compare` and `ptah migrations drift` list a value that the schema or the
+migrations name a variable for as not compared:
+
+```text title="Output of ptah migrations drift"
+No drift: the database matches the schema its 1 applied migration produces.
+
+Not compared: named collection value "orders_db.password": the statements name an environment variable in place of the value, so only the key was compared
+```
+
 A plan does not change the `OVERRIDABLE` flag of a key when the declaration states
 none. ClickHouse 24.10 does not show the flag, so a declared one is reported as not
 compared there.

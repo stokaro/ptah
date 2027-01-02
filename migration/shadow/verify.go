@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 
 	"ptah.run/config"
@@ -19,6 +20,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/schemascope"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -298,6 +300,11 @@ type MigrationVerifyOptions struct {
 	// engine family. An engine whose storage reaches past the shadow database is
 	// refused as a replayed statement with that engine is.
 	MigrationsEngine string
+	// Diagnostics receives a warning for each object the comparison covers in
+	// part, such as a named collection whose values the shadow server does not
+	// show, and the verification then passes where the rest matches. Nil fails it
+	// on such an object, as on one the comparison could not decide.
+	Diagnostics io.Writer
 }
 
 // Candidate is one migration under verification: a version, a name, and the
@@ -571,7 +578,7 @@ func assertSchemaMatches(
 		return newVerificationError("schema-match", "include_error", "apply include selectors", err)
 	}
 
-	diff, err := schemadiff.CompareWithDatabase(
+	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
 		conn,
 		generated,
@@ -579,6 +586,10 @@ func assertSchemaMatches(
 		convergenceOptions(opts.CompareOptions),
 		opts.Runtime,
 	)
+	if err == nil {
+		undecidednote.Report(ctx, opts.Diagnostics, undecided.Partial(), "the shadow database", "the desired schema")
+		err = undecidednote.Err(opts.Diagnostics, undecided)
+	}
 	if err != nil {
 		return newVerificationError(
 			"schema-match",

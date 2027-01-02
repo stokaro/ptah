@@ -142,6 +142,7 @@ func TestCompareObjects_NoChange(t *testing.T) {
 			var reasons []string
 			for _, undecided := range result.Undecided {
 				reasons = append(reasons, undecided.Reason)
+				c.Assert(undecided.Partial, qt.IsTrue)
 			}
 			c.Assert(reasons, qt.DeepEquals, test.undecided)
 		})
@@ -202,6 +203,7 @@ func TestCompareObjects_LeavesOtherCollectionsAlone(t *testing.T) {
 		"DROP NAMED COLLECTION in a migration removes it")
 	c.Assert(result.Undecided, qt.HasLen, 1)
 	c.Assert(result.Undecided[0].Subject, qt.Equals, chcollection.Ref("file"))
+	c.Assert(result.Undecided[0].Partial, qt.IsFalse)
 }
 
 // Two keys cannot read two values from one variable.

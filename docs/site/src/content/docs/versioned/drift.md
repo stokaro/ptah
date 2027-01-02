@@ -136,6 +136,10 @@ selectors that matched nothing on that target.
 `expected_schema` is `replayed`, or `stored` when the directory was
 [pushed with its schemas](../stored-schemas/).
 
+`check.not_compared` lists what the migrations do not state, such as the values of a
+[ClickHouse named collection](../../databases/clickhouse/#changes-and-hidden-values).
+Nothing shows whether the database holds another value, so it is no drift.
+
 A change the plan leaves out is a warning on standard error, as
 `ptah schema compare` reports it. The `diff` below is shortened to the part
 that changed:

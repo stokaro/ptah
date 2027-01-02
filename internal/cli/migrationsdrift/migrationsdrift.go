@@ -1061,6 +1061,10 @@ func writeText(w io.Writer, document Document) error {
 	for _, reason := range check.NotPlanned {
 		fmt.Fprintf(&b, "\nNot planned: %s.\n", reason)
 	}
+	if len(check.NotCompared) > 0 {
+		b.WriteString("\n")
+		driftgate.WriteNotCompared(&b, check)
+	}
 	_, err := io.WriteString(w, b.String())
 	return err
 }

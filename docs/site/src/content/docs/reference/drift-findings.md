@@ -42,6 +42,9 @@ affected function and setting.
 
 Ptah lists publications under `not_compared` unless the desired schema
 declares at least one publication.
+A value of a ClickHouse named collection is listed there when the schema names an
+environment variable for it; see
+[Changes and hidden values](../../databases/clickhouse/#changes-and-hidden-values).
 MySQL and MariaDB list events; see [Events](../../databases/mysql/#events).
 A provider that cannot list a kind reports the whole kind without a name,
 such as Spanner change streams.

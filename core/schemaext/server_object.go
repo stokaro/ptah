@@ -61,3 +61,23 @@ type RoleNamer interface {
 	// engine takes either.
 	NamedRoles() []string
 }
+
+// PartlyStated is a declared value that may leave out something a comparison then
+// cannot check, such as a ClickHouse named collection, whose statements name an
+// environment variable in place of a value.
+type PartlyStated interface {
+	Value
+	// Unstated returns the parts current, the same object of the other side, holds
+	// as well and the declaration does not state, in a stable order.
+	Unstated(current Value) []UnstatedPart
+}
+
+// UnstatedPart is one part of an object no comparison reads.
+type UnstatedPart struct {
+	// Label names what the part is, such as "named collection value".
+	Label string
+	// Name is the part's name within the object, such as a key.
+	Name string
+	// Reason says why it is not compared.
+	Reason string
+}

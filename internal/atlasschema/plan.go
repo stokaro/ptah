@@ -52,6 +52,7 @@ import (
 	"ptah.run/internal/sqlschema"
 	"ptah.run/internal/txrequire"
 	"ptah.run/internal/typechange"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/risk"
 	"ptah.run/migration/safety"
@@ -370,7 +371,7 @@ func PreparePlanFile(
 	if err != nil {
 		return PlanFile{}, err
 	}
-	if err := diagnostics.Err(); err != nil {
+	if err := undecidednote.Err(opts.Diagnostics, diagnostics); err != nil {
 		return PlanFile{}, err
 	}
 	return plan, nil

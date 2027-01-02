@@ -162,6 +162,7 @@ func reportAtlasApplyDrift(ctx context.Context, out io.Writer, drift *driftgate.
 	check := drift.Found()
 	if check != nil {
 		driftgate.WriteNotPlanned(out, *check)
+		driftgate.WriteNotCompared(out, *check)
 	}
 	switch {
 	case check == nil:

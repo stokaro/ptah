@@ -125,7 +125,7 @@ func verifyAtlasSchemaPlanFile(
 		return verifiedAtlasSchemaPlan{}, err
 	}
 	if scratch != nil {
-		if err := scratch.Verify(plan, desired, runtime, policy); err != nil {
+		if err := scratch.Verify(plan, desired, runtime, policy, cmd.ErrOrStderr()); err != nil {
 			return verifiedAtlasSchemaPlan{}, err
 		}
 		return verifiedAtlasSchemaPlan{plan: plan, dialect: conn.Info().Dialect, runtime: runtime}, nil

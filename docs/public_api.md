@@ -4751,6 +4751,18 @@ entry points refuse an incomplete comparison with `ErrIncompleteComparison`
 and return no diff; `errors.As` exposes the diagnostics through
 `IncompleteComparisonError`.
 
+`schemaext.UndecidedChange.Partial` marks a limit on a part of an object whose other
+parts match, such as the values of a named collection the server does not show.
+`Diagnostics.Partial` returns those limits and `Diagnostics.Unknown` the others. A
+caller that checks whether two states agree can report the first and stop on the
+second. `shadow.MigrationVerifyOptions.Diagnostics` receives them from a shadow
+verification, which without it fails on them too.
+
+`schemaext.PartlyStated` is a declared value that may leave out a part of its object, such
+as a value a statement names an environment variable for. `shadow.AppliedResult.NotCompared`
+and `migrator.DriftCheck.NotCompared` carry a line for each part that no comparison
+could read, and the check passes.
+
 `schemadiff.RefusalError` identifies a completed common declaration check and
 preserves its original error. Selected validation diagnostics use
 `schemavalidation.RefusalError`. Service failures and malformed provider replies

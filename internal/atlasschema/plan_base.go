@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -124,11 +125,16 @@ func (b *PlanBase) load(opts PlanBaseOptions) error {
 	}
 	b.kinds = opts.Runtime.Codecs().ServerObjectKinds()
 	b.Context = b.run.ReadContext(b.Context, b.kinds)
-	plan, err := PlanApply(b.Context, b.Conn, ApplyOptions{Runtime: opts.Runtime, Desired: desired, ProjectRoots: opts.Roots, baseline: b.baseline})
+	computation, err := computeApplyPlan(b.Context, b.Conn, ApplyOptions{Runtime: opts.Runtime, Desired: desired, ProjectRoots: opts.Roots, baseline: b.baseline})
 	if err != nil {
 		return err
 	}
-	statements, err := plan.Statements()
+	// What the dev server does not show of an object it holds is said by the
+	// comparison of the two states, which reads the object from it again.
+	if err := computation.undecided.Unknown().Err(); err != nil {
+		return err
+	}
+	statements, err := computation.executionPlan().Statements()
 	if err != nil {
 		return err
 	}
@@ -136,8 +142,9 @@ func (b *PlanBase) load(opts PlanBaseOptions) error {
 }
 
 // Verify rehearses the saved SQL on this private copy of --from, so a
-// second connection cannot accidentally claim or empty the starting schema.
-func (b *PlanBase) Verify(plan PlanFile, desired *schemamodel.Database, runtime PlanRuntime, policy DiffPolicy) error {
+// second connection cannot accidentally claim or empty the starting schema. An
+// object compared in part is named on diagnostics.
+func (b *PlanBase) Verify(plan PlanFile, desired *schemamodel.Database, runtime PlanRuntime, policy DiffPolicy, diagnostics io.Writer) error {
 	if plan.HasNative() || plan.HasInputReferences() {
 		return errors.New("checking a saved plan on a materialized --from requires SQL statements")
 	}
@@ -146,7 +153,7 @@ func (b *PlanBase) Verify(plan PlanFile, desired *schemamodel.Database, runtime 
 	}
 	b.run = b.run.And(b.Conn.Info().Dialect, plan.StatementSQL())
 	b.Context = b.run.ReadContext(b.Context, b.kinds)
-	return VerifyAppliedPlanState(b.Context, b.Conn, desired, plan, "", runtime, policy)
+	return VerifyAppliedPlanState(b.Context, b.Conn, desired, plan, "", runtime, policy, diagnostics)
 }
 
 func (b *PlanBase) replay(statements []string) error {

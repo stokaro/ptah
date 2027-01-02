@@ -39,6 +39,22 @@ func (d Diagnostics) Clone() Diagnostics {
 	return Diagnostics{Common: slices.Clone(d.Common), Features: slices.Clone(d.Features)}
 }
 
+// Partial returns the limits on a part of an object whose other parts match; see
+// [schemaext.UndecidedChange.Partial].
+func (d Diagnostics) Partial() Diagnostics {
+	return Diagnostics{Features: d.features(true)}
+}
+
+// Unknown returns the limits that leave the state of an object unknown: all but
+// the ones of [Diagnostics.Partial].
+func (d Diagnostics) Unknown() Diagnostics {
+	return Diagnostics{Common: slices.Clone(d.Common), Features: d.features(false)}
+}
+
+func (d Diagnostics) features(partial bool) []schemaext.UndecidedChange {
+	return slices.DeleteFunc(slices.Clone(d.Features), func(change schemaext.UndecidedChange) bool { return change.Partial != partial })
+}
+
 // Err returns nil for complete evidence, or an error retaining the structured
 // diagnostics. Callers that render partial reports must display the limits.
 func (d Diagnostics) Err() error {

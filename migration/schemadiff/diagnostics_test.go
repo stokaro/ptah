@@ -51,3 +51,17 @@ func TestDiagnosticJSONPreservesQualifiedAndLiteralIdentities(t *testing.T) {
 	c.Assert(restored.Empty(), qt.IsFalse)
 	c.Assert(restored.Count(), qt.Equals, 2)
 }
+
+// A limit on a part of an object is no unknown object: the two are told apart,
+// and an error names both.
+func TestDiagnosticsTellAPartFromAnUnknownObject(t *testing.T) {
+	c := qt.New(t)
+	hidden := schemaext.UndecidedChange{Kind: "test/collection", Reason: "its values are hidden", Partial: true}
+	unread := schemaext.UndecidedChange{Kind: "test/collection", Reason: "it was not read"}
+	limits := schemadiff.Diagnostics{Common: []coverage.Object{{Kind: coverage.Extension, Name: "citext"}}, Features: []schemaext.UndecidedChange{hidden, unread}}
+
+	c.Assert(limits.Partial(), qt.DeepEquals, schemadiff.Diagnostics{Features: []schemaext.UndecidedChange{hidden}})
+	c.Assert(limits.Unknown(), qt.DeepEquals, schemadiff.Diagnostics{Common: limits.Common, Features: []schemaext.UndecidedChange{unread}})
+	c.Assert(limits.Partial().Unknown().Empty(), qt.IsTrue)
+	c.Assert(limits.Err(), qt.ErrorMatches, `.*its values are hidden.*it was not read.*`)
+}

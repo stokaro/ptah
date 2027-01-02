@@ -1004,7 +1004,7 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 		// The semantic end-state verification mirrors Atlas: always on whenever a
 		// desired state is available, with no flag to disable it.
 		if err == nil && desired != nil && outcome == atlasschema.ApplyOutcomeApplied {
-			if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy); err != nil {
+			if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy, cmd.ErrOrStderr()); err != nil {
 				return "", err
 			}
 		}
@@ -1182,6 +1182,7 @@ func rehearseAtlasSchemaApplyPlan(
 		TxMode:              params.txMode,
 		OwnerTransactions:   params.transactions,
 		DevServerDisposable: params.devServerDisposable,
+		Diagnostics:         cmd.ErrOrStderr(),
 	})
 }
 

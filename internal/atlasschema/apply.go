@@ -498,7 +498,7 @@ func PlanApply(
 	if err != nil {
 		return ApplyPlan{}, err
 	}
-	if err := computation.undecided.Err(); err != nil {
+	if err := undecidednote.Err(opts.Diagnostics, computation.undecided); err != nil {
 		return ApplyPlan{}, err
 	}
 	return computation.executionPlan(), nil

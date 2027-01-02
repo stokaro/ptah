@@ -507,8 +507,8 @@ With `--format json`, the run document carries the result in `drift_check`. Its
 `outcome` is `clean`, `drifted` or `unable`; `replayed` lists the versions the
 check replayed, `replayed_repeatables` the identities of the repeatable
 migrations it replayed after them, `findings` the differences,
-`unmatched_exclude` the exclude selectors that matched nothing, and an `unable`
-check names its `stage` and `reason`:
+`not_compared` what the migrations do not state, `unmatched_exclude` the exclude
+selectors that matched nothing, and an `unable` check names its `stage` and `reason`:
 
 ```json
 {

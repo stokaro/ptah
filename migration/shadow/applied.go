@@ -23,6 +23,7 @@ import (
 	"ptah.run/internal/schemascope"
 	"ptah.run/internal/serverwide"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
 	"ptah.run/migration/schemadiff"
@@ -117,6 +118,11 @@ type AppliedResult struct {
 	// another order than the history gives them, where CompareOptions do not ask
 	// for the order. Such an order is not drift, because no plan changes it.
 	NotPlanned []string `json:"not_planned,omitempty"`
+	// NotCompared is a line for each part of an object the history creates that
+	// its statements do not state, such as a value of a ClickHouse named
+	// collection, for which they name an environment variable. Nothing shows
+	// whether the target holds another, so it is neither drift nor undecided.
+	NotCompared []string `json:"not_compared,omitempty"`
 	// Diff is the change that brings the target to the schema its applied
 	// history produces, which Drift itemizes. It is nil when Drift is empty.
 	// It is not serialized: its owner changes encode only through the
@@ -279,6 +285,9 @@ func (o AppliedVerifyOptions) compare(
 	}
 	result.NotPlanned = enumrebuild.KeptOrders(diff)
 	result.Undecided = undecidedMismatches(undecided)
+	for _, entry := range unmodelednote.Entries(unmodelednote.Unstated(replayed, targetSchema)) {
+		result.NotCompared = append(result.NotCompared, entry.Subject+": "+entry.Reason)
+	}
 	return result, nil
 }
 
