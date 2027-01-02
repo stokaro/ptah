@@ -112,6 +112,7 @@ func TestWriterExecuteSQL_HidesACredentialInAFailure_FailurePath(t *testing.T) {
 	var redactor serverdiag.Redactor
 	c.Assert(err, qt.ErrorAs, &redactor)
 	c.Assert(redactor.RedactServerText("the key S3cretKey"), qt.Equals, "the key [HIDDEN]")
+	c.Assert(fmt.Sprintf("%#v", redactor), qt.Not(qt.Contains), "S3cretKey")
 }
 
 // namedCollectionServer records each statement it is sent and refuses it with a
@@ -142,8 +143,9 @@ func TestWriterExecuteSQL_WritesAValueOfANamedCollection(t *testing.T) {
 	var redactor serverdiag.Redactor
 	c.Assert(err, qt.ErrorAs, &redactor)
 	c.Assert(redactor.RedactServerText("near 'S3cret\\'wo"), qt.Equals, "near ***")
-	// The error keeps the values, to take them out of a text. Logging it shows
-	// its message, in the text and in the JSON form.
+	// A dump of its fields shows no value, and logging it shows its message, in the
+	// text and in the JSON form.
+	c.Assert(fmt.Sprintf("%#v", redactor), qt.Not(qt.Contains), "S3cret")
 	var logged bytes.Buffer
 	for _, handler := range []slog.Handler{slog.NewTextHandler(&logged, nil), slog.NewJSONHandler(&logged, nil)} {
 		slog.New(handler).Warn("the statement failed", "error", err)

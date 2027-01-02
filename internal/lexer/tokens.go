@@ -8,7 +8,7 @@ func Significant(text string, options Options) []Token {
 	scanner := NewLexerWithOptions(text, options)
 	// SQL averages a token for every few bytes; sized so, the slice is rarely
 	// grown.
-	tokens := make([]Token, 0, len(text)/4+8)
+	tokens := make([]Token, 0, max(len(text)/4, 8))
 	for token := scanner.NextToken(); token.Type != TokenEOF; token = scanner.NextToken() {
 		if token.Type != TokenWhitespace && token.Type != TokenComment {
 			tokens = append(tokens, token)
