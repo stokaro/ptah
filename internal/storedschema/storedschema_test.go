@@ -77,6 +77,17 @@ func file(c *qt.C, requested []string, states map[string]*catalog.Database, step
 	return content
 }
 
+// fileOf returns a file with the schema of step, read on from.
+func fileOf(c *qt.C, from catalog.ServerInfo, step migrator.AppliedHistory) []byte {
+	c.Helper()
+	writer, err := storedschema.NewWriter(registry(c), nil)
+	c.Assert(err, qt.IsNil)
+	c.Assert(writer.Add(c.Context(), step, shadow.ReplayedSchema{Server: from, Schema: described()}), qt.IsNil)
+	content, err := writer.Finish()
+	c.Assert(err, qt.IsNil)
+	return content
+}
+
 // relabeled returns content with one text of its first record replaced, as a
 // file that another Ptah wrote has it.
 func relabeled(c *qt.C, content []byte, from, to string) []byte {
@@ -110,6 +121,18 @@ func TestFind_HappyPath(t *testing.T) {
 	c.Assert(stored.Schema.Server.URL+stored.Schema.Server.RedactedURL, qt.Equals, "")
 }
 
+func TestFind_TheSameProvider_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	applied := history("CREATE TABLE a (id INT)")
+	target := server("postgres://app@prod/app", "public")
+	target.Provider = catalog.ProviderIdentity{ID: "stokaro/ydb", Version: "0.12.0", ArtifactSHA256: strings.Repeat("ab", 32)}
+
+	stored, err := storedschema.Find(c.Context(), fileOf(c, target, applied), registry(c), applied, target, nil)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(stored.Schema.Schema, qt.DeepEquals, described())
+}
+
 func TestFind_Mismatch(t *testing.T) {
 	c := qt.New(t)
 	applied := history("CREATE TABLE a (id INT)")
@@ -120,6 +143,13 @@ func TestFind_Mismatch(t *testing.T) {
 	other.Capabilities = capability.Of(map[capability.Capability]bool{capability.Sequences: false})
 	cockroach := prod
 	cockroach.Dialect = platform.CockroachDB
+	provided := prod
+	provided.Provider = catalog.ProviderIdentity{ID: "stokaro/ydb", Version: "0.12.0", ArtifactSHA256: strings.Repeat("ab", 32)}
+	upgraded := provided
+	upgraded.Provider.Version = "0.11.0"
+	rebuilt := provided
+	rebuilt.Provider.ArtifactSHA256 = strings.Repeat("cd", 32)
+	throughProvider := fileOf(c, upgraded, applied)
 	tests := []struct {
 		name      string
 		content   []byte
@@ -135,6 +165,9 @@ func TestFind_Mismatch(t *testing.T) {
 		{name: "nothing applied", content: content, target: prod, want: "the migration directory stores no schema .*"},
 		{name: "other capabilities", content: content, history: applied, target: other, want: "its stored schemas are from another server: the capabilities of version 17.2 .*"},
 		{name: "another engine", content: content, history: applied, target: cockroach, want: "its stored schemas are from another server: it is postgres 17.2 and the target is cockroachdb"},
+		{name: "another version of the provider", content: throughProvider, history: applied, target: provided, want: `its stored schemas were read through provider stokaro/ydb 0\.11\.0 \(sha256 abababababab\), and this check uses provider stokaro/ydb 0\.12\.0 \(.*\)`},
+		{name: "another build of the provider", content: fileOf(c, provided, applied), history: applied, target: rebuilt, want: `.*0\.12\.0 \(sha256 abababababab\), and this check uses provider stokaro/ydb 0\.12\.0 \(sha256 cdcdcdcdcdcd\)`},
+		{name: "no provider", content: throughProvider, history: applied, target: prod, want: ".*, and this check uses no provider"},
 		{name: "one schema of the database", content: content, history: applied, target: server("postgres://app@prod/app?search_path=sales", "sales"), want: "its stored schemas cover every schema, and this check compares the schema sales"},
 		{name: "named schemas", content: content, history: applied, target: prod, requested: []string{"a"}, want: "its stored schemas cover every schema, and this check compares the schemas a"},
 		{name: "fewer named schemas", content: scoped, history: applied, target: prod, requested: []string{"a"}, want: "its stored schemas cover the schemas a, b, and this check compares the schemas a"},

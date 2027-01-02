@@ -85,6 +85,8 @@ says which one:
 - The same build of Ptah wrote the stored schemas and runs the check. Another
   version can read more of a database, and a stored schema cannot tell which part it
   lacks. Push the directory again after an upgrade of Ptah.
+- For an engine of a [provider](../../extend/executable-providers/), the push and the check run
+  the same provider executable. A provider for another platform is another one.
 - The server of the database has the capabilities of the shadow database.
 - The check compares the schemas that the push stored.
 
@@ -113,3 +115,14 @@ The schemas are one compressed file in a layer of its own. It is not part of the
 migration directory: `ptah migrations pull` does not write it. It describes the
 objects of the schema as the migrations do, holds no rows, and has no address or
 password of the shadow database.
+
+A Ptah release that does not know the layer refuses the whole artifact, also for
+`ptah migrations up`:
+
+```text
+unexpected OCI artifact type: file "ptah-schemas.json.zst"
+```
+
+Upgrade every Ptah that reads the repository before the first push with
+`--store-schemas`. That includes the runner image of a Kubernetes operator and the
+images of your jobs.

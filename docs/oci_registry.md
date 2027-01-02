@@ -661,7 +661,9 @@ and adds the schema of each version to the artifact, in a layer with the media t
 `application/vnd.stokaro.ptah.migration.schemas.v1+json.zst`. `ptah migrations drift`
 and `ptah migrations up --check-drift` then compare a database with the stored schema
 of its applied migrations. Where none stands for a replay, they ask for a shadow
-database. See
+database. A Ptah release that does not know this layer refuses the artifact with
+`unexpected OCI artifact type: file "ptah-schemas.json.zst"`, in every command that
+pulls it. Upgrade the readers first, runner images included. See
 [Check drift without a shadow database](site/src/content/docs/versioned/stored-schemas.md).
 
 To reconstruct the captured directory:

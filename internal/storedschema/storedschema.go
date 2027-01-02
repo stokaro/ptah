@@ -110,6 +110,15 @@ func (s Scope) String() string {
 	return "the schema of the connection"
 }
 
+// describe names a provider and its executable, which tells two builds of one
+// version apart.
+func describe(provider catalog.ProviderIdentity) string {
+	if provider.IsZero() {
+		return "no provider"
+	}
+	return fmt.Sprintf("provider %s %s (sha256 %.12s)", provider.ID, provider.Version, provider.ArtifactSHA256)
+}
+
 func build() string {
 	info := buildinfo.Resolve()
 	return info.Version + " (" + info.Commit + ")"
@@ -247,6 +256,11 @@ func (o origin) standsFor(target catalog.ServerInfo, scope Scope) error {
 		return &MismatchError{Reason: fmt.Sprintf("its stored schemas were written by Ptah %s, and this is Ptah %s", o.Build, build())}
 	case !o.Scope.equal(scope):
 		return &MismatchError{Reason: fmt.Sprintf("its stored schemas cover %s, and this check compares %s", o.Scope, scope)}
+	}
+	// The schema holds what the provider read, which another version or another
+	// build of it can read otherwise.
+	if read, checks := o.Server.Provider, target.Provider; read != checks {
+		return &MismatchError{Reason: fmt.Sprintf("its stored schemas were read through %s, and this check uses %s", describe(read), describe(checks))}
 	}
 	if err := shadow.SameServerRules(target, o.Server); err != nil {
 		return &MismatchError{Reason: fmt.Sprintf("its stored schemas are from another server: %v", err)}
