@@ -223,36 +223,53 @@ func TestSchemaApplyPutsAMySQLColumnBackInTheSecondaryEngineE2E(t *testing.T) {
 	}
 }
 
-// TestMySQLSecondaryEngineMigrationRollsBackE2E generates the migration that
-// names the engine and keeps the column out of it, applies it and rolls it
-// back: the table then has neither clause.
+// secondaryEngineRollbacks are migrations that change one or both clauses of
+// the table orders, with what the server holds of it after the migration and,
+// once it is rolled back, again.
+var secondaryEngineRollbacks = []struct{ name, before, after, wantEngine, wantColumn, heldEngine, heldColumn string }{
+	{name: "a named engine", before: "CREATE TABLE orders (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(20)) COMMENT = 'x';\n",
+		after:      secondaryEngineSources[0].content,
+		wantEngine: `SECONDARY_ENGINE="RAPID" SECONDARY_LOAD="0"`, wantColumn: "varchar(20) NOT SECONDARY", heldEngine: "", heldColumn: "varchar(20) "},
+	{name: "a cleared engine", before: secondaryEngineSources[0].content,
+		after:      "CREATE TABLE orders (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(20)) SECONDARY_ENGINE = NULL COMMENT = 'x';\n",
+		wantEngine: "", wantColumn: "varchar(20) NOT SECONDARY",
+		heldEngine: `SECONDARY_ENGINE="RAPID" SECONDARY_LOAD="0"`, heldColumn: "varchar(20) NOT SECONDARY"},
+	{name: "another engine", before: secondaryEngineSources[0].content,
+		after:      "CREATE TABLE orders (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(40)) SECONDARY_ENGINE = OTHER COMMENT = 'x';\n",
+		wantEngine: `SECONDARY_ENGINE="OTHER" SECONDARY_LOAD="0"`, wantColumn: "varchar(40) NOT SECONDARY",
+		heldEngine: `SECONDARY_ENGINE="RAPID" SECONDARY_LOAD="0"`, heldColumn: "varchar(20) NOT SECONDARY"},
+}
+
+// TestMySQLSecondaryEngineMigrationRollsBackE2E generates each migration,
+// applies it and rolls it back: the table then has the clauses it had.
 func TestMySQLSecondaryEngineMigrationRollsBackE2E(t *testing.T) {
 	for _, server := range secondaryEngineServers {
-		t.Run(server.name, func(t *testing.T) {
-			c := qt.New(t)
-			scratch := newMySQLFamilyScratch(c, server.server)
-			name, database := scratch.database(c, "secondary")
-			built := runPtahIn(c, "schema", "apply", "--db-url", database, "--auto-approve", "--schema-file",
-				writeSecondarySchema(c, "schema.sql", "CREATE TABLE orders (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(20)) COMMENT = 'x';\n"))
-			c.Assert(built.ExitCode, qt.Equals, 0, historyComment(built))
-			migrations := c.TempDir()
+		for _, migration := range secondaryEngineRollbacks {
+			t.Run(server.name+"/"+migration.name, func(t *testing.T) {
+				c := qt.New(t)
+				scratch := newMySQLFamilyScratch(c, server.server)
+				name, database := scratch.database(c, "secondary")
+				built := runPtahIn(c, "schema", "apply", "--db-url", database, "--auto-approve", "--schema-file", writeSecondarySchema(c, "schema.sql", migration.before))
+				c.Assert(built.ExitCode, qt.Equals, 0, historyComment(built))
+				migrations := c.TempDir()
 
-			generated := runPtahIn(c, "migrations", "generate", "--db-url", database, "--migrations-dir", migrations, "--name", "secondary",
-				"--schema-file", writeSecondarySchema(c, "schema.sql", secondaryEngineSources[0].content))
-			c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
-			up := runPtahIn(c, "migrations", "up", "--db-url", database, "--migrations-dir", migrations)
-			c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
-			engine, column := scratch.secondaryEngineOf(c, name)
-			c.Assert(engine, qt.Equals, `SECONDARY_ENGINE="RAPID" SECONDARY_LOAD="0"`)
-			c.Assert(column, qt.Equals, "varchar(20) NOT SECONDARY")
+				generated := runPtahIn(c, "migrations", "generate", "--db-url", database, "--migrations-dir", migrations, "--name", "secondary",
+					"--schema-file", writeSecondarySchema(c, "schema.sql", migration.after))
+				c.Assert(generated.ExitCode, qt.Equals, 0, historyComment(generated))
+				up := runPtahIn(c, "migrations", "up", "--db-url", database, "--migrations-dir", migrations)
+				c.Assert(up.ExitCode, qt.Equals, 0, historyComment(up))
+				engine, column := scratch.secondaryEngineOf(c, name)
+				c.Assert(engine, qt.Equals, migration.wantEngine)
+				c.Assert(column, qt.Equals, migration.wantColumn)
 
-			down := runPtahIn(c, "migrations", "down", "--db-url", database, "--migrations-dir", migrations, "--target", "0", "--confirm")
+				down := runPtahIn(c, "migrations", "down", "--db-url", database, "--migrations-dir", migrations, "--target", "0", "--confirm")
 
-			c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
-			engine, column = scratch.secondaryEngineOf(c, name)
-			c.Assert(engine, qt.Equals, "")
-			c.Assert(column, qt.Equals, "varchar(20) ")
-		})
+				c.Assert(down.ExitCode, qt.Equals, 0, historyComment(down))
+				engine, column = scratch.secondaryEngineOf(c, name)
+				c.Assert(engine, qt.Equals, migration.heldEngine)
+				c.Assert(column, qt.Equals, migration.heldColumn)
+			})
+		}
 	}
 }
 

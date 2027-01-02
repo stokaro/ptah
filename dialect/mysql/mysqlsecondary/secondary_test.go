@@ -217,15 +217,23 @@ func TestPlanService_ClearsBeforeItNames(t *testing.T) {
 	c.Assert(result.Contributions[0].Dependencies, qt.DeepEquals, []plangraph.Dependency{{Before: steps[0].ID, After: steps[1].ID}})
 }
 
+// Each reversal predicts the engine the forward change leaves, none included: a
+// rollback of a table refuses a change that predicts no state.
 func TestReversalService_NamesTheEngineTheTableHad(t *testing.T) {
-	c := qt.New(t)
+	for _, change := range []mysqlsecondary.EngineChange{{After: "RAPID"}, {Before: "RAPID"}, {Before: "RAPID", After: "OTHER"}} {
+		t.Run(change.Before+" to "+change.After, func(t *testing.T) {
+			c := qt.New(t)
 
-	reversals, err := mysqlsecondary.ReversalService{}.ReverseChanges(t.Context(), schemaext.ReversalRequest{Target: "mysql",
-		Changes: []schemaext.ChangeRecord{{Subject: table, Value: &mysqlsecondary.EngineChange{After: "RAPID"}}}})
+			reversals, err := mysqlsecondary.ReversalService{}.ReverseChanges(t.Context(), schemaext.ReversalRequest{Target: "mysql",
+				Changes: []schemaext.ChangeRecord{{Subject: table, Value: &change}}})
 
-	c.Assert(err, qt.IsNil)
-	c.Assert(reversals, qt.HasLen, 1)
-	c.Assert(reversals[0].Change.Value, qt.DeepEquals, schemaext.ChangeValue(&mysqlsecondary.EngineChange{Before: "RAPID"}))
+			c.Assert(err, qt.IsNil)
+			c.Assert(reversals, qt.HasLen, 1)
+			c.Assert(reversals[0].Change.Value, qt.DeepEquals, schemaext.ChangeValue(&mysqlsecondary.EngineChange{Before: change.After, After: change.Before}))
+			c.Assert(reversals[0].ForwardState, qt.DeepEquals, []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement,
+				Kind: mysqlsecondary.EngineKind, Value: &mysqlsecondary.ObservedEngine{Engine: change.After}}})
+		})
+	}
 }
 
 func TestPropertyService_RoundTrip(t *testing.T) {

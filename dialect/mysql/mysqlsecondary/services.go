@@ -346,14 +346,13 @@ func (ReversalService) ReverseChanges(ctx context.Context, request schemaext.Rev
 		if err := ValidateEngineChange(change); err != nil {
 			return nil, err
 		}
-		reversal := schemaext.Reversal{
+		result = append(result, schemaext.Reversal{
 			Change:   schemaext.ChangeRecord{Subject: record.Subject, Value: &EngineChange{Before: change.After, After: change.Before}},
 			Strategy: "name the secondary engine the table had",
-		}
-		if change.After != "" {
-			reversal.ForwardState = []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: EngineKind, Value: &ObservedEngine{Engine: change.After}}}
-		}
-		result = append(result, reversal)
+			// The state of a table without an engine is stated too: a rollback
+			// of a table refuses a change that predicts none.
+			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: EngineKind, Value: &ObservedEngine{Engine: change.After}}},
+		})
 	}
 	return result, ctx.Err()
 }
