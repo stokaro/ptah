@@ -699,7 +699,7 @@ var directives = []Directive{
 		Description: "Declares a row-level security policy.",
 		Scopes:      []Scope{ScopeFile, ScopeStruct},
 		Attributes: []Attribute{
-			attr("name", "Policy name.", valueString, false, false),
+			attr("name", "Policy name.", valueString, true, false),
 			attr("table", "Target table.", valueString, false, false),
 			attr("for", "Policy command, such as ALL or SELECT.", valueString, false, false),
 			attr("to", "Comma-separated roles; omitted means PUBLIC on PostgreSQL.", valueList, false, false),

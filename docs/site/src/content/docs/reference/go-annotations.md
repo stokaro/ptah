@@ -183,7 +183,7 @@ type StatusEnumMarker struct{}
 | [`ptah:embedded`](#ptahembedded) | Columns or relations from an embedded Go field | field |
 | [`ptah:schema:index`](#ptahschemaindex) | An index | struct or field |
 | [`ptah:schema:constraint`](#ptahschemaconstraint) | A table constraint | struct or field |
-| [`ptah:schema:exclude`](#ptahschemaexclude) | A PostgreSQL exclusion constraint | struct |
+| [`ptah:schema:exclude`](#ptahschemaexclude) | A PostgreSQL exclusion constraint | file, struct or field |
 | [`ptah:schema:hypertable`](../../databases/postgresql/#hypertables) | A TimescaleDB hypertable | struct |
 | [`ptah:schema:continuousaggregate`](../../databases/postgresql/#continuous-aggregates) | A TimescaleDB continuous aggregate | struct |
 | [`ptah:schema:synonym`](../../databases/sqlserver/#synonyms) | A SQL Server or [Oracle synonym](../../databases/oracle/#synonyms) | struct |
@@ -623,8 +623,9 @@ comparison matches the key without its name.
 ### `//ptah:schema:exclude`
 
 Declares a named PostgreSQL exclusion constraint on the annotated struct's
-table. An explicit `table` selects another table. Other targets refuse the
-declaration. The Go directive does not accept `dialects`.
+table. An explicit `table` selects another table, and a directive in a comment
+of the file must name one. Other targets refuse the declaration. The Go
+directive does not accept `dialects`.
 
 ```go
 //ptah:schema:exclude name="no_overlap" using="gist" elements="room WITH =, during WITH &&" requires="btree_gist"
@@ -1368,7 +1369,9 @@ emits two statements.
 
 Declares a row-level security policy. A bare table name on a policy or an
 enablement directive refers to the declaring struct's table if its name
-matches. Otherwise the name must identify a single table in the file.
+matches. Otherwise the name must identify a single table in the file. Without
+`table`, either directive secures the struct's own table, and one in a comment
+of the file is refused.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
@@ -1376,7 +1379,7 @@ matches. Otherwise the name must identify a single table in the file.
 | `comment` | No | Policy comment. |
 | `dialects` | No | Comma-separated target dialects this object belongs to; omitted means every dialect. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
 | `for` | No | Policy command, such as ALL or SELECT. |
-| `name` | No | Policy name. |
+| `name` | Yes | Policy name. |
 | `table` | No | Target table. |
 | `to` | No | Comma-separated roles; omitted means PUBLIC on PostgreSQL. |
 | `using` | No | USING expression. |

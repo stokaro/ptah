@@ -942,7 +942,7 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 		annotation.Subject{Kind: annotation.SubjectTable, Struct: structName}, structName); err != nil {
 		return err
 	}
-	primaryKey := splitCSVAttribute(kv["primary_key"])
+	primaryKey := splitCommaList(kv["primary_key"])
 	checks, err := splitTableChecks(kv["checks"])
 	if err != nil {
 		return &ptaherr.ParseError{
@@ -970,7 +970,7 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 		PrimaryKeyComment: kv["primary_key_comment"],
 		PrimaryKeyFacets:  keyFacets,
 		Checks:            checks,
-		DependsOn:         splitDependsOn(kv["depends_on"]),
+		DependsOn:         splitCommaList(kv["depends_on"]),
 		CustomSQL:         kv["custom"],
 		Facets:            facets,
 		Overrides:         parseutils.ParsePlatformSpecific(s.hostAttributes("ptah:schema:table", kv)),
@@ -982,20 +982,6 @@ func (s *schemaParseState) parseTableComment(comment *ast.Comment, structName st
 	s.recordSourceAnnotation(comment, "ptah:schema:table", structName, tableName, false)
 	s.tableDirectives = append(s.tableDirectives, declared)
 	return nil
-}
-
-func splitCSVAttribute(value string) []string {
-	if strings.TrimSpace(value) == "" {
-		return nil
-	}
-	parts := strings.Split(value, ",")
-	values := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part = strings.TrimSpace(part); part != "" {
-			values = append(values, part)
-		}
-	}
-	return values
 }
 
 type schemaParseState struct {
@@ -1061,6 +1047,8 @@ func newSchemaParseState(filename string, fset *token.FileSet, selection parseSe
 	}
 }
 
+// annotationContext is where comment is, for a refusal. location names what
+// owns the comment; an empty one stands for the file and is the line itself.
 func (s *schemaParseState) annotationContext(
 	comment *ast.Comment,
 	directive,
@@ -1074,6 +1062,9 @@ func (s *schemaParseState) annotationContext(
 	}
 	if s.fset != nil && comment != nil {
 		ctx.line = s.fset.Position(comment.Slash).Line
+	}
+	if ctx.location == "" {
+		ctx.location = fmt.Sprintf("%s:%d", ctx.file, ctx.line)
 	}
 	return ctx
 }
@@ -1146,6 +1137,16 @@ func (s *schemaParseState) parseAttachedComment(
 	if !annotationmeta.AllowsScope(directive, scope) {
 		return s.refuseMisplacedDirective(comment, directive, scope, target)
 	}
+	return s.parseDirective(comment, directive, target)
+}
+
+// parseDirective reads a directive at a scope it takes. target is empty for a
+// comment of the file that no struct owns.
+func (s *schemaParseState) parseDirective(
+	comment *ast.Comment,
+	directive annotationmeta.Directive,
+	target schemaCommentTarget,
+) error {
 	if handled, err := s.parsePlacementDirective(comment, directive.Name, target); handled || err != nil {
 		return err
 	}
@@ -1598,9 +1599,10 @@ func (s *schemaParseState) processDeclaration(structDecl structDeclaration) erro
 }
 
 // processAllFileComments reads the comments no struct and no field owns: the
-// RLS annotations written apart from a struct, the refusal of every other
-// directive there ([schemaParseState.refuseDetachedDirective]), and the
-// refusal of a name no directive has ([schemaParseState.refuseUnknownFileDirective]).
+// directives that name their table themselves, such as a row-level security
+// policy, the refusal of every other directive there
+// ([schemaParseState.refuseDetachedDirective]), and the refusal of a name no
+// directive has ([schemaParseState.refuseUnknownFileDirective]).
 func (s *schemaParseState) processAllFileComments(f *ast.File) error {
 	placements := annotationmeta.CommentPlacements(f)
 
@@ -1619,7 +1621,7 @@ func (s *schemaParseState) processAllFileComments(f *ast.File) error {
 			if !annotationmeta.AllowsScope(directive, annotationmeta.ScopeFile) {
 				return s.refuseDetachedDirective(f, comment, directive)
 			}
-			if err := s.parseFileScopedRLSComment(comment); err != nil {
+			if err := s.parseDirective(comment, directive, schemaCommentTarget{}); err != nil {
 				return err
 			}
 		}
@@ -1668,99 +1670,6 @@ func enclosingStruct(f *ast.File, pos token.Pos) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func (s *schemaParseState) parseFileScopedRLSComment(comment *ast.Comment) error {
-	directive, ok := s.catalog.MatchCommentDirective(comment.Text)
-	if !ok {
-		return nil
-	}
-	switch directive.Name {
-	case "ptah:schema:rls:policy":
-		return s.parseFileScopedRLSPolicyComment(comment)
-	case "ptah:schema:rls:enable":
-		return s.parseFileScopedRLSEnableComment(comment)
-	}
-	return nil
-}
-
-func (s *schemaParseState) parseFileScopedRLSPolicyComment(comment *ast.Comment) error {
-	kv, err := s.attributes(comment)
-	if err != nil {
-		return err
-	}
-	ctx := s.annotationContext(comment, "//ptah:schema:rls:policy", fmt.Sprintf("%s:%d", s.filename, s.fset.Position(comment.Slash).Line))
-	if err := validateAttributes(kv, ctx); err != nil {
-		return err
-	}
-	scope, err := parseDialectScope(kv, ctx)
-	if err != nil {
-		return err
-	}
-	policyName := kv["name"]
-	tableName := kv["table"]
-	if strings.TrimSpace(policyName) == "" {
-		return missingAttribute(ctx, "name")
-	}
-	if strings.TrimSpace(tableName) == "" {
-		return missingAttribute(ctx, "table")
-	}
-	tableIndex, err := s.ownerTable("", tableName, ctx, rlsPolicyDirective, "row-level security")
-	if err != nil {
-		return err
-	}
-	structName := s.tableDirectives[tableIndex].StructName
-
-	restrictive, err := rlsPolicyRestrictive(kv, ctx)
-	if err != nil {
-		return err
-	}
-	s.rlsPolicies = append(s.rlsPolicies, rlsPolicyDeclaration{ctx: ctx, attributes: kv, policy: schemamodel.RLSPolicy{
-		StructName:          structName,
-		Name:                policyName,
-		Table:               tableName,
-		PolicyFor:           kv["for"],
-		ToRoles:             kv["to"],
-		UsingExpression:     kv["using"],
-		WithCheckExpression: kv["with_check"],
-		Comment:             kv["comment"],
-		Restrictive:         restrictive,
-		Dialects:            scope,
-	}})
-	return nil
-}
-
-func (s *schemaParseState) parseFileScopedRLSEnableComment(comment *ast.Comment) error {
-	kv, err := s.attributes(comment)
-	if err != nil {
-		return err
-	}
-	ctx := s.annotationContext(comment, "//ptah:schema:rls:enable", fmt.Sprintf("%s:%d", s.filename, s.fset.Position(comment.Slash).Line))
-	if err := validateAttributes(kv, ctx); err != nil {
-		return err
-	}
-	scope, err := parseDialectScope(kv, ctx)
-	if err != nil {
-		return err
-	}
-	tableName := kv["table"]
-	if strings.TrimSpace(tableName) == "" {
-		return missingAttribute(ctx, "table")
-	}
-	tableIndex, err := s.ownerTable("", tableName, ctx, rlsEnableDirective, "row-level security")
-	if err != nil {
-		return err
-	}
-	structName := s.tableDirectives[tableIndex].StructName
-
-	s.rlsEnabledTables = append(s.rlsEnabledTables, rlsSwitchDeclaration{ctx: ctx, attributes: kv, enabled: schemamodel.RLSEnabledTable{
-		StructName: structName,
-		Table:      tableName,
-		Comment:    kv["comment"],
-		Forced:     kv["force"] == "true",
-		Dialects:   scope,
-	}})
-	return nil
 }
 
 // qualifiedObjectName folds a declared schema into an object's name.
@@ -2054,7 +1963,7 @@ func (s *schemaParseState) parseViewComment(comment *ast.Comment, structName str
 		Comment:    kv["comment"],
 		Options:    options,
 		Owner:      owner,
-		DependsOn:  splitDependsOn(kv["depends_on"]),
+		DependsOn:  splitCommaList(kv["depends_on"]),
 		Dialects:   scope,
 	})
 	return nil
@@ -2121,7 +2030,7 @@ func (s *schemaParseState) parseMaterializedViewComment(comment *ast.Comment, st
 		Comment:    kv["comment"],
 		Options:    options,
 		Owner:      owner,
-		DependsOn:  splitDependsOn(kv["depends_on"]),
+		DependsOn:  splitCommaList(kv["depends_on"]),
 		Dialects:   scope,
 	})
 	return nil
@@ -2222,17 +2131,15 @@ func parseTriggerArguments(raw string) ([]string, error) {
 	return result, nil
 }
 
+// parseRLSPolicyComment reads a policy written in the doc comment of
+// structName, or in a comment of the file where structName is empty.
 func (s *schemaParseState) parseRLSPolicyComment(comment *ast.Comment, structName string) error {
-	kv, err := s.attributes(comment)
+	written, err := s.rowSecurityAttributes(comment, rlsPolicyDirective, structName)
 	if err != nil {
 		return err
 	}
-	ctx := s.annotationContext(comment, "//ptah:schema:rls:policy", structName)
-	if err := validateAttributes(kv, ctx); err != nil {
-		return err
-	}
-	scope, err := parseDialectScope(kv, ctx)
-	if err != nil {
+	kv, ctx := written.kv, written.ctx
+	if structName, err = s.rowSecurityStruct(structName, kv["table"], ctx); err != nil {
 		return err
 	}
 	restrictive, err := rlsPolicyRestrictive(kv, ctx)
@@ -2249,9 +2156,52 @@ func (s *schemaParseState) parseRLSPolicyComment(comment *ast.Comment, structNam
 		WithCheckExpression: kv["with_check"],
 		Comment:             kv["comment"],
 		Restrictive:         restrictive,
-		Dialects:            scope,
+		Dialects:            written.scope,
 	}})
 	return nil
+}
+
+// rowSecurityAttributes reads and checks the attributes both row-level
+// security directives share.
+func (s *schemaParseState) rowSecurityAttributes(comment *ast.Comment, directive, structName string) (rowSecurityAnnotation, error) {
+	kv, err := s.attributes(comment)
+	if err != nil {
+		return rowSecurityAnnotation{}, err
+	}
+	ctx := s.annotationContext(comment, "//"+directive, structName)
+	if err := validateAttributes(kv, ctx); err != nil {
+		return rowSecurityAnnotation{}, err
+	}
+	scope, err := parseDialectScope(kv, ctx)
+	if err != nil {
+		return rowSecurityAnnotation{}, err
+	}
+	return rowSecurityAnnotation{kv: kv, scope: scope, ctx: ctx}, requireAttributes(kv, ctx)
+}
+
+// rowSecurityAnnotation is a row-level security directive with its attributes
+// checked and its dialect scope read.
+type rowSecurityAnnotation struct {
+	kv    map[string]string
+	scope []string
+	ctx   annotationErrorContext
+}
+
+// rowSecurityStruct answers the struct whose table a row-level security
+// annotation secures: the one whose doc comment holds it, and for a comment of
+// the file the one that declares table, which such a comment has to name.
+func (s *schemaParseState) rowSecurityStruct(structName, table string, ctx annotationErrorContext) (string, error) {
+	if structName != "" {
+		return structName, nil
+	}
+	if strings.TrimSpace(table) == "" {
+		return "", missingAttribute(ctx, "table")
+	}
+	index, err := s.ownerTable("", table, ctx, strings.TrimPrefix(ctx.directive, "//"), "row-level security")
+	if err != nil {
+		return "", err
+	}
+	return s.tableDirectives[index].StructName, nil
 }
 
 // rlsPolicyRestrictive reads a policy's `as`, which decides how the policy
@@ -2289,17 +2239,15 @@ func rlsPolicyRestrictive(kv map[string]string, ctx annotationErrorContext) (boo
 	}
 }
 
+// parseRLSEnableComment reads the switch of a table's row-level security,
+// written where [schemaParseState.parseRLSPolicyComment] says.
 func (s *schemaParseState) parseRLSEnableComment(comment *ast.Comment, structName string) error {
-	kv, err := s.attributes(comment)
+	written, err := s.rowSecurityAttributes(comment, rlsEnableDirective, structName)
 	if err != nil {
 		return err
 	}
-	ctx := s.annotationContext(comment, "//ptah:schema:rls:enable", structName)
-	if err := validateAttributes(kv, ctx); err != nil {
-		return err
-	}
-	scope, err := parseDialectScope(kv, ctx)
-	if err != nil {
+	kv, ctx := written.kv, written.ctx
+	if structName, err = s.rowSecurityStruct(structName, kv["table"], ctx); err != nil {
 		return err
 	}
 	s.rlsEnabledTables = append(s.rlsEnabledTables, rlsSwitchDeclaration{ctx: ctx, attributes: kv, enabled: schemamodel.RLSEnabledTable{
@@ -2307,7 +2255,7 @@ func (s *schemaParseState) parseRLSEnableComment(comment *ast.Comment, structNam
 		Table:      kv["table"],
 		Comment:    kv["comment"],
 		Forced:     kv["force"] == "true",
-		Dialects:   scope,
+		Dialects:   written.scope,
 	}})
 	return nil
 }
@@ -2583,19 +2531,17 @@ func (s *schemaParseState) parseManagedDataComment(comment *ast.Comment, structN
 	return nil
 }
 
+// splitCommaList reads a comma-separated attribute into its items. Spaces
+// around an item and empty items are dropped, so a trailing comma names
+// nothing. A value with no item is nil.
 func splitCommaList(value string) []string {
-	if strings.TrimSpace(value) == "" {
-		return nil
-	}
-	parts := strings.Split(value, ",")
-	result := make([]string, 0, len(parts))
-	for _, part := range parts {
-		trimmed := strings.TrimSpace(part)
-		if trimmed != "" {
-			result = append(result, trimmed)
+	var items []string
+	for item := range strings.SplitSeq(value, ",") {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			items = append(items, trimmed)
 		}
 	}
-	return result
+	return items
 }
 
 // targetNames reads the per-target name attributes. They share one shape on the
@@ -2609,31 +2555,13 @@ func targetNames(kv map[string]string) schemamodel.TargetNames {
 	}
 }
 
-// splitRoutineSettings reads the `settings` attribute, which carries several
-// `name=value` entries separated by `;`.
-//
-// A semicolon rather than a comma, because a value is itself comma-separated:
-// `search_path=pg_catalog, pg_temp` is one setting (stokaro/ptah#2356).
-// splitDependsOn reads a comma-separated `depends_on` into the object names it
-// carries, dropping empty entries so a trailing comma is not an object nobody
-// declared.
-func splitDependsOn(value string) []string {
-	var names []string
-	for name := range strings.SplitSeq(value, ",") {
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			names = append(names, trimmed)
-		}
-	}
-	return names
-}
-
 // parseViewOptions reads the options attribute of a view or a materialized
 // view: `name=value` pairs separated by commas, as the WITH list of CREATE
 // VIEW spells them, held as [viewoptions.Normalize] holds them. An absent
 // attribute declares none, and so does an empty one.
 func parseViewOptions(kv map[string]string, ctx annotationErrorContext) ([]string, error) {
 	raw := kv["options"]
-	options, err := viewoptions.Normalize(splitDependsOn(raw))
+	options, err := viewoptions.Normalize(splitCommaList(raw))
 	if err != nil {
 		return nil, &ptaherr.ParseError{
 			File:      ctx.file,
@@ -2665,6 +2593,11 @@ func parseViewCheck(kv map[string]string, ctx annotationErrorContext) (withCheck
 	return withCheck, local, nil
 }
 
+// splitRoutineSettings reads the `settings` attribute, which carries several
+// `name=value` entries separated by `;`.
+//
+// A semicolon rather than a comma, because a value is itself comma-separated:
+// `search_path=pg_catalog, pg_temp` is one setting (stokaro/ptah#2356).
 func splitRoutineSettings(value string) []string {
 	if strings.TrimSpace(value) == "" {
 		return nil
