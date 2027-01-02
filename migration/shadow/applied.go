@@ -33,12 +33,12 @@ type AppliedVerifyOptions struct {
 	// ShadowDatabaseURL is an ephemeral database the verification replays the
 	// applied history into. It must hold nothing the reset would drop when the
 	// verification starts, it is empty again when the verification returns,
-	// and its live realm must be distinct from TargetConn's.
+	// and its live realm must be distinct from TargetConnection's.
 	ShadowDatabaseURL string
-	// TargetConn is the already-open database whose applied history is
+	// TargetConnection is the already-open database whose applied history is
 	// checked. It is introspected and compared against, never written, and it
 	// is required.
-	TargetConn *dbschema.DatabaseConnection
+	TargetConnection *dbschema.DatabaseConnection
 	// Migrations are the migrations the target's history records as applied,
 	// in replay order, as [migrator.AppliedHistory] holds them. Empty is a
 	// history that applied nothing, and the target is then compared with an
@@ -155,7 +155,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 
 	if err := validateConnection(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		shadowConn,
 		opts.Dialect,
 		opts.Capabilities,
@@ -163,12 +163,12 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	); err != nil {
 		return AppliedResult{}, wrapAppliedError(err)
 	}
-	targetSchemas, err := opts.readSchemas(ctx, opts.TargetConn)
+	targetSchemas, err := opts.readSchemas(ctx, opts.TargetConnection)
 	if err != nil {
 		return AppliedResult{}, appliedError("target-introspect", "target_scope_error", "resolve target schemas", err)
 	}
 	targetSchema, verr := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: targetSchemas,
+		conn: opts.TargetConnection, runtime: opts.Runtime, dialect: opts.Dialect, schemas: targetSchemas,
 	})
 	if verr != nil {
 		return AppliedResult{}, wrapAppliedError(verr)
@@ -198,7 +198,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	if err != nil {
 		return AppliedResult{}, err
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
+	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConnection.Info())
 	if opts.Scope != nil {
 		targetSchema, replayed, err = opts.Scope(ctx, targetSchema, replayed)
 		if err != nil {
@@ -207,7 +207,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		replayed,
 		targetSchema,
 		compareReplayedPatterns(opts.CompareOptions, patterns),
@@ -262,7 +262,7 @@ func (o AppliedVerifyOptions) readReplayedSchema(
 	// Where a schema is a database, the replay's grants name the shadow
 	// database. They are the target's own grants, so they are compared under
 	// the target's database.
-	target := o.TargetConn.Info()
+	target := o.TargetConnection.Info()
 	predicted = schemacompare.RebindDatabase(predicted, shadowConn.Info(), target)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
@@ -319,8 +319,8 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 		return appliedError("configuration", "runtime_error", "select feature runtime", err)
 	}
 	dialect := opts.Dialect
-	if opts.TargetConn != nil {
-		dialect = opts.TargetConn.Info().Dialect
+	if opts.TargetConnection != nil {
+		dialect = opts.TargetConnection.Info().Dialect
 	}
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return appliedError(
@@ -330,7 +330,7 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 			err,
 		)
 	}
-	if err := targetConnectionRequiredError(opts.TargetConn, "target database connection is required"); err != nil {
+	if err := targetConnectionRequiredError(opts.TargetConnection, "target database connection is required"); err != nil {
 		return wrapAppliedError(err)
 	}
 	return nil

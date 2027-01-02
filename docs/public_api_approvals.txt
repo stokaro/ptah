@@ -1282,3 +1282,10 @@ v0.47.2 ptah.run/migration/lint 694fa8386b9cfe9137361033bab501580981adb7ffb87ed8
 # stay, GetDialect and GetOutput are gone (stokaro/ptah#8216). The break is
 # intentional before v1.
 v0.47.2 ptah.run/core/renderer c65ab242dff6081bb24014c30c500503ed3397764731c475ca222e5dafc7aeb9
+
+# The option structs of migration/shadow name one input with one name:
+# TargetConnection, ShadowDatabaseURL, CompareOptions and MigrationsFS. The
+# bookkeeping tables are the list MetadataTables, and MetadataSchema holds the
+# schema of the ones a dynamic rollback leaves alone (stokaro/ptah#8192). The
+# breaks are intentional before v1.
+v0.47.2 ptah.run/migration/shadow 1fcaf6a9ed48835dad5962f3b57ce068088b27d7b70f5865e20be525561276e6

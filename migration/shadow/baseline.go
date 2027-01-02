@@ -38,12 +38,12 @@ type BaselineVerifyOptions struct {
 	// ShadowDatabaseURL is an ephemeral database the verification replays the
 	// history into. It must hold nothing the reset would drop when the
 	// verification starts, it is empty again when the verification returns,
-	// and its live realm must be distinct from TargetConn's.
+	// and its live realm must be distinct from TargetConnection's.
 	ShadowDatabaseURL string
-	// TargetConn is the already-open database whose metadata would be
+	// TargetConnection is the already-open database whose metadata would be
 	// baselined. It is introspected and compared against, never written, and
 	// it is required.
-	TargetConn *dbschema.DatabaseConnection
+	TargetConnection *dbschema.DatabaseConnection
 	// MigrationsDir names the migration directory in messages and is opened
 	// as the history when MigrationsFS is nil.
 	MigrationsDir string
@@ -126,7 +126,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 
 	if err := validateConnection(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		shadowConn,
 		opts.Dialect,
 		opts.Capabilities,
@@ -187,15 +187,15 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	if err != nil {
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConn.Info())
-	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConn.Info())
-	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConn.Info().Dialect, opts.Runtime)
+	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConnection.Info())
+	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConnection.Info())
+	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConnection.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return baselineError("schema-match", "conversion_error", "convert shadow schema", err)
 	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		desired,
 		targetSchema,
 		compareReplayedPatterns(opts.CompareOptions, replayedGrantPatterns(targetSchema, shadowSchema)),
@@ -269,7 +269,7 @@ func validateBaselineTargetIdentifierSemantics(
 	opts BaselineVerifyOptions,
 ) (*catalog.Database, error) {
 	targetSchema, err := readTargetSchema(ctx, shadowConn, targetRead{
-		conn: opts.TargetConn, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
+		conn: opts.TargetConnection, runtime: opts.Runtime, dialect: opts.Dialect, schemas: opts.Schemas,
 	})
 	if err != nil {
 		return nil, wrapBaselineError(err)
@@ -360,8 +360,8 @@ func validateBaselineOptions(ctx context.Context, opts BaselineVerifyOptions) er
 		return baselineError("configuration", "runtime_error", "select feature runtime", err)
 	}
 	dialect := opts.Dialect
-	if opts.TargetConn != nil {
-		dialect = opts.TargetConn.Info().Dialect
+	if opts.TargetConnection != nil {
+		dialect = opts.TargetConnection.Info().Dialect
 	}
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return baselineError(
@@ -371,7 +371,7 @@ func validateBaselineOptions(ctx context.Context, opts BaselineVerifyOptions) er
 			err,
 		)
 	}
-	if err := targetConnectionRequiredError(opts.TargetConn, "target database connection is required"); err != nil {
+	if err := targetConnectionRequiredError(opts.TargetConnection, "target database connection is required"); err != nil {
 		return wrapBaselineError(err)
 	}
 	return nil

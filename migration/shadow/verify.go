@@ -240,11 +240,11 @@ type MigrationVerifyOptions struct {
 	// compared with, once after the candidates apply and again after the
 	// round trip.
 	Generated *schemamodel.Database
-	// CompareOpts tunes the schema comparison; nil selects
+	// CompareOptions tunes the schema comparison; nil selects
 	// config.DefaultCompareOptions. Its FeatureRequests are left out: a
 	// request such as a secret rotation belongs to the plan that wrote the
 	// candidates, and the replayed database already carries its result.
-	CompareOpts *config.CompareOptions
+	CompareOptions *config.CompareOptions
 	// Schemas scopes the shadow read-back to the named schemas. Empty reads
 	// the schemas the shadow URL covers, every schema of the database when it
 	// pins none, together with every schema Generated names, so a declared
@@ -576,7 +576,7 @@ func assertSchemaMatches(
 		conn,
 		generated,
 		dbSchema,
-		convergenceOptions(opts.CompareOpts),
+		convergenceOptions(opts.CompareOptions),
 		opts.Runtime,
 	)
 	if err != nil {

@@ -373,7 +373,7 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 			MetadataTables:    opts.historyTables.Names,
 			Runtime:           opts.runtime,
 			ShadowDatabaseURL: opts.shadowDB,
-			TargetConn:        opts.conn,
+			TargetConnection:  opts.conn,
 			MigrationsDir:     opts.migrationsDir,
 			MigrationsFS:      opts.migrationsFS,
 			Version:           opts.version,

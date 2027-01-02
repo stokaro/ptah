@@ -54,7 +54,7 @@ CREATE TABLE [ptah_shadow_i] (id INT NOT NULL);
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: matchingShadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           info.Dialect,
@@ -64,7 +64,7 @@ CREATE TABLE [ptah_shadow_i] (id INT NOT NULL);
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: mismatchedShadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           info.Dialect,

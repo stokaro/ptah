@@ -49,9 +49,9 @@ func TestVerifyMigration_LeavesTheChangeRequestsOut(t *testing.T) {
 		Dialect: "sqlite",
 		Candidates: []shadow.Candidate{{Version: 2, Name: "posts",
 			UpSQL: "CREATE TABLE posts (id INTEGER PRIMARY KEY);", DownSQL: "DROP TABLE posts;"}},
-		Generated:   desired,
-		CompareOpts: &config.CompareOptions{FeatureRequests: []schemaext.ChangeRequest{request}},
-		Runtime:     must.Must(builtin.New())})
+		Generated:      desired,
+		CompareOptions: &config.CompareOptions{FeatureRequests: []schemaext.ChangeRequest{request}},
+		Runtime:        must.Must(builtin.New())})
 
 	c.Assert(err, qt.IsNil)
 }

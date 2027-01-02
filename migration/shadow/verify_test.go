@@ -55,7 +55,7 @@ func TestVerifyBaselineRejectsMalformedSQLiteVirtualDropToggleBeforeReplay(t *te
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "missing", "shadow.db"),
-		TargetConn:        target,
+		TargetConnection:  target,
 		Runtime:           builtintest.Runtime()})
 
 	c.Assert(err, qt.ErrorMatches,
@@ -72,7 +72,7 @@ func TestVerifyBaseline_ConnectFailureReturnsStructuredError(t *testing.T) {
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: "unsupported://shadow",
-		TargetConn:        target,
+		TargetConnection:  target,
 		Dialect:           "sqlite",
 		Runtime:           builtintest.Runtime()})
 
@@ -118,7 +118,7 @@ func TestVerifyBaseline_UsesProvidedSnapshotInsteadOfPath(t *testing.T) {
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     reopenedDir,
 		MigrationsFS:      authorized,
 		Version:           1,
@@ -154,7 +154,7 @@ func TestVerifyBaseline_SchemaMismatchReturnsAllStructuredDifferences(t *testing
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: shadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           "sqlite",
@@ -200,7 +200,7 @@ func TestVerifyBaseline_RejectsTargetDatabaseAsShadow(t *testing.T) {
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: targetURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           target.Info().Dialect,
@@ -229,7 +229,7 @@ func TestVerifyBaseline_RejectsEquivalentTargetDatabaseAlias(t *testing.T) {
 
 	err = shadow.VerifyBaseline(t.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: "sqlite://" + aliasPath,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           target.Info().Dialect,

@@ -55,7 +55,7 @@ func TestVerifyRollbackRevisionTableFormat_HappyPath(t *testing.T) {
 	err := shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 		TargetConnection:    target,
 		ShadowDatabaseURL:   atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "shadow.db")),
-		FS:                  nonNumericVersionHistory,
+		MigrationsFS:        nonNumericVersionHistory,
 		CurrentVersion:      current,
 		TargetVersion:       1,
 		ProviderOptions:     atlasDirectory,
@@ -75,7 +75,7 @@ func TestVerifyRollbackRevisionTableFormat_FailurePath(t *testing.T) {
 	err := shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 		TargetConnection:  target,
 		ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "shadow.db")),
-		FS:                nonNumericVersionHistory,
+		MigrationsFS:      nonNumericVersionHistory,
 		CurrentVersion:    current,
 		TargetVersion:     1,
 		ProviderOptions:   atlasDirectory,
@@ -94,8 +94,8 @@ func TestPlanDynamicRollbackRevisionTableFormat_HappyPath(t *testing.T) {
 	plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
 		Runtime:             builtintest.Runtime(),
 		TargetConnection:    target,
-		DevDatabaseURL:      atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "dev.db")),
-		FS:                  nonNumericVersionHistory,
+		ShadowDatabaseURL:   atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "dev.db")),
+		MigrationsFS:        nonNumericVersionHistory,
 		TargetVersion:       1,
 		ProviderOptions:     atlasDirectory,
 		RevisionTableFormat: migrator.RevisionTableFormatAtlas,
@@ -112,12 +112,12 @@ func TestPlanDynamicRollbackRevisionTableFormat_FailurePath(t *testing.T) {
 	target, _ := migratedToVersionR(c)
 
 	plan, err := shadow.PlanDynamicRollback(c.Context(), shadow.DynamicRollbackOptions{
-		Runtime:          builtintest.Runtime(),
-		TargetConnection: target,
-		DevDatabaseURL:   atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "dev.db")),
-		FS:               nonNumericVersionHistory,
-		TargetVersion:    1,
-		ProviderOptions:  atlasDirectory,
+		Runtime:           builtintest.Runtime(),
+		TargetConnection:  target,
+		ShadowDatabaseURL: atlasurl.SQLiteURLFromPath(filepath.Join(c.TempDir(), "dev.db")),
+		MigrationsFS:      nonNumericVersionHistory,
+		TargetVersion:     1,
+		ProviderOptions:   atlasDirectory,
 	})
 
 	c.Assert(err, qt.ErrorMatches, `dynamic rollback planning failed: replay migrations: .*`+

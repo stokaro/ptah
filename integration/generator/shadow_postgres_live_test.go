@@ -51,7 +51,7 @@ func TestVerifyBaseline_ReplayErrorWithRealPostgres(t *testing.T) {
 
 	err = shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: shadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           platform.Postgres,

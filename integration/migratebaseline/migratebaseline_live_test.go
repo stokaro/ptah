@@ -53,7 +53,7 @@ func TestVerifyBaselinePostgresMismatchRequiresForce(t *testing.T) {
 	info := conn.Info()
 	err = shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: shadowDBURL,
-		TargetConn:        conn,
+		TargetConnection:  conn,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           info.Dialect,
@@ -107,7 +107,7 @@ func TestVerifyBaselinePostgresMatchIgnoresShadowMetadata(t *testing.T) {
 	info := targetConn.Info()
 	err = shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: shadowDBURL,
-		TargetConn:        targetConn,
+		TargetConnection:  targetConn,
 		MigrationsDir:     migrationsDir,
 		Version:           1,
 		Dialect:           info.Dialect,

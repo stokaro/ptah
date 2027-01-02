@@ -449,7 +449,7 @@ func runAtlasMigrateDownFormat(
 		err := shadow.VerifyRollback(cmd.Context(), shadow.RollbackVerifyOptions{
 			TargetConnection:  conn,
 			ShadowDatabaseURL: devURL,
-			FS:                source.FileSystem,
+			MigrationsFS:      source.FileSystem,
 			CurrentVersion:    plan.CurrentVersion,
 			TargetVersion:     targetVersion,
 			ProviderOptions:   providerOptions,

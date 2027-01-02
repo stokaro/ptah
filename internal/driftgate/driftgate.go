@@ -268,7 +268,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 	result, err := shadow.VerifyApplied(c.opts.Selection.ReadContext(ctx, c.opts.Runtime.Selections()), shadow.AppliedVerifyOptions{
 		Runtime:           c.opts.Runtime,
 		ShadowDatabaseURL: c.opts.ShadowURL,
-		TargetConn:        c.opts.Conn,
+		TargetConnection:  c.opts.Conn,
 		Migrations:        history.Migrations,
 		Repeatables:       history.Repeatables,
 		Dialect:           info.Dialect,
