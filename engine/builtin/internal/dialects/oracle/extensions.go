@@ -80,7 +80,7 @@ func (r *Renderer) renderOwnedAlter(parent *ast.AlterTableNode, payload ast.Exte
 }
 
 func (r *Renderer) extensionContext(parent *ast.AlterTableNode) renderer.ExtensionContext {
-	return renderer.ExtensionContext{Target: r.GetDialect(), Capabilities: r.capabilities(), Parent: parent}
+	return renderer.ExtensionContext{Target: r.Dialect(), Capabilities: r.capabilities(), Parent: parent}
 }
 
 // renderExtensionNode renders an owner statement through the handlers of the
@@ -94,7 +94,7 @@ func (r *Renderer) renderExtensionNode(node ast.Node) error {
 	if err != nil {
 		return err
 	}
-	context := renderer.ExtensionContext{Target: r.GetDialect(), Capabilities: r.capabilities()}
+	context := renderer.ExtensionContext{Target: r.Dialect(), Capabilities: r.capabilities()}
 	statements, err := registry.Render(context, ast.StatementExtension, statement.Payload)
 	if err != nil {
 		return err

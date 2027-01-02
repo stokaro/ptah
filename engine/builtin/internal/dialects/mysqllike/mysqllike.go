@@ -513,16 +513,6 @@ func (r *Renderer) Render(node ast.Node) (string, error) {
 	return r.Output(), nil
 }
 
-// GetDialect returns the database dialect (alias for Dialect for compatibility)
-func (r *Renderer) GetDialect() string {
-	return r.Dialect()
-}
-
-// GetOutput returns the current generated SQL output (alias for Output for compatibility)
-func (r *Renderer) GetOutput() string {
-	return r.Output()
-}
-
 func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 	return fmt.Errorf("%w: %s: upsert rendering is not implemented", ptaherr.ErrUnsupportedFeature, r.dialect)
 }

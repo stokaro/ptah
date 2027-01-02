@@ -63,13 +63,9 @@ func (r *Renderer) capabilities() capability.Capabilities { return r.caps }
 
 func (r *Renderer) Dialect() string { return DialectName }
 
-func (r *Renderer) GetDialect() string { return r.Dialect() }
-
 func (r *Renderer) Reset() { r.w.Reset() }
 
 func (r *Renderer) Output() string { return r.w.Output() }
-
-func (r *Renderer) GetOutput() string { return r.Output() }
 
 func (r *Renderer) Render(node ast.Node) (string, error) {
 	r.Reset()

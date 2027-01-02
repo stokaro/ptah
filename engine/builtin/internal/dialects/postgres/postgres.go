@@ -283,7 +283,7 @@ func New() *Renderer {
 
 // NewWithCapabilities creates a PostgreSQL-family renderer configured for a
 // concrete target capability set. The dialect label controls diagnostics and
-// GetDialect output; SQL emission is controlled by caps.
+// what Dialect returns; SQL emission is controlled by caps.
 func NewWithCapabilities(caps capability.Capabilities, dialect string) *Renderer {
 	normalized := platform.NormalizeDialect(dialect)
 	if normalized == "" {
@@ -639,16 +639,6 @@ func (r *Renderer) escapeRoleTargetList(roles string) string {
 		parts[i] = r.escapeRoleTarget(strings.TrimSpace(role))
 	}
 	return strings.Join(parts, ", ")
-}
-
-// GetDialect returns the database dialect (alias for Dialect for compatibility)
-func (r *Renderer) GetDialect() string {
-	return r.Dialect()
-}
-
-// GetOutput returns the current generated SQL output (alias for Output for compatibility)
-func (r *Renderer) GetOutput() string {
-	return r.Output()
 }
 
 // renderCreateTable renders CREATE TABLE with PostgreSQL-specific handling

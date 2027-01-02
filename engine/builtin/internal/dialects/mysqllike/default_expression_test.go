@@ -90,7 +90,7 @@ func TestVisitNode_CreateTableQuotesAMariaDBValue(t *testing.T) {
 			renderer := mysqllike.New("mariadb")
 			c.Assert(renderer.VisitNode(&ast.CreateTableNode{Name: "notes", Columns: []*ast.ColumnNode{column}}), qt.IsNil)
 
-			c.Assert(renderer.GetOutput(), qt.Contains, test.want+"\n")
+			c.Assert(renderer.Output(), qt.Contains, test.want+"\n")
 		})
 	}
 }
@@ -116,5 +116,5 @@ func renderNode(c *qt.C, node ast.Node) string {
 
 	c.Assert(renderer.VisitNode(node), qt.IsNil)
 
-	return renderer.GetOutput()
+	return renderer.Output()
 }

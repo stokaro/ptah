@@ -106,17 +106,11 @@ func (r *Renderer) capabilities() capability.Capabilities {
 // Dialect returns the dialect identifier.
 func (r *Renderer) Dialect() string { return DialectName }
 
-// GetDialect is an alias for Dialect.
-func (r *Renderer) GetDialect() string { return r.Dialect() }
-
 // Reset clears the output buffer.
 func (r *Renderer) Reset() { r.w.Reset() }
 
 // Output returns the accumulated SQL.
 func (r *Renderer) Output() string { return r.w.Output() }
-
-// GetOutput is an alias for Output.
-func (r *Renderer) GetOutput() string { return r.Output() }
 
 // Render renders a single AST node into a fresh buffer and returns it.
 func (r *Renderer) Render(node ast.Node) (string, error) {

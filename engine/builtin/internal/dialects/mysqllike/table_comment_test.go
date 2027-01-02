@@ -77,7 +77,7 @@ func TestVisitNode_CreateTableCarriesTheTableComment(t *testing.T) {
 
 			c.Assert(renderer.VisitNode(table), qt.IsNil)
 
-			c.Assert(renderer.GetOutput(), qt.Contains, test.want)
+			c.Assert(renderer.Output(), qt.Contains, test.want)
 		})
 	}
 }

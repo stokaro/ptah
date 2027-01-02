@@ -1277,3 +1277,8 @@ v0.47.2 ptah.run/config/projectconfig d3802f2c684430774923bfa109c9353b5467af24ec
 # out of every later gate (stokaro/ptah#8218). The break is intentional before
 # v1.
 v0.47.2 ptah.run/migration/lint 694fa8386b9cfe9137361033bab501580981adb7ffb87ed8b6a3d01df1e0ce0c
+
+# RenderVisitor declared the dialect and the output twice. Dialect and Output
+# stay, GetDialect and GetOutput are gone (stokaro/ptah#8216). The break is
+# intentional before v1.
+v0.47.2 ptah.run/core/renderer c65ab242dff6081bb24014c30c500503ed3397764731c475ca222e5dafc7aeb9

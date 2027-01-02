@@ -118,7 +118,7 @@ func TestNewRenderer_SupportedDialects(t *testing.T) {
 			r, err := builtin.NewRenderer(tt.dialect)
 			c.Assert(err, qt.IsNil)
 			c.Assert(r, qt.IsNotNil)
-			c.Assert(r.GetDialect(), qt.Equals, tt.expected)
+			c.Assert(r.Dialect(), qt.Equals, tt.expected)
 		})
 	}
 }
@@ -238,12 +238,12 @@ func TestRenderer_Interface(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 
 			// Test interface methods
-			c.Assert(r.GetDialect(), qt.IsNotNil)
-			c.Assert(r.GetOutput(), qt.Equals, "")
+			c.Assert(r.Dialect(), qt.Not(qt.Equals), "")
+			c.Assert(r.Output(), qt.Equals, "")
 
 			// Test Reset
 			r.Reset()
-			c.Assert(r.GetOutput(), qt.Equals, "")
+			c.Assert(r.Output(), qt.Equals, "")
 
 			// Test Render with a simple node
 			comment := &ast.CommentNode{Text: "Test"}

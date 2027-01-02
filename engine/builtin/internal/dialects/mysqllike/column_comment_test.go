@@ -72,7 +72,7 @@ func renderColumnComment(c *qt.C, comment string) string {
 
 	c.Assert(renderer.VisitNode(table), qt.IsNil)
 
-	return renderer.GetOutput()
+	return renderer.Output()
 }
 
 // The ALTER path kept the comment before the CREATE path learned to, and
@@ -118,5 +118,5 @@ func renderAddColumn(c *qt.C, comment string) string {
 
 	c.Assert(renderer.VisitNode(alter), qt.IsNil)
 
-	return renderer.GetOutput()
+	return renderer.Output()
 }

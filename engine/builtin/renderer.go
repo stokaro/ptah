@@ -185,15 +185,13 @@ type validatingRenderer struct {
 	capabilities capability.Capabilities
 }
 
-// Dialect, Reset, Output, GetDialect and GetOutput reach the inner renderer
-// unchanged. They are written out because the field is named; that is the price
-// of the paragraph above, and it is one the compiler collects rather than one a
-// reader has to remember.
-func (r *validatingRenderer) Dialect() string    { return r.inner.Dialect() }
-func (r *validatingRenderer) Reset()             { r.inner.Reset() }
-func (r *validatingRenderer) Output() string     { return r.inner.Output() }
-func (r *validatingRenderer) GetDialect() string { return r.inner.GetDialect() }
-func (r *validatingRenderer) GetOutput() string  { return r.inner.GetOutput() }
+// Dialect, Reset and Output reach the inner renderer unchanged. They are
+// written out because the field is named; that is the price of the paragraph
+// above, and it is one the compiler collects rather than one a reader has to
+// remember.
+func (r *validatingRenderer) Dialect() string { return r.inner.Dialect() }
+func (r *validatingRenderer) Reset()          { r.inner.Reset() }
+func (r *validatingRenderer) Output() string  { return r.inner.Output() }
 
 // VisitNode prepares node and hands the prepared one to the dialect renderer.
 //
@@ -335,7 +333,7 @@ func renderNodes(ctx context.Context, r renderer.RenderVisitor, nodes ...ast.Nod
 				return renderer.Result{}, &renderFailure{input: position, cause: err}
 			}
 			return renderer.Result{}, &renderFailure{input: position, cause: &ptaherr.RenderError{
-				Dialect: r.GetDialect(), Node: node, Err: err, Message: err.Error(),
+				Dialect: r.Dialect(), Node: node, Err: err, Message: err.Error(),
 			}}
 		}
 		ends = append(ends, len(r.Output()))
