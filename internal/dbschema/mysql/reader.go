@@ -1103,6 +1103,9 @@ func isQuotedMySQLDefault(value string) bool {
 // such value is: measured on MySQL 8.4 and 26.10, `DEFAULT 'now()'` on a
 // varchar reports `now()` with an empty EXTRA, where `DEFAULT (now())` reports
 // it with DEFAULT_GENERATED.
+//
+// MySQL 8 reports the default of a BINARY or VARBINARY column as 0x6162, which
+// is a literal already. MySQL 5.7 and TiDB report its text.
 func mysqlDefaultNeedsLiteralQuotes(col *catalog.Column, value string) bool {
 	typeName := mysqlColumnType(col)
 	switch {
@@ -1112,6 +1115,8 @@ func mysqlDefaultNeedsLiteralQuotes(col *catalog.Column, value string) bool {
 		return true
 	case strings.Contains(typeName, "char"), strings.Contains(typeName, "text"):
 		return true
+	case strings.Contains(typeName, "binary"):
+		return !strings.HasPrefix(value, "0x")
 	default:
 		return false
 	}

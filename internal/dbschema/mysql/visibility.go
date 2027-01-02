@@ -140,7 +140,8 @@ func (r *Reader) refuseUnseenObjects(
 
 // missingPrivileges is what the account lacks to see what the run depends on in
 // database, one line per kind. An empty privilege names the routine privilege,
-// which only the server can spell.
+// which only the server can spell. TiDB has no trigger and no routine, so it
+// needs no privilege for them.
 func (a sessionAccount) missingPrivileges(
 	ctx context.Context,
 	database string,
@@ -184,6 +185,23 @@ func (a sessionAccount) missingPrivileges(
 			privilege: "a privilege beyond SELECT, such as SHOW VIEW, on " + wholeDatabase,
 		})
 	}
+	if !a.tidb {
+		missing = append(missing, a.missingProgramPrivileges(ctx, database, schema, hiddenRoutines)...)
+	}
+	return missing
+}
+
+// missingProgramPrivileges is the part of [sessionAccount.missingPrivileges] for
+// triggers and routines.
+func (a sessionAccount) missingProgramPrivileges(
+	ctx context.Context,
+	database string,
+	schema *catalog.Database,
+	hiddenRoutines []string,
+) []missingPrivilege {
+	wholeDatabase := quoteIdent(database) + ".*"
+	authored := readscope.IsAuthored(ctx)
+	var missing []missingPrivilege
 	if readscope.Needs(ctx, readscope.Triggers) &&
 		(slices.ContainsFunc(schema.Triggers, triggerHasNoBody) ||
 			(!authored && !a.holdsOnEveryTable(database, schema.Tables, []string{"TRIGGER"}))) {

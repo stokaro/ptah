@@ -387,6 +387,13 @@ func (Service) Refine(
 	}), nil
 }
 
+// ServesReadOnlyTransactions reports whether the server takes START TRANSACTION
+// READ ONLY. TiDB 7.5.8 and 8.5.8 answer Error 1235, so a query that asked for
+// one runs in an ordinary transaction there, which is rolled back.
+func (Service) ServesReadOnlyTransactions(info catalog.ServerInfo) bool {
+	return capability.CompatibleServer(platform.MySQL, info.Version) != "TiDB"
+}
+
 // refineTiDBChecks gives a TiDB server the CHECK capabilities where
 // tidb_enable_check_constraint, the global variable scan reads, is on. TiDB then
 // stores and enforces a CHECK, and while the variable is off, its default, it

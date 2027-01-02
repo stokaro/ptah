@@ -823,6 +823,8 @@ func tidb() descriptor.CompatibleServer {
 			Attribution: "through-newest",
 			Oldest:      "7",
 			Newest:      "8",
+			// A build without a release tag reports "8.0.11-TiDB-None".
+			Unreadable: descriptor.UnreadableVersion{Preset: "TiDB75", Recognized: true, ReportNewest: true},
 		},
 	}
 }

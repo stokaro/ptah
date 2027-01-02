@@ -3706,19 +3706,35 @@ Reading, planning, applying and cleaning a schema, drift, and migrations with a
 dev or shadow database work for tables, indexes, foreign keys, views and
 generated columns. These rules differ from MySQL:
 
-- TiDB has no stored routines, triggers or events.
+- TiDB has no stored routines, triggers or events, so a read needs no privilege
+  on them.
 - A `CHECK` exists only where the global variable `tidb_enable_check_constraint`
   is on. While it is off, TiDB drops the clause, and Ptah leaves the constraint
   out of the plan with a warning.
 - An index that keeps its name is dropped and created in two statements. TiDB
-  refuses both in one `ALTER TABLE`.
-- TiDB stores a `DESC` key part ascending. Declare the key without `DESC`, or
-  each plan rebuilds the index.
+  refuses both in one `ALTER TABLE`. It also refuses to drop an index that a
+  foreign key uses, so drop and add the foreign key in migrations of their own.
+- TiDB stores some definitions in another form than the one you write, and each
+  plan then changes the object again. Write the stored form in the schema: a key
+  part without `DESC`, an integer without `ZEROFILL`, and in a view an explicit
+  `JOIN` in place of a comma, `CAST(a AS CHAR)` with its character set, and no
+  hexadecimal or exponent literal and no `LIKE ... ESCAPE`.
+- A change of a table's collation needs two runs. The first one changes the
+  table, and the second one its columns.
 - `AUTO_RANDOM`, TTL, placement policies, `NONCLUSTERED` keys and sequences are
   not modeled. An inspection names each one it leaves out, so add it to the
-  inspected schema yourself before you build another database from it.
+  inspected schema yourself before you build another database from it. A global
+  temporary table is read as an ordinary one.
 - The cleanup of a database takes no table locks, because TiDB ignores `LOCK
-  TABLES`. Stop other sessions that change the schema before you run it.
+  TABLES`. Stop other sessions that change the schema before you run it, and turn
+  off `CACHE` on a cached table, which TiDB does not drop.
+- A check before a migration runs in an ordinary transaction that is rolled back,
+  because TiDB has no read-only one.
+- Run one migration or plan at a time on a server. TiDB keeps the advisory locks
+  in a table, and two runs can end with `pessimistic lock retry limit reached`,
+  also on different databases.
+- TiDB refuses to change a primary key and to add `AUTO_INCREMENT` to a column.
+  The plan holds the statement, and the server stops it.
 - A migration that names an account, such as `GRANT SELECT ON t TO app`, is
   refused on a dev database. TiDB has no `APPLICABLE_ROLES` view, so Ptah cannot
   tell that account from its own.

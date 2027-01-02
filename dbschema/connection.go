@@ -769,6 +769,10 @@ type schemaTransactionRunnerProvider interface {
 // only when it proves the query changes nothing and reads only the session's
 // database (see [OperatorStatementProvider]). A provider that runs no statement
 // refuses with ptaherr.ErrUnsupportedFeature.
+//
+// A server of the MySQL protocol that has no read-only transaction, as TiDB has
+// none, runs the queries in an ordinary one. It is rolled back like every
+// transaction of this method.
 func (dc *DatabaseConnection) WithIsolatedQuerySession(
 	ctx context.Context,
 	opts *sql.TxOptions,
@@ -804,6 +808,13 @@ func (dc *DatabaseConnection) WithIsolatedQuerySession(
 			return fmt.Errorf("%s cannot provide a read-only query session", dc.info.Dialect)
 		}
 		return use(isolatedQueryer{runner: session})
+	}
+	if limited, ok := service.(interface {
+		ServesReadOnlyTransactions(catalog.ServerInfo) bool
+	}); ok && opts != nil && !limited.ServesReadOnlyTransactions(dc.info) {
+		writable := *opts
+		writable.ReadOnly = false
+		opts = &writable
 	}
 	return runIsolatedQuery(ctx, session, service, opts, use)
 }

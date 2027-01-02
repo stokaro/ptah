@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,8 @@ const (
   email VARCHAR(255) NOT NULL,
   name VARCHAR(100) DEFAULT 'it''s \\ x',
   score INT NOT NULL DEFAULT 0,
+  weight DECIMAL(10,4),
+  token VARBINARY(16) NOT NULL DEFAULT 'ab',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_email UNIQUE (email),
   KEY idx_name (name),
@@ -37,12 +40,15 @@ CREATE TABLE orders (
   CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
 CREATE VIEW active_orders AS SELECT id, user_id FROM orders WHERE total > 0;
+CREATE VIEW order_counts AS SELECT user_id, COUNT(*) AS orders FROM orders GROUP BY user_id;
 `
 	tidbTablesChanged = `CREATE TABLE users (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   email VARCHAR(255) NOT NULL,
   name VARCHAR(120) DEFAULT 'it''s \\ x',
   nick VARCHAR(20),
+  weight DECIMAL(10,2),
+  token VARBINARY(16) NOT NULL DEFAULT 'a''b',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT uq_email UNIQUE (email),
   KEY idx_name (nick, name),
@@ -177,6 +183,10 @@ func TestTiDBSchemaE2E(t *testing.T) {
 // TestTiDBMigrationsE2E runs a migration directory on TiDB with a second
 // database as the dev and shadow database, which every command below empties
 // before and after it uses it.
+//
+// The second migration makes a DECIMAL smaller, so Ptah writes a check of the
+// stored values before it, which runs in an ordinary transaction: TiDB has no
+// read-only one.
 func TestTiDBMigrationsE2E(t *testing.T) {
 	c := qt.New(t)
 	run := newTiDBRun(c)
@@ -240,6 +250,28 @@ func TestTiDBCheckConstraintsE2E(t *testing.T) {
 		c.Assert(checks(), qt.DeepEquals, []string{step.stored})
 		c.Assert(apply(step.check), qt.Contains, "Schema is synced, no changes to be made.")
 	}
+}
+
+// TestTiDBAccountOfOneDatabaseE2E reads a database with an account that holds
+// SELECT on it alone: TiDB has no triggers and no routines, so the read asks for
+// no privilege on them.
+func TestTiDBAccountOfOneDatabaseE2E(t *testing.T) {
+	c := qt.New(t)
+	run := newTiDBRun(c)
+	database, _ := tidbDatabases(c)
+	conn := connectDevDialect(c, database)
+	account := "ptah_" + devDialectScratchName()
+	rebuildExec(c, conn, "CREATE TABLE t (id INT PRIMARY KEY)", "CREATE USER "+account+" IDENTIFIED BY 'pw'",
+		"GRANT SELECT, SHOW VIEW ON "+databaseNameOf(c, database)+".* TO "+account)
+	c.Cleanup(func() {
+		_, err := conn.ExecContext(context.Background(), "DROP USER "+account)
+		c.Check(err, qt.IsNil)
+	})
+	limited, err := url.Parse(database)
+	c.Assert(err, qt.IsNil)
+	limited.User = url.UserPassword(account, "pw")
+
+	c.Assert(run.succeed(c, clirun.Ptah, "schema", "inspect", "--db-url", limited.String(), "--format", "sql"), qt.Contains, "CREATE TABLE `t`")
 }
 
 // TestTiDBOwnOptionsAreReportedE2E holds a read to what it leaves out: an option
