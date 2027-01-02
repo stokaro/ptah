@@ -415,10 +415,12 @@ func reverseChange(change schemaext.ChangeRecord) (schemaext.Reversal, error) {
 			after.ResultType = value.Before.ResultType
 		}
 		reversed.Before = after
-		// A replacement that gave an argument a name cannot be replaced by
-		// the aggregate without it.
-		reversed.Recreate = reversed.Recreate || value.Before != nil && takesArgumentName(value.Before.Arguments, after.Arguments)
-		reversed.CommentOnly = reversed.CommentOnly && !reversed.Recreate
+		if value.Before != nil && !value.Recreate {
+			// The server takes no name away from an argument. The reversal
+			// leaves the one the replacement gave: no call uses it, and a view
+			// that calls the aggregate would refuse its drop.
+			reversed.After.Arguments = withHeldNames(reversed.After.Arguments, after.Arguments)
+		}
 		forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: Kind, Value: after.Clone()}}
 	}
 	return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: change.Subject, Value: reversed},

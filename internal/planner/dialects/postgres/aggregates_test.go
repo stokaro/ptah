@@ -148,10 +148,10 @@ func TestPlan_Aggregates(t *testing.T) {
 			down:     []string{`DROP FUNCTION IF EXISTS "sumsq"(float8)`, createSum},
 		},
 		{
-			name: "an argument that gains a name, which the server gives in place and does not take back", held: aggregateState + aggregateSum,
+			name: "an argument that gains a name, which the rollback leaves", held: aggregateState + aggregateSum,
 			declared: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8, INITCOND = '0');",
 			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
-			down:     []string{`DROP AGGREGATE "sumsq"(float8)`, grantSum},
+			down:     []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
 		},
 		{
 			name: "another option of an aggregate whose argument name the document leaves out", held: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8);",

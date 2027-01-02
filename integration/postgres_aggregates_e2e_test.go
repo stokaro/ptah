@@ -223,6 +223,7 @@ func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
 		table  = "CREATE TABLE readings (x float8);\n"
 		total  = "CREATE AGGREGATE total(float8) (SFUNC = float8pl, STYPE = float8);\n"
 		holder = "CREATE FUNCTION a_total() RETURNS float8 LANGUAGE sql BEGIN ATOMIC SELECT total(x) FROM readings; END;\n"
+		reader = "CREATE VIEW sums AS SELECT total(x) AS s FROM readings;\n"
 		kinds  = "SELECT proname || ' ' || prokind::text || ' ' || pg_get_function_identity_arguments(oid) FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
 	)
 	for _, test := range []struct {
@@ -230,8 +231,8 @@ func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
 		up, down             []string
 	}{
 		{name: "dropped with its caller", held: table + total + holder, declared: table, up: make([]string, 0), down: []string{"a_total f ", "total a double precision"}},
-		{name: "an argument gains a name", held: table + total, declared: table + "CREATE AGGREGATE total(x float8) (SFUNC = float8pl, STYPE = float8);\n",
-			up: []string{"total a x double precision"}, down: []string{"total a double precision"}},
+		{name: "an argument gains a name, which the server takes away from no argument", held: table + total + reader, declared: table + "CREATE AGGREGATE total(x float8) (SFUNC = float8pl, STYPE = float8);\n" + reader,
+			up: []string{"total a x double precision"}, down: []string{"total a x double precision"}},
 		{name: "a function takes its place", held: table + total, declared: table + "CREATE FUNCTION total(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';\n",
 			up: []string{"total f double precision"}, down: []string{"total a double precision"}},
 	} {
