@@ -152,7 +152,7 @@ func TestAC102_ValidStatementsThatMeetAParserGapStayGreen(t *testing.T) {
 		statement string
 	}{
 		{dialect: "postgres", statement: "DROP AGGREGATE a(int);"},
-		{dialect: "postgres", statement: "CREATE AGGREGATE a(integer) (SFUNC = int4pl, STYPE = integer);"},
+		{dialect: "postgres", statement: "CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = int4eq);"},
 		{dialect: "postgres", statement: "CREATE TABLE t3 (LIKE t INCLUDING ALL);"},
 		{dialect: "mysql", statement: "ALTER TABLE t ENGINE=InnoDB;"},
 		{dialect: "mariadb", statement: "CREATE TABLE s (a INT) WITH SYSTEM VERSIONING;"},

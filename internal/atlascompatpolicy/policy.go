@@ -23,6 +23,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/postgres/pgtable"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -812,6 +813,7 @@ func strictCEUnsupportedDesiredObjects(database *schemamodel.Database) []strictC
 		// looking for a function that is not there (stokaro/ptah#1722).
 		{name: "functions", present: containsFunction(database.Functions)},
 		{name: "procedures", present: containsProcedure(database.Functions)},
+		{name: "aggregates", present: holdsKind(database, pgaggregate.Kind)},
 		{name: "standalone sequences", present: len(database.Sequences) > 0},
 		{name: "domains", present: definesType(database, objectidentity.KindDomain)},
 		{name: "composite types", present: definesType(database, objectidentity.KindComposite)},

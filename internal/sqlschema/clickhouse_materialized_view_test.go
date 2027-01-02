@@ -13,6 +13,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/chsource"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/chserversource"
 )
 
 // readClickHouseRefresh reads one materialized view from a ClickHouse schema
@@ -28,6 +29,9 @@ func readClickHouseRefresh(c *qt.C, sql string) (*chschema.DesiredRefresh, bool)
 	// A ClickHouse document states each column's CODEC and TTL where it
 	// defines the column, so it covers both for every column.
 	coverage = must.Must(coverage.Combine(must.Must(chschema.ColumnCoverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil))))
+	// It can declare every settings profile and named collection of the server.
+	coverage = must.Must(coverage.Combine(must.Must(chserversource.ProfileCoverage())))
+	coverage = must.Must(coverage.Combine(must.Must(chserversource.CollectionCoverage())))
 	c.Assert(database.FeatureCoverage, qt.DeepEquals, coverage)
 	refresh, found, err := schemaext.FacetAs[*chschema.DesiredRefresh](database.MaterializedViews[0].Facets, chschema.RefreshKind)
 	c.Assert(err, qt.IsNil)

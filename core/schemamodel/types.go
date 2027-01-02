@@ -140,6 +140,7 @@ type Schema struct {
 	Comment string           // Optional schema comment/description
 	Charset string           // Optional default character set (MySQL/MariaDB)
 	Collate string           // Optional default collation (MySQL/MariaDB)
+	Engine  string           // Optional database engine with its arguments and settings (ClickHouse)
 }
 
 // EmbeddedField represents an embedded field in a Go struct that should be handled specially
@@ -768,6 +769,11 @@ type Table struct {
 	Projections []schemaext.TableProjection `json:",omitempty"`
 	// ProjectionsStated distinguishes an explicitly empty set from no declaration.
 	ProjectionsStated bool `json:",omitempty"`
+	// Assumptions lists the ClickHouse ASSUME constraints declared on this
+	// table.
+	Assumptions []schemaext.TableAssumption `json:",omitempty"`
+	// AssumptionsStated distinguishes an explicitly empty set from no declaration.
+	AssumptionsStated bool `json:",omitempty"`
 	// Facets carries typed settings owned by feature providers.
 	Facets     schemaext.Facets `json:"facets,omitzero"`
 	StructName string           // Unique key that joins this table to Field.StructName and EmbeddedField.StructName.

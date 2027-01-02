@@ -13,7 +13,9 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
+	"ptah.run/core/coverage"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chcollection"
 	"ptah.run/feature/pgextension"
 	"ptah.run/internal/builtintest"
 )
@@ -99,4 +101,47 @@ func TestPlanSourceFingerprintLeavesOutReservedStorage_FailurePath(t *testing.T)
 		c.Assert(err, qt.IsNil)
 		c.Assert(verified, qt.Not(qt.Equals), planned)
 	})
+}
+
+// collectionsRead is a read of a ClickHouse server whose named collections, which
+// the account may list, are names.
+func collectionsRead(c *qt.C, names ...string) *catalog.Database {
+	c.Helper()
+	objects := make([]schemaext.Object, 0, len(names))
+	for _, name := range names {
+		held := &chcollection.Observed{Items: []chcollection.Held{chcollection.NewHeld("host", nil, func(string) (same, known bool) { return false, false })}}
+		objects = append(objects, must.Must(chcollection.ObservedObject(name, held)))
+	}
+	return &catalog.Database{
+		Tables:          []catalog.Table{{Name: "items"}},
+		FeatureObjects:  must.Must(schemaext.NewObjects(objects...)),
+		FeatureCoverage: must.Must(chcollection.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)),
+	}
+}
+
+// unlistedCollectionsRead is the read of an account that may not list them.
+func unlistedCollectionsRead(c *qt.C) *catalog.Database {
+	c.Helper()
+	read := collectionsRead(c)
+	read.NotDescribed = read.NotDescribed.With(coverage.Refused(chcollection.NotDescribed))
+	read.FeatureCoverage = must.Must(chcollection.Coverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Uninspected, Reason: "the account may not list them"}, nil))
+	return read
+}
+
+// A plan of a table does not depend on the named collections of the server, nor
+// on whether the account may list them. A plan that writes a collection depends
+// on both.
+func TestPlanSourceFingerprintOfServerObjects(t *testing.T) {
+	c := qt.New(t)
+	runtime := builtintest.Runtime()
+	info := catalog.ServerInfo{Dialect: "clickhouse"}
+	of := func(read *catalog.Database, statement string) string {
+		return must.Must(planSourceFingerprint(c.Context(), read, info, []PlanStatement{{SQL: statement}}, runtime))
+	}
+	const table, collection = "CREATE TABLE added (id UInt64) ENGINE = MergeTree ORDER BY id", "create  named\ncollection c AS k = $PTAH_SECRET_K"
+
+	c.Assert(of(collectionsRead(c, "orders"), table), qt.Equals, of(collectionsRead(c), table))
+	c.Assert(of(unlistedCollectionsRead(c), table), qt.Equals, of(collectionsRead(c), table))
+	c.Assert(of(collectionsRead(c, "orders"), collection), qt.Not(qt.Equals), of(collectionsRead(c), collection))
+	c.Assert(of(unlistedCollectionsRead(c), collection), qt.Not(qt.Equals), of(collectionsRead(c), collection))
 }

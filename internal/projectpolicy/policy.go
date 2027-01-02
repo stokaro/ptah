@@ -33,7 +33,7 @@ func TriggersSetting() SchemaModeSetting {
 
 // FuncsSetting identifies the selector types controlled by schema.mode.funcs.
 func FuncsSetting() SchemaModeSetting {
-	return SchemaModeSetting{Name: "funcs", Types: []string{"function"}}
+	return SchemaModeSetting{Name: "funcs", Types: []string{"function", "aggregate"}}
 }
 
 // TypesSetting identifies the selector types controlled by schema.mode.types.

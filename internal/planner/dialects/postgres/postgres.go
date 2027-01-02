@@ -1769,6 +1769,9 @@ func (p *Planner) refuseUnplannedChanges(diff *difftypes.SchemaDiff) error {
 	if err := p.refuseIndexChangesInPlace(diff); err != nil {
 		return err
 	}
+	if err := p.refuseRecreatedFunctionInUse(diff); err != nil {
+		return err
+	}
 	if err := schemaprecondition.RefuseSerialSequenceChanges(p.targetDialect(), diff); err != nil {
 		return err
 	}
@@ -2288,6 +2291,7 @@ func (p *Planner) removeRoles(result []ast.Node, diff *difftypes.SchemaDiff) []a
 // the object is gone by then.
 func (p *Planner) addNewGrants(result []ast.Node, diff *difftypes.SchemaDiff, rebuild viewRebuild) []ast.Node {
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	result = append(result, recreatedRoutineGrants(diff, semantics)...)
 	for _, grant := range diff.GrantsAdded {
 		if rebuild.dropsForGood(grant, semantics) || modifiedRoutineDropsGrant(diff, grant, semantics) {
 			continue
@@ -3747,6 +3751,9 @@ func (p *Planner) refuseForeignDialectChanges(diff *difftypes.SchemaDiff) error 
 	for _, table := range diff.TablesModified {
 		if len(table.ProjectionsAdded)+len(table.ProjectionsRemoved) > 0 {
 			return fmt.Errorf("%s cannot plan ClickHouse projection changes on %q", p.targetDialect(), table.TableName)
+		}
+		if len(table.AssumptionsAdded)+len(table.AssumptionsRemoved) > 0 {
+			return fmt.Errorf("%s cannot plan ClickHouse ASSUME constraint changes on %q", p.targetDialect(), table.TableName)
 		}
 	}
 	return nil

@@ -66,6 +66,11 @@ type Atlas struct {
 	// is named once. The zero value lists none, and a labeled mode block for
 	// the engine then sets nothing Ptah carries out.
 	ModeExclusions []ModeExclusion `json:"mode_exclusions,omitempty"`
+	// ModeManaged are the further attributes of such a block that turn on
+	// objects Ptah manages on the engine without being asked, and that it
+	// cannot leave out through the attribute. A diagnostic about an ignored
+	// attribute does not call the objects of these unmanaged.
+	ModeManaged []string `json:"mode_managed,omitempty"`
 }
 
 // ModeExclusion is one attribute of an atlas.hcl `mode "<engine>"` block that
@@ -201,6 +206,7 @@ func (d Dialect) validateAtlas() error {
 		{"refused HCL block", d.Atlas.HCL.RefusedBlocks},
 		{"HCL column type", d.Atlas.HCL.ColumnTypes},
 		{"HCL type alias", aliasNames},
+		{"managed mode attribute", d.Atlas.ModeManaged},
 	}
 	attributes := make([]string, 0, len(d.Atlas.ModeExclusions))
 	for _, exclusion := range d.Atlas.ModeExclusions {

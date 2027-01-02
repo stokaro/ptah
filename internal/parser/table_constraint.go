@@ -432,6 +432,21 @@ func (p *Parser) handleTableConstraintCheck(constraint *ast.ConstraintNode) {
 	constraint.Type = ast.CheckConstraint
 }
 
+// handleTableConstraintAssume reads the keyword of an ASSUME constraint on an
+// engine that has one, which requires a name. Any other engine refuses it as a
+// kind it does not know.
+func (p *Parser) handleTableConstraintAssume(constraint *ast.ConstraintNode) error {
+	if !p.target.grammar.Constraints.Assume {
+		return ptaherr.At(p.current.Start, errors.New("unsupported constraint type: ASSUME"))
+	}
+	if constraint.Name == "" {
+		return ptaherr.At(p.current.Start, errors.New("an ASSUME constraint needs a name: write CONSTRAINT name ASSUME condition"))
+	}
+	p.advance()
+	constraint.Type = ast.AssumeConstraint
+	return nil
+}
+
 // handleTableConstraintTypedIndex reads `SPATIAL|FULLTEXT INDEX|KEY [name] (cols)`.
 //
 // Assigning ast.UniqueConstraint and the fixed name "SPATIAL_INDEX" to SPATIAL
@@ -522,8 +537,8 @@ func (p *Parser) handleTableConstraintIndex(constraint *ast.ConstraintNode) {
 
 func (p *Parser) parseTableColumnList(constraint *ast.ConstraintNode, readColumn func(int) (ast.ConstraintColumn, error)) error {
 	// Parse column list for PRIMARY KEY, UNIQUE, FOREIGN KEY
-	// CHECK constraints carry expressions instead of column lists.
-	if constraint.Type == ast.CheckConstraint {
+	// CHECK and ASSUME constraints carry expressions instead of column lists.
+	if constraint.Type == ast.CheckConstraint || constraint.Type == ast.AssumeConstraint {
 		return nil
 	}
 	if err := p.expect(lexer.TokenOperator, "("); err != nil {
@@ -733,6 +748,8 @@ func (p *Parser) readTableElementKind(constraint *ast.ConstraintNode) (bool, str
 	case "CHECK":
 		p.handleTableConstraintCheck(constraint)
 		return false, "", nil
+	case "ASSUME":
+		return false, "", p.handleTableConstraintAssume(constraint)
 	case "SPATIAL", "FULLTEXT":
 		return true, constraintType, p.handleTableConstraintTypedIndex(constraint)
 	case "INDEX", "KEY":
@@ -911,7 +928,7 @@ func (p *Parser) handleTableForeignKey(constraint *ast.ConstraintNode) error {
 }
 
 func (p *Parser) handleTableCheck(constraint *ast.ConstraintNode) error {
-	if constraint.Type != ast.CheckConstraint {
+	if constraint.Type != ast.CheckConstraint && constraint.Type != ast.AssumeConstraint {
 		return nil
 	}
 	if p.target.grammar.Constraints.BareCheck {
@@ -951,7 +968,7 @@ func (p *Parser) parseBareCheckCondition() (string, error) {
 	}
 	condition := lexer.SourceText(tokens)
 	if condition == "" {
-		return "", ptaherr.At(start, errors.New("expected a condition after CHECK"))
+		return "", ptaherr.At(start, errors.New("expected a condition after CHECK or ASSUME"))
 	}
 	return condition, nil
 }

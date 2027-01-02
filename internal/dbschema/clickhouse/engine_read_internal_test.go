@@ -69,6 +69,8 @@ func engineTableServer(query string, _ []driver.NamedValue) (dbtest.QueryResult,
 					"CREATE TABLE default.events (`day` Date, `id` UInt64) ENGINE = " + engineFullFixture},
 			},
 		}, nil
+	case strings.Contains(query, "FROM system.databases"):
+		return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 	default:
 		return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 	}
@@ -104,6 +106,8 @@ func nullableKeyServer(serverDefault string) func(string, []driver.NamedValue) (
 				Rows: [][]driver.Value{{"t", "", "id, d", "id, d", engineFull, "", "",
 					"CREATE TABLE default.t (`id` Int32, `d` Nullable(Date)) ENGINE = " + engineFull}},
 			}, nil
+		case strings.Contains(query, "FROM system.databases"):
+			return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 		default:
 			return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 		}

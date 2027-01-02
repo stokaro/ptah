@@ -447,6 +447,7 @@ func (r *Renderer) renderCreateType(node *ast.CreateTypeNode) error {
 
 // renderCreateSchema renders a CREATE SCHEMA statement.
 func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
+	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.DatabaseEngineProperty, node.Engine)
 	guard := ""
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"
@@ -530,10 +531,15 @@ func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 // createTableTail returns the options and the partitioning clause a CREATE
 // TABLE writes after its body. The options a declaration states are the MySQL
 // owner's facet; a node built without one carries them as options.
-func createTableTail(node *ast.CreateTableNode) (map[string]string, string, error) {
+func (r *Renderer) createTableTail(node *ast.CreateTableNode) (map[string]string, string, error) {
 	tableOptions, err := mysqlrender.CreateTableOptions(node.Facets, node.Options)
 	if err != nil {
 		return nil, "", err
+	}
+	if engine, err := mysqlrender.SecondaryEngineOption(node.Facets, r.caps); err != nil {
+		return nil, "", err
+	} else if engine != "" {
+		tableOptions["SECONDARY_ENGINE"] = engine
 	}
 	partitioning, err := mysqlrender.PartitionClause(node.Facets)
 	if err != nil {
@@ -553,7 +559,7 @@ func (r *Renderer) renderCreateTable(node *ast.CreateTableNode) error {
 	if node.IfNotExists {
 		guard = " IF NOT EXISTS"
 	}
-	tableOptions, partitioning, err := createTableTail(node)
+	tableOptions, partitioning, err := r.createTableTail(node)
 	if err != nil {
 		return fmt.Errorf("table %q: %w", node.Name, err)
 	}
@@ -1184,6 +1190,13 @@ func (r *Renderer) appendColumnTail(parts []string, column *ast.ColumnNode) ([]s
 	}
 	if _, onUpdate := columnSettings(column); onUpdate != "" {
 		parts = append(parts, "ON UPDATE", onUpdate)
+	}
+	// Before the CHECK, whose NOT ENFORCED the server would read the NOT of
+	// this attribute as.
+	if clause, err := mysqlrender.NotSecondaryClause(column.Facets, r.caps); err != nil {
+		return nil, err
+	} else if clause != "" {
+		parts = append(parts, clause)
 	}
 
 	// Check constraint. When `check_name=` is provided, emit the explicit

@@ -18,6 +18,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/postgres/pgtable"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgdefaultprivilege"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -280,6 +281,8 @@ func TestStrictCEValidatesDesiredSchemaExtensions(t *testing.T) {
 		{name: "roles", database: &schemamodel.Database{Roles: []schemamodel.Role{{}}}},
 		{name: "grants", database: &schemamodel.Database{Grants: []schemamodel.Grant{{}}}},
 		{name: "default privileges", database: defaultPrivilegeSchema()},
+		{name: "aggregates", database: &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(
+			must.Must(pgaggregate.DesiredObject("", "total", &pgaggregate.Desired{Definition: pgaggregate.Definition{StateFunc: "int8inc", StateType: "bigint"}}))))}},
 		{name: "publications", database: &schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(
 			must.Must(pgpublication.DesiredObject(pgpublication.Ref("orders"), pgpublication.DesiredPublication{}))))}},
 		{name: "managed data", database: &schemamodel.Database{ManagedData: []schemamodel.ManagedData{{}}}},

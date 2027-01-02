@@ -48,7 +48,7 @@ applied` when nothing changed and repairs supported drift otherwise.
 
 `apply_schema` owns only objects declared by the desired schema. It does not
 drop unrelated objects created by migration steps. For example, it keeps
-ClickHouse row policies, SQL Server storage objects, security policies and extended properties,
+ClickHouse row policies, settings profiles and named collections, SQL Server storage objects, security policies and extended properties,
 and TimescaleDB continuous aggregates that the schema leaves out.
 Planning uses the live
 server's dialect capabilities and identifier semantics. Roles and grants are

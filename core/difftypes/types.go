@@ -2315,6 +2315,12 @@ type TableDiff struct {
 	ProjectionsRemoved []schemaext.TableProjection `json:"projections_removed,omitempty"`
 	// ProjectionsAdded lists new or changed queries to build on the final columns.
 	ProjectionsAdded []schemaext.TableProjection `json:"projections_added,omitempty"`
+	// AssumptionsRemoved lists the ASSUME constraints to drop before changing
+	// columns, a changed one among them.
+	AssumptionsRemoved []schemaext.TableAssumption `json:"assumptions_removed,omitempty"`
+	// AssumptionsAdded lists the new or changed ASSUME constraints to add on the
+	// final columns.
+	AssumptionsAdded []schemaext.TableAssumption `json:"assumptions_added,omitempty"`
 	// TableName is the name of the table being modified
 	TableName string `json:"table_name"`
 
@@ -2462,6 +2468,7 @@ func (d *TableDiff) HasChanges() bool {
 	return d != nil && (len(d.ColumnsAdded) > 0 || len(d.ColumnsRemoved) > 0 ||
 		len(d.ColumnsModified) > 0 ||
 		d.CommentChange != nil || d.CollationChange != nil || len(d.ProjectionsAdded) > 0 || len(d.ProjectionsRemoved) > 0 ||
+		len(d.AssumptionsAdded) > 0 || len(d.AssumptionsRemoved) > 0 ||
 		len(d.FeatureChanges) > 0)
 }
 
@@ -2976,6 +2983,14 @@ type FunctionDiff struct {
 	//
 	// It stays off the wire, like Desired.
 	CurrentName string `json:"-"`
+
+	// CalledBy names an object whose definition calls the routine the database
+	// holds now, such as `aggregate sumsq(double precision)`, and is empty for
+	// none. The server refuses to drop the routine while that object exists, so
+	// a change that replaces the routine with a drop and a create cannot run.
+	//
+	// It stays off the wire, like Desired.
+	CalledBy string `json:"-"`
 }
 
 // SequenceDiff represents changes to a standalone sequence definition.

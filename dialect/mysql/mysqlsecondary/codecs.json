@@ -1,0 +1,30 @@
+{
+  "$id": "ptah.run/mysql/secondary/v1",
+  "$defs": {
+    "engine": {
+      "type": "object",
+      "properties": {"engine": {"type": "string", "maxLength": 64}},
+      "required": ["engine"],
+      "additionalProperties": false,
+      "meaning": "engine is the name SECONDARY_ENGINE states. Empty is SECONDARY_ENGINE = NULL."
+    },
+    "column": {
+      "type": "object",
+      "properties": {"excluded": {"type": "boolean"}},
+      "required": ["excluded"],
+      "additionalProperties": false,
+      "meaning": "excluded is NOT SECONDARY: the column is kept out of the secondary engine."
+    }
+  },
+  "values": {
+    "desired": {
+      "ptah.run/mysql/secondary-engine": {"$ref": "#/$defs/engine"},
+      "ptah.run/mysql/secondary-column": {"$ref": "#/$defs/column"}
+    },
+    "observed": {
+      "ptah.run/mysql/secondary-engine": {"$ref": "#/$defs/engine"},
+      "ptah.run/mysql/secondary-column": {"$ref": "#/$defs/column"}
+    }
+  },
+  "canonicalization": "The engine keeps the case it was written in. A table or a column that states nothing holds no value."
+}

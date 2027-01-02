@@ -426,6 +426,9 @@ func (r *Reader) readPublicationsAndUnmodeled(ctx context.Context, schema *catal
 	if err := r.readPublicationObjects(ctx, schema); err != nil {
 		return err
 	}
+	if err := r.readAggregates(ctx, schema); err != nil {
+		return err
+	}
 	if err := r.readUnmodeledObjects(ctx, schema); err != nil {
 		return err
 	}
@@ -3962,13 +3965,25 @@ func (r *Reader) readTriggersForSchema(ctx context.Context, schemaName string) (
 // learned a new exclusion, and a grant would then name a routine the
 // description never mentions.
 const describedRoutinePredicate = `
-		-- Functions and procedures, which are the two routine kinds a schema
-		-- can declare. Aggregates ('a') and window functions ('w') are left
-		-- out on purpose: both are defined by naming other routines rather
-		-- than by a body a schema can carry, and neither has a Ptah
+		-- Functions and procedures, the routine kinds with a body. An
+		-- aggregate ('a') is defined by the functions it names, and its owner
+		-- reads it from pg_aggregate. A window function ('w') has no Ptah
 		-- declaration to compare against (stokaro/ptah#1722).
 		AND p.prokind IN ('f', 'p')
 		AND l.lanname != 'internal'  -- Exclude internal functions
+` + namedRoutinePredicate
+
+// grantedRoutinePredicate says which rows of pg_proc this reader reports the
+// privileges of: the routines [describedRoutinePredicate] describes, and the
+// aggregates, which GRANT names as functions and which the server keeps under
+// the internal language.
+const grantedRoutinePredicate = `
+		AND (p.prokind = 'a' OR p.prokind IN ('f', 'p') AND l.lanname != 'internal')
+` + namedRoutinePredicate
+
+// namedRoutinePredicate leaves out the routines no schema declares: Ptah's own
+// trigger functions and what an extension installed.
+const namedRoutinePredicate = `
 		-- Escaped for the same reason as the role filters above: a bare _
 		-- is a LIKE wildcard, so the unescaped form also excluded ordinary
 		-- functions such as ptahxtriggery (stokaro/ptah#1291).
@@ -4996,8 +5011,9 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 }
 
 // readRoutineGrantsForSchema reads the privileges on the routines
-// [describedRoutinePredicate] describes, one row per privilege plus an owner
-// observation row for each routine.
+// [describedRoutinePredicate] describes, and on the aggregates of a target that
+// has them, one row per privilege plus an owner observation row for each
+// routine.
 //
 // A routine whose pg_proc.proacl is NULL holds its default ACL, which nobody
 // wrote: measured on PostgreSQL 18, a new function is executable by PUBLIC and
@@ -5013,6 +5029,10 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 // The argument types come from pg_get_function_identity_arguments, which the
 // routine read already asks for, so the two reads name a routine the same way.
 func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName string) ([]catalog.Grant, error) {
+	routines := describedRoutinePredicate
+	if r.caps.Has(capability.UserAggregates) {
+		routines = grantedRoutinePredicate
+	}
 	query := `
 		SELECT
 			p.proname,
@@ -5030,7 +5050,7 @@ func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName stri
 		LEFT JOIN LATERAL aclexplode(p.proacl) acl ON true
 		LEFT JOIN pg_roles grantee ON grantee.oid = acl.grantee
 		LEFT JOIN pg_roles grantor ON grantor.oid = acl.grantor
-		WHERE n.nspname = $1` + describedRoutinePredicate + `
+		WHERE n.nspname = $1` + routines + `
 		-- An ACL emptied by revoking everything explodes to no rows, and the
 		-- LEFT JOIN would still yield one with no privilege in it.
 		AND (p.proacl IS NULL OR acl.grantee IS NOT NULL)
@@ -5053,7 +5073,7 @@ func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName stri
 		FROM pg_proc p
 		JOIN pg_namespace n ON n.oid = p.pronamespace
 		JOIN pg_language l ON l.oid = p.prolang
-		WHERE n.nspname = $1` + describedRoutinePredicate + `
+		WHERE n.nspname = $1` + routines + `
 		ORDER BY 1, 2, 5, 6`
 
 	rows, err := r.catalogQuery(ctx, query, schemaName)

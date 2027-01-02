@@ -80,7 +80,7 @@ func (p *Parser) parseAlterOwnerTo(target string) (ast.Node, error) {
 	p.skipWhitespace()
 	routine := kind == descriptor.OwnerKindFunction || kind == descriptor.OwnerKindProcedure
 	arguments := ""
-	if routine && p.current.MatchOperatorValue("(") {
+	if (routine || kind == descriptor.OwnerKindAggregate) && p.current.MatchOperatorValue("(") {
 		if arguments, err = p.collectParenthesizedBody("routine arguments"); err != nil {
 			return nil, err
 		}

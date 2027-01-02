@@ -126,6 +126,8 @@ func reverseTableDiffs(
 			CollationChange:    reverseCollationChange(tableDiff.CollationChange),
 			ProjectionsRemoved: slices.Clone(tableDiff.ProjectionsAdded),
 			ProjectionsAdded:   slices.Clone(tableDiff.ProjectionsRemoved),
+			AssumptionsRemoved: slices.Clone(tableDiff.AssumptionsAdded),
+			AssumptionsAdded:   slices.Clone(tableDiff.AssumptionsRemoved),
 		}
 	}
 	return reversed

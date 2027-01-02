@@ -780,7 +780,9 @@ var PresetsWithoutCell = map[string]string{
 	"MySQL8013": "describes MySQL 8.0.13 to 8.0.15, inside the out-of-support 8.0 line. The split is where " +
 		"information_schema.VIEW_TABLE_USAGE arrived, which is below the 8.0.16 CHECK-enforcement step rather " +
 		"than at its edge (stokaro/ptah#916)",
-	"MySQL8016": "describes MySQL 8.0.16 to 8.0.18, inside the out-of-support 8.0 line",
+	"MySQL8016": "describes MySQL 8.0.16, inside the out-of-support 8.0 line",
+	"MySQL8017": "describes MySQL 8.0.17 and 8.0.18, inside the out-of-support 8.0 line. The split is where the " +
+		"catalog reports a table's secondary engine and its NOT SECONDARY columns",
 	"MySQL8019": "describes MySQL 8.0.19, inside the out-of-support 8.0 line",
 	"MySQL8020": "describes MySQL 8.0.20 to 8.0.28, inside the out-of-support 8.0 line. The split is where the " +
 		"global SHOW_ROUTINE privilege arrived (stokaro/ptah#916)",

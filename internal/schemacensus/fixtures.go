@@ -11,6 +11,7 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/dialect/mssql/mssqlproperty"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/postgres/pgrole"
 	"ptah.run/dialect/postgres/pgroutine"
 	"ptah.run/dialect/postgres/pgtable"
@@ -80,8 +81,12 @@ func (f Fixture) declares(path string) bool {
 func corpus() []Fixture {
 	return withFacetFixtures([]Fixture{
 		{Name: "table-clickhouse-settings", Schema: tableClickHouseSettingsFixture()},
+		{Name: "clickhouse-settings-profile", Schema: settingsProfileFixture()},
+		{Name: "clickhouse-named-collection", Schema: namedCollectionFixture()},
 		{Name: "clickhouse-dictionary", Schema: dictionaryFixture()},
 		{Name: "clickhouse-projection", Schema: projectionFixture()},
+		{Name: "clickhouse-assumption", Schema: assumptionFixture()},
+		{Name: "clickhouse-database", Schema: databaseEngineFixture()},
 		{Name: "schema", Schema: schemaFixture()},
 		{Name: "column-core", Schema: columnCoreFixture()},
 		{Name: "column-default", Schema: columnDefaultFixture()},
@@ -116,6 +121,7 @@ func corpus() []Fixture {
 		{Name: "table-mysql", Schema: tableMySQLFixture()},
 		{Name: "table-mysql-partition-range", Schema: tableMySQLPartitionRangeFixture()},
 		{Name: "table-mysql-partition-key", Schema: tableMySQLPartitionKeyFixture()},
+		{Name: "table-mysql-secondary-engine", Schema: tableMySQLSecondaryEngineFixture()},
 		{Name: "table-engine", Schema: tableEngineFixture()},
 		{Name: "table-sqlite", Schema: tableSQLiteFixture()},
 		{Name: "table-unlogged", Schema: tableUnloggedFixture()},
@@ -185,6 +191,8 @@ func corpus() []Fixture {
 		{Name: "pgpolicy-policy-declared", Schema: tableDeclaredPolicyFixture()},
 		{Name: "pgpolicy-table-state", Schema: tableRowSecurityFixture()},
 		{Name: "pgextension-extension", Schema: ownedExtensionFixture()},
+		{Name: "pgaggregate-plain", Schema: ownedAggregateFixture()},
+		{Name: "pgaggregate-hypothetical-set", Schema: hypotheticalSetAggregateFixture()},
 		{Name: "pgpublication-publication", Schema: ownedPublicationFixture()},
 		{Name: "pgpublication-all-tables", Schema: allTablesPublicationFixture()},
 		{Name: "pgtype-types", Schema: ownedTypeFixture()},
@@ -1026,6 +1034,16 @@ func tableMySQLPartitionKeyFixture() schemamodel.Database {
 			Count:   4,
 		})),
 	})
+}
+
+// tableMySQLSecondaryEngineFixture names a MySQL table's secondary engine and
+// keeps a column out of it.
+func tableMySQLSecondaryEngineFixture() schemamodel.Database {
+	database := oneTable("T", schemamodel.Table{Name: "t",
+		Facets: must.Must(mysqlsecondary.WithDesiredEngine(schemaext.Facets{}, "RAPID"))})
+	database.Fields = append(database.Fields, schemamodel.Field{StructName: "T", Name: "note", Type: "TEXT", Nullable: true,
+		Facets: must.Must(mysqlsecondary.WithDesiredColumn(schemaext.Facets{}, true))})
+	return database
 }
 
 // tableEngineFixture declares a table's engine with the common attribute,

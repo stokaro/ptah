@@ -147,6 +147,14 @@ type CreateTableNode struct {
 	Elements []TableElement
 	// SelectBody stores the SELECT tail for CREATE TABLE ... SELECT statements.
 	SelectBody string
+	// CommentStated reports that the statement writes a comment, be it an
+	// empty one, which a table that takes its structure from another then has
+	// in place of the other's comment.
+	CommentStated bool
+	// StructureFrom names the table whose columns this one takes, as
+	// ClickHouse's `CREATE TABLE a AS b ENGINE = ...` does. Columns is then
+	// empty. Empty states none.
+	StructureFrom string
 	// CustomSQL is raw SQL the author asked to be appended to CREATE TABLE,
 	// written verbatim after the closing parenthesis and before the statement
 	// terminator.
@@ -198,6 +206,9 @@ type CreateSchemaNode struct {
 	Charset string
 	// Collate is an optional default collation for MySQL-compatible dialects.
 	Collate string
+	// Engine is an optional database engine with its arguments and settings,
+	// as written after ENGINE =, for ClickHouse.
+	Engine string
 }
 
 // NewCreateSchema creates a new CREATE SCHEMA node.
@@ -221,6 +232,12 @@ type CreateDatabaseNode struct {
 	// Collate is an optional default collation, on the same dialects as
 	// Charset. Empty states none.
 	Collate string
+	// Engine is an optional database engine with its arguments and settings,
+	// as written after ENGINE =, on a dialect where a database has one, as
+	// ClickHouse's has. Empty states none.
+	Engine string
+	// Comment is an optional database comment, on the same dialects as Engine.
+	Comment string
 }
 
 // NewCreateDatabase creates a new CREATE DATABASE node.

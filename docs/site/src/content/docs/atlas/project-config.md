@@ -134,7 +134,7 @@ that data block's `vars` scope.
 | `env.src` | Default desired schema source for `schema apply`. |
 | `env.schema.src` | Default desired schema source for `schema apply`, `schema diff`, and `migrate diff`. |
 | `env.schema.mode.<object>` | `false` leaves the object kinds of the setting out of the comparison; see [what each setting covers](#leave-kinds-of-object-out). |
-| `env.schema.mode "clickhouse"` | `policies = false` leaves the ClickHouse row policies out before their catalog is read. |
+| `env.schema.mode "clickhouse"` | `policies = false`, `settings_profiles = false` and `named_collections = false` leave the ClickHouse row policies, settings profiles and named collections out before their catalogs are read. |
 | `env.include` | Default `--include` selection: the objects the env manages. See [`env.include`](#envinclude). |
 | `env.exclude` | Default Atlas-style resource exclusion filters. |
 | `env.schemas` | Restricts the schema universe that compatible `schema inspect`, `schema apply`, `schema diff`, `schema plan`, `schema clean`, `migrate diff`, `migrate checkpoint`, and `schema test` operate over. |
@@ -542,10 +542,10 @@ drop an object that a kept one depends on, such as a table under a view with
 | `schemas` | Every schema, or database on MySQL and MariaDB, and everything in one, whatever the other settings say. |
 | `tables` | Tables, with their columns, indexes, constraints, policies and triggers. |
 | `views` | Views, materialized views and continuous aggregates. |
-| `funcs` | Functions and procedures. |
+| `funcs` | Functions, procedures and PostgreSQL aggregates. |
 | `triggers` | Triggers. |
 | `types` | Enums, domains, composite types, range types and alias types. |
-| `objects` | Extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, collations, dictionaries, events, operators and PostgreSQL database objects such as event triggers, foreign servers, user mappings and foreign tables. |
+| `objects` | Extensions, sequences, publications, synonyms, extended properties, filegroups, partition functions and schemes, ClickHouse workload entities, settings profiles and named collections, collations, dictionaries, events, operators and PostgreSQL database objects such as event triggers, foreign servers, user mappings and foreign tables. |
 | `roles` | Roles and users. |
 | `permissions` | Grants and default privileges. |
 
@@ -611,11 +611,22 @@ and every `clickhouse://` URL is refused as an unknown driver. Ptah carries out
 `policies = false`: it adds `*[type=row_policy]` to every exclusion the env's
 commands resolve, and a ClickHouse read then sends no query to
 `system.row_policies` (see
-[Row policies](../../databases/clickhouse/#row-policies)). A false value of an
+[Row policies](../../databases/clickhouse/#row-policies)). `settings_profiles = false`
+and `named_collections = false` leave out the
+[settings profiles](../../databases/clickhouse/#settings-profiles) and the
+[named collections](../../databases/clickhouse/#named-collections) the same way.
+
+A false value of an
 attribute the unlabeled block carries out, such as `tables` or `schemas`, is
 refused there, since Ptah cannot leave tables out of one engine alone. Other attributes are
 reported as ignored, so strict CE mode refuses them, and a label that names no
-engine Ptah knows is refused.
+engine Ptah knows is refused. `dictionaries`, `resources` and `workloads` turn on
+objects Ptah manages anyway. An attribute that turns on objects Ptah does not
+manage, such as `wasm_modules = true`, is named in the warning:
+
+```text
+warning: 2 atlas.hcl settings are ignored for Atlas compatibility and have no effect; Ptah does not manage the objects that wasm_modules would turn on; PTAH_LOG_LEVEL=debug lists them
+```
 
 `env.schema.mode.sensitive` accepts Atlas's `DENY` and `ALLOW` values, in the
 unlabeled block and in an engine's block. Ptah does not emit sensitive values

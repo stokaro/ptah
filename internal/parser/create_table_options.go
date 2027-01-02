@@ -128,6 +128,7 @@ func (p *Parser) handleTableComment(table *ast.CreateTableNode) error {
 		return err
 	}
 	table.Comment = text
+	table.CommentStated = true
 	return nil
 }
 

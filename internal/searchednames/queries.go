@@ -63,8 +63,9 @@ FROM object o
 //
 // A definition is one that Ptah plans with the text the server prints. The query
 // leaves out the function a trigger runs, a foreign key, a partition and a child
-// table, whose tables and functions a plan names with their schema. It leaves out
-// an aggregate, an operator and a rule too, which no plan creates, and what
+// table, whose tables and functions a plan names with their schema. So are
+// the functions and the operator of an aggregate, and its types are not. It leaves
+// out an operator and a rule too, which no plan creates, and what
 // belongs to an extension or to a range type. A partition is no definition of the
 // columns, indexes, checks and triggers it has from its parent. A table that
 // inherits from another one is planned with all of them, and is. A generated
@@ -84,8 +85,8 @@ const usedQuery = objects + `, definition AS (
 	SELECT 'pg_catalog.pg_type'::regclass::oid, t.oid, t.typnamespace, CASE t.typtype WHEN 'd' THEN 'domain' ELSE 'range' END, t.typname::text, '', '', 0, 0
 	FROM pg_catalog.pg_type t WHERE t.typtype IN ('d', 'r')
 	UNION ALL
-	SELECT 'pg_catalog.pg_proc'::regclass::oid, p.oid, p.pronamespace, CASE p.prokind WHEN 'p' THEN 'procedure' ELSE 'function' END, p.proname::text, '', '', 0, 0
-	FROM pg_catalog.pg_proc p WHERE p.prokind <> 'a' AND NOT EXISTS (
+	SELECT 'pg_catalog.pg_proc'::regclass::oid, p.oid, p.pronamespace, CASE p.prokind WHEN 'p' THEN 'procedure' WHEN 'a' THEN 'aggregate' ELSE 'function' END, p.proname::text, '', '', 0, 0
+	FROM pg_catalog.pg_proc p WHERE NOT EXISTS (
 		SELECT 1 FROM pg_catalog.pg_depend m WHERE m.classid = 'pg_catalog.pg_proc'::regclass AND m.objid = p.oid AND m.deptype = 'i')
 	UNION ALL
 	SELECT 'pg_catalog.pg_constraint'::regclass::oid, k.oid, k.connamespace, CASE WHEN c.oid IS NULL THEN 'domain' ELSE 'table' END,
@@ -120,6 +121,7 @@ const usedQuery = objects + `, definition AS (
 	AND NOT (d.classid = 'pg_catalog.pg_class'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass)
 	AND NOT (d.refclassid = 'pg_catalog.pg_proc'::regclass AND d.refobjid::bigint = definition.runs)
 	AND NOT (d.refclassid = 'pg_catalog.pg_class'::regclass AND d.refobjid::bigint = definition.own)
+	AND NOT (definition.type = 'aggregate' AND d.refclassid IN ('pg_catalog.pg_proc'::regclass, 'pg_catalog.pg_operator'::regclass))
 	AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend m WHERE m.classid = d.classid AND m.objid = d.objid AND m.deptype IN ('e', 'P', 'S', 'I'))
 )
 SELECT DISTINCT u.type, u.schema, u.name, u.part, u.part_name, ` + objectColumns + `

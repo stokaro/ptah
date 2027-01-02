@@ -141,6 +141,8 @@ func TestEveryTableDiffFieldIsClassified(t *testing.T) {
 		// Only ClickHouse projects stored queries. Rebuilding SQLite tables cannot apply these changes.
 		"ProjectionsAdded":   false,
 		"ProjectionsRemoved": false,
+		"AssumptionsAdded":   false,
+		"AssumptionsRemoved": false,
 		"ColumnsRemoved":     true,
 		"ColumnsModified":    true,
 		// Named feature changes require an owning planning handler, and the

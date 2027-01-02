@@ -102,7 +102,7 @@ func definitionsKept(read *sourceRead, scope atlasfilter.Scope) func(searchednam
 // createdTypes are the types of the objects that a plan creates where the target
 // lacks them.
 var createdTypes = []string{
-	"table", "view", "materialized_view", "sequence", "enum", "domain", "composite_type", "range", "function", "procedure",
+	"table", "view", "materialized_view", "sequence", "enum", "domain", "composite_type", "range", "function", "procedure", "aggregate",
 }
 
 // creates reports whether a plan for scope creates object where the target lacks

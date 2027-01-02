@@ -8,12 +8,14 @@ import (
 	"strings"
 	"testing"
 
+	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/dbschema/clickhouse"
 	"ptah.run/internal/dbschema/dbtest"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/serverdiag"
 )
 
@@ -109,4 +111,45 @@ func TestWriterExecuteSQL_HidesACredentialInAFailure_FailurePath(t *testing.T) {
 	var redactor serverdiag.Redactor
 	c.Assert(err, qt.ErrorAs, &redactor)
 	c.Assert(redactor.RedactServerText("the key S3cretKey"), qt.Equals, "the key [HIDDEN]")
+}
+
+// namedCollectionServer records each statement it is sent and refuses it with a
+// message that quotes the statement, cut inside the value.
+func namedCollectionServer(sent *[]string) dbtest.ExecHandler {
+	return func(query string, _ []driver.NamedValue) (driver.Result, error) {
+		*sent = append(*sent, query)
+		return nil, &clickhousedriver.Exception{Code: 62, Message: "Syntax error: failed at position 33: " + query[:len(query)-4] + "..."}
+	}
+}
+
+// TestWriterExecuteSQL_WritesAValueOfANamedCollection sends the value in place
+// of the variable the statement names, and shows it in no text about the
+// statement: not in the error and not in the server's own fields.
+func TestWriterExecuteSQL_WritesAValueOfANamedCollection(t *testing.T) {
+	c := qt.New(t)
+	const statement = "CREATE NAMED COLLECTION c AS pw = $PTAH_SECRET_PW"
+	var sent []string
+	db := dbtest.OpenWithExec(t, clickHouseViewReaderQuery, namedCollectionServer(&sent))
+	writer := clickhouse.NewClickHouseWriter(db.SQL, "analytics")
+	ctx := rolepassword.With(c.Context(), map[string]string{"PTAH_SECRET_PW": "S3cret'word"})
+
+	err := writer.ExecuteSQL(ctx, statement)
+
+	c.Assert(sent, qt.DeepEquals, []string{`CREATE NAMED COLLECTION c AS pw = 'S3cret\'word'`})
+	c.Assert(err, qt.ErrorMatches, `(?s).*\nSQL: CREATE NAMED COLLECTION c AS pw = \$PTAH_SECRET_PW`)
+	c.Assert(err.Error(), qt.Not(qt.Contains), "S3cret")
+	var redactor serverdiag.Redactor
+	c.Assert(err, qt.ErrorAs, &redactor)
+	c.Assert(redactor.RedactServerText("near 'S3cret\\'wo"), qt.Equals, "near ***")
+}
+
+func TestWriterCheckStatement_NamedCollection(t *testing.T) {
+	c := qt.New(t)
+	writer := clickhouse.NewClickHouseWriter(dbtest.OpenOneConnection(t, clickHouseViewReaderQuery).SQL, "analytics")
+	const statement = "CREATE NAMED COLLECTION c AS pw = $PTAH_SECRET_PW"
+
+	c.Assert(writer.CheckStatement(c.Context(), statement), qt.ErrorMatches, "a value of a named collection comes from the environment variable PTAH_SECRET_PW, which is not set")
+	c.Assert(writer.CheckStatement(rolepassword.With(c.Context(), map[string]string{"PTAH_SECRET_PW": "x"}), statement), qt.IsNil)
+	writer.SetDryRun(true)
+	c.Assert(writer.CheckStatement(c.Context(), statement), qt.IsNil)
 }

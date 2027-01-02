@@ -86,6 +86,7 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 	// a declared one reaches the output nowhere here.
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CharsetProperty, node.Charset)
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CollateProperty, node.Collate)
+	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.DatabaseEngineProperty, node.Engine)
 	// Every SQL Server database holds dbo, and a description opens with it, so it
 	// takes a statement only to carry a comment.
 	if node.Name == defaultSchema && node.Comment == "" {

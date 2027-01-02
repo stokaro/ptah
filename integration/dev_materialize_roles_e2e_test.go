@@ -31,9 +31,9 @@ import (
 // inspect in both binaries creates the role on such a server and leaves it
 // there for every later run to meet.
 
-// declaredRoleShapes are the two spellings of a role in a desired-state SQL
-// file. Each grants the role a privilege, so an inspection that read the dev
-// database back names the role only if the load created it.
+// declaredRoleShapes are the spellings of a role in a desired-state SQL file.
+// Each grants the role a privilege, so an inspection that read the dev database
+// back names the role only if the load created it.
 var declaredRoleShapes = []struct {
 	name string
 	sql  func(role string) string
@@ -42,6 +42,14 @@ var declaredRoleShapes = []struct {
 		name: "a bare CREATE ROLE",
 		sql: func(role string) string {
 			return fmt.Sprintf("CREATE ROLE %[1]s NOLOGIN;\nCREATE TABLE t (id int);\nGRANT SELECT ON t TO %[1]s;\n", role)
+		},
+	},
+	{
+		// The statement names a variable in place of the password, and the run
+		// carries the value to the dev server.
+		name: "a role with a password",
+		sql: func(role string) string {
+			return fmt.Sprintf("CREATE ROLE %[1]s LOGIN PASSWORD 'made-up';\nCREATE TABLE t (id int);\nGRANT SELECT ON t TO %[1]s;\n", role)
 		},
 	},
 	{

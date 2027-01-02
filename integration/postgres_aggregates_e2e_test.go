@@ -1,0 +1,201 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"database/sql"
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/dbtarget"
+)
+
+// aggregateEngines are the servers with user-defined aggregates: PostgreSQL on
+// the newest and the oldest line, and YugabyteDB.
+var aggregateEngines = []struct {
+	name   string
+	engine dbtarget.Engine
+}{
+	{"postgres", dbtarget.PostgreSQL}, {"postgres 13", dbtarget.PostgreSQL13}, {"yugabytedb", dbtarget.YugabyteDB},
+}
+
+// aggregatesHeld reads each aggregate of the schema public back from
+// pg_aggregate, with the options the tests change.
+func aggregatesHeld(c *qt.C, database string) []string {
+	c.Helper()
+	db, err := sql.Open("pgx", postgresFamilyDriverURL(c, database))
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(db.Close(), qt.IsNil) }()
+	return queryStrings(c, db, `SELECT p.proname || '(' || pg_get_function_arguments(p.oid) || ') ' || pg_get_function_result(p.oid) ||
+		' state=' || a.aggtransfn::regproc || ' ' || a.aggtranstype::regtype || ' initial=' || COALESCE(a.agginitval, 'NULL') ||
+		' final=' || a.aggfinalfn || ' moving=' || a.aggminvtransfn || ' kind=' || a.aggkind::text || ' parallel=' || p.proparallel::text ||
+		' comment=' || COALESCE(obj_description(p.oid, 'pg_proc'), '')
+	FROM pg_aggregate a JOIN pg_proc p ON p.oid = a.aggfnoid WHERE p.pronamespace = 'public'::regnamespace ORDER BY 1`)
+}
+
+func applyAggregates(c *qt.C, database, file string, flags ...string) string {
+	c.Helper()
+	applied := runPtahIn(c, append([]string{"schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve"}, flags...)...)
+	c.Assert(applied.ExitCode, qt.Equals, 0, qt.Commentf("%s%s", applied.Stdout, applied.Stderr))
+	return applied.Stdout + applied.Stderr
+}
+
+const (
+	squaresRead = `CREATE TABLE factor (f float8);
+CREATE TABLE readings (x float8);
+CREATE FUNCTION add_square(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * $2 + (SELECT count(*) * 0 FROM factor)';
+`
+	squaresReaders = `CREATE FUNCTION total() RETURNS float8 LANGUAGE sql STABLE AS 'SELECT sumsq(x) FROM readings';
+CREATE VIEW squares AS SELECT sumsq(x) AS s, total() AS t FROM readings;
+`
+)
+
+// TestApplyPostgreSQLAggregatesE2E declares an aggregate with the function it
+// calls and the function and the view that call it, the callers first in the
+// document. The first apply creates them in an order the server accepts, and a
+// second plans nothing. A changed option replaces the aggregate under its view,
+// which the server would refuse to drop. An ordered-set and a moving aggregate
+// join it, and an inspected schema applies to an empty database. Another state
+// type drops the aggregate and creates it again, with the privilege it had, and
+// the last document drops them all.
+func TestApplyPostgreSQLAggregatesE2E(t *testing.T) {
+	const (
+		sum    = "CREATE AGGREGATE sumsq(float8) (SFUNC = add_square, STYPE = float8, INITCOND = '0');\n"
+		others = "CREATE AGGREGATE middle(float8 ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = percentile_disc_final, FINALFUNC_EXTRA);\n" +
+			"CREATE AGGREGATE moving_sum(x int) (SFUNC = int4pl, STYPE = int, SSPACE = -1, INITCOND = '0', MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int, MINITCOND = '0');\n"
+		heldSum  = "sumsq(double precision) double precision state=add_square double precision initial=0 final=- moving=- kind=n parallel=u comment="
+		heldElse = "middle(double precision ORDER BY anyelement) anyelement state=ordered_set_transition internal initial=NULL final=percentile_disc_final moving=- kind=o parallel=u comment="
+		heldMove = "moving_sum(x integer) integer state=int4pl integer initial=0 final=- moving=int4mi kind=n parallel=u comment="
+		synced   = "Schema is synced, no changes to be made"
+	)
+	for _, server := range aggregateEngines {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, server.engine)
+
+			first := writeDeclaredSchemaFile(c, "first.sql", squaresReaders+sum+squaresRead)
+			applyAggregates(c, database, first)
+			declaredSchemaExec(c, database, "INSERT INTO readings VALUES (2), (3); GRANT EXECUTE ON FUNCTION sumsq(float8) TO pg_monitor; REVOKE EXECUTE ON FUNCTION sumsq(float8) FROM PUBLIC;")
+			c.Assert(aggregateAnswers(c, database, "SELECT s || ' ' || t FROM squares"), qt.DeepEquals, []string{"13 13"})
+			c.Assert(aggregatesHeld(c, database), qt.DeepEquals, []string{heldSum})
+			c.Assert(applyAggregates(c, database, first), qt.Contains, synced)
+
+			changed := strings.Replace(sum, "'0'", "'1', PARALLEL = SAFE", 1)
+			second := writeDeclaredSchemaFile(c, "second.sql", squaresReaders+changed+others+"COMMENT ON AGGREGATE sumsq(float8) IS 'squares';\n"+squaresRead)
+			replaced := applyAggregates(c, database, second)
+			c.Assert(replaced, qt.Contains, `CREATE OR REPLACE AGGREGATE "public"."sumsq"(float8)`)
+			c.Assert(replaced, qt.Not(qt.Contains), "DROP AGGREGATE")
+			c.Assert(aggregateAnswers(c, database, "SELECT s || ' ' || t FROM squares"), qt.DeepEquals, []string{"14 14"})
+			c.Assert(aggregatesHeld(c, database), qt.DeepEquals, []string{heldElse, heldMove,
+				"sumsq(double precision) double precision state=add_square double precision initial=1 final=- moving=- kind=n parallel=s comment=squares"})
+			c.Assert(applyAggregates(c, database, second), qt.Contains, synced)
+
+			for _, format := range []string{"sql", "hcl"} {
+				inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", format)
+				c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+				copied := declaredSchemaTarget(c, server.engine)
+				file := writeDeclaredSchemaFile(c, "inspected."+format, inspected.Stdout)
+				applyAggregates(c, copied, file)
+				c.Assert(aggregatesHeld(c, copied), qt.DeepEquals, aggregatesHeld(c, database))
+				c.Assert(aggregateAnswers(c, copied, "SELECT aggtransspace::text FROM pg_aggregate WHERE aggfnoid = 'moving_sum'::regproc"), qt.DeepEquals, []string{"-1"})
+				c.Assert(applyAggregates(c, copied, file), qt.Contains, synced)
+			}
+
+			retyped := writeDeclaredSchemaFile(c, "retyped.sql", "CREATE TABLE readings (x float8);\n"+
+				"CREATE AGGREGATE sumsq(float8) (SFUNC = add_square, STYPE = numeric, INITCOND = '0');\n"+
+				"CREATE FUNCTION add_square(numeric, float8) RETURNS numeric LANGUAGE sql IMMUTABLE AS 'SELECT $1 + ($2 * $2)::numeric';\n")
+			declaredSchemaExec(c, database, "DROP VIEW squares")
+			applyAggregates(c, database, retyped)
+			c.Assert(aggregatesHeld(c, database), qt.DeepEquals, []string{
+				"sumsq(double precision) numeric state=add_square numeric initial=0 final=- moving=- kind=n parallel=u comment="})
+			c.Assert(aggregateAnswers(c, database, "SELECT has_function_privilege('pg_monitor', 'sumsq(float8)', 'EXECUTE') || ' ' || "+
+				"(SELECT count(*) FROM pg_proc, aclexplode(proacl) WHERE proname = 'sumsq' AND grantee = 0)"), qt.DeepEquals, []string{"true 0"})
+			c.Assert(aggregateAnswers(c, database, "SELECT pg_get_function_identity_arguments(oid) FROM pg_proc WHERE proname = 'add_square'"), qt.DeepEquals, []string{"numeric, double precision"})
+			c.Assert(applyAggregates(c, database, retyped), qt.Contains, synced)
+
+			last := writeDeclaredSchemaFile(c, "last.sql", "CREATE TABLE readings (x float8);\n")
+			applyAggregates(c, database, last)
+			c.Assert(aggregatesHeld(c, database), qt.HasLen, 0)
+			c.Assert(aggregateAnswers(c, database, "SELECT proname::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace"), qt.HasLen, 0)
+			c.Assert(applyAggregates(c, database, last), qt.Contains, synced)
+		})
+	}
+}
+
+// aggregateAnswers runs a query of one text column.
+func aggregateAnswers(c *qt.C, database, query string) []string {
+	c.Helper()
+	db, err := sql.Open("pgx", postgresFamilyDriverURL(c, database))
+	c.Assert(err, qt.IsNil)
+	defer func() { c.Assert(db.Close(), qt.IsNil) }()
+	return queryStrings(c, db, query)
+}
+
+// TestApplyKeepsAFunctionAnAggregateCallsE2E leaves the state function out of
+// the schema, beside the declared aggregate and beside one the selection leaves
+// out. The server refuses to drop the function, so the plan keeps it and says
+// why. A changed result type needs a drop too, and is refused before the first
+// statement runs.
+func TestApplyKeepsAFunctionAnAggregateCallsE2E(t *testing.T) {
+	const (
+		function  = "CREATE FUNCTION add_square(float8, float8) RETURNS float8 LANGUAGE sql IMMUTABLE AS 'SELECT $1 + $2 * $2';\n"
+		finish    = "CREATE FUNCTION finish(float8) RETURNS float8 LANGUAGE sql IMMUTABLE AS 'SELECT $1';\n"
+		aggregate = "CREATE AGGREGATE sumsq(float8) (SFUNC = add_square, STYPE = float8, FINALFUNC = finish);\n"
+		kept      = "UNMANAGED: function public.add_square(double precision, double precision): the schema does not declare it, and it is kept because " +
+			"aggregate public.sumsq(double precision) calls it"
+		functions = "SELECT proname::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
+	)
+	for _, server := range aggregateEngines {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, server.engine)
+			declaredSchemaExec(c, database, function+finish+aggregate)
+
+			left := applyAggregates(c, database, writeDeclaredSchemaFile(c, "left.sql", finish+aggregate))
+			excluded := applyAggregates(c, database, writeDeclaredSchemaFile(c, "excluded.sql", finish), "--exclude", "*[type=aggregate]")
+			refused := runPtahIn(c, "schema", "apply", "--db-url", database, "--auto-approve", "--schema-file",
+				writeDeclaredSchemaFile(c, "refused.sql", "CREATE TABLE never (id int);\n"+function+aggregate+
+					"CREATE FUNCTION finish(float8) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT $1::text';\n"))
+
+			c.Assert(left, qt.Contains, kept)
+			c.Assert(left, qt.Contains, "Schema is synced, no changes to be made")
+			c.Assert(excluded, qt.Contains, kept)
+			c.Assert(excluded, qt.Contains, "Schema is synced, no changes to be made")
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(refused.Stderr, qt.Contains, "a changed return type of function public.finish needs a drop, and the server refuses it because aggregate public.sumsq(double precision) calls the function")
+			c.Assert(aggregateAnswers(c, database, functions), qt.DeepEquals, []string{"add_square", "finish", "sumsq"})
+			c.Assert(aggregateAnswers(c, database, "SELECT count(*)::text FROM pg_class WHERE relname = 'never'"), qt.DeepEquals, []string{"0"})
+		})
+	}
+}
+
+// TestApplyAggregateOnCockroachDBE2E_FailurePath declares an aggregate for
+// CockroachDB, which answers CREATE AGGREGATE with `unimplemented: this
+// syntax` on the newest line and the oldest. The plan is refused before the
+// table beside it is created.
+func TestApplyAggregateOnCockroachDBE2E_FailurePath(t *testing.T) {
+	for _, server := range []struct {
+		name   string
+		engine dbtarget.Engine
+	}{{"newest", dbtarget.CockroachDB}, {"oldest", dbtarget.CockroachDB25}} {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, server.engine)
+			const aggregate = "CREATE AGGREGATE total(int) (SFUNC = int4pl, STYPE = int);"
+			file := writeDeclaredSchemaFile(c, "schema.sql", "CREATE TABLE never (id int);\n"+aggregate+"\n")
+
+			refused := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", file, "--auto-approve")
+
+			c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0)
+			c.Assert(refused.Stderr, qt.Contains, "AGGREGATE")
+			c.Assert(aggregateAnswers(c, database, "SELECT count(*)::text FROM pg_class WHERE relname = 'never'"), qt.DeepEquals, []string{"0"})
+			db, err := sql.Open("pgx", postgresFamilyDriverURL(c, database))
+			c.Assert(err, qt.IsNil)
+			defer func() { c.Assert(db.Close(), qt.IsNil) }()
+			_, err = db.ExecContext(c.Context(), aggregate)
+			c.Assert(err, qt.ErrorMatches, `(?s).*unimplemented.*`)
+		})
+	}
+}

@@ -4,8 +4,11 @@ import (
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chcollection"
 	"ptah.run/internal/rolepassword"
 )
 
@@ -103,6 +106,33 @@ func TestDeclared_HappyPath(t *testing.T) {
 	c.Assert(values, qt.DeepEquals, map[string]string{"PTAH_SECRET_PASSWORD_APP": "pw"})
 	c.Assert(noneErr, qt.IsNil)
 	c.Assert(none, qt.IsNil)
+}
+
+// A feature object that declares a secret, such as a named collection, puts it
+// beside the passwords of the roles.
+func TestDeclared_SecretsOfFeatureObjects(t *testing.T) {
+	c := qt.New(t)
+	collection := must.Must(chcollection.DesiredObject("db", &chcollection.Desired{Items: []chcollection.Item{
+		chcollection.NewItem("password", "pw"), chcollection.NewItem("user", "$PTAH_SECRET_USER"),
+	}}))
+
+	values, err := rolepassword.Declared(&schemamodel.Database{Roles: []schemamodel.Role{{Name: "app", Password: "first"}},
+		FeatureObjects: must.Must(schemaext.NewObjects(collection))})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(values, qt.DeepEquals, map[string]string{"PTAH_SECRET_PASSWORD_APP": "first", "PTAH_SECRET_COLLECTION_DB_PASSWORD": "pw"})
+}
+
+func TestDeclared_SecretsOfFeatureObjects_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	object := func(name, key, value string) schemaext.Object {
+		return must.Must(chcollection.DesiredObject(name, &chcollection.Desired{Items: []chcollection.Item{chcollection.NewItem(key, value)}}))
+	}
+
+	values, err := rolepassword.Declared(&schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(object("a", "b_c", "one"), object("a_b", "c", "two")))})
+
+	c.Assert(err, qt.ErrorMatches, ".* and .* read their secrets from one environment variable, PTAH_SECRET_COLLECTION_A_B_C; .*")
+	c.Assert(values, qt.IsNil)
 }
 
 // A password written as a reference names its variable, and the statement

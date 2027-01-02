@@ -347,6 +347,7 @@ func compareReportingUndecidedAdditions(
 	// Compare PostgreSQL functions (PostgreSQL-specific feature)
 	compare.FunctionsWithSemantics(desired, database, diff, opts.Dialect, identifierSemantics, opts.RoutineArguments, rules.Routines,
 		routineCapabilities(caps, opts))
+	compare.RoutinesInUse(diff, desired, database, comparisonChanges(featureResult), identifierSemantics)
 	if err := attachRoutineChanges(diff, desired, database, comparisonChanges(featureResult), identifierSemantics); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -914,6 +915,7 @@ func compareSchemaContainers(
 	default:
 		compare.CurrentDatabase(diff, desired, database, opts.Dialect, semantics)
 	}
+	compare.DatabaseEngines(diff, desired, database, opts.Dialect, semantics)
 	if comparisons.Get(opts.Dialect).DeclaredSchemas {
 		compare.DeclaredSchemas(diff, desired, database.Schemas, cov, semantics)
 		return

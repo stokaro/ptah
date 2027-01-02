@@ -53,6 +53,7 @@ func Finalize(r *Database) {
 	restoreCompositeHelperDefinitions(r)
 	r.Fields = ProcessEmbeddedFields(r.EmbeddedFields, r.Fields)
 	NormalizeTableScopedNames(r)
+	settleAssumptions(r)
 	Deduplicate(r)
 	stashCompositeHelperDefinitions(r)
 	BuildDependencyGraph(r)

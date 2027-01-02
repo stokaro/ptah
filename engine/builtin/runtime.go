@@ -28,6 +28,7 @@ import (
 	"ptah.run/engine"
 	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/chpolicy"
+	"ptah.run/internal/chserverprovider"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/mssqlkey"
@@ -40,6 +41,7 @@ import (
 	"ptah.run/internal/oraclelowering"
 	"ptah.run/internal/oraclephysical"
 	"ptah.run/internal/oracleroutine"
+	"ptah.run/internal/pgaggregateprovider"
 	"ptah.run/internal/pgdefaultprivilegeprovider"
 	"ptah.run/internal/pgobjectsprovider"
 	"ptah.run/internal/pgpublicationprovider"
@@ -150,6 +152,9 @@ func bundledProviders() ([]engine.Provider, error) {
 		pgdefaultprivilegeprovider.Provider(), timescaleProvider(), postgresRoutineProvider(), postgresRoleProvider(), postgresTableProvider(),
 		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), mssqlplacement.Provider(), synonymProvider(),
 		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(), pgobjectsprovider.Provider(),
+		pgaggregateprovider.Provider(),
+		chserverprovider.Profiles(),
+		chserverprovider.Collections(),
 	)
 	return providers, nil
 }

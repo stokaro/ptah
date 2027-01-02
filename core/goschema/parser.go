@@ -653,7 +653,11 @@ func (s *schemaParseState) parseConstraintComment(comment *ast.Comment, structNa
 	if constraint.Table == "" {
 		s.recordSourceAnnotation(comment, "ptah:schema:constraint", structName, constraint.Name, false)
 	}
-	if !constraintkind.Valid(constraint.Type) {
+	if schemaext.IsAssumptionConstraint(constraint.Type) {
+		if err := declaredAssumption(constraint); err != nil {
+			return ownerAttributeError(ctx, err)
+		}
+	} else if !constraintkind.Valid(constraint.Type) {
 		return ownerAttributeError(ctx,
 			fmt.Errorf("%w: constraint %q has unsupported common kind %q", ptaherr.ErrUnsupportedFeature, constraint.Name, constraint.Type))
 	}
@@ -667,6 +671,18 @@ func (s *schemaParseState) parseConstraintComment(comment *ast.Comment, structNa
 		return ownerAttributeError(ctx, err)
 	}
 	s.schemaConstraints = append(s.schemaConstraints, constraint)
+	return nil
+}
+
+// declaredAssumption refuses an ASSUME constraint without a name or a check,
+// and one that states an attribute the constraint does not have.
+func declaredAssumption(constraint schemamodel.Constraint) error {
+	if err := (schemaext.TableAssumption{Name: constraint.Name, Expression: constraint.CheckExpression}).Validate(); err != nil {
+		return err
+	}
+	if constraint.Comment != "" || constraint.UsingMethod != "" || len(constraint.Columns)+len(constraint.IncludeColumns) > 0 {
+		return fmt.Errorf("%w: ASSUME constraint %q takes a name, a table and a check alone", ptaherr.ErrUnsupportedFeature, constraint.Name)
+	}
 	return nil
 }
 
@@ -886,6 +902,7 @@ func (s *schemaParseState) parseSchemaComment(comment *ast.Comment) error {
 	s.schemas = append(s.schemas, schemamodel.Schema{
 		Name:    kv["name"],
 		Comment: kv["comment"],
+		Engine:  kv["engine"],
 	})
 	return nil
 }
@@ -2699,16 +2716,22 @@ func attributeDependency(catalog annotationmeta.Catalog, directive, key string, 
 			return defaultConflict("default", kv)
 		}
 	case "ptah:schema:constraint":
-		kind := strings.ToUpper(strings.TrimSpace(kv["type"]))
-		switch key {
-		case "check":
-			if kind != "CHECK" {
-				return "needs a CHECK constraint"
-			}
-		case "foreign_table", "foreign_column", "foreign_columns", "on_update", "on_delete":
-			if kind != "FOREIGN KEY" {
-				return "needs a FOREIGN KEY constraint"
-			}
+		return constraintDependency(key, strings.ToUpper(strings.TrimSpace(kv["type"])))
+	}
+	return ""
+}
+
+// constraintDependency is why a constraint of kind does not take the attribute
+// key, and "" where it does.
+func constraintDependency(key, kind string) string {
+	switch key {
+	case "check":
+		if kind != "CHECK" && kind != schemaext.AssumptionConstraint {
+			return "needs a CHECK or ASSUME constraint"
+		}
+	case "foreign_table", "foreign_column", "foreign_columns", "on_update", "on_delete":
+		if kind != "FOREIGN KEY" {
+			return "needs a FOREIGN KEY constraint"
 		}
 	}
 	return ""

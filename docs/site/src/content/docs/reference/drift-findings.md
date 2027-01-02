@@ -27,7 +27,7 @@ differ. Every difference the comparison reports is counted under a category, so
 a report whose `drift` is true has at least one finding.
 
 An object of a kind Ptah does not model is not a difference and has no category.
-The report names it under `not_compared`. PostgreSQL lists aggregates,
+The report names it under `not_compared`. PostgreSQL lists
 private foreign data options it cannot describe and each
 constraint with `NO INHERIT`, which is described without that clause.
 
@@ -64,6 +64,7 @@ one it does not report, or when the two give a category different severities.
 
 | Kind | `_added` | `_removed` | `_modified` |
 | --- | --- | --- | --- |
+| `assumptions` | warning | destructive | |
 | `columns` | warning | destructive | warning |
 | `constraints` | warning | destructive | |
 | `defined_types` | safe | destructive | warning |

@@ -1404,7 +1404,7 @@ var schemaModeSettings = []schemaModeSetting{
 // This includes objects that appear only in cleanup plans.
 var modeObjectTypes = []string{
 	"extension", "sequence", "publication", "synonym", "extended_property",
-	"filegroup", "partition_function", "partition_scheme", "workload_entity",
+	"filegroup", "partition_function", "partition_scheme", "workload_entity", "settings_profile", "named_collection",
 	"collation", "dictionary", "event", "operator", "operator_class", "operator_family",
 	"cast", "conversion", "text_search_configuration", "text_search_dictionary", "text_search_parser", "text_search_template",
 	"database_object",

@@ -18,6 +18,9 @@ func refuseUnwrittenDeclarations(db *schemamodel.Database) error {
 		if len(table.Projections) > 0 || table.ProjectionsStated {
 			return unsupported("projections on table", table.QualifiedName())
 		}
+		if table.AssumptionsStated && len(table.Assumptions) == 0 {
+			return unsupported("the empty set of ASSUME constraints stated on table", table.QualifiedName())
+		}
 		if table.Mode == nil {
 			continue
 		}

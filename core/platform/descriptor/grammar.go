@@ -388,6 +388,11 @@ type ConstraintGrammar struct {
 	// the same condition without them. Without it the condition is read
 	// inside parentheses and anything else is refused.
 	BareCheck bool `json:"bare_check,omitempty"`
+	// Assume reports that a table constraint may be `CONSTRAINT name ASSUME
+	// condition`, a condition the query optimizer takes as true and no row is
+	// checked against, as ClickHouse's is. Its condition is read as a CHECK's
+	// is, and the name is required.
+	Assume bool `json:"assume,omitempty"`
 	// EnableValidate reports that ALTER TABLE ... ENABLE [VALIDATE]
 	// CONSTRAINT name checks every row against a CHECK or foreign key the
 	// server holds disabled, or enabled without validating its rows, and
@@ -641,6 +646,13 @@ type StatementGrammar struct {
 	// UseSelectsDatabase reports that USE selects the database an unqualified
 	// table name later in the document is in.
 	UseSelectsDatabase bool `json:"use_selects_database,omitempty"`
+	// DatabaseEngine reports that CREATE DATABASE takes `ENGINE = engine`,
+	// with the engine's arguments and settings, and `COMMENT 'text'` after it,
+	// as ClickHouse's does.
+	DatabaseEngine bool `json:"database_engine,omitempty"`
+	// TableStructureCopy reports that CREATE TABLE a AS b, with b a table and
+	// not a query, creates a with the columns of b, as ClickHouse's does.
+	TableStructureCopy bool `json:"table_structure_copy,omitempty"`
 	// DatabaseNames reports that a name may carry the database of its object
 	// in front of its schema, database.schema.name, and leave the schema
 	// empty for the default one, database..name, as T-SQL writes it. A schema
@@ -946,6 +958,9 @@ const (
 	// OwnerKindPublication is ALTER PUBLICATION ... OWNER TO, of a logical
 	// replication publication, which has no schema.
 	OwnerKindPublication = "PUBLICATION"
+	// OwnerKindAggregate is ALTER AGGREGATE ... OWNER TO, which carries the
+	// argument list of the aggregate.
+	OwnerKindAggregate = "AGGREGATE"
 )
 
 // OwnerKinds returns the values an entry of [StatementForms.OwnerTo] may be.
@@ -953,6 +968,7 @@ func OwnerKinds() []string {
 	return []string{
 		OwnerKindTable, OwnerKindSchema, OwnerKindType, OwnerKindDomain, OwnerKindFunction,
 		OwnerKindProcedure, OwnerKindSequence, OwnerKindView, OwnerKindMaterializedView, OwnerKindPublication,
+		OwnerKindAggregate,
 	}
 }
 

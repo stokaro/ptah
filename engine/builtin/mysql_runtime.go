@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlast"
 	"ptah.run/dialect/mysql/mysqlcompare"
@@ -14,6 +15,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlprepare"
 	"ptah.run/dialect/mysql/mysqlreport"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/engine"
 )
@@ -108,5 +110,41 @@ func registerMySQLServices(provider *engine.Provider) {
 			engine.Reporting{Representation: representation, Definitions: mysqlreport.ColumnDefinitions(), Service: mysqlreport.ColumnService{}},
 			engine.Reporting{Representation: representation, Definitions: mysqlreport.PartitionDefinitions(), Service: mysqlreport.PartitionService{}},
 		)
+	}
+	registerMySQLSecondaryEngine(provider)
+}
+
+// registerMySQLSecondaryEngine registers a table's SECONDARY_ENGINE and a
+// column's NOT SECONDARY on the mysql target, the one engine of the family
+// that has them.
+func registerMySQLSecondaryEngine(provider *engine.Provider) {
+	const target = platform.MySQL
+	kinds := []schemaext.Kind{mysqlsecondary.EngineKind, mysqlsecondary.ColumnKind}
+	provider.Annotations = append(provider.Annotations, mysqlsecondary.Annotations())
+	provider.YAML = append(provider.YAML, mysqlsecondary.YAML())
+	provider.HCL = append(provider.HCL, mysqlsecondary.HCL())
+	provider.SQL = append(provider.SQL, mysqlsecondary.SQL())
+	provider.Codecs = append(provider.Codecs, slices.Concat(mysqlsecondary.Codecs(),
+		[]schemaext.Codec{mysqlsecondary.EngineChangeCodec()}, mysqlsecondary.OperationCodecs())...)
+	provider.Properties = append(provider.Properties,
+		engine.PropertySource{Target: target, Format: schemaext.TablePlatformProperties, Definitions: mysqlsecondary.TableDefinitions(), Service: mysqlsecondary.PropertyService{}},
+		engine.PropertySource{Target: target, Format: schemaext.ColumnPlatformProperties, Definitions: mysqlsecondary.ColumnDefinitions(), Service: mysqlsecondary.PropertyService{}},
+	)
+	provider.Conversions = append(provider.Conversions, engine.Conversion{Target: target, Kinds: kinds, Service: mysqlsecondary.ConvertService{}})
+	provider.FacetComparisons = append(provider.FacetComparisons,
+		engine.FacetComparison{
+			Target: target, OwnerKinds: []objectidentity.Kind{objectidentity.KindTable},
+			Kinds: kinds[:1], ChangeKinds: []schemaext.Kind{mysqlsecondary.EngineChangeKind}, Service: mysqlsecondary.EngineCompareService{},
+		},
+		engine.FacetComparison{
+			Target: target, OwnerKinds: []objectidentity.Kind{objectidentity.KindColumn},
+			Kinds: kinds[1:], Service: mysqlsecondary.ColumnCompareService{},
+		},
+	)
+	provider.Planning = append(provider.Planning, engine.Planning{Target: target, Kinds: []schemaext.Kind{mysqlsecondary.EngineChangeKind}, ParentKinds: kinds,
+		OperationKinds: []schemaext.Kind{mysqlsecondary.SetEngineKind}, Service: mysqlsecondary.PlanService{}})
+	provider.Reversals = append(provider.Reversals, engine.Reversal{Target: target, Kinds: []schemaext.Kind{mysqlsecondary.EngineChangeKind}, Service: mysqlsecondary.ReversalService{}})
+	for _, representation := range []schemaext.Representation{schemaext.Desired, schemaext.Observed} {
+		provider.Reporting = append(provider.Reporting, engine.Reporting{Representation: representation, Definitions: mysqlsecondary.ReportDefinitions(), Service: mysqlsecondary.ReportService{}})
 	}
 }

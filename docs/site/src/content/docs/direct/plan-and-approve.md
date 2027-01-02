@@ -972,6 +972,10 @@ changed:
 error: pre-planned migration is stale: the target database schema does not match the plan's source fingerprint (plan sha256:b522c397..., database sha256:6b0f19aa...); the database changed since the plan was computed, or the plan was computed as a role other than "migrator" and the fingerprint covers the memberships of the role that runs it, so re-run `schema plan` as "migrator" against the current database and review the fresh plan
 ```
 
+ClickHouse settings profiles, named collections, resources and workloads belong to
+the server. A plan covers such a kind only when one of its statements writes it, so
+a collection another team creates does not make the plan of a table stale.
+
 ### The key file is missing or unreadable
 
 Key handling belongs to OpenSSH, and its failures reach you unchanged:

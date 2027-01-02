@@ -131,6 +131,7 @@ var unconvertedFamilies = map[string]string{
 	"UnreadRoles":               "principals whose privileges the read did not read, which only the reach rules read",
 	"UnmodeledObjects":          "objects of a kind Ptah does not model, which no declaration can name",
 	"RemovalBlockers":           "objects outside the model that block a drop, which only a plan reads",
+	"RoutineUses":               "the calls that keep a function from a drop, which only a plan reads; the caller converts with the owners' objects",
 	"ColumnDependents":          "objects outside the model that block a column change, which only a plan reads",
 	"ViewParts":                 "what exists on a view, which a plan that creates the view again reads; the indexes and triggers among it are families of their own",
 	"CreationPrivileges":        "what default privileges give a new object, which only a plan reads; the default privileges themselves are feature objects",

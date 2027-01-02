@@ -15,6 +15,7 @@ func (t Table) Clone() Table {
 		}
 	}
 	t.Projections = slices.Clone(t.Projections)
+	t.Assumptions = slices.Clone(t.Assumptions)
 	t.PrimaryKey = slices.Clone(t.PrimaryKey)
 	t.PrimaryKeyParts = slices.Clone(t.PrimaryKeyParts)
 	t.PrimaryKeyInclude = slices.Clone(t.PrimaryKeyInclude)

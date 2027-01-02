@@ -32,6 +32,9 @@ type MatchedCounts struct {
 	FullTextIndexes int
 	// Projections counts unchanged projections on paired ClickHouse tables.
 	Projections int
+	// Assumptions counts unchanged ASSUME constraints on paired ClickHouse
+	// tables.
+	Assumptions int
 
 	// Schemas counts the databases a whole-server MySQL or MariaDB comparison
 	// pairs; see [SchemaDiff.SchemasAdded]. Every other comparison leaves it

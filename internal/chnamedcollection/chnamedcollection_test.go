@@ -1,0 +1,91 @@
+package chnamedcollection_test
+
+import (
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+
+	"ptah.run/internal/chnamedcollection"
+)
+
+func lookup(values map[string]string) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		value, found := values[name]
+		return value, found
+	}
+}
+
+func TestVariable(t *testing.T) {
+	c := qt.New(t)
+	c.Assert(chnamedcollection.Variable("prod-db", "access key"), qt.Equals, "PTAH_SECRET_COLLECTION_PROD_DB_ACCESS_KEY")
+}
+
+func TestExpand_HappyPath(t *testing.T) {
+	values := lookup(map[string]string{"PTAH_SECRET_A": `it's \1`, "PTAH_SECRET_B": "b"})
+	tests := []struct{ name, statement, want string }{
+		{
+			name:      "every value of a creation",
+			statement: "CREATE NAMED COLLECTION c AS a = $PTAH_SECRET_A NOT OVERRIDABLE, b = $PTAH_SECRET_B, k = 'kept'",
+			want:      `CREATE NAMED COLLECTION c AS a = 'it\'s \\1' NOT OVERRIDABLE, b = 'b', k = 'kept'`,
+		},
+		{
+			name:      "a change among other statements",
+			statement: "SELECT 1; ALTER NAMED COLLECTION c ON CLUSTER x SET b = $PTAH_SECRET_B DELETE d",
+			want:      "SELECT 1; ALTER NAMED COLLECTION c ON CLUSTER x SET b = 'b' DELETE d",
+		},
+		{name: "a replacement", statement: "CREATE OR REPLACE NAMED COLLECTION c AS b = $PTAH_SECRET_B", want: "CREATE OR REPLACE NAMED COLLECTION c AS b = 'b'"},
+		{name: "no reference", statement: "CREATE TABLE t (a String DEFAULT '$x')", want: "CREATE TABLE t (a String DEFAULT '$x')"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := chnamedcollection.Expand(test.statement, values)
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Text, qt.Equals, test.want)
+		})
+	}
+}
+
+// A reference reaches the server only as the value of a key, and a statement
+// with one that would reach anything else is not sent.
+func TestExpand_FailurePath(t *testing.T) {
+	values := lookup(map[string]string{"PTAH_SECRET_A": "hunter2"})
+	tests := []struct{ name, statement, want string }{
+		{name: "another statement", statement: "SELECT $PTAH_SECRET_A", want: `a PTAH_SECRET_ variable stands only after the = of a key .*: \$PTAH_SECRET_A at offset 7`},
+		{name: "a name", statement: "CREATE NAMED COLLECTION $PTAH_SECRET_A AS k = 'v'", want: ".* at offset 24"},
+		{name: "another case", statement: "CREATE NAMED COLLECTION c AS k = $ptah_secret_a", want: `.*\$ptah_secret_a is not spelled with the PTAH_SECRET_ prefix in upper case`},
+		{name: "in quotes", statement: "CREATE NAMED COLLECTION c AS k = '$PTAH_SECRET_A'", want: `.* would store that text as the value; write \$PTAH_SECRET_A without quotes`},
+		{name: "an unset variable", statement: "CREATE NAMED COLLECTION c AS k = $PTAH_SECRET_OTHER", want: "a value of a named collection comes from the environment variable PTAH_SECRET_OTHER, which is not set"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, err := chnamedcollection.Expand(test.statement, values)
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "hunter2")
+			c.Assert(got.Text, qt.Equals, "")
+		})
+	}
+}
+
+func TestLiterals(t *testing.T) {
+	tests := []struct {
+		name, statement string
+		want            []string
+	}{
+		{name: "a creation", statement: "CREATE NAMED COLLECTION c AS a = 'x', b = 5 OVERRIDABLE, d = $PTAH_SECRET_D", want: []string{"'x'", "5"}},
+		{name: "a secret without quotes", statement: "ALTER NAMED COLLECTION c SET a = hunter2 DELETE b", want: []string{"hunter2"}},
+		{name: "another statement", statement: "CREATE TABLE collection (a String DEFAULT 'x')"},
+		{name: "a drop", statement: "DROP NAMED COLLECTION c"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			var got []string
+			for _, token := range chnamedcollection.Literals(test.statement) {
+				got = append(got, token.Value)
+			}
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}

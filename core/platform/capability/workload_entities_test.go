@@ -22,6 +22,7 @@ func TestWorkloadEntities_PresetValues(t *testing.T) {
 		"MySQL80":        false,
 		"MySQL8013":      false,
 		"MySQL8016":      false,
+		"MySQL8017":      false,
 		"MySQL8019":      false,
 		"MySQL8020":      false,
 		"MySQL8029":      false,

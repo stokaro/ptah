@@ -307,7 +307,7 @@ CurrentOwners RebuiltTypeColumns ConnectedAccount ForeignKeysRemovedWithTables
 Matched FeatureCounts`},
 		{reflect.TypeFor[difftypes.FullTextChanges](), "CatalogsAdded CatalogsRemoved IndexesAdded IndexesRemoved", ""},
 		{reflect.TypeFor[difftypes.TableDiff](), `ColumnsAdded ColumnsRemoved ColumnsModified
- ProjectionsAdded ProjectionsRemoved CommentChange CollationChange FeatureChanges`, `TableName UndoesAddedColumns Desired Current ColumnKeyNames ServerNamedChecks CheckNameHolders`},
+ ProjectionsAdded ProjectionsRemoved AssumptionsAdded AssumptionsRemoved CommentChange CollationChange FeatureChanges`, `TableName UndoesAddedColumns Desired Current ColumnKeyNames ServerNamedChecks CheckNameHolders`},
 	} {
 		t.Run(tc.typ.Name(), func(t *testing.T) {
 			c := qt.New(t)
@@ -364,11 +364,17 @@ func TestMismatchDialectObjects(t *testing.T) {
 		TablesModified: []difftypes.TableDiff{{TableName: "db.log",
 			ProjectionsAdded:   []schemaext.TableProjection{{Name: "recent"}},
 			ProjectionsRemoved: []schemaext.TableProjection{{Name: "hot"}},
+			AssumptionsAdded:   []schemaext.TableAssumption{{Name: "sorted"}, {Name: "positive"}},
+			AssumptionsRemoved: []schemaext.TableAssumption{{Name: "positive"}, {Name: "small"}},
 		}},
 	}
 	c.Assert(collectMismatches(diff), qt.DeepEquals, []Mismatch{
 		{Kind: "extra_projection", Table: "db.log", Object: "db.log.hot", Message: "extra projection db.log.hot"},
 		{Kind: "missing_projection", Table: "db.log", Object: "db.log.recent", Message: "missing projection db.log.recent"},
+		{Kind: "missing_assumption", Table: "db.log", Object: "db.log.positive", Message: "missing ASSUME constraint db.log.positive"},
+		{Kind: "extra_assumption", Table: "db.log", Object: "db.log.positive", Message: "extra ASSUME constraint db.log.positive"},
+		{Kind: "extra_assumption", Table: "db.log", Object: "db.log.small", Message: "extra ASSUME constraint db.log.small"},
+		{Kind: "missing_assumption", Table: "db.log", Object: "db.log.sorted", Message: "missing ASSUME constraint db.log.sorted"},
 		{Kind: "extra_fulltext_index", Table: "dbo.archive", Object: "dbo.archive", Message: "extra full-text index on dbo.archive"},
 		{Kind: "missing_fulltext_index", Table: "dbo.docs", Object: "dbo.docs", Message: "missing full-text index on dbo.docs"},
 		{Kind: "extra_fulltext_catalog", Object: "legacy", Message: "extra full-text catalog legacy"},

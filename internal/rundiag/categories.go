@@ -3,6 +3,7 @@ package rundiag
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 )
 
@@ -147,11 +148,24 @@ var (
 	}
 
 	// IgnoredProjectSettings is an atlas.hcl name the community binary
-	// accepts without acting on.
+	// accepts without acting on. A record of a name that turns on a kind of
+	// object Ptah does not manage carries the name as the "unmanaged"
+	// attribute too, and the summary lists those: a count alone would read as
+	// if the objects were managed.
 	IgnoredProjectSettings = &Category{
 		Name: "ignored-atlas-hcl",
 		Summary: func(records []Record) string {
-			return fmt.Sprintf("%d atlas.hcl settings are ignored for Atlas compatibility and have no effect", len(records))
+			summary := fmt.Sprintf("%d atlas.hcl settings are ignored for Atlas compatibility and have no effect", len(records))
+			var unmanaged []string
+			for _, record := range records {
+				if name, ok := attr(record, "unmanaged"); ok && !slices.Contains(unmanaged, name.String()) {
+					unmanaged = append(unmanaged, name.String())
+				}
+			}
+			if len(unmanaged) > 0 {
+				summary += "; Ptah does not manage the objects that " + strings.Join(unmanaged, ", ") + " would turn on"
+			}
+			return summary
 		},
 	}
 

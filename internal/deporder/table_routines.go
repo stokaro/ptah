@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 )
 
@@ -20,6 +21,22 @@ type TableCreation struct {
 	// Expressions came from. It constrains the routines the columns call and
 	// creates nothing, so it is not in the result.
 	Existing bool
+}
+
+// OwnedRoutineCreations stand for the routines feature owners define, such as a
+// PostgreSQL aggregate, in the table phase. An owner creates its routine right
+// after the tables, so a routine it calls that waits for a relation goes among
+// the tables, as one a column default calls does, rather than with the views.
+func OwnedRoutineCreations(defined []schemaext.DefinedRoutine) []TableCreation {
+	creations := make([]TableCreation, len(defined))
+	for i, routine := range defined {
+		calls := make([]string, len(routine.Calls))
+		for j, name := range routine.Calls {
+			calls[j] = name + "()"
+		}
+		creations[i] = TableCreation{Name: routine.Label, Expressions: strings.Join(calls, "\n"), Existing: true}
+	}
+	return creations
 }
 
 // TableStep is one statement of the table phase: a table, or a routine a table

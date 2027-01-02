@@ -84,6 +84,7 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform"
 	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/core/yamlext"
 	"ptah.run/internal/dialectscope"
@@ -1180,10 +1181,25 @@ func validateConstraint(key, structName, tableName, constraintType string, colum
 		if spec.CheckExpression == "" {
 			return fmt.Errorf("constraint %q requires check", key)
 		}
+	case schemaext.AssumptionConstraint:
+		return validateAssumption(key, columns, spec)
 	case "":
 		return fmt.Errorf("constraint %q requires type", key)
 	default:
 		return fmt.Errorf("constraint %q has unsupported type %q", key, constraintType)
+	}
+	return nil
+}
+
+// validateAssumption refuses a ClickHouse ASSUME constraint without a check,
+// and one that states a key the constraint does not have.
+func validateAssumption(key string, columns []string, spec constraintSpec) error {
+	assumption := schemaext.TableAssumption{Name: valueOrDefault(spec.Name, key), Expression: string(spec.CheckExpression)}
+	if err := assumption.Validate(); err != nil {
+		return fmt.Errorf("constraint %q: %w", key, err)
+	}
+	if len(columns) > 0 || spec.Comment != "" || spec.UsingMethod != "" || spec.ForeignTable != "" {
+		return fmt.Errorf("constraint %q of type ASSUME takes a name, a table and a check alone", key)
 	}
 	return nil
 }
