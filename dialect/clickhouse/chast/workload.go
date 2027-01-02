@@ -1,7 +1,6 @@
 package chast
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"ptah.run/core/ast"
@@ -9,6 +8,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // WorkloadEntityKind identifies one workload entity statement.
@@ -74,25 +74,11 @@ func (v *WorkloadEntity) SchemaChange() ast.ExtensionChange {
 	}
 }
 
-var workloadEntityShape = schemaext.ObjectShape{Name: "ClickHouse workload entity operation",
-	Allowed: []string{"name", "change"}, Required: []string{"name", "change"}}
-
 // workloadEntityCodec is the operation codec. The change takes its own
 // codec's wire form. Every refusal is a [schemaext.InvalidModelError].
 func workloadEntityCodec() schemaext.Codec {
 	change := chdiff.WorkloadEntityCodecs()[0]
-	return schemaext.ModelCodec[*WorkloadEntity]{
-		Prototype: &WorkloadEntity{}, Representation: schemaext.Operation, Version: 1,
-		Definition: json.RawMessage(fmt.Sprintf(`{"name":"the entity's name, which resources and workloads share","change":%s}`, change.Definition)),
-		Shape: func(data json.RawMessage) error {
-			fields, err := schemaext.DecodeObject(data, workloadEntityShape)
-			if err != nil {
-				return err
-			}
-			_, err = change.Decode(fields["change"])
-			return err
-		},
-		Validate: (*WorkloadEntity).Validate,
-		Clone:    (*WorkloadEntity).Copy,
-	}.Codec()
+	keys := []string{"name", "change"}
+	return operationCodec(&WorkloadEntity{}, fmt.Sprintf(`{"name":"the entity's name, which resources and workloads share","change":%s}`, change.Definition),
+		wireshape.Operation(schemaext.ObjectShape{Name: "ClickHouse workload entity operation", Allowed: keys, Required: keys}, "change", change))
 }

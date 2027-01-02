@@ -1,12 +1,12 @@
 package chdiff
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // RefreshKind identifies a change to a materialized view's refresh schedule.
@@ -96,72 +96,17 @@ func ValidateRefresh(v *Refresh) error {
 
 // RefreshCodecs returns the versioned refresh-change codec. Each operand uses
 // the strict refresh wire model for its representation; an absent schedule is
-// null, and a change with null on both sides is refused.
+// null, and a change with null on both sides is refused. Every refusal is a
+// [schemaext.InvalidModelError].
 func RefreshCodecs() []schemaext.Codec {
-	value := func(payload schemaext.Payload) (*Refresh, error) {
-		v, ok := payload.(*Refresh)
-		if !ok {
-			return nil, fmt.Errorf("%w: expected ClickHouse refresh change, got %T", schemaext.ErrInvalidValue, payload)
-		}
-		return v, ValidateRefresh(v)
-	}
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		v, err := value(payload)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(v)
-	}
-	models := chschema.RefreshCodecs()
-	return []schemaext.Codec{{
+	return []schemaext.Codec{schemaext.ModelCodec[*Refresh]{
 		Prototype: &Refresh{}, Representation: schemaext.Change, Version: 1,
 		Definition: json.RawMessage(fmt.Sprintf(`{"operands":%s,`+
 			`"before":"observed refresh schedule, or null for a plain view",`+
 			`"after":"desired refresh schedule, or null for a plain view",`+
 			`"constraint":"at least one side is non-null"}`, chschema.RefreshWireDefinition())),
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			v, err := value(payload)
-			if err != nil {
-				return nil, err
-			}
-			return v.CloneChange(), nil
-		},
-		Encode: encode, Canonical: encode,
-		Decode: func(data json.RawMessage) (schemaext.Payload, error) {
-			fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
-			if err != nil {
-				return nil, err
-			}
-			before, hasBefore := fields["before"]
-			after, hasAfter := fields["after"]
-			if len(fields) != 2 || !hasBefore || !hasAfter {
-				return nil, fmt.Errorf("%w: ClickHouse refresh change requires exactly before and after", schemaext.ErrInvalidValue)
-			}
-			result := &Refresh{}
-			for _, codec := range models {
-				operand := after
-				if codec.Representation == schemaext.Observed {
-					operand = before
-				}
-				if bytes.Equal(bytes.TrimSpace(operand), []byte("null")) {
-					continue
-				}
-				decoded, err := codec.Decode(operand)
-				if err != nil {
-					return nil, err
-				}
-				switch typed := decoded.(type) {
-				case *chschema.ObservedRefresh:
-					result.Before = typed
-				case *chschema.DesiredRefresh:
-					result.After = typed
-				}
-			}
-			v, err := value(result)
-			if err != nil {
-				return nil, err
-			}
-			return v, nil
-		},
-	}}
+		Shape:    wireshape.Change(optionalSides("ClickHouse refresh change"), chschema.RefreshCodecs()),
+		Validate: ValidateRefresh,
+		Clone:    wireshape.CloneChange[*Refresh],
+	}.Codec()}
 }

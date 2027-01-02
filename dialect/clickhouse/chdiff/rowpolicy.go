@@ -10,6 +10,7 @@ import (
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
 	"ptah.run/internal/sqlident"
+	"ptah.run/internal/wireshape"
 )
 
 // RowPolicyKind identifies a change to one ClickHouse row policy.
@@ -235,36 +236,10 @@ func RowPolicyCodecs() []schemaext.Codec {
 			`"before":"observed row policy, or null for a policy that does not exist yet",`+
 			`"after":"desired row policy, or null for a policy the change drops",`+
 			`"constraint":"at least one side is non-null; access is required"}`, chschema.RowPolicyWireDefinition(), schemaext.AccessEffectSchema())),
-		Shape: func(data json.RawMessage) error {
-			return operandsShape(data, "ClickHouse row policy change", chschema.RowPolicyCodecs())
-		},
+		Shape:    wireshape.Change(optionalSides("ClickHouse row policy change", "access"), chschema.RowPolicyCodecs()),
 		Validate: ValidateRowPolicy,
 		Clone:    (*RowPolicy).Copy,
 	}.Codec()}
-}
-
-// operandsShape checks the keys of the change name calls, each of which is
-// required, and decodes each operand through its model's codec, which holds it
-// to the strict wire form. An operand is null where the change has none.
-func operandsShape(data json.RawMessage, name string, codecs []schemaext.Codec) error {
-	keys := []string{"before", "after", "access"}
-	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: name, Allowed: keys, Required: keys, Nullable: keys[:2]})
-	if err != nil {
-		return err
-	}
-	for _, codec := range codecs {
-		key := "after"
-		if codec.Representation == schemaext.Observed {
-			key = "before"
-		}
-		if string(fields[key]) == "null" {
-			continue
-		}
-		if _, err := codec.Decode(fields[key]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // RemovesState reports a drop so additive schema tests keep unrelated objects.

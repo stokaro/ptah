@@ -1,10 +1,10 @@
 package chschema
 
 import (
-	"bytes"
 	_ "embed" // Embed the definition that identifies this wire format.
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"ptah.run/core/schemaext"
@@ -19,95 +19,62 @@ func WireDefinition() json.RawMessage { return slices.Clone(tableDefinition) }
 
 // Codecs returns the versioned table codecs. Each call returns independent
 // definitions. These pure local codecs validate representation invariants;
-// they do not resolve defaults, normalize SQL, or claim server support.
+// they do not resolve defaults, normalize SQL, or claim server support. Every
+// refusal is a [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
 	return []schemaext.Codec{
-		tableCodec(&DesiredTable{}, schemaext.Desired, decodeDesired, validateDesiredPayload),
-		tableCodec(&ObservedTable{}, schemaext.Observed, decodeObserved, validateObservedPayload),
+		schemaext.ModelCodec[*DesiredTable]{
+			Prototype: &DesiredTable{}, Representation: schemaext.Desired, Version: 1, Definition: WireDefinition(),
+			Shape: desiredTableShape, Validate: ValidateDesired,
+		}.Codec(),
+		schemaext.ModelCodec[*ObservedTable]{
+			Prototype: &ObservedTable{}, Representation: schemaext.Observed, Version: 1, Definition: WireDefinition(),
+			Shape: observedTableShape, Validate: ValidateObserved,
+		}.Codec(),
 	}
 }
 
-func tableCodec(prototype schemaext.Value, representation schemaext.Representation,
-	decode func(json.RawMessage) (schemaext.Payload, error), validate func(schemaext.Payload) error,
-) schemaext.Codec {
-	encode := func(value schemaext.Payload) (json.RawMessage, error) {
-		if err := validate(value); err != nil {
-			return nil, err
-		}
-		return json.Marshal(value)
-	}
-	return schemaext.Codec{
-		Prototype: prototype, Representation: representation, Version: 1, Definition: WireDefinition(),
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			if err := validate(payload); err != nil {
-				return nil, err
-			}
-			value, ok := payload.(schemaext.Value)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected a ClickHouse table value", schemaext.ErrInvalidValue)
-			}
-			return schemaext.CloneValue(value)
-		},
-		Encode: encode, Decode: decode, Canonical: encode,
-	}
-}
-
-func validateDesiredPayload(payload schemaext.Payload) error {
-	v, ok := payload.(*DesiredTable)
-	if !ok {
-		return fmt.Errorf("%w: expected a desired ClickHouse table, got %T", schemaext.ErrInvalidValue, payload)
-	}
-	return ValidateDesired(v)
-}
-
-func validateObservedPayload(payload schemaext.Payload) error {
-	v, ok := payload.(*ObservedTable)
-	if !ok {
-		return fmt.Errorf("%w: expected an observed ClickHouse table, got %T", schemaext.ErrInvalidValue, payload)
-	}
-	return ValidateObserved(v)
-}
-
-func decodeDesired(data json.RawMessage) (schemaext.Payload, error) {
-	properties, err := wireObject(data, "table", tablePropertyNames(), nil)
+func desiredTableShape(data json.RawMessage) error {
+	properties, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "ClickHouse table", Allowed: tablePropertyNames()})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for name, value := range properties {
-		if _, err := wireObject(value, "table", []string{"state", "value"}, []string{"state"}); err != nil {
-			return nil, fmt.Errorf("ClickHouse %s: %w", name, err)
+	return settingsShape(properties, func(string) string { return "ClickHouse table" })
+}
+
+// settingsShape checks the declared settings of an object in the order of their
+// names, so one document is refused with one message. model names the object a
+// setting is, for a refusal.
+func settingsShape(settings map[string]json.RawMessage, model func(name string) string) error {
+	for _, name := range slices.Sorted(maps.Keys(settings)) {
+		shape := schemaext.ObjectShape{Name: model(name), Allowed: []string{"state", "value"}, Required: []string{"state"}}
+		if _, err := schemaext.DecodeObject(settings[name], shape); err != nil {
+			return fmt.Errorf("ClickHouse %s: %w", name, err)
 		}
 	}
-	v, err := schemaext.DecodeJSON[*DesiredTable](data)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateDesired(v); err != nil {
-		return nil, err
-	}
-	return v, nil
+	return nil
 }
 
-func decodeObserved(data json.RawMessage) (schemaext.Payload, error) {
+func observedTableShape(data json.RawMessage) error {
 	names := tablePropertyNames()
-	fields, err := wireObject(data, "table", append(slices.Clone(names), replicaDefaultsProperty), names)
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "ClickHouse table",
+		Allowed: append(slices.Clone(names), replicaDefaultsProperty), Required: names})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if defaults, found := fields[replicaDefaultsProperty]; found {
-		replica := []string{"path", "name"}
-		if _, err := wireObject(defaults, "replica defaults", replica, replica); err != nil {
-			return nil, err
-		}
+	return replicaDefaultsShape(fields)
+}
+
+// replicaDefaultsShape checks the replica defaults among the fields of an
+// observation, where a read recorded any.
+func replicaDefaultsShape(fields map[string]json.RawMessage) error {
+	defaults, found := fields[replicaDefaultsProperty]
+	if !found {
+		return nil
 	}
-	v, err := schemaext.DecodeJSON[*ObservedTable](data)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateObserved(v); err != nil {
-		return nil, err
-	}
-	return v, nil
+	names := []string{"path", "name"}
+	_, err := schemaext.DecodeObject(defaults, schemaext.ObjectShape{Name: "ClickHouse replica defaults", Allowed: names, Required: names})
+	return err
 }
 
 // replicaDefaultsProperty is the observed property no declaration has: the
@@ -121,30 +88,4 @@ func tablePropertyNames() []string {
 		names = append(names, property.name)
 	}
 	return names
-}
-
-// JSON null is not an omitted declaration or an inspected absence. Inspect keys
-// as well as types: encoding/json otherwise accepts case-insensitive field names.
-func wireObject(data json.RawMessage, model string, allowed, required []string) (map[string]json.RawMessage, error) {
-	fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
-	if err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		return nil, fmt.Errorf("%w: expected a non-null ClickHouse %s object", schemaext.ErrInvalidValue, model)
-	}
-	for name, value := range fields {
-		if !slices.Contains(allowed, name) {
-			return nil, fmt.Errorf("%w: unknown ClickHouse %s property %q", schemaext.ErrInvalidValue, model, name)
-		}
-		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-			return nil, fmt.Errorf("%w: ClickHouse %s property %q cannot be null", schemaext.ErrInvalidValue, model, name)
-		}
-	}
-	for _, name := range required {
-		if _, exists := fields[name]; !exists {
-			return nil, fmt.Errorf("%w: missing ClickHouse %s property %q", schemaext.ErrInvalidValue, model, name)
-		}
-	}
-	return fields, nil
 }

@@ -409,24 +409,14 @@ const viewStorageDefinition = `{"$id":"ptah.run/clickhouse/view-storage/v5","val
 // whatever columns it has.
 func ViewStorageCodecs() []schemaext.Codec {
 	codecs := []schemaext.Codec{
-		valueCodec(&DesiredViewStorage{}, schemaext.Desired, json.RawMessage(viewStorageDefinition),
-			decodeDesiredViewStorage,
-			func(payload schemaext.Payload) error {
-				v, ok := payload.(*DesiredViewStorage)
-				if !ok {
-					return fmt.Errorf("%w: expected a desired ClickHouse view storage, got %T", schemaext.ErrInvalidValue, payload)
-				}
-				return ValidateDesiredViewStorage(v)
-			}),
-		valueCodec(&ObservedViewStorage{}, schemaext.Observed, json.RawMessage(viewStorageDefinition),
-			decodeObservedViewStorage,
-			func(payload schemaext.Payload) error {
-				v, ok := payload.(*ObservedViewStorage)
-				if !ok {
-					return fmt.Errorf("%w: expected an observed ClickHouse view storage, got %T", schemaext.ErrInvalidValue, payload)
-				}
-				return ValidateObservedViewStorage(v)
-			}),
+		schemaext.ModelCodec[*DesiredViewStorage]{
+			Prototype: &DesiredViewStorage{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(viewStorageDefinition),
+			Shape: viewStorageShape(), Validate: ValidateDesiredViewStorage,
+		}.Codec(),
+		schemaext.ModelCodec[*ObservedViewStorage]{
+			Prototype: &ObservedViewStorage{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(viewStorageDefinition),
+			Shape: viewStorageShape(replicaDefaultsProperty, "stored_columns", "columns_unread"), Validate: ValidateObservedViewStorage,
+		}.Codec(),
 	}
 	observed := &codecs[1]
 	observed.Canonical = func(payload schemaext.Payload) (json.RawMessage, error) {
@@ -461,54 +451,24 @@ func (v *ObservedViewStorage) sharedByAccounts() *ObservedViewStorage {
 	return &shared
 }
 
-func decodeDesiredViewStorage(data json.RawMessage) (schemaext.Payload, error) {
-	if _, err := viewStorageObject(data); err != nil {
-		return nil, err
-	}
-	v, err := schemaext.DecodeJSON[*DesiredViewStorage](data)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateDesiredViewStorage(v); err != nil {
-		return nil, err
-	}
-	return v, nil
-}
-
-func decodeObservedViewStorage(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := viewStorageObject(data, replicaDefaultsProperty, "stored_columns", "columns_unread")
-	if err != nil {
-		return nil, err
-	}
-	if defaults, found := fields[replicaDefaultsProperty]; found {
-		replica := []string{"path", "name"}
-		if _, err := wireObject(defaults, "replica defaults", replica, replica); err != nil {
-			return nil, err
+// viewStorageShape checks the property names of a view storage, of its inner
+// storage and of its replica defaults; extra names what one representation alone
+// may hold.
+func viewStorageShape(extra ...string) func(json.RawMessage) error {
+	return func(data json.RawMessage) error {
+		fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "ClickHouse view storage",
+			Allowed: append([]string{"schema", "table", "inner", "plain_columns"}, extra...)})
+		if err != nil {
+			return err
 		}
-	}
-	v, err := schemaext.DecodeJSON[*ObservedViewStorage](data)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateObservedViewStorage(v); err != nil {
-		return nil, err
-	}
-	return v, nil
-}
-
-// viewStorageObject checks the property names of a view storage and of its
-// inner storage; extra names what one representation alone may hold.
-func viewStorageObject(data json.RawMessage, extra ...string) (map[string]json.RawMessage, error) {
-	fields, err := wireObject(data, "view storage", append([]string{"schema", "table", "inner", "plain_columns"}, extra...), nil)
-	if err != nil {
-		return nil, err
-	}
-	if inner, found := fields["inner"]; found {
-		if _, err := wireObject(inner, "view storage", append(tablePropertyNames(), "columns"), []string{"engine"}); err != nil {
-			return nil, err
+		if inner, found := fields["inner"]; found {
+			if _, err := schemaext.DecodeObject(inner, schemaext.ObjectShape{Name: "ClickHouse view storage",
+				Allowed: append(tablePropertyNames(), "columns"), Required: []string{"engine"}}); err != nil {
+				return err
+			}
 		}
+		return replicaDefaultsShape(fields)
 	}
-	return fields, nil
 }
 
 var viewStorageCoverageSource = schemaext.OwnedCoverageSource(Owner, ViewStorageCodecs)

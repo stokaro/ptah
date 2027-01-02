@@ -12,6 +12,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/wireshape"
 )
 
 const (
@@ -170,136 +171,42 @@ func Codecs() []schemaext.Codec {
 
 // HypertableCodec describes the complete before/after wire of a hypertable change.
 func HypertableCodec() schemaext.Codec {
-	return changeCodec(&Hypertable{}, tsschema.HypertableCodecs(), "hypertable", nil, func(before, after schemaext.Value, _ []string) (schemaext.ChangeValue, error) {
-		value := &Hypertable{}
-		var ok bool
-		if value.Before, ok = operand[*tsschema.ObservedHypertable](before); !ok {
-			return nil, fmt.Errorf("%w: unexpected hypertable operand %T", schemaext.ErrInvalidValue, before)
-		}
-		if value.After, ok = operand[*tsschema.DesiredHypertable](after); !ok {
-			return nil, fmt.Errorf("%w: unexpected hypertable operand %T", schemaext.ErrInvalidValue, after)
-		}
-		return value, value.Validate()
-	}, func(payload schemaext.Payload) error {
-		value, ok := payload.(*Hypertable)
-		if !ok {
-			return fmt.Errorf("%w: expected a hypertable change, got %T", schemaext.ErrInvalidValue, payload)
-		}
-		return value.Validate()
-	})
+	return changeCodec(&Hypertable{}, tsschema.HypertableCodecs(), "hypertable")
 }
 
 // ContinuousAggregateCodec describes the complete before/after wire of an
 // aggregate change.
 func ContinuousAggregateCodec() schemaext.Codec {
-	return changeCodec(&ContinuousAggregate{}, tsschema.ContinuousAggregateCodecs(), "continuous aggregate", []string{"read_by"}, func(before, after schemaext.Value, readBy []string) (schemaext.ChangeValue, error) {
-		value := &ContinuousAggregate{ReadBy: readBy}
-		var ok bool
-		if value.Before, ok = operand[*tsschema.ObservedContinuousAggregate](before); !ok {
-			return nil, fmt.Errorf("%w: unexpected continuous aggregate operand %T", schemaext.ErrInvalidValue, before)
-		}
-		if value.After, ok = operand[*tsschema.DesiredContinuousAggregate](after); !ok {
-			return nil, fmt.Errorf("%w: unexpected continuous aggregate operand %T", schemaext.ErrInvalidValue, after)
-		}
-		return value, value.Validate()
-	}, func(payload schemaext.Payload) error {
-		value, ok := payload.(*ContinuousAggregate)
-		if !ok {
-			return fmt.Errorf("%w: expected a continuous aggregate change, got %T", schemaext.ErrInvalidValue, payload)
-		}
-		return value.Validate()
-	})
+	return changeCodec(&ContinuousAggregate{}, tsschema.ContinuousAggregateCodecs(), "continuous aggregate", "read_by")
 }
 
-// changeCodec describes a change of family with the operands before and after.
-// names is the one optional list of names the family adds to them, or empty.
-func changeCodec(prototype schemaext.ChangeValue, models []schemaext.Codec, family string, names []string,
-	build func(before, after schemaext.Value, listed []string) (schemaext.ChangeValue, error), validate func(schemaext.Payload) error,
-) schemaext.Codec {
+// changeCodec describes a change of family with the operands before and after,
+// each null where the change does not have that side. lists are the optional
+// lists of names the family adds to them. Every refusal is a
+// [schemaext.InvalidModelError].
+func changeCodec[T interface {
+	schemaext.ChangeValue
+	Validate() error
+}](prototype T, models []schemaext.Codec, family string, lists ...string) schemaext.Codec {
 	// tsschema returns each model's codecs as desired, then observed.
 	desired, observed := models[0], models[1]
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		if err := validate(payload); err != nil {
-			return nil, err
-		}
-		return json.Marshal(payload)
-	}
 	var definition strings.Builder
 	fmt.Fprintf(&definition, `{"type":"object","required":["before","after"],"additionalProperties":false,"properties":{`+
 		`"before":{"anyOf":[{"type":"null"},%s]},"after":{"anyOf":[{"type":"null"},%s]}`, observed.Definition, desired.Definition)
-	for _, name := range names {
+	for _, name := range lists {
 		fmt.Fprintf(&definition, `,%q:{"type":"array","items":{"type":"string","minLength":1}}`, name)
 	}
 	definition.WriteString("}}")
-	return schemaext.Codec{
+	sides := []string{"before", "after"}
+	keys := slices.Concat(sides, lists)
+	return schemaext.ModelCodec[T]{
 		Prototype: prototype, Representation: schemaext.Change, Version: 1, Definition: json.RawMessage(definition.String()),
-		Encode: encode, Canonical: encode,
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			if err := validate(payload); err != nil {
-				return nil, err
-			}
-			return payload.(schemaext.ChangeValue).CloneChange(), nil
-		},
-		Decode: func(data json.RawMessage) (schemaext.Payload, error) {
-			fields, err := schemaext.DecodeJSON[map[string]json.RawMessage](data)
-			if err != nil {
-				return nil, err
-			}
-			var listed []string
-			for _, name := range names {
-				raw, present := fields[name]
-				if !present {
-					continue
-				}
-				if listed, err = schemaext.DecodeJSON[[]string](raw); err != nil {
-					return nil, err
-				}
-				delete(fields, name)
-			}
-			if len(fields) != 2 || len(fields["before"]) == 0 || len(fields["after"]) == 0 {
-				return nil, fmt.Errorf("%w: a %s change requires exactly before and after", schemaext.ErrInvalidValue, family)
-			}
-			before, err := decodeOperand(observed, fields["before"])
-			if err != nil {
-				return nil, err
-			}
-			after, err := decodeOperand(desired, fields["after"])
-			if err != nil {
-				return nil, err
-			}
-			value, err := build(before, after, listed)
-			if err != nil {
-				return nil, err
-			}
-			return value, nil
-		},
-	}
-}
-
-// operand converts a decoded side to its model type. An absent side is nil
-// and acceptable; a value of another type is not.
-func operand[T schemaext.Value](value schemaext.Value) (T, bool) {
-	var zero T
-	if value == nil {
-		return zero, true
-	}
-	typed, ok := value.(T)
-	return typed, ok
-}
-
-func decodeOperand(codec schemaext.Codec, data json.RawMessage) (schemaext.Value, error) {
-	if strings.TrimSpace(string(data)) == "null" {
-		return nil, nil
-	}
-	payload, err := codec.Decode(data)
-	if err != nil {
-		return nil, err
-	}
-	value, ok := payload.(schemaext.Value)
-	if !ok {
-		return nil, fmt.Errorf("%w: unexpected TimescaleDB operand %T", schemaext.ErrInvalidValue, payload)
-	}
-	return value, nil
+		// A list written as null reads as one the change leaves out.
+		Shape: wireshape.Change(schemaext.ObjectShape{Name: "TimescaleDB " + family + " change",
+			Allowed: keys, Required: sides, Nullable: keys}, models),
+		Validate: T.Validate,
+		Clone:    wireshape.CloneChange[T],
+	}.Codec()
 }
 
 // RemovesState reports a drop so additive schema tests keep unrelated objects.

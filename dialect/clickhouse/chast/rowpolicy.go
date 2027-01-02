@@ -1,7 +1,6 @@
 package chast
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -10,6 +9,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/wireshape"
 )
 
 // RowPolicyKind identifies one row policy statement.
@@ -116,29 +116,14 @@ func (v *RowPolicy) SchemaChange() ast.ExtensionChange {
 	}
 }
 
-// rowPolicyShape is the operation object's keys, each required. The database
-// may be empty, for the connection's.
-var rowPolicyShape = schemaext.ObjectShape{Name: "ClickHouse row policy operation",
-	Allowed: []string{"database", "table", "name", "change"}, Required: []string{"database", "table", "name", "change"}}
-
 // rowPolicyCodec is the operation codec. The change takes its own codec's
 // wire form, checked by that codec. Every refusal is a
 // [schemaext.InvalidModelError].
 func rowPolicyCodec() schemaext.Codec {
 	change := chdiff.RowPolicyCodecs()[0]
-	return schemaext.ModelCodec[*RowPolicy]{
-		Prototype: &RowPolicy{}, Representation: schemaext.Operation, Version: 1,
-		Definition: json.RawMessage(fmt.Sprintf(`{"database":"the table's database, or empty for the connection's",`+
-			`"table":"the table the policy filters","name":"the policy's own name","change":%s}`, change.Definition)),
-		Shape: func(data json.RawMessage) error {
-			fields, err := schemaext.DecodeObject(data, rowPolicyShape)
-			if err != nil {
-				return err
-			}
-			_, err = change.Decode(fields["change"])
-			return err
-		},
-		Validate: (*RowPolicy).Validate,
-		Clone:    (*RowPolicy).Copy,
-	}.Codec()
+	keys := []string{"database", "table", "name", "change"}
+	return operationCodec(&RowPolicy{},
+		fmt.Sprintf(`{"database":"the table's database, or empty for the connection's",`+
+			`"table":"the table the policy filters","name":"the policy's own name","change":%s}`, change.Definition),
+		wireshape.Operation(schemaext.ObjectShape{Name: "ClickHouse row policy operation", Allowed: keys, Required: keys}, "change", change))
 }
