@@ -131,6 +131,10 @@ func ddl(k planext.ChangeKind) string {
 // either, and is recorded as a skipped schema drop whose Cause is
 // [planext.DropTable].
 //
+// A primary key keeps its name where its rename takes one that a kept table holds:
+// the server refuses the rename while the table is there. It is recorded as a
+// skipped rename with the same Cause.
+//
 // A skipped schema drop keeps the schema with everything in it: its tables,
 // views, routines, triggers, sequences and grants leave the diff with it, in
 // one record. A foreign key from a kept schema to a table the plan still drops
@@ -188,9 +192,10 @@ func apply(
 	}
 	if skip.Has(planext.DropTable) {
 		skipped = append(skipped, changesForNames(planext.DropTable, filtered.TablesRemoved.Names())...)
-		removedTables := filtered.TablesRemoved.Names()
+		keptTables, removedTables := filtered.TablesRemoved, filtered.TablesRemoved.Names()
 		filtered.TablesRemoved = nil
 		filtered = dropTableDependents(filtered, removedTables)
+		skipped = keepKeyNames(&filtered, keptTables, dialect, skipped)
 		filtered, skipped = keepSchemasHoldingTables(filtered, removedTables, dialect, skipped)
 	}
 	if skip.Has(planext.DropColumn) {

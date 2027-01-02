@@ -166,7 +166,7 @@ that data block's `vars` scope.
 | `format.migrate.lint` | Default `migrate lint --format`. |
 | `format.migrate.drift` | Default template for each target of `migrate drift` with `PTAH_ATLAS_MIGRATE_DRIFT=1`. |
 | `format.migrate.status` | Default `migrate status --format`. |
-| `diff.skip.drop_table` | Omits table drops from `schema apply`, `schema diff`, `schema plan` and `migrate diff`. |
+| `diff.skip.drop_table` | Omits table drops from `schema apply`, `schema diff`, `schema plan` and `migrate diff`. A primary key whose new name a kept table holds keeps its old one. |
 | `diff.skip.drop_column` | Omits column drops from the same commands. |
 | `diff.skip.drop_index` | Omits standalone index drops and their comment cleanup from the same commands. |
 | `diff.skip.drop_schema` | Keeps every MySQL or MariaDB database the same commands would drop, with everything in it. |

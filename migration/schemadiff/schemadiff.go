@@ -476,6 +476,9 @@ func refuseComparisonChanges(ctx context.Context, runtime any, target string, se
 	if err := refuseCreatesBesideKeptNamesakes(diff, current, target, semantics); err != nil {
 		return err
 	}
+	if err := refuseKeyRenamesOntoHeldNames(diff, current, target, semantics); err != nil {
+		return err
+	}
 	if err := refuseReservedChanges(ctx, runtime, target, semantics, desired, current, diff); err != nil {
 		return err
 	}
