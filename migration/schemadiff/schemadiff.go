@@ -408,9 +408,11 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	compare.ConstraintsWithRules(desired, database, diff, opts, identifierSemantics, rules.Constraints)
-	if err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics); err != nil {
+	keptKeys, err := compare.CheckPrimaryKeyParts(desired, database, diff, opts.Dialect, identifierSemantics)
+	if err != nil {
 		return nil, Diagnostics{}, err
 	}
+	warnKeptKeyParts(ctx, keptKeys)
 	compare.ForeignKeyBackingIndexesLeaving(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyBackingIndexesTakenOver(desired, database, diff, rules.ForeignKeyIndexes, opts.Dialect, identifierSemantics)
 	compare.ForeignKeyIndexesStaying(database, diff, opts.Dialect, identifierSemantics)

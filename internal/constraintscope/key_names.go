@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"ptah.run/core/platform/descriptor"
+	"ptah.run/core/platform/identifier"
 )
 
 // SharesKeyNames reports whether a constraint of the given type, on any table of a
@@ -22,5 +23,5 @@ func SharesKeyNames(described descriptor.Dialect, constraintType string) bool {
 		return true
 	}
 	kind := strings.ToUpper(strings.TrimSpace(constraintType))
-	return described.Identifiers.IndexNamespace == "schema" && kind != "CHECK" && kind != "FOREIGN KEY"
+	return described.Identifiers.IndexNamespace == string(identifier.IndexNamespaceSchema) && kind != "CHECK" && kind != "FOREIGN KEY"
 }
