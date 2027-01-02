@@ -44,6 +44,8 @@ func TestTargetEnvironment_HoldsOnlyItsOwnURL(t *testing.T) {
 	environ := []string{
 		"PATH=/usr/bin",
 		"PTAH_DB_URL=postgres://inherited:secret@db/x",
+		// The rollout has reported it, and each run would report it again.
+		"PTAH_JSON=1",
 		"TENANT_A_URL=postgres://a:secret-a@db/a",
 		"TENANT_B_URL=postgres://b:secret-b@db/b",
 		"TENANT_A_URL_SUFFIX=kept",

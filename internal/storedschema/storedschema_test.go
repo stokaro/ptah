@@ -1,11 +1,15 @@
 package storedschema_test
 
 import (
+	"bytes"
 	"context"
+	"slices"
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
 	"github.com/go-extras/go-kit/must"
+	"github.com/klauspost/compress/zstd"
 
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
@@ -73,6 +77,22 @@ func file(c *qt.C, requested []string, states map[string]*catalog.Database, step
 	return content
 }
 
+// relabeled returns content with one text of its first record replaced, as a
+// file that another Ptah wrote has it.
+func relabeled(c *qt.C, content []byte, from, to string) []byte {
+	c.Helper()
+	reader := must.Must(zstd.NewReader(nil))
+	defer reader.Close()
+	plain := must.Must(reader.DecodeAll(content, nil))
+	origin, schemas, found := bytes.Cut(plain, []byte("\n"))
+	c.Assert(found, qt.IsTrue)
+	c.Assert(strings.Count(string(origin), from), qt.Equals, 1, qt.Commentf("%s", origin))
+	origin = bytes.Replace(origin, []byte(from), []byte(to), 1)
+	writer := must.Must(zstd.NewWriter(nil))
+	defer func() { c.Assert(writer.Close(), qt.IsNil) }()
+	return writer.EncodeAll(slices.Concat(origin, []byte("\n"), schemas), nil)
+}
+
 func TestFind_HappyPath(t *testing.T) {
 	c := qt.New(t)
 	first, second := history("CREATE TABLE a (id INT)"), history("CREATE TABLE a (id INT)", "CREATE TABLE b (id INT)")
@@ -110,6 +130,8 @@ func TestFind_Mismatch(t *testing.T) {
 	}{
 		{name: "another body of a migration", content: content, history: history("CREATE TABLE a (id BIGINT)"), target: prod, want: "the migration directory stores no schema for the migrations this database applied"},
 		{name: "one migration more", content: content, history: history("CREATE TABLE a (id INT)", "SELECT 1"), target: prod, want: "the migration directory stores no schema .*"},
+		{name: "another build of Ptah", content: relabeled(c, content, `"build":"`, `"build":"other `), history: applied, target: prod, want: `its stored schemas were written by Ptah other .*, and this is Ptah .*`},
+		{name: "another format", content: relabeled(c, content, `"format":1`, `"format":2`), history: applied, target: prod, want: "its stored schemas have format 2, and this build reads format 1"},
 		{name: "nothing applied", content: content, target: prod, want: "the migration directory stores no schema .*"},
 		{name: "other capabilities", content: content, history: applied, target: other, want: "its stored schemas are from another server: the capabilities of version 17.2 .*"},
 		{name: "another engine", content: content, history: applied, target: cockroach, want: "its stored schemas are from another server: it is postgres 17.2 and the target is cockroachdb"},

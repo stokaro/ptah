@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,7 +111,7 @@ func (r driftRun) compared(c *qt.C, reference string, exitCode int) (stored, rep
 	base := []string{"migrations", "drift", "--db-url", r.target, "--migrations-dir", reference, "--plain-http", "--format=json"}
 	replay := []string{"--shadow-db", r.shadow, "--trust-replay-sql"}
 	reports := make([]map[string]any, 2)
-	for i, args := range [][]string{base, append(base[:len(base):len(base)], replay...)} {
+	for i, args := range [][]string{base, append(slices.Clip(base), replay...)} {
 		result := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir(), Timeout: time.Minute}, args...)
 		c.Assert(result.ExitCode, qt.Equals, exitCode, qt.Commentf("stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr))
 		c.Assert(json.Unmarshal([]byte(result.Stdout), &reports[i]), qt.IsNil, qt.Commentf("%s", result.Stdout))
