@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	qt "github.com/frankban/quicktest"
@@ -274,6 +275,12 @@ type canceledRun struct {
 	took   time.Duration
 }
 
+// madeMigrations is the history of every run that [runUntilRunning] starts.
+var madeMigrations = fstest.MapFS{
+	"0000000001_made.up.sql":   {Data: []byte("CREATE TABLE made (id integer);\n")},
+	"0000000001_made.down.sql": {Data: []byte("DROP TABLE made;\n")},
+}
+
 // runUntilRunning runs the case against the database address names and cancels
 // the run once count sessions of the server run marker.
 func runUntilRunning(c *qt.C, target workloadEngine, address, marker string, count int, test dbtest.Case) canceledRun {
@@ -286,7 +293,9 @@ func runUntilRunning(c *qt.C, target workloadEngine, address, marker string, cou
 	runtime := must.Must(builtin.New())
 	ended := make(chan canceledRun, 1)
 	go func() {
-		report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{Runtime: runtime, DBURL: address, Cases: []dbtest.Case{test}})
+		report, err := dbtest.RunMigrationTest(ctx, dbtest.Options{
+			Runtime: runtime, DBURL: address, MigrationsDir: "migrations", MigrationsFS: madeMigrations, Cases: []dbtest.Case{test},
+		})
 		ended <- canceledRun{report: report, err: err}
 	}()
 	running := 0
@@ -328,34 +337,89 @@ func TestWorkload_ACanceledRunLeavesNoConnection(t *testing.T) {
 	}
 }
 
-// The statement that was canceled takes its session down. The cleanup of the case
-// runs on another one, in the database that the caller keeps, and a step of it that
-// fails is a warning.
-func TestRunMigrationTest_ACanceledCaseIsCleanedUp(t *testing.T) {
+// A canceled statement takes the session of its case down, with everything the case
+// had set there. The names in the cleanup then mean something else on another
+// session: each row has a cleanup that would reach the orders of the database
+// itself. No step runs, and the error says which.
+func TestRunMigrationTest_ACanceledCaseCleansUpOnNoOtherSession(t *testing.T) {
+	sleep := map[dbtarget.Engine]string{dbtarget.PostgreSQL: "SELECT pg_sleep(60) AS ", dbtarget.MySQLAdmin: "SELECT SLEEP(60) AS "}
+	exec := func(statements ...string) (steps []dbtest.Step) {
+		for _, statement := range statements {
+			steps = append(steps, dbtest.Step{Exec: statement})
+		}
+		return steps
+	}
+	tests := []struct {
+		name    string
+		target  workloadEngine
+		steps   []dbtest.Step
+		cleanup []dbtest.Step
+		notRun  string
+	}{
+		{"PostgreSQL, the search path", workloadEngines[0],
+			exec("CREATE SCHEMA app", "SET search_path TO app", "CREATE TABLE orders (id integer)"),
+			[]dbtest.Step{{Exec: "DROP SCHEMA app"}, {Name: "its table", Exec: "DROP TABLE orders"}},
+			`cleanup step 2 "its table", cleanup step 1`},
+		{"PostgreSQL, a temporary table", workloadEngines[0],
+			exec("CREATE TEMP TABLE orders (id integer)"), exec("DROP TABLE orders"), "cleanup step 1"},
+		{"PostgreSQL, the role", workloadEngines[0],
+			exec("SET ROLE pg_monitor"), exec("DELETE FROM orders"), "cleanup step 1"},
+		{"MySQL, the database", workloadEngines[1],
+			exec("USE mysql"), exec("DROP TABLE orders"), "cleanup step 1"},
+		{"MySQL, a temporary table", workloadEngines[1],
+			exec("CREATE TEMPORARY TABLE orders (id integer)"), exec("DROP TABLE orders"), "cleanup step 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			address := dbtarget.Scratch(c, tt.target.engine)
+			conn, err := dbschema.ConnectToDatabase(c.Context(), address)
+			c.Assert(err, qt.IsNil)
+			defer conn.Close()
+			for _, statement := range []string{"CREATE TABLE orders (id integer)", "INSERT INTO orders VALUES (1)"} {
+				_, err := conn.ExecContext(c.Context(), statement)
+				c.Assert(err, qt.IsNil)
+			}
+
+			// MySQL goes on with a SLEEP after the client is gone, so a fixed marker
+			// would be found before its time in the next run.
+			marker := "ptah_case_" + randomHex(c)
+			steps := append(tt.steps, exec(sleep[tt.target.engine]+marker)...)
+
+			run := runUntilRunning(c, tt.target, address, marker, 1, dbtest.Case{Name: "canceled", Steps: steps, Cleanup: tt.cleanup})
+
+			c.Assert(run.err, qt.ErrorIs, context.Canceled)
+			c.Assert(run.err, qt.ErrorMatches, `(?s)run test case "canceled": context canceled\nwarning: case "canceled": `+tt.notRun+
+				` did not run: the cancellation ended the session of the case, .*`)
+			c.Assert(run.took < 10*time.Second, qt.IsTrue, qt.Commentf("%s", run.took))
+			rows := 0
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM orders").Scan(&rows), qt.IsNil)
+			c.Assert(rows, qt.Equals, 1)
+		})
+	}
+}
+
+// A cleanup step that never used the session of the case does not miss it.
+func TestRunMigrationTest_ACanceledCaseStillMigratesDown(t *testing.T) {
 	sleeps := map[dbtarget.Engine]string{dbtarget.PostgreSQL: "pg_sleep(60)", dbtarget.MySQLAdmin: "SLEEP(60)"}
 	for _, tt := range workloadEngines {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			const marker = "ptah_case_canceled"
+			marker := "ptah_case_" + randomHex(c)
 			address := dbtarget.Scratch(c, tt.engine)
 
 			run := runUntilRunning(c, tt, address, marker, 1, dbtest.Case{
-				Name: "canceled",
-				Steps: []dbtest.Step{
-					{Exec: "CREATE TABLE case_leftover (x integer)"},
-					{Exec: "SELECT " + sleeps[tt.engine] + " AS " + marker},
-				},
-				Cleanup: []dbtest.Step{{Exec: "DROP TABLE case_leftover"}, {Exec: "DROP TABLE case_never_made"}},
+				Name:    "canceled",
+				Steps:   []dbtest.Step{{MigrateTo: "1"}, {Exec: "SELECT " + sleeps[tt.engine] + " AS " + marker}},
+				Cleanup: []dbtest.Step{{MigrateTo: "0"}, {Exec: "SELECT 1"}},
 			})
 
-			c.Assert(run.err, qt.ErrorIs, context.Canceled)
-			c.Assert(run.err, qt.ErrorMatches, `(?s).*\nwarning: case "canceled": cleanup step 2 of the canceled case: exec failed: .*case_never_made.*`)
-			c.Assert(run.err, qt.Not(qt.ErrorMatches), "(?s).*cleanup step 1.*")
+			c.Assert(run.err, qt.ErrorMatches, `(?s)run test case "canceled": context canceled\nwarning: case "canceled": cleanup step 2 did not run: [^\n]*`)
 			conn, err := dbschema.ConnectToDatabase(c.Context(), address)
 			c.Assert(err, qt.IsNil)
 			defer conn.Close()
 			tables := 0
-			c.Assert(conn.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'case_leftover'").
+			c.Assert(conn.QueryRowContext(c.Context(), "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = 'made'").
 				Scan(&tables), qt.IsNil)
 			c.Assert(tables, qt.Equals, 0)
 		})
