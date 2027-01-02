@@ -40,9 +40,21 @@ ptah migrations up --db-url "$DATABASE_URL" --migrations-dir ./migrations
 Standard output holds only the URL. `--name` is the name of the container, as
 `docker ps` shows it.
 
-Each start draws a new password, and the URL is the one place that holds it. Keep the
-URL for as long as you use the database. Docker can choose another port when a
+Each start draws a new password. Keep the URL for as long as you use the database:
+Ptah does not print it again. `docker inspect` shows the password to everybody who
+reaches the daemon. Docker can choose another port when a
 stopped container starts again, and the URL is then out of date.
+
+A container is removed again when its URL cannot be written, for example into a closed
+pipe.
+
+### A container runtime on another machine
+
+With a local container runtime the port is open on `127.0.0.1` alone. When
+`DOCKER_HOST` or the docker context names another machine, that machine opens the port
+on every interface, because Ptah connects to it over the network. It stays open until
+`ptah db stop`, and the drawn password is what protects the database. Ptah warns about
+it at the start. Use a local runtime, or a machine whose network you trust.
 
 ## Use the docker block of an env
 
@@ -89,8 +101,8 @@ After an error or an interrupt, no container is left.
 ptah db stop --name my-db
 ```
 
-This removes the container with its data. A container that `ptah db start` did not
-start is refused.
+This removes the container with its data. `--name` takes the whole name and not an ID. A
+container that `ptah db start` did not start under that name is refused.
 
 ## In ptah-compat
 

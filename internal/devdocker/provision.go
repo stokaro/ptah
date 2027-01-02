@@ -571,8 +571,8 @@ func refuseRemoteRuntime(ctx context.Context, runner Runner, spec Spec) error {
 		return nil
 	}
 	return fmt.Errorf("docker://%s starts %s, which takes every connection without a credential, and the "+
-		"container runtime runs on %s, where the database would be published on every interface for the life of "+
-		"the command; point DOCKER_HOST at a container runtime on this machine, or pass a directly connectable dev "+
+		"container runtime runs on %s, where the database would be published on every interface while its "+
+		"container runs; point DOCKER_HOST at a container runtime on this machine, or pass a directly connectable dev "+
 		"database URL", spec.Engine, spec.Image, host)
 }
 

@@ -3,6 +3,8 @@
 package dbcontainer_test
 
 import (
+	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -119,6 +121,23 @@ func TestStart_TakesANameThatStartsAnID(t *testing.T) {
 	c.Assert(read(c, calls), qt.Contains, "--name 7f7a1436 ")
 	c.Assert(read(c, calls), qt.Not(qt.Contains), "rm ")
 	c.Assert(path, qt.Satisfies, exists)
+}
+
+// A daemon on another machine opens the port on every interface, and for as long
+// as the container runs, which is longer than the start.
+func TestStart_WarnsAboutARemoteDaemon(t *testing.T) {
+	c := qt.New(t)
+	daemon(c)
+	c.Setenv("DOCKER_HOST", "tcp://db.example:2375")
+	var log bytes.Buffer
+	previous := slog.Default()
+	c.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+
+	_, err := dbcontainer.Start(c.Context(), "docker://postgres/17/app", "my-db")
+
+	c.Assert(err, qt.ErrorMatches, ".*the start was refused.*")
+	c.Assert(log.String(), qt.Contains, "the database is published on every interface of that host while its container runs")
 }
 
 // The checks that need no daemon come first.
