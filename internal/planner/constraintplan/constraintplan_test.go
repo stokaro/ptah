@@ -73,6 +73,24 @@ func TestState_Replaced(t *testing.T) {
 	}
 }
 
+// A key the plan renames in place gives its name up with the rename, so an addition
+// that takes the name replaces nothing. A removal the rename does not name is
+// replaced as any other.
+func TestState_ReplacedLeavesOutARenamedKey(t *testing.T) {
+	c := qt.New(t)
+	diff := &difftypes.SchemaDiff{
+		ConstraintsAdded: difftypes.ConstraintAdditions{
+			{Name: "k1", TableName: "t", Type: "PRIMARY KEY", Columns: []string{"id"}, RenamedFrom: "q1"},
+			{Name: "q1", TableName: "t", Type: "CHECK", CheckExpression: "u > 0"},
+		},
+		ConstraintsRemoved: difftypes.ConstraintRemovals{{Name: "q1", TableName: "t", Type: "PRIMARY KEY"}, {Name: "k1", TableName: "t", Type: "UNIQUE"}},
+	}
+	state := plan(diff, platform.Oracle)
+
+	c.Assert(state.Replaced(diff.ConstraintsAdded[1]), qt.HasLen, 0)
+	c.Assert(state.Replaced(diff.ConstraintsAdded[0]), qt.DeepEquals, []difftypes.ConstraintRemovalInfo{diff.ConstraintsRemoved[1]})
+}
+
 // Every constraint under the name is replaced, the one of the addition's type
 // first.
 func TestState_ReplacedNamesEveryKind(t *testing.T) {

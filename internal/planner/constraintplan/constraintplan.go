@@ -26,6 +26,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/constraintscope"
 )
 
 // Drops is the constraints a plan has dropped.
@@ -103,10 +104,30 @@ func New(diff *difftypes.SchemaDiff, dialect string) State {
 		removed:   make(map[difftypes.ConstraintIdentity][]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved)),
 		planned:   make(map[plannedName]struct{}, len(diff.ConstraintsAdded)),
 	}
+	renamed := renamedInPlace(diff, state.Semantics)
 	for _, removal := range diff.ConstraintsRemoved {
+		if renamed[heldConstraintOf(removal.Identity, removal.Type)] {
+			continue
+		}
 		state.removed[removal.Identity] = append(state.removed[removal.Identity], removal)
 	}
 	return state
+}
+
+// renamedInPlace answers the removed constraints an addition renames
+// ([difftypes.ConstraintAdditionInfo.RenamedFrom]). The rename gives their name up,
+// so an addition that takes it replaces nothing: a drop under that name finds no
+// constraint, and the rename has to run before the addition. Measured on PostgreSQL
+// 18.7, Oracle Free 23.26 and SQL Server 2025, such a drop answers SQLSTATE 42704,
+// ORA-02443 and Msg 3728.
+func renamedInPlace(diff *difftypes.SchemaDiff, semantics identifier.Semantics) map[heldConstraint]bool {
+	renamed := make(map[heldConstraint]bool)
+	for _, addition := range diff.ConstraintsAdded {
+		if addition.RenamedFrom != "" {
+			renamed[heldConstraintOf(constraintscope.Identity(semantics, addition.TableName, addition.RenamedFrom), addition.Type)] = true
+		}
+	}
+	return renamed
 }
 
 // Replaced returns the removed constraints that hold the name of addition on its
