@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/shlex"
 	"github.com/mattn/go-isatty"
@@ -183,4 +184,35 @@ func SplitCommand(command, goos string) ([]string, error) {
 		quoted.WriteRune(ch)
 	}
 	return shlex.Split(quoted.String())
+}
+
+// SQL opens sqlText in the operator's editor ($VISUAL, then $EDITOR) through a
+// temporary file, and returns the edited text. command names the command that
+// edits. It is part of the file name and of every error. The file is removed on
+// every path, and text that is not valid UTF-8 is refused.
+func SQL(ctx context.Context, command, sqlText string) (string, error) {
+	file, err := os.CreateTemp("", "ptah-"+strings.ReplaceAll(command, " ", "-")+"-*.sql")
+	if err != nil {
+		return "", fmt.Errorf("create %s edit file: %w", command, err)
+	}
+	path := file.Name()
+	defer os.Remove(path)
+	if _, err := file.WriteString(sqlText); err != nil {
+		_ = file.Close()
+		return "", fmt.Errorf("write %s edit file: %w", command, err)
+	}
+	if err := file.Close(); err != nil {
+		return "", fmt.Errorf("close %s edit file: %w", command, err)
+	}
+	if err := Open(ctx, "", path); err != nil {
+		return "", fmt.Errorf("edit %s SQL: %w", command, err)
+	}
+	edited, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read edited %s SQL: %w", command, err)
+	}
+	if !utf8.Valid(edited) {
+		return "", fmt.Errorf("edited %s SQL is not valid UTF-8", command)
+	}
+	return string(edited), nil
 }

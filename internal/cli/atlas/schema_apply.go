@@ -33,12 +33,13 @@ import (
 	"ptah.run/internal/cli/internal/cmdflags"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/cli/internal/migrateflags"
+	"ptah.run/internal/cli/internal/schemaops"
 	"ptah.run/internal/devdocker"
 	"ptah.run/internal/devreach"
 	"ptah.run/internal/envbool"
 	"ptah.run/internal/fileurl"
-	"ptah.run/internal/mysqldefiner"
 	"ptah.run/internal/omissionnote"
 	"ptah.run/internal/pathguard"
 	"ptah.run/internal/schemafile"
@@ -710,77 +711,31 @@ func runAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions) error
 			return applyAtlasNativeSchemaPlan(cmd, opts, conn, plan, txMode)
 		}
 
-		sqlText, statements, err := atlasApplySQL(cmd.Context(), plan, opts, conn.Info())
+		var edit func(string) (string, error)
+		if opts.edit {
+			edit = func(sqlText string) (string, error) { return editor.SQL(cmd.Context(), "schema apply", sqlText) }
+		}
+		sqlText, statements, err := plan.EditedSQL(conn.Info(), edit)
 		if err != nil {
 			return "", err
 		}
-
-		if err := opts.checks.SchemaCheck(statements); err != nil {
-			return "", err
-		}
-		formattedPlan := ""
+		apply := opts.applyRun(cmd, conn, progress, ratingOfAtlasSQL(cmd.Context(), plan, sqlText))
 		if formatOutput {
-			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
-			formattedPlan, err = progress.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
-			if err != nil {
-				return "", err
+			apply.ShowPlan = func() error {
+				report := atlasApplyDocument(opts, conn.Info().Dialect, statements, plan.Comments(), plan.ExplainingLines())
+				return progress.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
 			}
-		}
-		if err := plan.PreflightExecution(sqlText); err != nil {
-			return "", err
-		}
-		if !formatOutput {
-			if err := printAtlasApplyPreview(cmd.OutOrStdout(), plan, opts, sqlText); err != nil {
-				return "", err
-			}
-		}
-		// The lint verdict covers the statements that would run, edits included,
-		// and lands before the --dry-run exit so a dry run reports the same refusal
-		// the real apply would.
-		if err := lintAtlasSchemaApplyPlan(cmd.Context(), opts, conn.Info().Dialect, statements); err != nil {
-			return "", err
-		}
-		// Both gates that can refuse this plan sit ABOVE the --dry-run exit, for
-		// the same reason the lint verdict does: a dry run exists so a plan can be
-		// checked before it is committed to, and a dry run that exits 0 on a plan
-		// the real apply refuses turns a CI gate into a false green. The cheap
-		// local policy check keeps running first, so the error a user sees when
-		// both would fail does not depend on whether --dry-run was passed.
-		if err := atlasTransactionDiagnostic(plan.PreflightSQLTransaction(statements)); err != nil {
-			return "", err
-		}
-		if err := mysqldefiner.Check(cmd.Context(), conn, "", statements); err != nil {
-			return "", err
+		} else {
+			apply.ShowSound = func() error { return printAtlasApplyPreview(cmd.OutOrStdout(), plan, opts, sqlText) }
 		}
 		// The dev database rehearses the exact ordered statements that would be
 		// applied — including edited SQL — and a failed rehearsal refuses the
 		// apply before the target is touched.
-		if err := plan.SimulateOnDev(cmd.Context(), opts.simulation(statements)); err != nil {
-			return "", err
+		apply.Rehearse = func(ctx context.Context, statements []string) error {
+			return plan.SimulateOnDev(ctx, opts.simulation(statements))
 		}
-		if err := plan.CheckStatements(cmd.Context(), statements); err != nil {
-			return "", fmt.Errorf("apply schema changes: %w", err)
-		}
-		if opts.dryRun {
-			return "", nil
-		}
-
-		ok, err := confirmAtlasSchemaApply(cmd, opts, formattedPlan, ratingOfAtlasSQL(cmd.Context(), plan, sqlText))
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", nil
-		}
-
-		if err := plan.ExecuteSQL(progress.observe(cmd.Context()), sqlText); err != nil {
-			return "", fmt.Errorf("apply schema changes: %w", err)
-		}
-		progress.completed = true
-		if formatOutput {
-			return "", nil
-		}
-		return "Schema apply completed successfully.", nil
+		outcome, err := apply.Computed(cmd.Context(), plan, sqlText, statements)
+		return progress.finish(opts, outcome, err)
 	})
 }
 
@@ -1005,97 +960,55 @@ func runAtlasSchemaApplyPlanFile(cmd *cobra.Command, opts atlasSchemaApplyOption
 			return applyAtlasNativePlanFile(cmd, opts, conn, plan, txMode, desired, policy)
 		}
 
-		// Retain the saved boundaries for display, policy validation, rehearsal,
-		// and execution. Provider execution units must not be split by host SQL
-		// grammar after their requirements have been checked.
-		statements := plan.StatementSQL()
-
-		if err := opts.checks.SchemaCheck(statements); err != nil {
-			return "", err
-		}
-		formattedPlan := ""
+		apply := opts.applyRun(cmd, conn, progress, func() (atlasschema.PlanRating, error) {
+			return plan.Rating(cmd.Context(), opts.runtime, conn.Info().Dialect)
+		})
 		if opts.formatOutput {
-			report := atlasApplyDocument(opts, conn.Info().Dialect, statements, nil, nil)
-			formattedPlan, err = progress.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
-			if err != nil {
-				return "", err
+			apply.ShowPlan = func() error {
+				report := atlasApplyDocument(opts, conn.Info().Dialect, plan.StatementSQL(), nil, nil)
+				return progress.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
 			}
-		}
-		if err := plan.PreflightTransaction(txMode, conn); err != nil {
-			return "", err
-		}
-		if !opts.formatOutput {
-			printAtlasSchemaApplyPlan(cmd.OutOrStdout(), plan.SQL())
-		}
-		// A pre-approved plan file is still SQL this command is about to run
-		// against the target, so the project's lint policy applies to it too.
-		// Exempting it would make --skip-lint inert on the one path an operator is
-		// most likely to be scripting.
-		if err := lintAtlasSchemaApplyPlan(cmd.Context(), opts, conn.Info().Dialect, statements); err != nil {
-			return "", err
-		}
-		if err := validateAtlasSchemaApplyDiffPolicy(txMode, conn.Info(), statements); err != nil {
-			return "", err
-		}
-		if err := mysqldefiner.Check(cmd.Context(), conn, "", statements); err != nil {
-			return "", err
+		} else {
+			apply.ShowSound = func() error {
+				printAtlasSchemaApplyPlan(cmd.OutOrStdout(), plan.SQL())
+				return nil
+			}
 		}
 		// The rehearsal runs on --dry-run too: a dry run is how an operator
 		// test-drives a plan, and it would be useless if verifying a foreign plan
-		// required committing to apply it.
-		if err := rehearseAtlasSchemaApplyPlan(cmd, conn, rehearsePlanParams{
-			schemas: plan.Schemas, diffPolicy: policy,
-			runtime:             opts.runtime,
-			policy:              rehearseWhenUnverified,
-			format:              planFormat,
-			statements:          statements,
-			transactions:        plan.OwnerTransactions(),
-			desired:             desired,
-			include:             plan.Include,
-			supportSchemas:      plan.SupportSchemas,
-			exclude:             plan.Exclude,
-			placedSchema:        plan.PlacedSchema,
-			txMode:              txMode,
-			devURL:              opts.devURL,
-			targetURL:           opts.url,
-			desiredURLs:         opts.toURLs,
-			devServerDisposable: opts.devServerDisposable,
-		}); err != nil {
-			return "", err
+		// required committing to apply it. The statements keep the boundaries of
+		// the file, because execution units of a provider must not be split by
+		// the host's SQL grammar after their requirements have been checked.
+		apply.Rehearse = func(_ context.Context, statements []string) error {
+			return rehearseAtlasSchemaApplyPlan(cmd, conn, rehearsePlanParams{
+				schemas: plan.Schemas, diffPolicy: policy,
+				runtime:             opts.runtime,
+				policy:              rehearseWhenUnverified,
+				format:              planFormat,
+				statements:          statements,
+				transactions:        plan.OwnerTransactions(),
+				desired:             desired,
+				include:             plan.Include,
+				supportSchemas:      plan.SupportSchemas,
+				exclude:             plan.Exclude,
+				placedSchema:        plan.PlacedSchema,
+				txMode:              txMode,
+				devURL:              opts.devURL,
+				targetURL:           opts.url,
+				desiredURLs:         opts.toURLs,
+				devServerDisposable: opts.devServerDisposable,
+			})
 		}
-		if err := atlasschema.CheckApplyStatements(cmd.Context(), conn, statements); err != nil {
-			return "", fmt.Errorf("apply schema changes: %w", err)
-		}
-		if opts.dryRun {
-			return "", nil
-		}
-
-		ok, err := confirmAtlasSchemaApply(cmd, opts, formattedPlan, func() (atlasschema.PlanRating, error) {
-			return plan.Rating(cmd.Context(), opts.runtime, conn.Info().Dialect)
-		})
-		if err != nil {
-			return "", err
-		}
-		if !ok {
-			return "", nil
-		}
-
-		conn.SchemaWriter().SetDryRun(false)
-		if err := plan.Execute(progress.observe(cmd.Context()), conn, txMode); err != nil {
-			return "", fmt.Errorf("apply schema changes: %w", err)
-		}
-		progress.completed = true
+		outcome, err := apply.Saved(cmd.Context(), plan, txMode, opts.runtime)
+		message, err := progress.finish(opts, outcome, err)
 		// The semantic end-state verification mirrors Atlas: always on whenever a
 		// desired state is available, with no flag to disable it.
-		if desired != nil {
+		if err == nil && desired != nil && outcome == atlasschema.ApplyOutcomeApplied {
 			if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy); err != nil {
 				return "", err
 			}
 		}
-		if opts.formatOutput {
-			return "", nil
-		}
-		return "Schema apply completed successfully.", nil
+		return message, err
 	})
 }
 
@@ -1335,6 +1248,30 @@ func atlasSchemaApplyPlanFilePath(raw string) (string, error) {
 	return path, nil
 }
 
+// applyRun is what the Atlas command line does in the shared sequence of an
+// apply, for a computed and a saved plan. rate rates the plan for the prompt.
+// The caller prints the plan, as text after the plan passed the checks of its
+// own form, or as the --format document before them.
+func (o atlasSchemaApplyOptions) applyRun(
+	cmd *cobra.Command, conn *dbschema.DatabaseConnection, progress *atlasApplyProgress, rate func() (atlasschema.PlanRating, error),
+) atlasschema.ApplyRun {
+	return atlasschema.ApplyRun{
+		Conn:        conn,
+		DryRun:      o.dryRun,
+		SchemaCheck: o.checks.SchemaCheck,
+		// The plan of a saved file is SQL this command is about to run too, so
+		// the project's lint policy applies to both.
+		Lint: func(ctx context.Context, statements []string) error {
+			return lintAtlasSchemaApplyPlan(ctx, o, conn.Info().Dialect, statements)
+		},
+		TransactionRefusal: atlasTransactionDiagnostic,
+		Confirm: func(context.Context) (bool, error) {
+			return confirmAtlasSchemaApply(cmd, o, progress.formatted, rate)
+		},
+		Executing: progress.observe,
+	}
+}
+
 // ratingOfAtlasSQL rates the text a person is about to approve, when the prompt asks.
 func ratingOfAtlasSQL(ctx context.Context, plan atlasschema.ApplyRuntimePlan, sqlText string) func() (atlasschema.PlanRating, error) {
 	return func() (atlasschema.PlanRating, error) { return plan.RatingOfSQL(ctx, sqlText) }
@@ -1356,7 +1293,7 @@ func confirmAtlasSchemaApply(cmd *cobra.Command, opts atlasSchemaApplyOptions, f
 	if !opts.policy.IsStrictCE() {
 		atlasschema.WritePlanRating(cmd.ErrOrStderr(), rate)
 	}
-	return promptAtlasSchemaApplyConfirmation(cmd.OutOrStdout(), cmd.InOrStdin())
+	return schemaops.ConfirmApply(cmd.OutOrStdout(), cmd.InOrStdin())
 }
 
 // lintAtlasSchemaApplyPlan refuses a plan the project's lint policy rates as an
@@ -1451,14 +1388,6 @@ func concurrentIndexPolicySetting(statement string) string {
 	default:
 		return ""
 	}
-}
-
-// editAtlasSchemaApplySQL round-trips the planned SQL through the operator's
-// editor ($VISUAL, then $EDITOR) via a temporary file and returns the edited
-// text, which replaces the prepared plan for display, policy validation, and
-// execution.
-func editAtlasSchemaApplySQL(ctx context.Context, sqlText string) (string, error) {
-	return editAtlasSQL(ctx, "schema apply", sqlText)
 }
 
 // effectiveStringArray is the list a run uses for flagName: the project
@@ -1819,20 +1748,6 @@ func noteAtlasSchemaApplyLockUnsupported(
 		dialect)
 }
 
-func promptAtlasSchemaApplyConfirmation(prompt io.Writer, input io.Reader) (bool, error) {
-	fmt.Fprint(prompt, "Apply these schema changes? Type 'YES' to confirm: ")
-	var confirmation string
-	if _, err := fmt.Fscan(input, &confirmation); err != nil {
-		return false, fmt.Errorf("read schema apply confirmation: %w", err)
-	}
-	if confirmation != "YES" {
-		fmt.Fprintln(prompt, "Schema apply canceled.")
-		return false, nil
-	}
-	fmt.Fprintln(prompt)
-	return true, nil
-}
-
 // printAtlasApplyPreview prints the plan as the command shows it: each statement
 // under the comment that names its change. An edit can change the statements, so an
 // edited plan shows what the editor returned.
@@ -1847,29 +1762,6 @@ func printAtlasApplyPreview(out io.Writer, plan atlasschema.ApplyRuntimePlan, op
 	}
 	printAtlasSchemaApplyPlan(out, named)
 	return nil
-}
-
-// atlasApplySQL refuses native operations before exposing a SQL editing buffer.
-func atlasApplySQL(ctx context.Context, plan atlasschema.ApplyRuntimePlan, opts atlasSchemaApplyOptions, session catalog.ServerInfo) (string, []string, error) {
-	sqlText, err := plan.SQL()
-	if err != nil {
-		return "", nil, err
-	}
-	statements, err := plan.Statements()
-	if err != nil {
-		return "", nil, err
-	}
-	if opts.edit {
-		sqlText, err = editAtlasSchemaApplySQL(ctx, sqlText)
-		if err != nil {
-			return "", nil, err
-		}
-		statements = atlasschema.SplitApplyStatements(sqlText, session)
-		if len(statements) == 0 {
-			return "", nil, fmt.Errorf("the edited plan contains no SQL statement. Nothing was applied")
-		}
-	}
-	return sqlText, statements, nil
 }
 
 // nothingPlannedMessage is what schema apply and schema plan say when no
@@ -1895,7 +1787,7 @@ func (p *atlasApplyProgress) noChanges(
 	atlasschema.WriteUnitReports(cmd.ErrOrStderr(), nil, plan.Annotations())
 	if opts.formatOutput {
 		report := atlasApplyDocument(opts, conn.Info().Dialect, nil, nil, nil)
-		_, err := p.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
+		err := p.prepareOutput(cmd.OutOrStdout(), opts, report, txMode, conn)
 		return "", err
 	}
 	if undecided := plan.Undecided(); !undecided.Empty() {

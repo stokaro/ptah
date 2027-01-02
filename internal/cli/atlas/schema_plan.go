@@ -16,6 +16,7 @@ import (
 	"ptah.run/internal/atlasschema"
 	"ptah.run/internal/cli/internal/cmdutil"
 	"ptah.run/internal/cli/internal/dbcli"
+	"ptah.run/internal/cli/internal/editor"
 	"ptah.run/internal/sqlschema"
 	"ptah.run/migration/safety"
 )
@@ -400,7 +401,7 @@ func writeAtlasSchemaPlanFormat(cmd *cobra.Command, format string, plan atlassch
 // an empty plan file would apply cleanly and change nothing, which reads as
 // success. Statement text, including comments, round-trips through the editor.
 func editAtlasSchemaPlan(ctx context.Context, runtime safety.Runtime, plan atlasschema.PlanFile) (atlasschema.PlanFile, error) {
-	edited, err := editAtlasSQL(ctx, "schema plan", plan.NamedSQL())
+	edited, err := editor.SQL(ctx, "schema plan", plan.NamedSQL())
 	if err != nil {
 		return atlasschema.PlanFile{}, err
 	}

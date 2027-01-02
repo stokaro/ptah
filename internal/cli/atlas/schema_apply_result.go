@@ -19,7 +19,10 @@ import (
 type atlasApplyProgress struct {
 	dispatched bool
 	completed  bool
-	publish    func(workErr, verdict error) error
+	// formatted is the --format document of the plan, once it was printed for
+	// the prompt or the dry run.
+	formatted string
+	publish   func(workErr, verdict error) error
 }
 
 func (p *atlasApplyProgress) observe(ctx context.Context) context.Context {
@@ -28,14 +31,15 @@ func (p *atlasApplyProgress) observe(ctx context.Context) context.Context {
 
 // Render the success template before any writes. Prompts and dry runs
 // display a preview immediately. An approved run waits for the lock verdict.
-func (p *atlasApplyProgress) prepareOutput(w io.Writer, opts atlasSchemaApplyOptions, report atlasreport.SchemaApply, mode migrator.MigrationTxMode, conn *dbschema.DatabaseConnection) (string, error) {
+func (p *atlasApplyProgress) prepareOutput(w io.Writer, opts atlasSchemaApplyOptions, report atlasreport.SchemaApply, mode migrator.MigrationTxMode, conn *dbschema.DatabaseConnection) error {
 	rendered, err := renderAtlasApplyDocument(opts.format, report)
 	if err != nil {
-		return "", err
+		return err
 	}
+	p.formatted = rendered
 	if opts.dryRun || !opts.autoApprove {
 		_, err = io.WriteString(w, rendered)
-		return rendered, err
+		return err
 	}
 	p.publish = func(workErr, verdict error) error {
 		if verdict == nil {
@@ -45,7 +49,20 @@ func (p *atlasApplyProgress) prepareOutput(w io.Writer, opts atlasSchemaApplyOpt
 		applied, failed := p.positions(workErr, mode, conn, len(report.Changes.Applied))
 		return atlasreport.WriteSchemaApply(w, opts.format, report.Failed(applied, failed, verdict))
 	}
-	return rendered, nil
+	return nil
+}
+
+// finish records how the run ended, and returns the line that ends its output.
+// A dry run and a canceled one print nothing more.
+func (p *atlasApplyProgress) finish(opts atlasSchemaApplyOptions, outcome atlasschema.ApplyOutcome, err error) (string, error) {
+	if err != nil || outcome != atlasschema.ApplyOutcomeApplied {
+		return "", err
+	}
+	p.completed = true
+	if opts.formatOutput {
+		return "", nil
+	}
+	return "Schema apply completed successfully.", nil
 }
 
 func (p *atlasApplyProgress) positions(err error, mode migrator.MigrationTxMode, conn *dbschema.DatabaseConnection, total int) (applied, failed int) {
