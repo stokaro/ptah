@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,18 @@ func TestSchemaApplyReadsAnOracleReferenceInTheSessionE2E(t *testing.T) {
 			declared: users + ";\n" + "GRANT REFERENCES ON users TO OTHER;\nCREATE TABLE OTHER.users (id NUMBER(10) PRIMARY KEY);\n" +
 				"CREATE TABLE OTHER.orders (id NUMBER(10) PRIMARY KEY, u NUMBER(10) CONSTRAINT fk_column REFERENCES users (id));\n",
 			want: []string{"FK_COLUMN SESSION.USERS"},
+		},
+		{
+			name: "one plan creates both tables and gives PUBLIC the privilege the key needs",
+			declared: users + ";\n" + "GRANT REFERENCES ON users TO PUBLIC;\n" +
+				"CREATE TABLE OTHER.orders (id NUMBER(10) PRIMARY KEY, u NUMBER(10) CONSTRAINT fk_column REFERENCES users (id));\n",
+			want: []string{"FK_COLUMN SESSION.USERS"},
+		},
+		{
+			name: "one plan gives PUBLIC the privilege a key of the connected account needs",
+			declared: "CREATE TABLE OTHER.users (id NUMBER(10) PRIMARY KEY);\nGRANT REFERENCES ON OTHER.users TO PUBLIC;\n" +
+				"CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, u NUMBER(10) CONSTRAINT fk_column REFERENCES OTHER.users (id));\n",
+			want: []string{"FK_COLUMN OTHER.USERS"},
 		},
 	}
 	for _, test := range tests {
@@ -138,7 +151,7 @@ func newOracleAccountPair(c *qt.C) oracleAccountPair {
 	pair := oracleAccountPair{ctx: ctx, admin: admin}
 	pair.session, pair.sessionURL = oracleScratchAccount(c, ctx, admin, "ref_s")
 	pair.other, pair.otherURL = oracleScratchAccount(c, ctx, admin, "ref_o")
-	runAsAccount(c, ctx, admin, []string{"GRANT CREATE ANY TABLE, ALTER ANY TABLE, CREATE ANY INDEX TO " + pair.session})
+	runAsAccount(c, ctx, admin, []string{"GRANT CREATE ANY TABLE, ALTER ANY TABLE, CREATE ANY INDEX, GRANT ANY OBJECT PRIVILEGE TO " + pair.session})
 	return pair
 }
 
@@ -170,11 +183,11 @@ func (p oracleAccountPair) apply(c *qt.C, declared string) clirun.Result {
 	return p.run(c, "schema", "apply", "--db-url", p.sessionURL, "--schema-file", file, "--auto-approve")
 }
 
-// keys is the foreign keys the other account owns, each with the table it
+// keys is the foreign keys the two accounts own, each with the table it
 // references, SESSION and OTHER standing for the accounts.
 func (p oracleAccountPair) keys(c *qt.C) []string {
 	c.Helper()
-	keys := accountKeys(c, p.ctx, p.admin, p.other)
+	keys := slices.Concat(accountKeys(c, p.ctx, p.admin, p.other), accountKeys(c, p.ctx, p.admin, p.session))
 	for i := range keys {
 		keys[i] = strings.NewReplacer(p.session, "SESSION", p.other, "OTHER").Replace(keys[i])
 	}

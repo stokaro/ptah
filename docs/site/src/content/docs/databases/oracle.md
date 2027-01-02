@@ -817,7 +817,10 @@ leaves several tables of other schemas is refused, and the error names one.
 The owner of the referencing table needs the `REFERENCES` privilege on a table
 of another account, and Oracle answers `ORA-00942` without it. Declare it in the
 file, `GRANT REFERENCES ON users TO app;`, and the plan runs the grant before it
-adds the key.
+adds the key. `PUBLIC` gives the privilege to every owner. Oracle takes no grant
+from an account to itself (`ORA-01749`), so a key of the connected account to
+`app.users` needs `GRANT REFERENCES ON app.users TO PUBLIC;` in the file, or a
+grant another account ran before.
 
 ## Unique keys
 
