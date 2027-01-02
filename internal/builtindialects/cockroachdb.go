@@ -228,8 +228,8 @@ func cockroachDB() descriptor.Dialect {
 			BareTypes:         descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24},
 			PrimaryKeyRenames: true,
 			IdentityColumns:   true,
-			// ALTER COLUMN SET takes each option, measured on v26.4.3. CYCLE it
-			// refuses there as it does in CREATE TABLE.
+			// ALTER COLUMN SET takes each option, measured on v25.4.24 and
+			// v26.4.3. CYCLE it refuses there as it does in CREATE TABLE.
 			IdentitySequenceOptions: true,
 			SerialDefault:           "unique_rowid()",
 			ForeignKeysOutside:      true,

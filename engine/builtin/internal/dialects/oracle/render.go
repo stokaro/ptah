@@ -101,11 +101,13 @@ func renderColumn(column *ast.ColumnNode, caps capability.Capabilities) (string,
 }
 
 // tableKeyColumns is the columns of the primary key node declares for the
-// whole table, as the server stores their names.
+// whole table, as the server stores their names. A key that defers its check
+// is not among them: it accepts a NULL until the transaction ends, so a NOT
+// NULL beside it says more than the key does.
 func tableKeyColumns(node *ast.CreateTableNode) map[string]bool {
 	keyed := make(map[string]bool)
 	for _, constraint := range node.Constraints {
-		if constraint.Type != ast.PrimaryKeyConstraint {
+		if constraint.Type != ast.PrimaryKeyConstraint || constraint.Deferrable {
 			continue
 		}
 		for _, column := range constraint.Columns {

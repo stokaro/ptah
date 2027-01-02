@@ -117,3 +117,31 @@ func TestCompareWithDialect_IdentityOptionsAgree(t *testing.T) {
 		})
 	}
 }
+
+// YugabyteDB has no plan for the sequence a serial type draws from, so a
+// serial declaration leaves an identity generated ALWAYS in place: dropped, it
+// leaves a column that nothing fills. PostgreSQL replaces it.
+func TestCompareWithDialect_SerialOverAnIdentityAlways(t *testing.T) {
+	tests := []struct {
+		name, dialect string
+		wantChanges   bool
+	}{
+		{name: "YugabyteDB keeps the identity", dialect: "yugabytedb", wantChanges: false},
+		{name: "PostgreSQL builds the sequence", dialect: "postgres", wantChanges: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			desired := &schemamodel.Database{
+				Tables: []schemamodel.Table{{StructName: "T", Name: "t"}},
+				Fields: []schemamodel.Field{{StructName: "T", Name: "id", Type: "SERIAL"}},
+			}
+			live := identityColumn("integer", "", "", "")
+			live.Tables[0].Columns[0].IdentityGeneration = "ALWAYS"
+
+			diff := must.Must(schemadiff.CompareWithDialect(t.Context(), desired, live, test.dialect, builtintest.Runtime()))
+
+			c.Assert(diff.HasChanges(), qt.Equals, test.wantChanges, qt.Commentf("%+v", diff.TablesModified))
+		})
+	}
+}

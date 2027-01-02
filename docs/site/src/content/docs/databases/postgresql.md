@@ -1377,7 +1377,9 @@ then a `setval` that moves the sequence past the highest value the table holds,
 so the next insert does not collide with a row. A `SERIAL` column and an identity
 generated `BY DEFAULT` compare equal: each draws from a sequence and takes a value
 an insert names. An identity generated `ALWAYS` refuses that value, so against a
-`SERIAL` column the plan replaces one with the other, in both directions.
+`SERIAL` column the plan replaces one with the other, in both directions. On
+YugabyteDB, a declared `SERIAL` leaves an identity generated `ALWAYS` in place: Ptah
+does not build a serial column's sequence for an existing column there.
 
 An existing identity takes `SET` clauses for a changed increment,
 minimum, maximum, cache, cycle or start, on the same engines. `SET START WITH` sets the value for a
@@ -1664,8 +1666,7 @@ partition, and `ALTER INDEX parent_index ATTACH PARTITION copy` for each copy:
   the rule. A separate `REPLICA IDENTITY` line sets the table's replication identity.
 
 YugabyteDB reads a dump the same way, except the `ALTER ... OWNER TO` lines of
-objects other than a view, a materialized view or a routine, and `ADD GENERATED ... AS
-IDENTITY`, which it refuses, and reads `ALTER INDEX ...
+objects other than a view, a materialized view or a routine, and reads `ALTER INDEX ...
 RENAME TO` as PostgreSQL does. The sequence of a `serial` column stays a sequence
 the column owns, and a plan against a database that holds it does not create it
 again.

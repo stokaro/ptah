@@ -123,3 +123,44 @@ WHERE conrelid IN ('t'::regclass, 'c'::regclass) AND contype IN ('p', 'f')`).Sca
 	again := runPtahIn(c, apply...)
 	c.Assert(again.Stdout, qt.Contains, "Schema is synced", historyComment(again))
 }
+
+// YugabyteDB exchanges a serial column for an identity one, whose counter goes
+// on past the rows. The other way Ptah has no sequence to give the column, so
+// the identity stays and an insert without an id still succeeds.
+func TestSerialAndIdentityHandoverOnYugabyteDBE2E(t *testing.T) {
+	tests := []struct {
+		name, held, declared string
+	}{
+		{name: "serial to identity", held: "serial", declared: "integer GENERATED ALWAYS AS IDENTITY"},
+		{name: "identity to serial", held: "integer GENERATED ALWAYS AS IDENTITY", declared: "serial"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			dbURL := dbtarget.Scratch(c, dbtarget.YugabyteDB)
+			conn, err := dbschema.ConnectToDatabase(c.Context(), dbURL)
+			c.Assert(err, qt.IsNil)
+			c.Cleanup(func() { dbschema.CloseAndWarn(conn) })
+			_, err = conn.ExecContext(c.Context(), "CREATE TABLE t (id "+test.held+" PRIMARY KEY, v integer); INSERT INTO t (v) VALUES (1), (2);")
+			c.Assert(err, qt.IsNil)
+			apply := []string{
+				"schema", "apply", "--db-url", dbURL, "--auto-approve",
+				"--schema-file", writeDeclaredSchema(c, "CREATE TABLE t (id "+test.declared+" PRIMARY KEY, v integer);\n"),
+			}
+
+			applied := runPtahIn(c, apply...)
+
+			c.Assert(applied.ExitCode, qt.Equals, 0, historyComment(applied))
+			var id int
+			c.Assert(conn.QueryRowContext(c.Context(), "INSERT INTO t (v) VALUES (3) RETURNING id").Scan(&id), qt.IsNil)
+			c.Assert(id > 2, qt.IsTrue, qt.Commentf("id %d", id))
+			var generation string
+			c.Assert(conn.QueryRowContext(c.Context(), `SELECT identity_generation FROM information_schema.columns
+WHERE table_name = 't' AND column_name = 'id'`).Scan(&generation), qt.IsNil)
+			c.Assert(generation, qt.Equals, "ALWAYS")
+			again := runPtahIn(c, apply...)
+			c.Assert(again.ExitCode, qt.Equals, 0, historyComment(again))
+			c.Assert(again.Stdout, qt.Contains, "Schema is synced")
+		})
+	}
+}

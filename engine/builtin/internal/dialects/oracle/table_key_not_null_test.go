@@ -32,3 +32,18 @@ func TestCreateTable_LeavesNotNullToATableKey(t *testing.T) {
 		"  CONSTRAINT t_key PRIMARY KEY (a, b)\n"+
 		");\n")
 }
+
+// A key that defers its check takes a NULL until the transaction ends, so a
+// NOT NULL declared beside it is a rule of its own and stays.
+func TestCreateTable_KeepsNotNullBesideADeferrableKey(t *testing.T) {
+	c := qt.New(t)
+	table := ast.NewCreateTable("t").AddColumn(ast.NewColumn("a", "NUMBER(19)").SetNotNull())
+	key := ast.NewPrimaryKeyConstraint("a")
+	key.Name, key.Deferrable = "t_key", true
+	table.Constraints = append(table.Constraints, key)
+
+	sql, err := builtin.RenderSQL("oracle", table)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(sql, qt.Contains, "  a NUMBER(19) NOT NULL,\n")
+}
