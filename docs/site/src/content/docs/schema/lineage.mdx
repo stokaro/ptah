@@ -162,8 +162,11 @@ ptah schema lineage \
 
 `--namespace` names the server that the datasets are on. A schema file does not
 know it, so the flag is required there. With `--db-url` it defaults to the engine,
-host and port of the URL. Ptah refuses a namespace with a user name, a password or
-a query.
+host and port of the URL, by the
+[naming rules of OpenLineage](https://openlineage.io/docs/spec/naming): SQL Server is
+`mssql://db.example:1433`, and a URL without a port has the default port of its
+engine. Ptah refuses a namespace with a user name, a password, a query or connection
+settings.
 
 With `--db-url` a dataset is named by its path on the server, such as
 `app.public.users`, which is how OpenLineage names a table for other producers.

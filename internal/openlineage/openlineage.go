@@ -15,13 +15,17 @@
 package openlineage
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"strings"
 	"time"
 
+	"ptah.run/core/platform"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/tableref"
 )
@@ -42,6 +46,20 @@ var DefaultEventTime = time.Unix(0, 0).UTC()
 type View struct {
 	Name         string
 	Materialized bool
+}
+
+// Namespace returns the namespace that the naming rules of OpenLineage
+// (https://openlineage.io/docs/spec/naming) give the server of a database URL,
+// such as postgres://db.example:5432. Nothing else of the URL is in it. It
+// reports false for a URL that names no server by host and port.
+func Namespace(dbURL string) (string, bool) {
+	server, found := atlasurl.ServerOf(dbURL)
+	if !found {
+		return "", false
+	}
+	described, _ := platform.Lookup(server.Dialect)
+	scheme := cmp.Or(described.URLs.OpenLineageScheme, server.Dialect)
+	return scheme + "://" + net.JoinHostPort(server.Host, server.Port), true
 }
 
 // Options are the facts about the events the schema does not hold.

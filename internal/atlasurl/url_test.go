@@ -180,6 +180,27 @@ func TestParse_FailurePath(t *testing.T) {
 	}
 }
 
+// The database comes from where the engine's driver reads it, which for SQL
+// Server is a parameter: its path names an instance.
+func TestServerOf_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		url  string
+		want atlasurl.Server
+	}{
+		{"postgres://app@db.example/app", atlasurl.Server{Dialect: "postgres", Host: "db.example", Port: "5432", Database: "app"}},
+		{"sqlserver://sa@db.example:1500/reporting?database=app", atlasurl.Server{Dialect: "sqlserver", Host: "db.example", Port: "1500", Database: "app"}},
+		{"mysql://app@tcp(db.example)/app", atlasurl.Server{Dialect: "mysql", Host: "db.example", Port: "3306", Database: "app"}},
+		{"mysql://app@db.example", atlasurl.Server{Dialect: "mysql", Host: "db.example", Port: "3306"}},
+	} {
+		t.Run(test.url, func(t *testing.T) {
+			c := qt.New(t)
+			got, found := atlasurl.ServerOf(test.url)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
 func TestValidateDialectMatch_HappyPath(t *testing.T) {
 	tests := []struct {
 		name          string

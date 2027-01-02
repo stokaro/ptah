@@ -114,6 +114,7 @@ func oracle() descriptor.Dialect {
 
 		// How a connection reaches the server.
 		Driver: "oracle",
+		URLs:   descriptor.URLs{DefaultPort: 1521},
 
 		// Measured on 23.26: LIMIT answers ORA-03049, while `OFFSET n ROWS
 		// FETCH NEXT m ROWS ONLY` is accepted without an ORDER BY, so Oracle

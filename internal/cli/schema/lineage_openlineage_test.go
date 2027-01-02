@@ -136,6 +136,14 @@ func TestSchemaLineageOpenLineage_FailurePath(t *testing.T) {
 			want: "--namespace takes the name of a server",
 		},
 		{
+			name: "a namespace with the settings of SQL Server", args: []string{"--schema-file", "s.sql", "--format", "openlineage", "--namespace", "sqlserver://h:1433;user id=sa;password=hunter2"},
+			want: "--namespace takes the name of a server",
+		},
+		{
+			name: "a namespace that is a connection string", args: []string{"--schema-file", "s.sql", "--format", "openlineage", "--namespace", "host=db password=hunter2"},
+			want: "--namespace takes the name of a server",
+		},
+		{
 			name: "a time that is none", args: []string{"--schema-file", "s.sql", "--format", "openlineage", "--namespace", "n", "--event-time", "yesterday"},
 			want: `invalid --event-time "yesterday": expected a time such as 2026-01-02T15:04:05Z`,
 		},

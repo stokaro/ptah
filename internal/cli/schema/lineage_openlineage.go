@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +13,9 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/cli/internal/cmdflags"
+	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/openlineage"
 	"ptah.run/internal/schemalineage"
 	"ptah.run/internal/schemaselection"
@@ -44,9 +45,9 @@ func lineageEventOptions(cmd *cobra.Command, opts schemaLineageOptions) (openlin
 		events.EventTime = at
 	}
 	if events.Namespace == "" && opts.dbURL != "" {
-		namespace, err := lineageNamespace(opts.dbURL)
-		if err != nil {
-			return openlineage.Options{}, err
+		namespace, found := openlineage.Namespace(opts.dbURL)
+		if !found {
+			return openlineage.Options{}, fmt.Errorf("--%s does not name a server by host and port; pass --%s", lineageDBURLFlag, lineageNamespaceFlag)
 		}
 		events.Namespace = namespace
 	}
@@ -64,30 +65,12 @@ func lineageEventOptions(cmd *cobra.Command, opts schemaLineageOptions) (openlin
 // every event, which a database URL passed by mistake does. The value is not
 // repeated.
 func refuseNamespaceCredentials(namespace string) error {
-	if strings.ContainsAny(namespace, "@?#") || strings.TrimSpace(namespace) != namespace {
+	if strings.ContainsAny(namespace, "@?#;") || strings.TrimSpace(namespace) != namespace ||
+		len(dburldisplay.Secrets(namespace)) > 0 || len(dburldisplay.Users(namespace)) > 0 {
 		return fmt.Errorf("--%s takes the name of a server, such as postgres://db.example:5432, "+
 			"with no user name, password, query or fragment", lineageNamespaceFlag)
 	}
 	return nil
-}
-
-// lineageNamespace is the namespace OpenLineage gives a database server: its
-// scheme, host and port. Nothing else of the URL is used. An address without a
-// host, a file or a socket, has no such name.
-func lineageNamespace(dbURL string) (string, error) {
-	parsed, err := url.Parse(dbURL)
-	if err != nil || parsed.Hostname() == "" || namesAFile(dbURL) {
-		return "", fmt.Errorf("--%s does not name a server by host and port; pass --%s", lineageDBURLFlag, lineageNamespaceFlag)
-	}
-	return platform.NormalizeDialect(strings.ToLower(parsed.Scheme)) + "://" + parsed.Host, nil
-}
-
-// namesAFile reports whether the scheme of dbURL belongs to an engine whose
-// databases are files.
-func namesAFile(dbURL string) bool {
-	scheme, _, _ := strings.Cut(strings.ToLower(dbURL), ":")
-	described, _ := platform.Lookup(platform.NormalizeDialect(scheme))
-	return slices.Contains(described.URLs.FileSchemes, scheme)
 }
 
 // liveEventOptions completes the options for the datasets of a live database:
@@ -97,13 +80,17 @@ func namesAFile(dbURL string) bool {
 func liveEventOptions(events openlineage.Options, server catalog.ServerInfo, dbURL string) openlineage.Options {
 	events.DefaultSchema = server.Schema
 	described, _ := platform.Lookup(server.Dialect)
-	if !described.SchemaIsDatabase && !namesAFile(dbURL) {
-		// A URL that names no database has a name from the server's default,
-		// which the datasets then go without.
-		database, err := schemaselection.DatabaseName(dbURL)
-		if err == nil {
-			events.Database = database
-		}
+	if described.SchemaIsDatabase || atlasurl.NamesAFile(dbURL) {
+		return events
+	}
+	// A URL that names no database has one from the server's default, which the
+	// datasets then go without.
+	if named, found := atlasurl.ServerOf(dbURL); found {
+		events.Database = named.Database
+		return events
+	}
+	if database, err := schemaselection.DatabaseName(dbURL); err == nil {
+		events.Database = database
 	}
 	return events
 }

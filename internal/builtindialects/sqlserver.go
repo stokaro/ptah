@@ -376,7 +376,7 @@ END`,
 		Lexical: descriptor.Lexical{BracketIdentifiers: true, HashNames: true, NestedComments: true},
 
 		// Database URLs and the Atlas contract: what internal/atlasurl reads.
-		URLs: descriptor.URLs{DefaultPort: 1433},
+		URLs: descriptor.URLs{DefaultPort: 1433, OpenLineageScheme: "mssql"},
 		Atlas: descriptor.Atlas{DockerDrivers: []string{"sqlserver"},
 			DockerImages: []string{"sqlserver"}, DockerImageExtension: true,
 			DockerDatabaseExists: "SELECT CAST(CASE WHEN DB_ID(@p1) IS NULL THEN 0 ELSE 1 END AS bit)"},

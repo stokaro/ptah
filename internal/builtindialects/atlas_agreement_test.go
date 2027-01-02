@@ -39,10 +39,11 @@ var switchDockerDrivers = []string{"postgres", "mysql", "maria", "mariadb", "cli
 // clickhouse-go returns zero even for an insert that writes rows.
 var switchUnmeasuredRowCounts = []string{"clickhouse"}
 
-// switchDefaultPorts is defaultPorts of internal/atlasurl.
+// switchDefaultPorts is the port each engine's driver connects to where a URL
+// names none.
 var switchDefaultPorts = map[string]uint16{
 	"postgres": 5432, "cockroachdb": 26257, "yugabytedb": 5433,
-	"mysql": 3306, "mariadb": 3306, "sqlserver": 1433, "clickhouse": 9000,
+	"mysql": 3306, "mariadb": 3306, "sqlserver": 1433, "clickhouse": 9000, "oracle": 1521,
 }
 
 // switchFileSchemes is fileSchemes of internal/atlasurl, with the libSQL scheme

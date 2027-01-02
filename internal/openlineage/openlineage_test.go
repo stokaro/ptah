@@ -130,6 +130,46 @@ func TestWrite_HappyPath(t *testing.T) {
 	c.Assert(again.String(), qt.Equals, output.String())
 }
 
+// The names follow https://openlineage.io/docs/spec/naming, which gives a
+// server as scheme, host and port.
+func TestNamespace_HappyPath(t *testing.T) {
+	for _, test := range []struct{ name, url, want string }{
+		{"PostgreSQL", "postgres://app:hunter2@db.example:5433/app?sslmode=require", "postgres://db.example:5433"},
+		{"the default port", "postgresql://app@db.example/app", "postgres://db.example:5432"},
+		{"MySQL", "mysql://app:hunter2@db.example/app", "mysql://db.example:3306"},
+		{"the driver's form", "mysql://app:hunter2@tcp(db.example:3307)/app", "mysql://db.example:3307"},
+		{"SQL Server", "sqlserver://sa:hunter2@db.example:1434?database=app", "mssql://db.example:1434"},
+		{"SQL Server without a port", "sqlserver://sa@db.example?database=app", "mssql://db.example:1433"},
+		{"a named instance with its port", "sqlserver://sa@db.example:1500/reporting?database=app", "mssql://db.example:1500"},
+		{"Oracle", "oracle://app:hunter2@db.example/FREEPDB1", "oracle://db.example:1521"},
+		{"IPv6", "postgres://app@[2001:db8::1]/app", "postgres://[2001:db8::1]:5432"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, found := openlineage.Namespace(test.url)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(got, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestNamespace_FailurePath(t *testing.T) {
+	for _, test := range []struct{ name, url string }{
+		{"a file", "sqlite://app.db"},
+		{"a socket", "mysql+unix:///run/mysqld/mysqld.sock?database=app"},
+		{"several servers", "postgres://app@a:5432,b:5432/app"},
+		{"a named instance whose port the server gives", "sqlserver://sa@db.example/reporting?database=app"},
+		{"no URL", "db.example"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			got, found := openlineage.Namespace(test.url)
+			c.Assert(found, qt.IsFalse)
+			c.Assert(got, qt.Equals, "")
+		})
+	}
+}
+
 // A schema file knows no database and no default schema, so a dataset keeps the
 // name the file gives it.
 func TestWrite_NamesAsDeclared(t *testing.T) {
