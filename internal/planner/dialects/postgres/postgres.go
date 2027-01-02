@@ -3288,7 +3288,7 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 		for _, replaced := range state.Replaced(add) {
 			result = appendConstraintDrop(result, add.TableName, add.Name, replaced, state.Dropped)
 		}
-		result = append(result, constraintplan.ForeignKeyAddition(add))
+		result = append(result, constraintplan.ForeignKeyAddition(add, add.Name))
 		state.MarkPlanned(add)
 	}
 	return result

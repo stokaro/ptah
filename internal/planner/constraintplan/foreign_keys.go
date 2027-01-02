@@ -115,11 +115,15 @@ func AddForeignKey(table, name string, columns []string, ref *ast.ForeignKeyRef)
 }
 
 // ForeignKeyAddition is the statement that adds the foreign key addition
-// describes, with everything it says of it. What the target has no clause for
-// is for its renderer to refuse or report, which it can do only where the
-// statement carries it.
-func ForeignKeyAddition(addition difftypes.ConstraintAdditionInfo) *ast.AlterTableNode {
-	node := AddForeignKey(addition.TableName, WrittenName(addition), addition.Columns, &ast.ForeignKeyRef{
+// describes under name, with everything it says of it. What the target has no
+// clause for is for its renderer to refuse or report, which it can do only where
+// the statement carries it.
+//
+// name is [WrittenName] on a target that names a constraint again by itself. The
+// PostgreSQL family writes the name every time, as COMMENT ON CONSTRAINT needs
+// it.
+func ForeignKeyAddition(addition difftypes.ConstraintAdditionInfo, name string) *ast.AlterTableNode {
+	node := AddForeignKey(addition.TableName, name, addition.Columns, &ast.ForeignKeyRef{
 		Table:       addition.ForeignTable,
 		Column:      addition.ForeignColumn,
 		Columns:     addition.ForeignColumns,

@@ -116,9 +116,9 @@ func TestForeignKeyAddition(t *testing.T) {
 	})
 	want.NotValid, want.Comment = true, "the order"
 
-	node := constraintplan.ForeignKeyAddition(addition)
+	node := constraintplan.ForeignKeyAddition(addition, addition.Name)
 
 	c.Assert(node.Name, qt.Equals, "app.lines")
 	c.Assert(node.Operations[0].(*ast.AddConstraintOperation).Constraint, qt.DeepEquals, want)
-	c.Assert(constraintplan.ForeignKeyAddition(generated).Operations[0].(*ast.AddConstraintOperation).Constraint.Name, qt.Equals, "")
+	c.Assert(constraintplan.ForeignKeyAddition(generated, constraintplan.WrittenName(generated)).Operations[0].(*ast.AddConstraintOperation).Constraint.Name, qt.Equals, "")
 }

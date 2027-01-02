@@ -3560,7 +3560,7 @@ func (p *Planner) addForeignKeyConstraintsWithTables(
 				result = append(result, ast.NewDropIndex(add.Name).SetTable(add.TableName))
 			}
 		}
-		foreignKey := constraintplan.ForeignKeyAddition(add)
+		foreignKey := constraintplan.ForeignKeyAddition(add, constraintplan.WrittenName(add))
 		result = append(result, withTakeovers(add.TableName, state.taken.drops(add.Replaces), foreignKey.Operations[0]))
 		state.MarkPlanned(add)
 	}
