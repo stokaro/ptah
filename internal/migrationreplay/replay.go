@@ -488,6 +488,9 @@ func replayMigrations(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if err := refuseUnsetCollectionValues(ctx, conn, migrations); err != nil {
+		return err
+	}
 	baseline, err := devclean.Claim(ctx, conn)
 	if err != nil {
 		return err
@@ -541,6 +544,26 @@ func replayMigrations(
 		}
 	}
 	replaySucceeded = true
+	return nil
+}
+
+// refuseUnsetCollectionValues refuses a replay that reads a value of a named
+// collection from an environment variable that is not set. The statement would be
+// refused when it runs, after the cleanup and the migrations before it: a
+// collection belongs to the server, and one they created could stay there with
+// its values.
+func refuseUnsetCollectionValues(ctx context.Context, conn *dbschema.DatabaseConnection, migrations []*migrator.Migration) error {
+	checker, ok := conn.Writer().(interface {
+		CheckStatement(ctx context.Context, statement string) error
+	})
+	if !ok {
+		return nil
+	}
+	for _, migration := range migrations {
+		if err := checker.CheckStatement(ctx, migration.UpSQL); err != nil {
+			return newMigrationError(migration, conn.Info().Dialect, err)
+		}
+	}
 	return nil
 }
 

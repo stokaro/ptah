@@ -4496,7 +4496,8 @@ file refuses a reference inside quotes, because the server would store that text
 the value.
 
 A run checks the variables before its first statement, and is refused when one is
-not set. ClickHouse itself refuses a statement with a reference, so a migration file
+not set. So is a replay of migrations on a dev database, before it changes the dev
+server. ClickHouse itself refuses a statement with a reference, so a migration file
 run without Ptah stores nothing wrong. A migration written by hand may hold a
 literal. Ptah then shows the statement with `[HIDDEN]` in its log lines, errors and
 revision table.
