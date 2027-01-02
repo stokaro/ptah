@@ -40,6 +40,6 @@ func TestCreateIndex_ExpressionKey_FailurePath(t *testing.T) {
 
 	c.Assert(err, qt.ErrorIs, ptaherr.ErrUnsupportedFeature)
 	c.Assert(err, qt.ErrorMatches, `(?s).*index "i" has the key upper\(s\), and SQL Server indexes columns alone; `+
-		`declare a computed column AS \(upper\(s\)\) and index that column.*`)
+		`declare a computed column of that expression and index the column.*`)
 	c.Assert(sql, qt.Equals, "")
 }

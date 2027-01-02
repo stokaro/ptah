@@ -1905,7 +1905,7 @@ func refuseExpressionKey(node *ast.IndexNode) error {
 	for _, part := range node.EffectiveParts() {
 		if expression := strings.TrimSpace(part.Expr); expression != "" {
 			return unsupportedFeaturef("index %q has the key %s, and SQL Server indexes columns alone; "+
-				"declare a computed column AS (%s) and index that column", node.Name, expression, expression)
+				"declare a computed column of that expression and index the column", node.Name, expression)
 		}
 	}
 	return nil
