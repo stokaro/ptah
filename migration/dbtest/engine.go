@@ -642,23 +642,12 @@ func runCases(
 		return runExplicitCases(ctx, dbURL, kind, cases, provision, run)
 	}
 
-	report := &Report{Cases: make([]CaseResult, 0, len(cases)), kind: kind}
-	for i := range cases {
-		if cases[i].Skip {
-			report.Cases = append(report.Cases, skippedCaseResult(cases[i]))
-			continue
-		}
-		result, err := runEphemeralCase(ctx, cases[i], dbURL, provision, run)
-		if err != nil {
-			return nil, withWarnings(err, append(report.Cases, result))
-		}
-		report.Cases = append(report.Cases, result)
-	}
-	return report, nil
+	return runIsolatedCases(ctx, plan, provision, run)
 }
 
 // runIsolatedCases runs every case in document order, each in a database of
-// its own on the server plan.dbURL names.
+// its own: on the server plan.dbURL names, or an ephemeral SQLite database when
+// plan names none.
 func runIsolatedCases(ctx context.Context, plan runPlan, provision provisionFunc, run caseRunner) (*Report, error) {
 	report := &Report{Cases: make([]CaseResult, 0, len(plan.cases)), kind: plan.kind}
 	for i := range plan.cases {
@@ -1289,7 +1278,7 @@ func (r *runner) runAssert(ctx context.Context, a *Assertion) (passed bool, deta
 	case a.RowCount != nil:
 		return r.assertRowCount(ctx, a.Query, *a.RowCount)
 	case a.Scalar != nil:
-		return r.assertScalar(ctx, a.Query, *a.Scalar)
+		return r.assertScalar(ctx, a)
 	case a.ResultSet != nil:
 		return r.assertResultSet(ctx, a.Query, *a.ResultSet, a.ResultLayout)
 	case a.Match != "":
@@ -1325,38 +1314,13 @@ func (r *runner) assertRowCount(ctx context.Context, query string, want int) (pa
 	return true, fmt.Sprintf("row_count %d", got)
 }
 
-func (r *runner) assertScalar(ctx context.Context, query, want string) (passed bool, detail string) {
-	rows, err := r.query(ctx, query)
+func (r *runner) assertScalar(ctx context.Context, a *Assertion) (passed bool, detail string) {
+	got, err := r.scanFirstValue(ctx, a)
 	if err != nil {
 		return false, fmt.Sprintf("scalar query failed: %v", err)
 	}
-	defer func() { _ = rows.Close() }()
-
-	cols, err := rows.Columns()
-	if err != nil {
-		return false, fmt.Sprintf("scalar query failed to report columns: %v", err)
-	}
-	if len(cols) == 0 {
-		return false, "scalar query returned no columns"
-	}
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return false, fmt.Sprintf("scalar query failed while reading rows: %v", err)
-		}
-		return false, "scalar query returned no rows"
-	}
-
-	dests := make([]any, len(cols))
-	for i := range dests {
-		dests[i] = new(any)
-	}
-	if err := rows.Scan(dests...); err != nil {
-		return false, fmt.Sprintf("scalar query failed to scan row: %v", err)
-	}
-
-	got := normalizeScalar(*(dests[0].(*any)))
-	if got != want {
-		return false, fmt.Sprintf("expected scalar %q, got %q", want, got)
+	if got != *a.Scalar {
+		return false, fmt.Sprintf("expected scalar %q, got %q", *a.Scalar, got)
 	}
 	return true, fmt.Sprintf("scalar %q", got)
 }

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 
 	yaml "go.yaml.in/yaml/v3"
 
@@ -49,49 +48,14 @@ func ParseCases(data []byte) ([]Case, error) {
 
 // LoadCases reads every *.yaml and *.yml file in dir (non-recursively), parses
 // each as a [ParseCases] document, and returns the concatenated cases. Files are
-// processed in lexical order by name so runs are deterministic.
+// processed in lexical order by name so runs are deterministic. A relative file
+// of a script step is read from the directory of its test file.
 func LoadCases(dir string) ([]Case, error) {
-	entries, err := os.ReadDir(dir)
+	paths, err := caseDocuments(dir, dbtestfiles.IsYAML)
 	if err != nil {
-		return nil, fmt.Errorf("read test-case directory %s: %w", dir, err)
-	}
-
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		if !dbtestfiles.IsYAML(entry.Name()) {
-			continue
-		}
-		names = append(names, entry.Name())
-	}
-	sort.Strings(names)
-
-	var cases []Case
-	var origins []string
-	for _, name := range names {
-		path := filepath.Join(dir, name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("read test-case file %s: %w", path, err)
-		}
-		parsed, err := ParseCases(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", name, err)
-		}
-		cases = append(cases, parsed...)
-		for range parsed {
-			origins = append(origins, name)
-		}
-	}
-	// Deliberately not wrapped with the per-file prefix above: the union error
-	// already names both colliding files, and a prefix would read as
-	// `b.yaml: duplicate test case "dup" in a.yaml and b.yaml`.
-	if err := validateUniqueCaseNames(cases, origins); err != nil {
 		return nil, err
 	}
-	return cases, nil
+	return loadDocuments(paths, "", filepath.Base, nil)
 }
 
 // LoadCasesOfKind reads the test cases of one kind from dir, accepting both the
@@ -107,7 +71,7 @@ func LoadCases(dir string) ([]Case, error) {
 // rather than resolved to an empty string, which is the same fail-closed rule
 // the option itself documents.
 func LoadCasesOfKind(dir string, kind AtlasTestKind, options ...AtlasTestOption) ([]Case, error) {
-	paths, err := caseDocuments(dir)
+	paths, err := caseDocuments(dir, testDocument)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +89,7 @@ func LoadCasePaths(paths []string, kind AtlasTestKind, options ...AtlasTestOptio
 			return nil, fmt.Errorf("read test-case path %s: %w", path, err)
 		}
 		if info.IsDir() {
-			children, err := caseDocuments(path)
+			children, err := caseDocuments(path, testDocument)
 			if err != nil {
 				return nil, err
 			}
@@ -148,20 +112,25 @@ func testDocument(name string) bool {
 	return dbtestfiles.IsYAML(name) || dbtestfiles.IsAtlas(name)
 }
 
-func caseDocuments(dir string) ([]string, error) {
+// caseDocuments returns the files of dir whose names accept takes, in lexical
+// order by name. It does not read subdirectories.
+func caseDocuments(dir string, accept func(name string) bool) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read test-case directory %s: %w", dir, err)
 	}
 	paths := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.IsDir() && testDocument(entry.Name()) {
+		if !entry.IsDir() && accept(entry.Name()) {
 			paths = append(paths, filepath.Join(dir, entry.Name()))
 		}
 	}
 	return paths, nil
 }
 
+// loadDocuments reads test documents in the given order and refuses a case name
+// that occurs twice among the cases it returns. The kind applies to Atlas
+// documents only. display names a document in an error.
 func loadDocuments(paths []string, kind AtlasTestKind, display func(string) string, options []AtlasTestOption) ([]Case, error) {
 	var cases []Case
 	var origins []string
@@ -187,7 +156,8 @@ func loadDocuments(paths []string, kind AtlasTestKind, display func(string) stri
 		}
 		cases = append(cases, parsed...)
 	}
-	// A name can occur in two kinds. Check only the cases that will run.
+	// A name can occur in two kinds. Check only the cases that will run. The
+	// error already names both files, so it takes no file prefix.
 	if err := validateUniqueCaseNames(cases, origins); err != nil {
 		return nil, err
 	}
