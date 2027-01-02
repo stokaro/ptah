@@ -153,6 +153,47 @@ func TestRunCase_ACaseThatNeverStartedIsNotCleanedUp(t *testing.T) {
 	c.Assert(leftovers(c, &runner{conn: database.Connection()}), qt.DeepEquals, []string{"a"})
 }
 
+// A run canceled in front of the first SQL step of a case has no session, and the
+// step that would have set the search path did not run. DROP TABLE a means a table
+// the case never made, so it does not run. A case that never needed a session keeps
+// its SQL cleanup.
+func TestRunCase_ACancellationBeforeTheFirstSQLStep(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		body     []Step
+		warnings []string
+		left     []string
+	}{
+		{
+			name: "an SQL step that did not run", body: []Step{{MigrateTo: "1"}, {Exec: "CREATE TABLE b (x integer)"}}, left: []string{"a"},
+			warnings: []string{"cleanup step 1 did not run: the run was canceled before the case had a session, " +
+				"and another session has neither its search path, role and database nor its temporary tables"},
+		},
+		{name: "no SQL step", body: []Step{{MigrateTo: "1"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			database, err := shadowdb.Open(context.Background(), "", "ptah-dbtest-cleanup-*")
+			c.Assert(err, qt.IsNil)
+			defer database.Close()
+			passed, detail := (&runner{conn: database.Connection()}).execStep(context.Background(), Step{Exec: "CREATE TABLE a (x integer)"})
+			c.Assert(passed, qt.IsTrue, qt.Commentf("setup: %s", detail))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r := &runner{conn: database.Connection(), migrateTo: func(context.Context, string) (bool, string) {
+				cancel()
+				return false, "interrupted"
+			}}
+
+			result, err := r.runCase(ctx, Case{Name: "canceled", Steps: tt.body, Cleanup: []Step{{Exec: "DROP TABLE a"}}})
+
+			c.Assert(err, qt.ErrorIs, context.Canceled)
+			c.Assert(result.Warnings, qt.DeepEquals, tt.warnings)
+			c.Assert(leftovers(c, &runner{conn: database.Connection()}), qt.DeepEquals, tt.left)
+		})
+	}
+}
+
 // TestExpectedFailure_AnInterruptionIsNotACaughtRefusal is the misclassification
 // #2866 names, and it cannot be reached through the public API for the reason
 // this file already gives: a context canceled before the run fails at connect,

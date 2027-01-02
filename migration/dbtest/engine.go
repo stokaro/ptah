@@ -868,7 +868,8 @@ type runner struct {
 	// sessionLost is set in the cleanup of a canceled run, once the session of
 	// the case is known to be gone. No other one takes its place.
 	sessionLost bool
-	// unopened is set when the session could not be opened.
+	// unopened is set when the session could not be opened, or the run was
+	// canceled before a step of the case needed one.
 	unopened      bool
 	migrationsDir string
 	migrationsFS  fs.FS
@@ -1142,11 +1143,14 @@ const cleanupGrace = 30 * time.Second
 // driver closes the connection under a statement it gives up on. The SQL steps then
 // do not run. On another session they would act without the search path, the role,
 // the database and the temporary tables the case had set, and DROP TABLE orders
-// would reach a table the case never made. A warning names them instead.
+// would reach a table the case never made. A case that was canceled in front of its
+// first SQL step has set none of them either. A warning names the steps instead.
 func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult) {
 	for index, step := range slices.Backward(c.Cleanup) {
 		// The cancellation can also arrive between two cleanup steps.
 		if ctx.Err() != nil {
+			// A case opens its session for the first SQL step.
+			r.unopened = r.unopened || r.operator == nil && slices.ContainsFunc(c.Steps, Step.onCaseSession)
 			r.cleanUpCanceled(ctx, c.Cleanup[:index+1], result)
 			return
 		}
@@ -1172,7 +1176,11 @@ func (r *runner) cleanUpCanceled(ctx context.Context, steps []Step, result *Case
 	}
 	if len(notRun) > 0 {
 		result.Passed, result.CleanupFailed = false, true
-		r.warnings = append(r.warnings, strings.Join(notRun, ", ")+" did not run: the cancellation ended the session of the case, "+
+		cause := "the cancellation ended the session of the case"
+		if r.operator == nil {
+			cause = "the run was canceled before the case had a session"
+		}
+		r.warnings = append(r.warnings, strings.Join(notRun, ", ")+" did not run: "+cause+", "+
 			"and another session has neither its search path, role and database nor its temporary tables")
 	}
 }
