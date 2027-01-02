@@ -429,7 +429,7 @@ func Compare(
 	}
 	// A database the diff policy keeps has no drop for the selection to block.
 	planned, _ := ApplyDiffPolicy(compared, opts.Policy, dialect)
-	if err := reportDiffNotes(ctx, opts.Diagnostics, undecided, planned); err != nil {
+	if err := reportDiffNotes(ctx, opts, undecided, planned); err != nil {
 		return Result{}, err
 	}
 	if compareOpts.ReplayedCurrent {
@@ -438,8 +438,8 @@ func Compare(
 	// Neither side's objects of a kind Ptah does not model reach the comparison,
 	// so a report that the two match says nothing about them. Each side is the
 	// scoped one, so an object the selection left out is not named.
-	unmodelednote.Report(ctx, opts.Diagnostics, "--from", fromSide.database)
-	unmodelednote.Report(ctx, opts.Diagnostics, "--to", toSide.database)
+	unmodelednote.Report(ctx, opts.Diagnostics, cmp.Or(opts.FromName, "--from"), fromSide.database)
+	unmodelednote.Report(ctx, opts.Diagnostics, cmp.Or(opts.ToName, "--to"), toSide.database)
 	// A feature object --from holds that --to does not manage gets no
 	// statement either, and is named for the same reason.
 	ReportSkipped(opts.Diagnostics, compared.SkippedFeatures)
@@ -1085,16 +1085,16 @@ func scopeDiffStates(
 	return pairDiffSchemas(fromState, toState, fromSide, toSide)
 }
 
-// reportDiffNotes names on diagnostics what a diff leaves out of the SQL it
+// reportDiffNotes names on the diagnostics of opts what a diff leaves out of the SQL it
 // prints: the declared objects the comparison could not decide, and each drop
 // the selection blocked. A diff prints SQL and runs none, so neither stops it;
 // a caller with nowhere to name them is refused instead.
-func reportDiffNotes(ctx context.Context, diagnostics io.Writer, undecided schemadiff.Diagnostics, diff *difftypes.SchemaDiff) error {
-	if diagnostics == nil {
+func reportDiffNotes(ctx context.Context, opts Options, undecided schemadiff.Diagnostics, diff *difftypes.SchemaDiff) error {
+	if opts.Diagnostics == nil {
 		return cmp.Or(undecided.Err(), schemaremoval.RefuseBlocked(diff))
 	}
-	undecidednote.Report(ctx, diagnostics, undecided, "--from", "--to")
-	schemaremoval.Report(diagnostics, diff)
+	undecidednote.Report(ctx, opts.Diagnostics, undecided, cmp.Or(opts.FromName, "--from"), cmp.Or(opts.ToName, "--to"))
+	schemaremoval.Report(opts.Diagnostics, diff)
 	return nil
 }
 
@@ -1594,6 +1594,9 @@ func validateResolvedDiffScope(fromState, toState schemastate.State, dialect str
 
 // Options selects the comparison and planning policy for resolved schema states.
 type Options struct {
+	// FromName and ToName are what the notes of the run call the two sides, such
+	// as "the database". Empty is --from and --to, the flags of a diff.
+	FromName, ToName       string
 	DevSource              string
 	Runtime                engine.SchemaRuntime
 	ChangeComments         bool

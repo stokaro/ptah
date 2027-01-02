@@ -14,7 +14,10 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
+	"ptah.run/core/schemamodel"
+	"ptah.run/core/selectext"
 	"ptah.run/dbschema"
+	"ptah.run/internal/atlasfilter"
 	"ptah.run/internal/convert/dbschematogo"
 	"ptah.run/internal/enumrebuild"
 	"ptah.run/internal/readscope"
@@ -33,8 +36,17 @@ import (
 type BaselineVerifyOptions struct {
 	// MetadataTables lists the target's revision table and the tables beside
 	// it, as [migrator.Migrator.MetadataTables] returns them. An empty slice
-	// excludes only the reader's built-in bookkeeping names.
+	// excludes only the reader's built-in bookkeeping names and the Atlas
+	// revision table.
 	MetadataTables []string
+	// MetadataSchema names the schema MetadataTables are in, and empty is the
+	// target connection's own. A table with one of their names in another schema
+	// is the user's, and the verification compares it.
+	MetadataSchema string
+	// RevisionTableFormat is the revision table layout of the target. The Atlas
+	// layout keeps its table in a schema of its own where MetadataSchema is
+	// empty and the connection names none. Empty is Ptah's own layout.
+	RevisionTableFormat migrator.RevisionTableFormat
 
 	// Runtime selects feature services and codecs for verification. It is required.
 	Runtime schemadiff.DatabaseRuntime
@@ -99,6 +111,22 @@ type BaselineVerifyOptions struct {
 	// engine family. An engine whose storage reaches past the shadow database is
 	// refused as a replayed statement with that engine is.
 	MigrationsEngine string
+}
+
+// withoutHistory returns the target without the tables the migrator keeps its
+// records in. A table the replayed migrations create is compared.
+func (o BaselineVerifyOptions) withoutHistory(target *catalog.Database, desired *schemamodel.Database) (*catalog.Database, error) {
+	var selections selectext.Set
+	if runtime, ok := o.Runtime.(interface{ Selections() selectext.Set }); ok {
+		selections = runtime.Selections()
+	}
+	history := atlasfilter.NewHistoryTables(selections, o.TargetConnection.Info(),
+		revisiontable.NamedIn(string(o.RevisionTableFormat), o.MetadataSchema, o.MetadataTables))
+	selectors, err := history.In(target, desired)
+	if err != nil {
+		return nil, err
+	}
+	return history.Observed(target, selectors)
 }
 
 // VerifyBaseline replays migrations up to Version on the shadow database
@@ -190,11 +218,13 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	if err != nil {
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConnection.Info())
 	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConnection.Info())
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConnection.Info().Dialect, opts.Runtime)
 	if err != nil {
 		return baselineError("schema-match", "conversion_error", "convert shadow schema", err)
+	}
+	if targetSchema, err = opts.withoutHistory(targetSchema, desired); err != nil {
+		return baselineError("schema-match", "history_tables_error", "leave the history tables out of the target", err)
 	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,

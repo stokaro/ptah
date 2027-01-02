@@ -203,6 +203,7 @@ func TestFormattedDriftReportNamesUncomparedValuesE2E(t *testing.T) {
 	derived := "PTAH_SECRET_COLLECTION_" + strings.ToUpper(run.prefix) + "SOURCE_"
 	run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1", "PTAH_ATLAS_MIGRATE_DRIFT=1", derived+"PASSWORD=applied")
 	run.file(c, "migrations/20270101000000_init.sql", "CREATE NAMED COLLECTION P_source AS password = $"+derived+"PASSWORD;\n")
+	run.file(c, "migrations/20270101000001_t.sql", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id;\n")
 	compat := func(args ...string) clirun.Result {
 		result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: run.env}, append(args, "--dir", "file://migrations")...)
 		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
@@ -216,6 +217,15 @@ func TestFormattedDriftReportNamesUncomparedValuesE2E(t *testing.T) {
 
 	c.Assert(strings.TrimSpace(drift.Stdout), qt.Equals, "false")
 	c.Assert(drift.Stderr, qt.Contains, run.text(`Not compared: named collection value "P_source.password": Ptah reads no value from a server`))
+
+	// The plan of a rollback calls its sides what they are, because the command has
+	// no --from and no --to.
+	rebuildExec(c, connectDevDialect(c, run.url), run.text("DROP NAMED COLLECTION IF EXISTS P_source"))
+	rollback := run.ptah(c, "migrations", "down", "--plan", "--dry-run", "--target", "20270101000000", "--db-url", target, "--shadow-db", run.url,
+		"--migrations-dir", "migrations", "--dir-format", "atlas", "--revision-format", "atlas")
+	c.Assert(rollback.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", rollback.Stdout, rollback.Stderr))
+	c.Assert(rollback.Stdout, qt.Contains, "DROP TABLE")
+	c.Assert(rollback.Stderr, qt.Contains, "1 named collection value was not compared between the database and the schema the migrations make at the target version")
 }
 
 // TestSchemaTestAppliesANamedCollectionE2E runs the cases of a schema test twice

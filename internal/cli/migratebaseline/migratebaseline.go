@@ -321,6 +321,8 @@ func migrateBaselineCommand(cmd *cobra.Command, _ []string, opts *options) error
 		trust:            dbcli.ShadowReplayTrust(cmd.Context()),
 		migrationsEngine: opts.migrationsEngine,
 		historyTables:    revisiontable.ConfiguredIn(string(revisionFormat), opts.migrationsSchema, opts.migrationsTable),
+		revisionFormat:   revisionFormat,
+		migrationsSchema: opts.migrationsSchema,
 	}); err != nil {
 		return err
 	}
@@ -357,6 +359,9 @@ type baselineVerifyOptions struct {
 	// historyTables is [schemaops.CompareOptions.HistoryTables] of the entity
 	// comparison.
 	historyTables revisiontable.Tables
+	// revisionFormat and migrationsSchema say where the target keeps them.
+	revisionFormat   migrator.RevisionTableFormat
+	migrationsSchema string
 }
 
 func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
@@ -370,23 +375,25 @@ func verifyBaseline(ctx context.Context, opts baselineVerifyOptions) error {
 			return err
 		}
 		err := shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
-			MetadataTables:    opts.historyTables.Names,
-			Runtime:           opts.runtime,
-			ShadowDatabaseURL: opts.shadowDB,
-			TargetConnection:  opts.conn,
-			MigrationsDir:     opts.migrationsDir,
-			MigrationsFS:      opts.migrationsFS,
-			Version:           opts.version,
-			Dialect:           opts.conn.Info().Dialect,
-			Capabilities:      opts.conn.Info().Capabilities,
-			Schemas:           opts.schemas,
-			ProviderOptions:   opts.providerOpts,
-			ConnectTimeout:    opts.connectTimeout,
-			Trust:             opts.trust,
-			MigrationsEngine:  opts.migrationsEngine,
-			CompareOptions:    compareOpts,
-			Diagnostics:       opts.diagnostics,
-			OnNotPlanned:      func(kept []string) { enumrebuild.ReportKept(opts.diagnostics, kept) },
+			MetadataTables:      opts.historyTables.Names,
+			MetadataSchema:      opts.migrationsSchema,
+			RevisionTableFormat: opts.revisionFormat,
+			Runtime:             opts.runtime,
+			ShadowDatabaseURL:   opts.shadowDB,
+			TargetConnection:    opts.conn,
+			MigrationsDir:       opts.migrationsDir,
+			MigrationsFS:        opts.migrationsFS,
+			Version:             opts.version,
+			Dialect:             opts.conn.Info().Dialect,
+			Capabilities:        opts.conn.Info().Capabilities,
+			Schemas:             opts.schemas,
+			ProviderOptions:     opts.providerOpts,
+			ConnectTimeout:      opts.connectTimeout,
+			Trust:               opts.trust,
+			MigrationsEngine:    opts.migrationsEngine,
+			CompareOptions:      compareOpts,
+			Diagnostics:         opts.diagnostics,
+			OnNotPlanned:        func(kept []string) { enumrebuild.ReportKept(opts.diagnostics, kept) },
 		})
 		handler.kind = "shadow"
 		return handler.handle(err)

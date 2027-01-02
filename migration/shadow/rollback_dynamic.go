@@ -317,6 +317,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	project, _ := schemacompare.ProjectDiffPolicyFrom(ctx)
 	readCtx, noted := readscope.Noting(ctx)
 	diff, structural, err := schemacompare.DiffConnections(readCtx, opts.TargetConnection, devConn, schemacompare.Options{
+		FromName: "the database", ToName: "the schema the migrations make at the target version",
 		Runtime: opts.Runtime,
 		Exclude: opts.Exclude,
 		// The two sides record migrations in different tables: the target in

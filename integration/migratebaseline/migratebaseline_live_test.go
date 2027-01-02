@@ -19,6 +19,7 @@ import (
 	"ptah.run/engine/builtin"
 	"ptah.run/internal/cli/migratebaseline"
 	"ptah.run/internal/dbtarget"
+	"ptah.run/migration/migrator"
 	"ptah.run/migration/shadow"
 )
 
@@ -114,6 +115,52 @@ func TestVerifyBaselinePostgresMatchIgnoresShadowMetadata(t *testing.T) {
 		Capabilities:      info.Capabilities,
 		Runtime:           must.Must(builtin.New())})
 	c.Assert(err, qt.IsNil)
+}
+
+// The record tables are left out in the schema the migrator keeps them in. A table
+// with one of their names in another schema is the user's, and the baseline names
+// it as a table no migration makes.
+func TestVerifyBaselinePostgresComparesATableNamedAsARecordTable(t *testing.T) {
+	c := qt.New(t)
+	ctx := context.Background()
+
+	dbURL, adminConn := requirePostgresBaselineTestConnection(t, c, ctx, "baseline shadow verification test")
+	c.Cleanup(func() { dbschema.CloseAndWarn(adminConn) })
+	suffix := time.Now().UnixNano()
+	targetDBName, shadowDBName := fmt.Sprintf("ptah_baseline_target_%d", suffix), fmt.Sprintf("ptah_baseline_shadow_%d", suffix)
+	for _, name := range []string{targetDBName, shadowDBName} {
+		createBaselineShadowDatabase(c, ctx, adminConn, name)
+		c.Cleanup(func() { dropBaselineShadowDatabase(c, ctx, adminConn, name) })
+	}
+	target, err := dbschema.ConnectToDatabase(ctx, baselineShadowDatabaseURL(c, dbURL, targetDBName))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { dbschema.CloseAndWarn(target) })
+	for _, statement := range []string{
+		"CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)", "CREATE SCHEMA meta", "CREATE TABLE meta.history (id INTEGER)", "CREATE TABLE meta.history_log (id INTEGER)",
+	} {
+		_, err = target.ExecContext(ctx, statement)
+		c.Assert(err, qt.IsNil)
+	}
+	migrationsDir := c.TempDir()
+	writeBaselineShadowPublicMigration(c, migrationsDir)
+	verify := func() error {
+		return shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
+			MetadataTables:    migrator.NewMigrator(target, migrator.NewRegisteredMigrationProvider()).WithMigrationsTable("meta", "history").MetadataTables(),
+			MetadataSchema:    "meta",
+			ShadowDatabaseURL: baselineShadowDatabaseURL(c, dbURL, shadowDBName),
+			TargetConnection:  target,
+			MigrationsDir:     migrationsDir,
+			Version:           1,
+			Dialect:           target.Info().Dialect,
+			Schemas:           []string{"public", "meta"},
+			Runtime:           must.Must(builtin.New()),
+		})
+	}
+	c.Assert(verify(), qt.IsNil)
+
+	_, err = target.ExecContext(ctx, "CREATE TABLE history_log (id INTEGER)")
+	c.Assert(err, qt.IsNil)
+	c.Assert(verify(), qt.ErrorMatches, `baseline shadow check failed: extra table .*history_log`)
 }
 
 func TestMigrateBaselineCommandPostgresWritesMetadataWithoutExecutingDDL(t *testing.T) {
