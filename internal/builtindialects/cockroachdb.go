@@ -223,13 +223,16 @@ func cockroachDB() descriptor.Dialect {
 			OperatorPrecedence:   descriptor.OperatorPrecedencePostgres,
 			AggregateNamesColumn: true,
 
-			DeclaredSchemas:    true,
-			TimePrecision:      descriptor.TimePrecision{Compared: true, Default: 6},
-			BareTypes:          descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24},
-			PrimaryKeyRenames:  true,
-			IdentityColumns:    true,
-			SerialDefault:      "unique_rowid()",
-			ForeignKeysOutside: true,
+			DeclaredSchemas:   true,
+			TimePrecision:     descriptor.TimePrecision{Compared: true, Default: 6},
+			BareTypes:         descriptor.BareTypes{Stated: true, FloatBits: 53, RealBits: 24},
+			PrimaryKeyRenames: true,
+			IdentityColumns:   true,
+			// ALTER COLUMN SET takes each option, measured on v26.4.3. CYCLE it
+			// refuses there as it does in CREATE TABLE.
+			IdentitySequenceOptions: true,
+			SerialDefault:           "unique_rowid()",
+			ForeignKeysOutside:      true,
 			// Measured on v26.3.5.
 			ForeignKeyMatchesKeyInAnyOrder: true,
 			// Without this `code INT8 PRIMARY KEY` on a table that holds another

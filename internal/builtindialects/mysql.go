@@ -796,6 +796,7 @@ func mysqlComparison() descriptor.Comparison {
 		DoubleQuotedStrings:            true,
 		RestrictIsNoAction:             true,
 		PrimaryKeyName:                 "PRIMARY",
+		PrimaryKeyParts:                true,
 		ConstraintComments:             true,
 		RoutineNamesFold:               true,
 		RoutineTypeAliases:             descriptor.RoutineTypeAliasesMySQL,

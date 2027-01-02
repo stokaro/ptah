@@ -2832,16 +2832,36 @@ func excludedFromSecondaryEngine(facets schemaext.Facets, dialect string) bool {
 	})
 }
 
+// applyIdentityOptions records under identity_options a change of the sequence
+// behind an identity column, as "held -> declared", on a target that reads its
+// options back.
 func applyIdentityOptions(colDiff *difftypes.ColumnDiff, genCol schemamodel.Field, dbCol catalog.Column, dialect string) {
+	if comparisonOf(dialect).FixedIdentitySeed {
+		applyFixedIdentitySeed(colDiff, genCol, dbCol)
+		return
+	}
+	if comparisonOf(dialect).IdentityOptionsOracle {
+		applyOracleIdentityOptions(colDiff, genCol, dbCol)
+		return
+	}
 	if comparisonOf(dialect).IdentitySequenceOptions && genCol.IdentityGeneration != "" && dbCol.IdentityGeneration != "" {
 		held, heldErr := pgidentity.Parse(dbCol.RawType(), dbCol.IdentityOptions, dbCol.IdentityStart, dbCol.IdentityIncrement)
-		desired, desiredErr := pgidentity.Parse(genCol.Type, genCol.IdentityOptions, genCol.IdentityStart, genCol.IdentityIncrement)
+		// The bounds a sequence takes by default are its column's, and a column
+		// whose type stays is of the type it holds: CockroachDB keeps an INT as
+		// INT8.
+		columnType := genCol.Type
+		if _, changes := colDiff.Changes["type"]; !changes {
+			columnType = dbCol.RawType()
+		}
+		desired, desiredErr := pgidentity.Parse(columnType, genCol.IdentityOptions, genCol.IdentityStart, genCol.IdentityIncrement)
+		desired = desired.Over(held)
+		floor := comparisonOf(dialect).IdentityCacheFloor
 		switch {
 		case heldErr != nil || desiredErr != nil:
 			if dbCol.IdentityOptions != genCol.IdentityOptions {
 				colDiff.Changes["identity_options"] = difftypes.ChangeText(cmp.Or(dbCol.IdentityOptions, held.String()), genCol.IdentityOptions)
 			}
-		case held != desired:
+		case held.CachingAtLeast(floor) != desired.CachingAtLeast(floor):
 			colDiff.Changes["identity_options"] = difftypes.ChangeText(held.String(), desired.String())
 		}
 	}

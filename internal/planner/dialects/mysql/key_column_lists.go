@@ -62,7 +62,8 @@ func (p *Planner) keyHolderDrops(
 	}
 	var drops []ast.Node
 	for _, add := range diff.ConstraintsAdded {
-		if !isKeyType(add.Type) {
+		// A key the plan renames in place is the key that holds the list.
+		if !isKeyType(add.Type) || add.RenamedFrom != "" {
 			continue
 		}
 		observation := holders.observed(add.TableName)

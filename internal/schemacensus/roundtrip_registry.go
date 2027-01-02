@@ -304,14 +304,6 @@ var roundTripGaps = []Unreached{
 	},
 	{Field: "schemamodel.EmbeddedField.Type", Dialects: []string{"sqlite"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Field.GeneratedExpression", Dialects: []string{"oracle"}, Directions: nil, Reason: gapComparison},
-	{Field: "schemamodel.Field.IdentityIncrement", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
-	{
-		Field:      "schemamodel.Field.IdentityOptions",
-		Dialects:   []string{"cockroachdb", "oracle", "yugabytedb"},
-		Directions: nil,
-		Reason:     gapComparison,
-	},
-	{Field: "schemamodel.Field.IdentityStart", Dialects: []string{"sqlserver"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Field.TypeIsDeclaredText", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Field.TypeRawSQL", Dialects: []string{"clickhouse"}, Directions: nil, Reason: gapToCatalog},
 	{Field: "schemamodel.Function.Dialects", Dialects: []string{"clickhouse", "sqlite"}, Directions: nil, Reason: gapToCatalog},
@@ -326,12 +318,6 @@ var roundTripGaps = []Unreached{
 		Field:      "schemamodel.Grant.Dialects",
 		Dialects:   []string{"cockroachdb", "yugabytedb"},
 		Directions: []Direction{ToCatalog},
-		Reason:     gapComparison,
-	},
-	{
-		Field:      "schemamodel.IndexPart.Expr",
-		Dialects:   []string{"sqlserver"},
-		Directions: nil,
 		Reason:     gapComparison,
 	},
 	{
@@ -366,12 +352,6 @@ var roundTripGaps = []Unreached{
 	{Field: "schemamodel.Table.Overrides", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Table.PrimaryKeyFacets", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
 	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Directions: nil, Reason: gapComparison},
-	{
-		Field:      "schemamodel.Table.PrimaryKeyName",
-		Dialects:   []string{"oracle", "yugabytedb"},
-		Directions: nil,
-		Reason:     gapToCatalog,
-	},
 	{
 		Field:      "schemamodel.Table.PrimaryKeyName",
 		Dialects:   []string{"sqlite"},

@@ -454,6 +454,7 @@ func (p *Planner) modifyExistingColumns(
 			Changed:    columnchange.Properties(colDiff),
 			HasChanged: true,
 		}
+		changeIdentityOptions(modify, colDiff)
 		if p.targetDialect() == platform.SQLServer {
 			result = append(result, sqlServerColumnChange(tableDiff.TableName, modify)...)
 			result = append(result, sqlServerDefaultRename(tableDiff.TableName, modify, colDiff.Changes["default_name"])...)
@@ -630,6 +631,21 @@ func (p *Planner) validateColumnModification(tableName string, colDiff difftypes
 			Message: fmt.Sprintf(
 				"SQL Server cannot add IDENTITY to an existing column or remove it from one: %s.%s changes identity %s; "+
 					"create the column as a new column, or the table again, with the identity it should have",
+				tableName, colDiff.ColumnName, change,
+			),
+		}
+	}
+	// Measured on SQL Server 2025: no clause of ALTER COLUMN names a seed or an
+	// increment, and DBCC CHECKIDENT moves the counter and leaves both as they
+	// are in sys.identity_columns.
+	if change, ok := colDiff.Changes["identity_options"]; ok {
+		return &ptaherr.CapabilityError{
+			Dialect: p.targetDialect(),
+			Feature: "column modification",
+			Err:     ptaherr.ErrUnsupportedFeature,
+			Message: fmt.Sprintf(
+				"SQL Server keeps the seed and the increment an identity column was created with: %s.%s changes %s; "+
+					"declare the ones the column holds, or create the column as a new column with the others",
 				tableName, colDiff.ColumnName, change,
 			),
 		}
@@ -2695,7 +2711,7 @@ func (p *Planner) prepareMigrationDiff(diff *difftypes.SchemaDiff) (*difftypes.S
 	if diff != nil && p.isMySQLFamily() {
 		diff = counterPrimaryKeyChanges(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	}
-	if diff != nil && p.targetDialect() == platform.SQLServer {
+	if diff != nil && renamesKeysInOneNamespace.Get(p.targetDialect()) {
 		ordered, err := constraintscope.OrderPrimaryKeyRenames(diff.ConstraintsAdded, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 		if err != nil {
 			return nil, keyrelease.Releases{}, err
@@ -2993,6 +3009,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	leftovers := p.replacementLeftovers(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))
 	leftovers = append(leftovers, p.primaryKeyRemovalsBeforeAdditions(diff, diff.EffectiveIdentifierSemantics(p.targetDialect()))...)
 	leftovers = appendNewRemovals(leftovers, p.keyRemovalsBeforeForeignKeys(diff, diff.EffectiveIdentifierSemantics(p.targetDialect())))
+	leftovers = appendNewRemovals(leftovers, p.removalsFreeingKeyNames(diff, diff.EffectiveIdentifierSemantics(p.targetDialect())))
 	// 5.4. A key the plan adds over the column list another key holds goes
 	// after that key, on a server that holds one key per list. A primary key
 	// both answer is dropped here once: addNewConstraints skips a leftover
@@ -3661,6 +3678,13 @@ func (p *Planner) replacesCounterKeyInPlace(
 // through platform.Lookup costs more than the step.
 var foreignKeyNamings = descriptortable.New(func(described descriptor.Dialect) descriptor.ForeignKeyNaming {
 	return described.ForeignKeyNaming
+})
+
+// renamesKeysInOneNamespace holds whether a dialect renames a primary key in
+// place while a constraint's name is taken in its whole schema, so one rename of a
+// plan may have to free a name before another takes it.
+var renamesKeysInOneNamespace = descriptortable.New(func(described descriptor.Dialect) bool {
+	return described.Comparison.PrimaryKeyRenames && described.CheckNames.Scope == descriptor.CheckNameScopeSchema
 })
 
 // primaryKeyNames holds each descriptor's Comparison.PrimaryKeyName: the name
