@@ -192,6 +192,18 @@ func TestPlan_Aggregates(t *testing.T) {
 			down:     []string{`DROP AGGREGATE "sumsq"(x float8)`, grantSum},
 		},
 		{
+			name: "created again beside a view that leaves and the views and functions over it",
+			held: "CREATE ROLE r;" + aggregateTable + aggregateState + aggregateSum + aggregateView + aggregateHolder +
+				"CREATE VIEW w AS SELECT s FROM v;\nGRANT SELECT ON v TO r;",
+			declared: "CREATE ROLE r;" + aggregateTable + aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8, INITCOND = '0', FINALFUNC = abs);\n" +
+				"CREATE VIEW n AS SELECT sumsq(x) AS s FROM t;",
+			up: []string{`REVOKE SELECT ON TABLE "v" FROM "r"`, `DROP VIEW IF EXISTS "w" CASCADE`, `DROP VIEW IF EXISTS "v" CASCADE`, `DROP FUNCTION IF EXISTS "a_total"`,
+				`DROP AGGREGATE "sumsq"(x float8)`, `CREATE AGGREGATE "sumsq"(x float8) (`, `CREATE VIEW "n" AS`, grantSum},
+			down: []string{`DROP VIEW IF EXISTS "n" CASCADE`, recreateSum,
+				`CREATE FUNCTION "a_total"() RETURNS float8 LANGUAGE sql VOLATILE BEGIN ATOMIC SELECT sumsq(x) FROM t; END`, createView, `CREATE VIEW "w" AS`,
+				grantSum, `GRANT SELECT ON TABLE "v" TO "r"`},
+		},
+		{
 			name: "an argument name the document leaves out", held: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8);",
 			declared: aggregateState + "CREATE AGGREGATE sumsq(float8) (SFUNC = sf, STYPE = float8);",
 		},

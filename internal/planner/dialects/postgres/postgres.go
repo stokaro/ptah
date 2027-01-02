@@ -1735,6 +1735,7 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
 	nodes = releasePartitionBounds(nodes, diff, semantics)
 	requirePartitionForeignKeyValidation(nodes, diff, semantics)
+	nodes = p.readersAheadOfRecreatedAggregates(nodes, diff, semantics)
 	nodes, err = releaseNamespaceNames(nodes, diff, p.targetDialect(), semantics)
 	if err != nil {
 		return nil, err

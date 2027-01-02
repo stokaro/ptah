@@ -1874,8 +1874,9 @@ aggregate whose result type,
 direct arguments or argument names change. Ptah drops such an aggregate and
 creates it again, with its comment and the privileges it had, and does the same
 for another final function, whose result type only the server knows. The role
-that runs the plan then owns the aggregate. When a view uses the aggregate, the
-server refuses the drop and the plan stops.
+that runs the plan then owns the aggregate. A view or a function that calls the
+aggregate and leaves in the same plan is dropped first. When a view that stays
+uses the aggregate, the server refuses the drop and the plan stops.
 
 PostgreSQL drops no function that an aggregate calls. So Ptah keeps such a
 function when the schema leaves it out, and the plan names it:

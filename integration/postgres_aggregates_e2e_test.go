@@ -233,6 +233,10 @@ func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
 		{name: "dropped with its caller", held: table + total + holder, declared: table, up: make([]string, 0), down: []string{"a_total f ", "total a double precision"}},
 		{name: "an argument gains a name, which the server takes away from no argument", held: table + total + reader, declared: table + "CREATE AGGREGATE total(x float8) (SFUNC = float8pl, STYPE = float8);\n" + reader,
 			up: []string{"total a x double precision"}, down: []string{"total a x double precision"}},
+		{name: "created again beside a view that leaves and a new one", held: table + total + reader,
+			declared: table + "CREATE AGGREGATE total(float8) (SFUNC = float8pl, STYPE = float8, FINALFUNC = abs);\n" +
+				"CREATE VIEW other_sums AS SELECT total(x) AS s FROM readings;\n",
+			up: []string{"total a double precision"}, down: []string{"total a double precision"}},
 		{name: "a function takes its place", held: table + total, declared: table + "CREATE FUNCTION total(float8) RETURNS float8 LANGUAGE sql AS 'SELECT $1';\n",
 			up: []string{"total f double precision"}, down: []string{"total a double precision"}},
 	} {
