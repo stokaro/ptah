@@ -97,6 +97,41 @@ func TestCompatScriptPush_HappyPath(t *testing.T) {
 	}
 }
 
+// A push writes the backups of the repo block too, and a job that cannot reach
+// the repository reads the scripts from one.
+func TestCompatScriptPush_WritesTheBackups(t *testing.T) {
+	c := qt.New(t)
+	registry := scriptRegistry(c)
+	mirror := ociregistrytest.Start(c, "mirror/monitors")
+	project := func(url string) string {
+		return `env "p" {
+  url = "sqlite://m.db"
+  script {
+    src = "file://scripts"
+    repo {
+      name   = "monitors"
+      url    = "oci://` + url + `/acme"
+      backup = ["oci://` + mirror.Host() + `/mirror"]
+    }
+  }
+}
+`
+	}
+	c.Assert(os.WriteFile("atlas.hcl", []byte(project(registry.Host())), 0o600), qt.IsNil)
+
+	pushed := runTree(atlas.NewCompatCommand("atlas"), "script", "push", "--env", "p")
+	c.Assert(os.WriteFile("atlas.hcl", []byte(project("127.0.0.1:1")), 0o600), qt.IsNil)
+	ran := runTree(atlas.NewCompatCommand("atlas"), "script", "query", "--env", "p", "--file", "atlas://monitors", "--run", "^answer$", "--quiet")
+
+	c.Assert(pushed.code, qt.Equals, 0, qt.Commentf("%s", pushed.stderr))
+	digest, _ := registry.Written("latest")
+	mirrored, stored := mirror.Written("latest")
+	c.Assert(stored, qt.IsTrue)
+	c.Assert(mirrored, qt.Equals, digest)
+	c.Assert(ran.code, qt.Equals, 0, qt.Commentf("%s", ran.stderr))
+	c.Assert(ran.stdout, qt.Equals, "answer\n42\n")
+}
+
 // script.src may name the published scripts, so that a job needs --env alone.
 func TestCompatScriptSourceInTheRegistry_HappyPath(t *testing.T) {
 	c := qt.New(t)

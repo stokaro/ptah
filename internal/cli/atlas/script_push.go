@@ -135,7 +135,11 @@ script.src of the selected env does. The repository is the argument, or the name
 of the env's script.repo block. Its url says where the repository is kept: an
 oci:// or ecr:// registry, or an s3://, gs:// or azureblob:// bucket. Without a
 url it is beneath the PTAH_ATLAS_REGISTRY namespace. A published file keeps its
-base name.`,
+base name.
+
+The files are published as they are written, with every literal and every default
+of a variable in them, so everybody who reads the repository reads those. Give a
+secret as an input of the run, with --var.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := runAtlasScriptPush(cmd, args, options, files); err != nil {
 				return failAtlasCommand(cmd, err)

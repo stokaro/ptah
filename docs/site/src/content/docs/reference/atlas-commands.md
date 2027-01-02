@@ -180,7 +180,9 @@ env "prod" {
 
 Without a `url`, the repository is beneath `PTAH_ATLAS_REGISTRY`. A push writes the
 tag in its argument, such as `db-monitors:v2`, or `latest`. A published file keeps
-its base name, so two files with one base name are refused. `--file` and
+its base name, so two files with one base name are refused. It is published as it is
+written, with its literals and the defaults of its variables, so give a secret to the run
+with `--var` and not to the file. `--file` and
 `script.src` also accept an `oci://`, `ecr://`, `s3://`, `gs://` or `azureblob://`
 reference, and refuse an artifact that holds a migration directory or a desired
 schema.
