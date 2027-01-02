@@ -109,6 +109,22 @@ func TestPlanDynamicRollback_MetadataTables(t *testing.T) {
 	}
 }
 
+// TestPlanDynamicRollback_CompanionsOfARevisionTable names the revision table
+// alone: the log and the record of repeatable migrations beside it stay too.
+func TestPlanDynamicRollback_CompanionsOfARevisionTable(t *testing.T) {
+	c := qt.New(t)
+	opts := dynamicRollbackOptions(c, "", []string{"external_audit"})
+	_, err := opts.TargetConnection.ExecContext(c.Context(), "CREATE TABLE app_revisions (id INTEGER); "+
+		"CREATE TABLE app_revisions_log (id INTEGER); CREATE TABLE app_revisions_repeatable (id INTEGER);")
+	c.Assert(err, qt.IsNil)
+	opts.MetadataTables = []string{"app_revisions"}
+
+	plan, err := shadow.PlanDynamicRollback(c.Context(), opts)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(plan.Statements, qt.DeepEquals, []string{`DROP TABLE "posts"`})
+}
+
 // TestPlanDynamicRollbackExclude_FailurePath refuses a malformed selector
 // before the dev database is opened: the dev URL names a file in a directory
 // that does not exist, so a run that reached it would fail to connect instead.

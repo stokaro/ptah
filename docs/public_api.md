@@ -431,7 +431,8 @@ it imports no concrete feature model.
 Every goschema entry point takes the set first. The zero set is refused with
 `ErrUnselected`, and `None` reads the frontend's own directives only. A parse
 that does not select an owner ignores the owner's directives, as it ignores a
-directive it does not know. It refuses the owner's attributes and
+directive it does not know. An exhaustive set, which a runtime uses, refuses both.
+The parse refuses the owner's attributes and
 not-described kinds as unknown, and it does not enroll the owner's models in
 coverage, so they stay unknown rather than absent.
 
@@ -1163,7 +1164,8 @@ of the owner's package, such as `pgextension.Owner`. A selected owner comes whol
 its source readers, its codecs and its services on every target it serves. Most
 readers live in internal packages, so a provider put together by hand from the
 exported parts of a bundled owner can lack one; its Go directives are then
-ignored without a message, as those of an owner that is not selected are. Every
+refused as unknown, as those of an owner that is not selected are. Only a directive
+the frontend knows by name itself, such as `extension`, is passed over. Every
 built-in target is registered, with the services of its own engine. An unknown
 identity is refused with `engine.ErrInvalidRegistration`, and the error lists the
 bundled ones. In a `feature/` package, `Codecs` returns every codec the owner

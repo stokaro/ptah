@@ -17,7 +17,7 @@ Relates to: [ADR 0023](0023-engine-knowledge-moves-with-the-provider.md),
 The migrator takes what an engine adds from `migratorext.Services`, found by
 dialect name through `internal/migratorext/builtin.Lookup`. A dialect no
 built-in package serves gets the zero value: a statement-by-statement split
-(`sqlutil.SplitStatementsForDialect`), timeouts as session settings, and the
+(`sqlutil.SplitStatementsWithoutCommentsForDialect`), timeouts as session settings, and the
 shared check rules (`internal/migratorext/migratorext.go`). YDB alone sets
 `Units`, `QueryDeadlines` and `ReadProof` (`internal/migratorext/ydb/ydb.go`).
 The other packages there give catalog queries, timeout spellings, owner

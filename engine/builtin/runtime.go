@@ -80,7 +80,8 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 // An owner is named by its identity, the Owner constant of its package. It comes
 // whole: its source readers, its codecs and every service, on each target it
 // serves. An owner that is left out is absent the same way, so the runtime
-// ignores its Go directives and refuses its models. The targets are always
+// refuses its models and its Go directives, but passes over a directive that the
+// frontend knows by name itself, such as extension. The targets are always
 // registered, each with the services of its own engine, as [New] registers them,
 // and naming the owner of one, such as sqlitetable.Owner, adds nothing.
 //

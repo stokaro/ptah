@@ -30,8 +30,10 @@ import (
 // BaselineVerifyOptions configures shadow verification before metadata
 // baselining.
 type BaselineVerifyOptions struct {
-	// MetadataTables lists the target revision table and its companions.
-	// An empty slice excludes only the reader's built-in bookkeeping names.
+	// MetadataTables names the target's own revision table. The tables the
+	// migrator keeps beside it, its operation log, its record of repeatable
+	// migrations and the migration tags, are left out with it. An empty slice
+	// excludes only the reader's built-in bookkeeping names.
 	MetadataTables []string
 
 	// Runtime selects feature services and codecs for verification. It is required.
@@ -188,7 +190,7 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	if err != nil {
 		return baselineError("re-introspect", "re_introspect_error", "read shadow schema", err)
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, opts.MetadataTables, opts.TargetConnection.Info())
+	targetSchema = revisiontable.WithoutOn(targetSchema, revisiontable.WithCompanions(opts.MetadataTables), opts.TargetConnection.Info())
 	shadowSchema = schemacompare.RebindDatabase(shadowSchema, shadowConn.Info(), opts.TargetConnection.Info())
 	desired, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, shadowSchema, opts.TargetConnection.Info().Dialect, opts.Runtime)
 	if err != nil {
