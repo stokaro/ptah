@@ -134,6 +134,40 @@ func TestInferenceStatusReportsATrailItCannotReadE2E(t *testing.T) {
 	c.Assert(document.EventsError, qt.Contains, `relation "ptah_embedding_event" does not exist`)
 }
 
+// TestInferenceAProvidersRefusalKeepsNoRowTextE2E stops a backfill at an endpoint
+// that quotes the row it refuses. The reason is stored on the run and in its trail,
+// and the row is not.
+func TestInferenceAProvidersRefusalKeepsNoRowTextE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, dbName := freshSnapshotDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_audit_refusal")
+	seedCLIArticles(c, ctx, db)
+	_, err := db.ExecContext(ctx, `UPDATE articles SET body = 'Discharge letter for Jane Doe, "acute" appendicitis'`)
+	c.Assert(err, qt.IsNil)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Input []string `json:"input"`
+		}
+		c.Check(json.NewDecoder(r.Body).Decode(&request), qt.IsNil)
+		w.WriteHeader(http.StatusBadRequest)
+		c.Check(json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": "moderation stopped " + request.Input[0]}}), qt.IsNil)
+	}))
+	defer endpoint.Close()
+	address := []string{"--spec", writeCLISpec(c, endpoint.URL), "--db-url", dbName, "--run-id", cliRunID}
+	runInference(c, ctx, append([]string{"prepare"}, address...)...)
+
+	output, err := runInferenceExpectingFailure(c, ctx, append([]string{"backfill"}, address...)...)
+
+	c.Assert(err, qt.ErrorMatches, `.* answered 400: moderation stopped \[input\]`)
+	c.Assert(output, qt.Not(qt.Contains), "Jane")
+	var onRun, inTrail string
+	c.Assert(db.QueryRowContext(ctx, `SELECT r.failure_detail, e.detail FROM ptah_embedding_run r
+		JOIN ptah_embedding_event e ON e.run_id = r.id AND e.kind = 'failed'`).Scan(&onRun, &inTrail), qt.IsNil)
+	c.Assert(onRun, qt.Matches, `.* answered 400: moderation stopped \[input\]`)
+	c.Assert(inTrail, qt.Equals, onRun)
+}
+
 // TestInferenceARetirementNamesItsApproverE2E destroys a generation that was never
 // active. The trail of its run names the person who approved that, as it does for a
 // cutover.
