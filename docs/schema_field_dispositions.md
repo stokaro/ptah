@@ -164,7 +164,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-100 exemptions, each with the reason it is right.
+99 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -234,7 +234,6 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyServerNamed` | `sqlserver` | both | it says the server chose the primary key's name, so a render writes the key unnamed; a key the declaration leaves unnamed takes the live key's name, whichever name either side carries |
 | `schemamodel.Sequence.CachePerSession` | `cockroachdb` | both | no declaration names a sequence cache's scope, so the comparison keeps the scope the database holds and plans nothing for the scope alone: a declared cache=10 over a CockroachDB sequence created with PER SESSION CACHE 10 is in sync |
 | `pgpolicy.RoleSelector.Keyword` | `cockroachdb`, `postgres`, `yugabytedb` | both | a role keyword such as CURRENT_USER has no observation until a server resolves it, and the conversion refuses it; a connected comparison reads the server's resolution from pgpolicy.NormalizedPolicy.Roles |
-| `chcollection.Item.Variable` | `clickhouse` | both | a server holds the value and not the variable it came from, and the value itself is compared only where the declaration states it |
 | `pgaggregate.Definition.Arguments` | `postgres`, `yugabytedb` | both | the types of the list are the aggregate's identity, which a change of the value alone leaves as it is, and a name one side leaves out is not compared; postgres_test.TestPlan_Aggregates plans a changed argument name |
 | `pgtype.DomainCheck.Expression` | `postgres`, `yugabytedb` | both | an offline comparison leaves the text of a domain's CHECK and DEFAULT uncompared where the other side has one, and compares it only once a server has normalized it |
 | `pgtype.DesiredRange.Cleared` | any | both | a cleared range attribute converts to the empty attribute an absent one converts to, so it differs only from a current range that holds the attribute; pgtypeprovider.TestCompareTypes_FindsChanges measures that |
