@@ -17,6 +17,10 @@
 // document alone. FIXTURE_HISTORY_RESERVATION=models reserves the revision
 // storage on the engine's observed models as well as on tables, as the YDB
 // provider reserves its storage on each of its native kinds.
+// FIXTURE_SERVER_SCAN=supported declares a server whose vulnerabilities a scan
+// can assess, with the version FIXTURE_SERVER_VERSION names and the reviewed
+// snapshot in the file FIXTURE_ADVISORY_SNAPSHOT names, when they are set, and
+// FIXTURE_SERVER_SCAN=not-applicable declares an engine without a server.
 package main
 
 import (
@@ -85,6 +89,11 @@ func main() {
 			{Line: "2.0", Support: protocol.ReleaseLine_BEST_EFFORT, Unprobed: "the fixture links 3.0"},
 		}
 	}
+	if err := declareServerScan(description, os.Getenv("FIXTURE_SERVER_SCAN"), os.Getenv("FIXTURE_ADVISORY_SNAPSHOT")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	owner.ServerVersion = os.Getenv("FIXTURE_SERVER_VERSION")
 	err := runtime.Serve(runtime.Server{
 		Description: description, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner, Transactions: owner, History: owner, Locks: owner,
 		SQLAnalyzer: owner, ValueNormalizer: owner, SourceDecoder: owner, ValueConverter: owner,
@@ -94,4 +103,29 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// declareServerScan states what a vulnerability scan of the engine can do: scan
+// is supported, not-applicable or empty, and snapshot names a file with the
+// provider's reviewed advisories, or is empty for none.
+func declareServerScan(description *protocol.Description, scan, snapshot string) error {
+	features := map[string]string{"supported": provider.VulnerabilityScanFeature, "not-applicable": provider.VulnerabilityScanNotApplicableFeature}
+	feature, listed := features[scan]
+	if !listed {
+		return nil
+	}
+	engine := description.Engines[0]
+	description.SemanticIdentity += "-scan-" + scan
+	description.Features, engine.Features = append(description.Features, feature), append(engine.Features, feature)
+	if snapshot == "" {
+		return nil
+	}
+	data, err := os.ReadFile(snapshot) // #nosec G304 G703 -- the host test names this snapshot in its private directory
+	if err != nil {
+		return err
+	}
+	description.Features = append(description.Features, provider.SecurityAdvisorySnapshotFeature)
+	engine.Features = append(engine.Features, provider.SecurityAdvisorySnapshotFeature)
+	engine.AdvisorySnapshotJson = data
+	return nil
 }

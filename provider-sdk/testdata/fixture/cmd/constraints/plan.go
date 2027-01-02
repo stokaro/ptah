@@ -130,7 +130,7 @@ func (o *owner) planTable(request *protocol.PlanFeaturesRequest, table *protocol
 			return nil, nil, fmt.Sprintf("the constraints fixture plans no change of table %s but its columns, constraints and indexes", declared.GetName())
 		}
 	}
-	changed := changedConstraint(wanted, held)
+	changed := o.changedElement(declared, held, wanted)
 	if len(common) != 0 {
 		if changed != "" {
 			return nil, nil, fmt.Sprintf("the constraints fixture cannot combine index %s with a change to constraint %s on table %s", indexName(common[0]), changed, declared.GetName())
@@ -302,7 +302,17 @@ func createIndex(table string, index *protocol.DeclaredIndex) string {
 	if strings.TrimSpace(index.GetCondition()) != "" {
 		predicate = " WHERE " + predicateSpelling(index.GetCondition())
 	}
-	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s)%s;", unique, quote(index.GetName()), quote(table), strings.Join(keys, ", "), predicate)
+	return fmt.Sprintf("CREATE %sINDEX %s ON %s (%s)%s%s;", unique, quote(index.GetName()), quote(table), strings.Join(keys, ", "),
+		writeStorageParameters(index.GetStorageParameters()), predicate)
+}
+
+// changedElement names the first constraint that differs, or the primary key
+// where the program changes one.
+func (o *owner) changedElement(declared *protocol.DeclaredTable, held *protocol.ObservedTable, wanted []constraint) string {
+	if o.keys && !slices.Equal(declaredKey(declared), heldKey(held)) {
+		return "PRIMARY KEY"
+	}
+	return changedConstraint(wanted, held)
 }
 
 // changedConstraint names the first difference that makes an in-place
@@ -315,11 +325,48 @@ func changedConstraint(wanted []constraint, held *protocol.ObservedTable) string
 		}
 	}
 	for _, observed := range held.GetConstraints() {
+		if observed.GetType() == "PRIMARY KEY" {
+			continue // heldKey compares it.
+		}
 		if !slices.ContainsFunc(wanted, func(value constraint) bool { return value.name == observed.GetName() }) {
 			return observed.GetName()
 		}
 	}
 	return ""
+}
+
+// declaredKey is the key a declaration states, in key order.
+func declaredKey(declared *protocol.DeclaredTable) []string {
+	if key := declared.GetPrimaryKey(); len(key) != 0 {
+		return key
+	}
+	var key []string
+	for _, column := range declared.GetColumns() {
+		if column.GetPrimary() {
+			key = append(key, column.GetName())
+		}
+	}
+	return key
+}
+
+// heldKey is the key the host says the table holds, in key order, which the
+// request carries as a constraint of the table.
+func heldKey(held *protocol.ObservedTable) []string {
+	for _, observed := range held.GetConstraints() {
+		if observed.GetType() == "PRIMARY KEY" {
+			return observed.GetColumnNames()
+		}
+	}
+	return nil
+}
+
+// primaryKeyElement is the table element of a key of several columns.
+func primaryKeyElement(columns []string) string {
+	quoted := make([]string, len(columns))
+	for i, column := range columns {
+		quoted[i] = quote(column)
+	}
+	return "PRIMARY KEY (" + strings.Join(quoted, ", ") + ")"
 }
 
 // constraint is a foreign key, CHECK or UNIQUE as the fixture writes it.
@@ -451,16 +498,20 @@ func declaredConstraints(declared *protocol.DeclaredTable) ([]constraint, error)
 // the constraints wanted under the quoted name.
 func createStatement(name string, declared *protocol.DeclaredTable, wanted []constraint) string {
 	var elements []string
+	key := declaredKey(declared)
 	for _, column := range declared.GetColumns() {
-		primary := column.GetPrimary() || slices.Contains(declared.GetPrimaryKey(), column.GetName())
+		primary := slices.Contains(key, column.GetName())
 		element := quote(column.GetName()) + " " + columnType(column.GetType())
 		if !column.GetNullable() || primary {
 			element += " NOT NULL"
 		}
-		if primary {
+		if primary && len(key) == 1 {
 			element += " PRIMARY KEY"
 		}
 		elements = append(elements, element)
+	}
+	if len(key) > 1 {
+		elements = append(elements, primaryKeyElement(key))
 	}
 	for _, value := range wanted {
 		elements = append(elements, value.text())
@@ -486,7 +537,8 @@ func rebuildStatements(declared *protocol.DeclaredTable, held *protocol.Observed
 	}
 	statements = append(statements, "DROP TABLE "+quote(name)+";", fmt.Sprintf("ALTER TABLE %s RENAME TO %s;", quote(scratch), quote(name)))
 	for _, index := range held.GetIndexes() {
-		statements = append(statements, createIndex(name, &protocol.DeclaredIndex{Name: index.GetName(), Unique: index.GetUnique(), Parts: index.GetParts(), Condition: index.GetCondition()}))
+		statements = append(statements, createIndex(name, &protocol.DeclaredIndex{Name: index.GetName(), Unique: index.GetUnique(), Parts: index.GetParts(), Condition: index.GetCondition(),
+			StorageParameters: index.GetStorageParameters()}))
 	}
 	return statements
 }

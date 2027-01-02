@@ -51,6 +51,9 @@ type owner struct {
 	rebuilds   bool
 	inputMode  string
 	inputCalls atomic.Int64
+	// contextModel is the observed model of the object a filtered read carries
+	// as its planning context, in the mode that carries one.
+	contextModel *protocol.ValueModel
 }
 
 //nolint:gocognit,gocyclo // Each test mode pairs a capability declaration with the handler that exercises it.
@@ -224,6 +227,7 @@ func main() {
 	}
 	if mode == "object-context" {
 		configureObjectContext(d)
+		p.contextModel = configureContextInputs(d)
 	}
 	if p.comments {
 		server.CommonObjects = p

@@ -4,7 +4,10 @@
 // which it reads as the table's retention: `TTL <n> SECONDS` or
 // `TTL <n> MINUTES`. Any other clause that opens with TTL is refused, with a
 // reason that quotes nothing of the clause, which errors.reasons carries to
-// the host.
+// the host. With FIXTURE_STATEMENT_CLAIMS=true it claims, in place of the
+// clause, the declaration `CREATE RETENTION <name> <n> SECONDS`, in the same
+// units, as a retention object of that name (contract 26.2): a model is stated
+// by one kind of claim.
 package main
 
 import (
@@ -54,26 +57,34 @@ func claim() *protocol.SQLTableClause {
 func description() *protocol.Description {
 	description := backend.Description()
 	description.SemanticIdentity += "-table-clauses"
-	description.Features = append(description.Features, provider.SQLTableClausesFeature, provider.ErrorReasonsFeature)
 	engine := description.GetEngines()[0]
-	engine.Features = append(engine.Features, provider.SQLTableClausesFeature)
+	claims := provider.SQLTableClausesFeature
+	engine.SqlSchema = &protocol.SQLSchemaDeclaration{Mode: protocol.SQLSchemaDeclaration_FRAGMENTS, TableClauses: []*protocol.SQLTableClause{claim()}}
+	if os.Getenv("FIXTURE_STATEMENT_CLAIMS") == "true" {
+		description.SemanticIdentity += "-statements"
+		claims = provider.SQLStatementsFeature
+		engine.SqlSchema.TableClauses = nil
+		engine.SqlSchema.Statements = []*protocol.SQLStatementClaim{{Words: []string{"CREATE", "RETENTION"}, Selector: "create-retention", Models: []string{retentionKind}}}
+	}
+	description.Features = append(description.Features, claims, provider.ErrorReasonsFeature)
+	engine.Features = append(engine.Features, claims)
 	for _, model := range engine.GetValueModels() {
 		if model.GetKind() == retentionKind && model.GetRepresentation() == protocol.ValueInput_DESIRED {
 			model.SourceFormats = append(model.SourceFormats, protocol.SourceDocument_SQL)
 		}
 	}
-	engine.SqlSchema = &protocol.SQLSchemaDeclaration{Mode: protocol.SQLSchemaDeclaration_FRAGMENTS, TableClauses: []*protocol.SQLTableClause{claim()}}
 	return description
 }
 
 type clauses struct{ *backend.Provider }
 
-// DecodeSource reads each TTL clause into its table's retention, and leaves
-// every other fragment to the base fixture.
+// DecodeSource reads each TTL clause into its table's retention and each
+// CREATE RETENTION into a retention object, and leaves every other fragment to
+// the base fixture.
 func (p *clauses) DecodeSource(ctx context.Context, request *protocol.DecodeSourceRequest) (*protocol.DecodedSource, error) {
 	forwarded := proto.CloneOf(request)
 	for _, document := range forwarded.GetDocuments() {
-		document.Fragments = slices.DeleteFunc(document.Fragments, func(fragment *protocol.SourceFragment) bool { return fragment.GetSqlTableClause() != nil })
+		document.Fragments = slices.DeleteFunc(document.Fragments, claimed)
 	}
 	decoded, err := p.Provider.DecodeSource(ctx, forwarded)
 	if err != nil {
@@ -89,13 +100,18 @@ func (p *clauses) DecodeSource(ctx context.Context, request *protocol.DecodeSour
 	return decoded, nil
 }
 
+// claimed reports whether the program reads a fragment itself.
+func claimed(fragment *protocol.SourceFragment) bool {
+	return fragment.GetSqlTableClause() != nil || fragment.GetSqlStatement() != nil
+}
+
 // answer joins the base fixture's answer of a document's other fragments with
-// the retention each TTL clause declares.
+// the retention each claimed one declares.
 func (p *clauses) answer(ctx context.Context, document *protocol.SourceDocument, base *protocol.DecodedSourceDocument) (*protocol.DecodedSourceDocument, error) {
 	answered := &protocol.DecodedSourceDocument{Id: base.GetId(), Coverage: base.GetCoverage()}
 	results := base.GetFragments()
 	for _, fragment := range document.GetFragments() {
-		if fragment.GetSqlTableClause() == nil {
+		if !claimed(fragment) {
 			answered.Fragments, results = append(answered.Fragments, results[0]), results[1:]
 			continue
 		}
@@ -112,9 +128,19 @@ func (p *clauses) answer(ctx context.Context, document *protocol.SourceDocument,
 }
 
 // retention reads `TTL <n> SECONDS` or `TTL <n> MINUTES` into the retention
-// of the clause's table, in seconds.
+// of the clause's table, and `CREATE RETENTION <name> <n> SECONDS` or MINUTES
+// into the retention object of that name, in seconds.
 func (p *clauses) retention(ctx context.Context, document *protocol.SourceDocument, fragment *protocol.SourceFragment) (*protocol.SourceModelValue, error) {
-	words := strings.Fields(fragment.GetSql())
+	words := strings.Fields(strings.TrimSuffix(strings.TrimSpace(fragment.GetSql()), ";"))
+	placement := protocol.SourceModelValue_FACET
+	var owner *protocol.Reference
+	if fragment.GetSqlStatement() != nil {
+		if len(words) != 5 {
+			return nil, runtime.ErrorWithReason(codes.InvalidArgument, "a retention is CREATE RETENTION <name> <n> SECONDS or MINUTES")
+		}
+		placement, owner = protocol.SourceModelValue_NATIVE_OBJECT, &protocol.Reference{Engine: "fixture", Kind: retentionKind, Name: words[2]}
+		words = words[2:]
+	}
 	units := map[string]uint64{"SECONDS": 1, "MINUTES": 60}
 	refusal := runtime.ErrorWithReason(codes.InvalidArgument, "a TTL clause is TTL <n> SECONDS or TTL <n> MINUTES")
 	if len(words) != 3 {
@@ -125,9 +151,8 @@ func (p *clauses) retention(ctx context.Context, document *protocol.SourceDocume
 	if err != nil || !known || count == 0 {
 		return nil, refusal
 	}
-	var owner *protocol.Reference
 	for _, binding := range document.GetBindings() {
-		if binding.GetId() == fragment.GetBindingId() {
+		if owner == nil && binding.GetId() == fragment.GetBindingId() {
 			owner = proto.CloneOf(binding.GetObject())
 		}
 	}
@@ -139,7 +164,7 @@ func (p *clauses) retention(ctx context.Context, document *protocol.SourceDocume
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.SourceModelValue{Placement: protocol.SourceModelValue_FACET, Value: normalized.GetValues()[0],
+	return &protocol.SourceModelValue{Placement: placement, Value: normalized.GetValues()[0],
 		Source: &protocol.SourceTrace{DocumentId: document.GetId(), FragmentId: fragment.GetId(), Root: protocol.SourceTrace_CONTENT}}, nil
 }
 

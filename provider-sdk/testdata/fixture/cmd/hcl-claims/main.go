@@ -29,6 +29,13 @@
 //
 // With FIXTURE_REPORT_COUNTS=1 the engine reports the retention models with
 // the count metrics of retentionMetrics and the program counts their values.
+// With FIXTURE_REPORT_COUNTS=omissions its reports also name what an export
+// that leaves a retention out counts: the retained seconds (contract 25.36).
+//
+// With FIXTURE_READ_OBJECTS=1 a read also holds the retention objects of
+// readObjects, and the program writes each in Go annotations as a directive of
+// the document, which it does not read, at the place of readObjects
+// (contract 25.26).
 //
 // With FIXTURE_RETENTION_PREDECESSOR=1 the engine names retentionPredecessor
 // as an earlier identity of its desired retention model, so a document a
@@ -42,6 +49,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -109,9 +117,18 @@ func description() *protocol.Description {
 		engine.Features = append(engine.Features, provider.ReportCountsFeature)
 		for _, model := range engine.GetValueModels() {
 			if model.GetKind() == retentionKind {
-				engine.Reports = append(engine.Reports, &protocol.ModelReport{Kind: retentionKind, Representation: model.GetRepresentation(), Metrics: retentionMetrics()})
+				engine.Reports = append(engine.Reports, retentionReport(model.GetRepresentation()))
 			}
 		}
+		if omissionCountsEnabled() {
+			description.Features = append(description.Features, provider.OmissionCountsFeature)
+			engine.Features = append(engine.Features, provider.OmissionCountsFeature)
+		}
+	}
+	if objectsRead() {
+		description.Features = append(description.Features, provider.GoPlacementsFeature)
+		engine.Features = append(engine.Features, provider.GoPlacementsFeature)
+		engine.GoSourceDirectives = append(engine.GoSourceDirectives, objectDirective())
 	}
 	if os.Getenv("FIXTURE_RETENTION_PREDECESSOR") == "1" {
 		engine.ModelPredecessors = append(engine.ModelPredecessors, proto.CloneOf(retentionPredecessor))
@@ -233,12 +250,16 @@ func (p *hclClaims) retention(ctx context.Context, document *protocol.SourceDocu
 // EncodeSource writes each retention in HCL as the program reads it back: a
 // table's as a retention block in the table, an index's as its
 // retention_seconds attribute. A column's has no HCL spelling and is a loss.
-func (p *hclClaims) EncodeSource(_ context.Context, request *protocol.EncodeSourceRequest) (*protocol.EncodedSource, error) {
+func (p *hclClaims) EncodeSource(ctx context.Context, request *protocol.EncodeSourceRequest) (*protocol.EncodedSource, error) {
 	if err := requireReadRegions(request); err != nil {
 		return nil, err
 	}
 	if request.GetFormat() == protocol.SourceDocument_GO_ANNOTATIONS {
-		return encodeGo(request)
+		encoded, err := encodeGo(request)
+		if err == nil && slices.Contains(provider.HostFeatures(ctx), provider.GoPlacementsFeature) {
+			placeObjects(encoded)
+		}
+		return encoded, err
 	}
 	if request.GetFormat() != protocol.SourceDocument_HCL {
 		return nil, fmt.Errorf("the fixture writes HCL and Go annotations only")
@@ -283,7 +304,8 @@ func (p *hclClaims) EncodeSource(_ context.Context, request *protocol.EncodeSour
 // encodeGo writes each retention as a Go annotation the program reads back: a
 // table's with its own ptah:fixture:retention directive, a column's and an
 // index's as the seconds attribute of the frontend's field and index
-// directives. An INTEGER column is an int64 field.
+// directives. An INTEGER column is an int64 field. A retention object is a
+// directive of the document.
 func encodeGo(request *protocol.EncodeSourceRequest) (*protocol.EncodedSource, error) {
 	claims := make(map[string]*protocol.GoSourceDirective)
 	for _, claim := range description().GetEngines()[0].GetGoSourceDirectives() {
@@ -299,6 +321,10 @@ func encodeGo(request *protocol.EncodeSourceRequest) (*protocol.EncodedSource, e
 			return nil, err
 		}
 		owner := value.GetValue().GetValue().GetOwner()
+		if owner.GetKind() == retentionKind {
+			result.Fragments = append(result.Fragments, encodeObject(strconv.Itoa(len(result.Fragments)), value.GetValue().GetId(), owner.GetName(), seconds.Seconds))
+			continue
+		}
 		claim := claims[directives[owner.GetKind()]]
 		if claim == nil {
 			result.Losses = append(result.Losses, &protocol.EncodeLoss{ValueId: value.GetValue().GetId(), Message: "the retention of " + owner.GetKind() + " " +

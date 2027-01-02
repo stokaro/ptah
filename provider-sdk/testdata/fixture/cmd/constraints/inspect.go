@@ -32,7 +32,6 @@ func (o *owner) Inspect(ctx context.Context, request *protocol.InspectRequest) (
 		}
 	}
 	reads := o.negotiatedReads(ctx)
-	unique := slices.Contains(reads, provider.ObservedUniqueConstraintsFeature)
 	result := &protocol.Schema{Complete: true, Engine: "fixture", TargetFeatures: reads,
 		Coverage: &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED}}
 	err := o.WithSession(ctx, request.GetSessionId(), "", func(access backend.Access) error {
@@ -41,7 +40,7 @@ func (o *owner) Inspect(ctx context.Context, request *protocol.InspectRequest) (
 			return err
 		}
 		for _, stored := range tables {
-			table, err := inspectTable(ctx, access, stored, unique)
+			table, err := inspectTable(ctx, access, stored, reads)
 			if err != nil {
 				return err
 			}
@@ -99,7 +98,9 @@ func storedTables(ctx context.Context, db backend.Querier, kind, table string) (
 	return result, rows.Err()
 }
 
-func inspectTable(ctx context.Context, access backend.Access, table stored, unique bool) (*protocol.Table, error) {
+// inspectTable reads one table, with its UNIQUE constraints and its primary
+// key in key order where the features of the read carry them.
+func inspectTable(ctx context.Context, access backend.Access, table stored, reads []string) (*protocol.Table, error) {
 	identity := &protocol.Reference{Engine: "fixture", Database: access.Path, Kind: "table", Name: table.name, DisplayName: table.name}
 	normalized := proto.CloneOf(identity)
 	normalized.Name = backend.NormalizeCommonIdentifier(table.name)
@@ -109,7 +110,12 @@ func inspectTable(ctx context.Context, access backend.Access, table stored, uniq
 		return nil, err
 	}
 	result.Columns = columns
-	result.Constraints, err = tableConstraints(table, columns, unique)
+	if slices.Contains(reads, provider.ObservedPrimaryKeysFeature) {
+		if result.PrimaryKey, err = inspectPrimaryKey(ctx, access.Querier, table.name); err != nil {
+			return nil, err
+		}
+	}
+	result.Constraints, err = tableConstraints(table, columns, result.PrimaryKey, slices.Contains(reads, provider.ObservedUniqueConstraintsFeature))
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +132,28 @@ func inspectTable(ctx context.Context, access backend.Access, table stored, uniq
 	}
 	result.Indexes, err = inspectIndexes(ctx, access.Querier, table.name)
 	return result, err
+}
+
+// inspectPrimaryKey reads the members of a table's key in key order, and nil
+// for a table without one.
+func inspectPrimaryKey(ctx context.Context, db backend.Querier, table string) (*protocol.ObservedConstraint, error) {
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	key := &protocol.ObservedConstraint{TableName: table, Type: "PRIMARY KEY"}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		key.ColumnNames = append(key.ColumnNames, name)
+	}
+	if len(key.ColumnNames) == 0 {
+		return nil, rows.Err()
+	}
+	return key, rows.Err()
 }
 
 func inspectColumns(ctx context.Context, db backend.Querier, table string) ([]*protocol.Column, error) {
@@ -164,6 +192,9 @@ func inspectIndexes(ctx context.Context, db backend.Querier, table string) ([]*p
 	for _, index := range indexes {
 		observed := &protocol.ObservedIndex{Name: index.name, TableName: table, Unique: strings.HasPrefix(index.sql, "CREATE UNIQUE INDEX"),
 			Condition: indexPredicate(index.sql)}
+		if indexStorage() {
+			observed.StorageParameters = readStorageParameters(index.sql)
+		}
 		rows, err := db.QueryContext(ctx, "SELECT name, \"desc\" FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno", index.name)
 		if err != nil {
 			return nil, err
