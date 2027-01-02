@@ -58,11 +58,14 @@ func TestRun_KeepsTheObjectsItWrites(t *testing.T) {
 		{"a name as a string", []string{"DROP SETTINGS PROFILE 'b'"}, []string{"ptah.run/chprofile/profile b"}},
 		{"a comment about one", []string{"-- CREATE SETTINGS PROFILE a\nDROP TABLE a"}, make([]string, 0)},
 		{"the name in another statement", []string{"CREATE NAMED COLLECTION b AS host = 'h'; DROP TABLE a"}, []string{"ptah.run/chcollection/collection b"}},
+		{"a quoted name without a space before it", []string{"CREATE NAMED COLLECTION`a b`AS host = 'h'"}, []string{"ptah.run/chcollection/collection a b"}},
+		{"a name with a semicolon", []string{"DROP TABLE t; CREATE NAMED COLLECTION `a;b` AS host = 'x;y'"}, []string{"ptah.run/chcollection/collection a;b"}},
+		{"a name with escapes", []string{"CREATE NAMED COLLECTION `a\\t\\`b'` AS host = 'h'"}, []string{"ptah.run/chcollection/collection a\t`b'"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			held := server("a", "b", "a b")
+			held := server("a", "b", "a b", "a;b", "a\t`b'")
 			run := serverwide.Of("clickhouse", test.statements)
 
 			written, err := run.WithWrittenObjects(held, kinds())
@@ -73,7 +76,7 @@ func TestRun_KeepsTheObjectsItWrites(t *testing.T) {
 			c.Assert(refs(written), qt.DeepEquals, test.want)
 			c.Assert(refs(&catalog.Database{FeatureObjects: read}), qt.DeepEquals, test.want)
 			c.Assert(written.Tables, qt.HasLen, 1)
-			c.Assert(held.FeatureObjects.Len(), qt.Equals, 6)
+			c.Assert(held.FeatureObjects.Len(), qt.Equals, 10)
 		})
 	}
 }
