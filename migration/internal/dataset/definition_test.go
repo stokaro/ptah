@@ -265,6 +265,7 @@ func TestDefinition_ReadsADirectory(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(record.Skipped, qt.DeepEquals, []string{"nested/app.public.gone_away.csv"})
 	c.Assert(record.Tables, qt.HasLen, 1)
+	c.Assert(record.Tables[0].SkippedColumns, qt.DeepEquals, []string{"legacy"})
 	c.Assert(engine.columns["public.tenants"], qt.DeepEquals, []string{"id", "slug", "tier", "tags"})
 	c.Assert(engine.inserted["public.tenants"], qt.DeepEquals, [][]sql.NullString{
 		{{String: "1", Valid: true}, {Valid: true}, {String: "paid", Valid: true}, {}},

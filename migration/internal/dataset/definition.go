@@ -194,13 +194,18 @@ func identifier(name string) string {
 
 // fitted returns the source as a partial dataset loads it into shape: without the
 // columns the table does not have or computes itself, and with NULL for an empty
-// field the column's type does not hold.
+// field the column's type does not hold. A column the table does not have is also
+// how a misspelled one looks, so the source names it in skipped.
 func (t *sourceTable) fitted(shape Table) (*sourceTable, error) {
 	var keep []int
 	var columns []Column
+	var skipped []string
 	for index, name := range t.header {
 		at := slices.IndexFunc(shape.Columns, func(column Column) bool { return column.Name == name })
-		if at >= 0 && !shape.Columns[at].Computed {
+		switch {
+		case at < 0:
+			skipped = append(skipped, name)
+		case !shape.Columns[at].Computed:
 			keep = append(keep, index)
 			columns = append(columns, shape.Columns[at])
 		}
@@ -209,6 +214,7 @@ func (t *sourceTable) fitted(shape Table) (*sourceTable, error) {
 		return nil, refusef("%s holds no column of the table", t.spec.CSV)
 	}
 	fitted := *t
+	fitted.skipped = skipped
 	fitted.header = make([]string, 0, len(keep))
 	for _, column := range columns {
 		fitted.header = append(fitted.header, column.Name)

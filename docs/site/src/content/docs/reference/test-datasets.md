@@ -373,10 +373,13 @@ A `csv` dataset loads every `*.csv` file under `src`, a local directory relative
 to the test file. A file is named `<table>.csv`, `<schema>.<table>.csv` or
 `<database>.<schema>.<table>.csv`, and the database part is not used. `include` and
 `exclude` are patterns matched against `<table>` and `<schema>.<table>`. `\N` is
-`NULL`. An empty field is `NULL` too, except in a text, enum or JSON column. A
-column the table does not have, or computes, is left out. A file whose table the
-database does not have is skipped, and the step names it. The load is refused when
-no file has a table.
+`NULL`. An empty field is `NULL` too, except in a text, enum or JSON column.
+
+A directory can serve several versions of a schema, so Ptah leaves out what the
+database does not have: a file without a table, and a column that its table does
+not have. The step names both, which also shows a misspelled column. A column that
+the table computes is left out without a word. The load is refused when no file has
+a table.
 
 `batch` is accepted and changes nothing, because Ptah picks the size of its
 statements. Ptah refuses `dataset "rds_snapshot"`, `total`, `sampler` and `masks`

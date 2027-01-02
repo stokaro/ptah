@@ -174,8 +174,8 @@ test "schema" "numbers" {
 }
 
 // A directory of fixtures is shared by tests of several versions. What the
-// database does not have is left out, and the report names a file that loaded
-// nowhere.
+// database does not have is left out, and the report names a file and a column
+// that loaded nowhere.
 func TestAtlasDataset_LoadsADirectoryOfCSVFiles(t *testing.T) {
 	c := qt.New(t)
 	dir := c.TempDir()
@@ -213,7 +213,11 @@ test "schema" "fixtures" {
 }`)
 
 	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
-	c.Assert(report.Cases[0].Steps[1].Detail, qt.Contains, "skipped billing.coupons.csv, which names no table of the database")
+	detail := report.Cases[0].Steps[1].Detail
+	c.Assert(detail, qt.Contains, "skipped billing.coupons.csv, which names no table of the database")
+	// The computed column doubled is in the file too, and is no mistake.
+	c.Assert(detail, qt.Contains, "skipped column(s) plan of billing.tenants.csv, which billing.tenants does not have")
+	c.Assert(detail, qt.Not(qt.Contains), "doubled")
 }
 
 // Two parallel cases load one dataset at the same time. An expression keeps
