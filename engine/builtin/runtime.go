@@ -36,6 +36,7 @@ import (
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqlroutineprep"
 	"ptah.run/internal/mysqlcomparison"
+	"ptah.run/internal/mysqlengine"
 	mysqlrules "ptah.run/internal/mysqlroutine"
 	"ptah.run/internal/oraclecomparison"
 	"ptah.run/internal/oracledata"
@@ -167,6 +168,7 @@ func bundledProviders() ([]engine.Provider, error) {
 			provider.Targets[0].Creations = mysqlconvert.CreationService{}
 			provider.Targets[0].ReadBack = mysqlconvert.ReadBack{}
 			provider.Targets[0].Preparation = mysqlprepare.Service{}
+			provider.Targets[0].Lowering = mysqlengine.Lowering{}
 		}
 		if name == platform.MySQL {
 			registerMySQLServices(&provider)

@@ -935,9 +935,15 @@ attributes, for MySQL and MariaDB alike. An engine or a character set that is
 not a name of letters, digits and underscores, and an auto-increment value
 that is not a whole number, is refused where it is written.
 
+A YAML table states the engine as `engine`, beside `columns`. That one, and the
+`engine` attribute of a Go annotation or an HCL table, hold for every target.
+An engine in the platform group of a target goes before them on that target.
+
 The engine and the starting auto-increment value apply when a table is
 created. A declared engine that differs from the live one produces a
 diagnostic because the planner cannot convert a table to another engine.
+The comparison knows the other names the server accepts, such as `HEAP` for
+`MEMORY`. A table declared with no engine accepts the one the database holds.
 Inspection keeps a non-default engine and an explicitly set
 `ROW_FORMAT` so a copy uses the same storage. A read also keeps the default
 collation and the character set it names. HCL table blocks omit a character

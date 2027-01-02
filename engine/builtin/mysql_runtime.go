@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlsecondary"
 	"ptah.run/dialect/mysql/mysqlsource"
 	"ptah.run/engine"
+	"ptah.run/internal/mysqlengine"
 )
 
 // registerMySQLServices assembles the MySQL-family owner on the mysql
@@ -36,6 +37,9 @@ func registerMySQLServices(provider *engine.Provider) {
 	// The character sets that decide a collation the declaration leaves to
 	// the server are the owner's settings.
 	provider.Targets[0].Preparation = mysqlprepare.Service{}
+	// The reader reports an engine among the owner's table options, whatever
+	// place the declaration states it in.
+	provider.Targets[0].Lowering = mysqlengine.Lowering{}
 	// The MySQL owner checks its lint rules for both engines of the family;
 	// each rule names the targets it judges.
 	provider.Lint = append(provider.Lint, engine.Lint{Rules: mysqllint.Rules(), Service: mysqllint.Service{}})

@@ -108,18 +108,17 @@ migration nobody asked for.
 
 ### Compared fields a change of which plans nothing
 
-3 known gaps, each recorded against the issue that tracks the repair. A change
+2 known gaps, each recorded against the issue that tracks the repair. A change
 of the field on the dialects named is reported as in sync.
 
 | Field | Dialects | Directions | Issue | Why |
 | --- | --- | --- | --- | --- |
 | `schemamodel.Constraint.UsingMethod` | `mysql` | both | https://github.com/stokaro/ptah/issues/2834 | MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison does not know the table's engine, so it takes whatever the server reports |
-| `schemamodel.Table.Engine` | `mariadb`, `mysql` | both | https://github.com/stokaro/ptah/issues/8002 | the engine a YAML or Go declaration gives its table for every target reaches CREATE TABLE and no comparison, so another one is reported as synced; an engine stated for the target, or in a SQL file, is compared, and the run warns that it cannot plan the change |
 | `schemamodel.Table.PrimaryKeyMethod` | `mysql` | both | https://github.com/stokaro/ptah/issues/2834 | MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison does not know the table's engine, so it takes whatever the server reports |
 
 ### Compared fields that do not reach a plan by design
 
-135 exemptions, each with the reason it is right.
+136 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -137,6 +136,7 @@ of the field on the dialects named is reported as in sync.
 | `schemamodel.Table.PrimaryKeyFacets` | `mysql` | both | MySQL takes KEY_BLOCK_SIZE on any table and keeps it on one with ROW_FORMAT=COMPRESSED alone, so a change elsewhere would be planned on every run and never applied (mysqlcompare.TestIndexBlockSizeService_CompareFacets) |
 | `mysqlschema.DesiredTable.AutoIncrement` | `mariadb`, `mysql` | both | it is the first value a new table's counter gives, and every row moves the counter, so the value a live table holds says nothing about the one declared |
 | `mysqlschema.DesiredTable.Engine` | `mariadb`, `mysql` | both | the plan has no statement that moves an existing table to another storage engine, so the comparison reports the table undecided, naming the engine, rather than in sync |
+| `schemamodel.Table.Engine` | `mariadb`, `mysql` | both | the plan has no statement that moves an existing table to another storage engine, so the comparison reports the table undecided, naming the engine, rather than in sync |
 | `schemamodel.Table.Overrides` | `mysql` | both | the plan has no statement that moves an existing table to another storage engine, so the comparison reports the table undecided, naming the engine, rather than in sync |
 | `schemamodel.Database.Schemas` | `clickhouse`, `mariadb`, `mysql` | both | a schema of this engine is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |
 | `schemamodel.Schema.Name` | `clickhouse`, `mariadb`, `mysql` | both | a schema of this engine is a database, and only a whole-server comparison compares databases (stokaro/ptah#3789); this comparison reads one database |

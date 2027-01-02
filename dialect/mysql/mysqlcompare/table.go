@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/internal/facetindex"
+	"ptah.run/internal/mysqlengine"
 	"ptah.run/internal/ownerservice"
 )
 
@@ -43,7 +43,7 @@ func (TableService) CompareFacets(ctx context.Context, request schemaext.FacetCo
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		if current == nil || !strings.EqualFold(current.Engine, desired.Engine) {
+		if current == nil || !mysqlengine.Same(current.Engine, desired.Engine) {
 			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: mysqlschema.TableKind, Subject: owner.Subject, Reason: fmt.Sprintf("cannot plan a change to ENGINE=%s on an existing table", desired.Engine)})
 		}
 	}

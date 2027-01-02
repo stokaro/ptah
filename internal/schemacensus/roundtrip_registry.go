@@ -57,16 +57,12 @@ const (
 // The reasons a compared field is known not to reach the plan. Each one is a
 // change `ptah schema diff` answers with "Schemas are synced".
 const (
-	gapCommonEngine = "the engine a YAML or Go declaration gives its table for every target reaches CREATE TABLE and " +
-		"no comparison, so another one is reported as synced; an engine stated for the target, or in a SQL file, is " +
-		"compared, and the run warns that it cannot plan the change"
 	gapMemoryIndexMethod = "MySQL keeps USING HASH on a MEMORY table and builds BTREE on any other, and the comparison " +
 		"does not know the table's engine, so it takes whatever the server reports"
 )
 
 // The issues that own the gaps.
 const (
-	issueTableEngine  = "https://github.com/stokaro/ptah/issues/8002"
 	issueMemoryMethod = "https://github.com/stokaro/ptah/issues/2834"
 )
 
@@ -324,7 +320,6 @@ func RoundTripGaps() []Unreached { return slices.Clone(roundTripGaps) }
 
 var roundTripGaps = []Unreached{
 	{Field: "schemamodel.Constraint.UsingMethod", Dialects: []string{"mysql"}, Issue: issueMemoryMethod, Reason: gapMemoryIndexMethod},
-	{Field: "schemamodel.Table.Engine", Dialects: []string{"mariadb", "mysql"}, Issue: issueTableEngine, Reason: gapCommonEngine},
 	{Field: "schemamodel.Table.PrimaryKeyMethod", Dialects: []string{"mysql"}, Issue: issueMemoryMethod, Reason: gapMemoryIndexMethod},
 }
 
@@ -347,6 +342,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "schemamodel.Table.PrimaryKeyFacets", Dialects: []string{"mysql"}, Reason: exemptDiscardedBlockSize},
 	{Field: "mysqlschema.DesiredTable.AutoIncrement", Dialects: []string{"mariadb", "mysql"}, Reason: exemptFirstCounterValue},
 	{Field: "mysqlschema.DesiredTable.Engine", Dialects: []string{"mariadb", "mysql"}, Reason: exemptTableEngineChange},
+	{Field: "schemamodel.Table.Engine", Dialects: []string{"mariadb", "mysql"}, Reason: exemptTableEngineChange},
 	{Field: "schemamodel.Table.Overrides", Dialects: []string{"mysql"}, Reason: exemptTableEngineChange},
 	{Field: "schemamodel.Database.Schemas", Dialects: []string{"clickhouse", "mariadb", "mysql"}, Reason: exemptWholeServer},
 	{Field: "schemamodel.Schema.Name", Dialects: []string{"clickhouse", "mariadb", "mysql"}, Reason: exemptWholeServer},
