@@ -401,9 +401,9 @@ func part(value string) objectidentity.Part {
 
 // loose is a name without its case and its trailing spaces. Every target that
 // has synonyms keeps two names apart that differ in more than that, so two
-// synonyms whose loose names differ are never one. It orders synonyms and
-// checks that the two operands of a change can be one alias; it keys nothing,
-// since under a case-sensitive collation [B] and [b] are two schemas.
+// synonyms whose loose names differ are never one. It checks that the two
+// operands of a change can be one alias; it keys nothing, since under a
+// case-sensitive collation [B] and [b] are two schemas.
 func loose(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
 
 // Targets returns the targets that have synonyms, in a new slice.

@@ -21,7 +21,7 @@ type RelationService struct{}
 
 // DescribeRelations returns one record per value, in input order.
 func (RelationService) DescribeRelations(ctx context.Context, request schemaext.RelationRequest) (schemaext.RelationResult, error) {
-	if err := checkTarget(ctx, request.Target, "relation discovery"); err != nil {
+	if err := model().Check(ctx, request.Target, "relation discovery"); err != nil {
 		return schemaext.RelationResult{}, err
 	}
 	builder := objectidentity.NewBuilder(request.Identifiers)
