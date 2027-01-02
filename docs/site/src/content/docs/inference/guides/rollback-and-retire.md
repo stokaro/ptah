@@ -77,7 +77,7 @@ A generation that drifted is refused:
 
 ```console
 rollback refused:
-  - 1841 rows are stale and this policy allows 0
+  - 1841 rows are stale, and a rollback needs a generation that matches the source
 error: rollback refused
 ```
 

@@ -68,8 +68,6 @@ type OpenAICompatibleOptions struct {
 	MaxBatch int
 	// Timeout bounds one request.
 	Timeout time.Duration
-	// HTTPClient is used when set, which is what a test substitutes.
-	HTTPClient *http.Client
 }
 
 // openAICompatible is an embedding endpoint speaking the OpenAI embeddings
@@ -97,10 +95,7 @@ func NewOpenAICompatible(options OpenAICompatibleOptions) (Provider, error) {
 		return nil, fmt.Errorf("embedding provider %q: base URL %q names no host", options.Name, options.BaseURL)
 	}
 
-	client := options.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: options.Timeout, CheckRedirect: httpguard.SameOrigin}
-	}
+	client := &http.Client{Timeout: options.Timeout, CheckRedirect: httpguard.SameOrigin}
 	return &openAICompatible{options: options, client: client, host: parsed.Host}, nil
 }
 

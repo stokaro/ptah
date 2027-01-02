@@ -130,21 +130,17 @@ type Structure struct {
 	IndexValid bool
 	// ExtensionPresent reports whether the vector extension is installed.
 	ExtensionPresent bool
-	// ActivePointer is the generation queries currently read, which a cutover
-	// plan is bound to.
-	ActivePointer string
 }
 
 // Expectation is what the generation's specification says the structure should
 // be.
 type Expectation struct {
-	Generation      string
-	ColumnType      string
-	Dimension       int
-	IndexMethod     string
-	OperatorClass   string
-	RequireIndex    bool
-	PreviousPointer string
+	Generation    string
+	ColumnType    string
+	Dimension     int
+	IndexMethod   string
+	OperatorClass string
+	RequireIndex  bool
 }
 
 // RunState is what the run itself says about whether it finished.
@@ -164,12 +160,6 @@ type RunState struct {
 	// its lease -- it expires. So a live lease is the ORDINARY state right after
 	// a backfill, and a finding raised on one would fire on the documented
 	// `backfill; verify; cutover` sequence every time (stokaro/ptah#2738).
-	//
-	// A RunState.UnreconciledBatches count stood here too, feeding a blocking
-	// finding. It went, because nothing in the tree ever set the
-	// [ptah.run/internal/embedrun.BatchOutcome] Unreconciled flag it would
-	// have counted -- and the checkpoint refuses such a batch rather than
-	// committing one to be counted later, so the guarantee lives there.
 	LeaseHolder  string
 	LeaseExpires time.Time
 	// Now is when the report is being taken, so a lease's liveness is decided
@@ -248,14 +238,6 @@ func verifyStructure(report *Report, expectation Expectation, structure Structur
 			structure.Dimension, expectation.Dimension)
 	}
 	verifyIndex(report, expectation, structure)
-	if expectation.PreviousPointer != "" && structure.ActivePointer != expectation.PreviousPointer {
-		// The cutover plan was written against a pointer that has since moved,
-		// so somebody else has cut over in the meantime and this plan would
-		// undo their work.
-		report.addf(LayerStructural, Blocking, 0, nil,
-			"the active pointer is %q and the cutover plan was built against %q",
-			structure.ActivePointer, expectation.PreviousPointer)
-	}
 }
 
 // verifyIndex answers the index half of layer 1.

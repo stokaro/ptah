@@ -228,7 +228,7 @@ approving it — the pointer moved, the findings changed, the source moved.
 **Fix.** Read the new plan and approve that. The refusal is the mechanism
 working: it stopped an approval being applied to a different plan.
 
-## `N rows are stale and this policy allows 0`
+## `N rows are stale, and a rollback needs a generation that matches the source`
 
 **Cause.** The previous generation stopped being caught up. It drifted from the
 source, and going back to it would answer queries from a corpus that no longer

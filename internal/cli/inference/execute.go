@@ -31,7 +31,9 @@ type executeOptions struct {
 	runID     string
 	batchRows int
 	batchSize int
-	timeout   time.Duration
+	// batchBytes limits the inputs of one provider request by their total size.
+	batchBytes int
+	timeout    time.Duration
 	// maintainFor extends the generation's stabilization window after a
 	// successful catch-up.
 	maintainFor time.Duration
@@ -112,6 +114,8 @@ func addExecuteFlags(cmd *cobra.Command, options *executeOptions) {
 		"Source rows read in one query, which bounds how long a cancellation waits")
 	cmd.Flags().IntVar(&options.batchSize, "batch-inputs", 32,
 		"Inputs sent to the provider in one request")
+	cmd.Flags().IntVar(&options.batchBytes, "batch-bytes", 0,
+		"Largest total size in bytes of the inputs in one provider request, or zero for no limit")
 	cmd.Flags().DurationVar(&options.timeout, "provider-timeout", 60*time.Second,
 		"How long one provider request may take")
 }
@@ -416,6 +420,9 @@ func buildEngine(
 	if options.runID == "" {
 		return nil, nil, fmt.Errorf("--run-id is required")
 	}
+	if options.batchBytes < 0 {
+		return nil, nil, fmt.Errorf("--batch-bytes must not be negative")
+	}
 	opened, err := open(ctx, options.commonOptions)
 	if err != nil {
 		return nil, nil, err
@@ -454,7 +461,7 @@ func buildEngine(
 		Spec: opened.loaded.Spec, Source: source, Provider: provider,
 		Target: target, Store: opened.store,
 		Bounds: embedrun.BatchBounds{
-			MaxRows: options.batchRows, MaxInputs: options.batchSize,
+			MaxRows: options.batchRows, MaxInputs: options.batchSize, MaxBytes: options.batchBytes,
 		},
 		Worker: "ptah-cli",
 	}, nil

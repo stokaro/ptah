@@ -14,6 +14,11 @@
 // This finds the shape. An exported function or method declared under
 // internal/embed... and called from no non-test file in the module is reported,
 // unless it is named in Exempt with a reason.
+//
+// A rule can also be called and still decide nothing. A request had a byte limit
+// that split a batch, with tests, and no command ever set it, so the limit was
+// always zero. [UnsetFields] reports that shape: a struct field that product code
+// reads and never sets.
 package embedguard
 
 import (

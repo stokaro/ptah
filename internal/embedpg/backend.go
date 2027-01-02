@@ -161,10 +161,8 @@ func (b *Backend) TargetColumnExists(ctx context.Context, spec embedgen.Spec) (b
 }
 
 // ReadStructure reads the column and index back from the catalog.
-func (b *Backend) ReadStructure(
-	ctx context.Context, spec embedgen.Spec, activePointer string,
-) (embedverify.Structure, error) {
-	return ReadStructure(ctx, b.db, spec, activePointer)
+func (b *Backend) ReadStructure(ctx context.Context, spec embedgen.Spec) (embedverify.Structure, error) {
+	return ReadStructure(ctx, b.db, spec)
 }
 
 // VerificationCorpus walks both sides in one statement.

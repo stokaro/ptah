@@ -51,14 +51,14 @@ func (b *Backend) TargetColumnExists(ctx context.Context, spec embedgen.Spec) (b
 
 // ReadStructure reads back the column and index a generation's verification
 // is measured against.
-func (b *Backend) ReadStructure(ctx context.Context, spec embedgen.Spec, activePointer string) (embedverify.Structure, error) {
+func (b *Backend) ReadStructure(ctx context.Context, spec embedgen.Spec) (embedverify.Structure, error) {
 	structure, err := b.specStructure(ctx, spec)
 	if err != nil {
-		return embedverify.Structure{ActivePointer: activePointer}, err
+		return embedverify.Structure{}, err
 	}
 	return embedverify.Structure{
-		ActivePointer: activePointer, ExtensionPresent: structure.GetVectorSupport(),
-		ColumnExists: structure.GetColumnExists(), ColumnType: structure.GetColumnType(), Dimension: int(structure.GetDimension()),
+		ExtensionPresent: structure.GetVectorSupport(),
+		ColumnExists:     structure.GetColumnExists(), ColumnType: structure.GetColumnType(), Dimension: int(structure.GetDimension()),
 		IndexExists: structure.GetIndexExists(), IndexValid: structure.GetIndexValid(),
 		IndexMethod: structure.GetIndexMethod(), OperatorClass: structure.GetIndexOperator(),
 	}, nil

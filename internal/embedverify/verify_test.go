@@ -239,24 +239,6 @@ func TestVerify_StructuralFailuresBlock(t *testing.T) {
 	}
 }
 
-// TestVerify_AMovedActivePointerBlocksTheCutover is Scenario 13.
-//
-// The plan was built against one pointer and somebody else has cut over since.
-// Executing it now would undo their work, and the plan cannot tell that from
-// its own success.
-func TestVerify_AMovedActivePointerBlocksTheCutover(t *testing.T) {
-	c := qt.New(t)
-	expectation, structure, source, target, state := healthy()
-	expectation.PreviousPointer = "gen-0"
-	structure.ActivePointer = "gen-other"
-
-	report := verify(c, expectation, structure, source, target, state)
-
-	c.Assert(report.Passed(), qt.IsFalse)
-	c.Assert(summaries(report), qt.Contains,
-		`the active pointer is "gen-other" and the cutover plan was built against "gen-0"`)
-}
-
 // TestVerify_VectorValidityBlocks walks layer 4: what makes a stored vector
 // unusable.
 func TestVerify_VectorValidityBlocks(t *testing.T) {
@@ -672,23 +654,6 @@ func TestVerify_AGenerationNotYetIndexedIsNotJudgedOnItsIndex(t *testing.T) {
 	structure.IndexMethod = ""
 	structure.OperatorClass = ""
 	structure.IndexValid = false
-
-	report := verify(c, expectation, structure, source, target, state)
-
-	c.Assert(report.Passed(), qt.IsTrue, qt.Commentf("%v", summaries(report)))
-}
-
-// TestVerify_VerificationOutsideACutoverIgnoresThePointer keeps the drift check
-// tied to the plan that gives it meaning.
-//
-// Asking whether a generation is sound is not asking to cut over to it. Without
-// a plan there is no pointer the answer was built against, and whatever queries
-// currently read is somebody else's business.
-func TestVerify_VerificationOutsideACutoverIgnoresThePointer(t *testing.T) {
-	c := qt.New(t)
-	expectation, structure, source, target, state := healthy()
-	expectation.PreviousPointer = ""
-	structure.ActivePointer = "gen-other"
 
 	report := verify(c, expectation, structure, source, target, state)
 

@@ -391,6 +391,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--batch-bytes` | `int` | `0` | `PTAH_BATCH_BYTES` | — |
 | `--batch-inputs` | `int` | `32` | `PTAH_BATCH_INPUTS` | — |
 | `--batch-rows` | `int` | `200` | `PTAH_BATCH_ROWS` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
@@ -411,6 +412,7 @@ Read the columns as follows.
 
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
+| `--batch-bytes` | `int` | `0` | `PTAH_BATCH_BYTES` | — |
 | `--batch-inputs` | `int` | `32` | `PTAH_BATCH_INPUTS` | — |
 | `--batch-rows` | `int` | `200` | `PTAH_BATCH_ROWS` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |

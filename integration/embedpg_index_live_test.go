@@ -442,7 +442,7 @@ func TestEnsureIndex_LongNamesLive(t *testing.T) {
 		outcome, err := embedpg.EnsureIndex(ctx, db, spec)
 		c.Assert(err, qt.IsNil)
 		c.Assert(outcome, qt.Equals, embedbackend.IndexBuilt)
-		structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+		structure, err := embedpg.ReadStructure(ctx, db, spec)
 		c.Assert(err, qt.IsNil)
 		c.Assert(structure.IndexValid, qt.IsTrue)
 	}
@@ -464,7 +464,7 @@ func TestEnsureIndex_WrongColumnLive(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	_, err = embedpg.EnsureIndex(ctx, db, spec)
 	c.Assert(err, qt.ErrorMatches, ".*different table or column.*")
-	structure, err := embedpg.ReadStructure(ctx, db, spec, "")
+	structure, err := embedpg.ReadStructure(ctx, db, spec)
 	c.Assert(err, qt.IsNil)
 	c.Assert(structure.IndexExists, qt.IsFalse)
 	err = embedpg.RetireIndex(ctx, db, registryRowFor(spec))

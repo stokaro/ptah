@@ -52,10 +52,6 @@ func TestAssemble_RespectsEveryBoundAtOnce(t *testing.T) {
 			bounds: embedrun.BatchBounds{MaxInputs: 10, MaxBytes: 100}, want: []int{2, 1},
 		},
 		{
-			name: "this process's memory", rows: inputs(40, 40, 40),
-			bounds: embedrun.BatchBounds{MaxInputs: 10, MaxLocalBytes: 50}, want: []int{1, 1, 1},
-		},
-		{
 			name: "the row bound keeps a scan cancellable", rows: inputs(1, 1, 1, 1),
 			bounds: embedrun.BatchBounds{MaxInputs: 10, MaxRows: 3}, want: []int{3, 1},
 		},
@@ -122,23 +118,12 @@ func TestAssemble_ASkippedRowTravelsAndCostsNothing(t *testing.T) {
 // the canonicalization and the hash -- with its own error, about its own limit,
 // naming none of them.
 func TestAssemble_RefusesARowNoBatchCouldHold(t *testing.T) {
-	tests := []struct {
-		name   string
-		bounds embedrun.BatchBounds
-	}{
-		{name: "over the provider's bound", bounds: embedrun.BatchBounds{MaxInputs: 10, MaxBytes: 50}},
-		{name: "over this process's bound", bounds: embedrun.BatchBounds{MaxInputs: 10, MaxLocalBytes: 50}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			c := qt.New(t)
+	c := qt.New(t)
 
-			_, err := embedrun.Assemble(inputs(10, 200), test.bounds)
+	_, err := embedrun.Assemble(inputs(10, 200), embedrun.BatchBounds{MaxInputs: 10, MaxBytes: 50})
 
-			c.Assert(err, qt.ErrorMatches,
-				`.*is 200 bytes and no batch may exceed 50.*truncation policy.*`)
-		})
-	}
+	c.Assert(err, qt.ErrorMatches,
+		`.*is 200 bytes and no batch may exceed 50; raise the limit, .*truncation policy.*`)
 }
 
 // TestAssemble_AnOversizedSkipIsNotRefused is the control for the row above: a

@@ -55,12 +55,7 @@ func TestDecideRetirement_RefusesWhatIsStillNeeded(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "queries read it",
-			change: func(s *embedcutover.RetirementState, _ *embedcutover.Observed) { s.IsActive = true },
-			want:   "queries read this generation, so retiring it would leave them nothing to read",
-		},
-		{
-			name: "the pointer says so even when the state does not",
+			name: "queries read it",
 			change: func(_ *embedcutover.RetirementState, o *embedcutover.Observed) {
 				o.ActivePointer = "gen-old"
 			},

@@ -249,6 +249,19 @@ func planInputs(
 	if err := backend.CheckMode(loaded.Mode); err != nil {
 		refusals = append(refusals, err.Error())
 	}
+	objects, err := backend.TargetObjects(spec)
+	switch {
+	case err != nil:
+		// A plan is also read before the model's dimension is known, and until
+		// then nobody can say what the target needs.
+		facts.Add(embedplan.UnknownFact("target.required_extensions", err.Error()))
+	case len(objects.RequiredExtensions) > 0:
+		// Named even where the target has them: the plan is what an operator
+		// reads before they ask somebody to install an extension on the next
+		// server.
+		facts.Add(embedplan.MeasuredFact("target.required_extensions",
+			strings.Join(objects.RequiredExtensions, ", ")))
+	}
 
 	return embedplan.Inputs{
 		Current:              active,

@@ -258,7 +258,7 @@ func assertMaintainingAGenerationKeepsItAWayBack(
 	drifted, err := runInferenceExpectingFailure(c, ctx, "rollback",
 		"--spec", specPath, "--db-url", dbURL, "--to", generation, "--window", "24h")
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(drifted, qt.Contains, "rows are stale and this policy allows 0")
+	c.Assert(drifted, qt.Contains, "rows are stale, and a rollback needs a generation that matches the source")
 	c.Assert(drifted, qt.Contains, "no longer maintained")
 
 	// One catch-up, with the window moving alongside it.
@@ -338,7 +338,7 @@ func assertASkipIsNotAGapAndAGapIsNotASkip(
 		"--spec", specPath, "--db-url", dbURL, "--to", generation, "--window", "24h")
 
 	c.Assert(err, qt.IsNotNil)
-	c.Assert(output, qt.Contains, "1 rows are missing and this policy allows 0")
+	c.Assert(output, qt.Contains, "1 rows are missing, and a rollback needs a generation that matches the source")
 }
 
 // makeTheGenerationAWayBack puts the generation where a rollback would return
@@ -395,7 +395,7 @@ func assertADriftedGenerationIsNotAWayBack(
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(output, qt.Contains, "rollback refused")
-	c.Assert(output, qt.Contains, "1 rows are stale and this policy allows 0")
+	c.Assert(output, qt.Contains, "1 rows are stale, and a rollback needs a generation that matches the source")
 }
 
 // assertNoWindowIsAskedForMeansNoWindow is the flag's other answer, over a
@@ -1135,6 +1135,7 @@ func assertPlanSaysWhatItKnows(c *qt.C, ctx context.Context, specPath, dbURL str
 
 	c.Assert(output, qt.Contains, "source.estimated_rows = 3 (measured)")
 	c.Assert(output, qt.Contains, "target.capability.vector_type = true (measured)")
+	c.Assert(output, qt.Contains, "target.required_extensions = vector (measured)")
 	c.Assert(output, qt.Contains, "[backfill] embed 3 in-scope source rows")
 	c.Assert(output, qt.Contains, "Consistency mode: outbox")
 	// Three documentation pages say the plan reports this, and for a while

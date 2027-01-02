@@ -101,27 +101,20 @@ type Engine struct {
 	Bounds embedrun.BatchBounds
 	// Worker names this process in the lease and in the audit trail.
 	Worker string
-	// LeaseFor is how long this worker's claim on the run is good for. Zero
-	// uses defaultLease.
-	//
-	// The lease says who SHOULD be working; the fencing token the claim issues
-	// says who may still commit. A lease that expires does not stop the holder
-	// -- only a later claim does, by moving the token past it.
-	LeaseFor time.Duration
-	// Now supplies the clock, so a test does not have to wait and a run does
-	// not have to guess. Nil uses time.Now.
-	Now func() time.Time
 }
 
 // now answers the current time.
-// defaultLease is how long a claim is good for when the caller names no
-// duration.
+// claimLease is how long a claim is good for.
+//
+// The lease says who SHOULD be working; the fencing token the claim issues says
+// who may still commit. A lease that expires does not stop the holder -- only a
+// later claim does, by moving the token past it.
 //
 // Long enough that an ordinary batch does not outlive it, short enough that a
 // worker which died leaves a lease somebody can see has lapsed. It bounds
 // nothing on its own: what stops a lapsed holder committing is a later claim
 // moving the fencing token, not the clock.
-const defaultLease = 15 * time.Minute
+const claimLease = 15 * time.Minute
 
 // claim takes the run for this worker and persists the token that fences the
 // last holder.
@@ -167,14 +160,7 @@ func (e *Engine) claim(ctx context.Context, runID string) (embedrun.Run, int64, 
 // resume verbs hold. One claim implementation rather than two, because a second
 // one that forgot to save would fence nobody and look identical from here.
 func (e *Engine) runs() Runs {
-	return Runs{Store: e.Store, Worker: e.Worker, LeaseFor: e.LeaseFor}
-}
-
-func (e *Engine) now() time.Time {
-	if e.Now == nil {
-		return time.Now()
-	}
-	return e.Now()
+	return Runs{Store: e.Store, Worker: e.Worker}
 }
 
 // Backfill runs the scan-embed-commit loop until the source is exhausted.
@@ -262,7 +248,7 @@ func (e *Engine) recordWalkEnd(
 		return run, nil
 	}
 	run.SnapshotDone = page.Done
-	run.UpdatedAt = e.now()
+	run.UpdatedAt = time.Now()
 	err := e.Store.SaveRun(ctx, run)
 	if errors.Is(err, embedstore.ErrConflict) {
 		// A worker took the run over between the last checkpoint and this
@@ -474,7 +460,7 @@ func (e *Engine) commitProgress(
 	if err := run.Checkpoint(token, outcome); err != nil {
 		return run, fmt.Errorf("checkpoint: %w", err)
 	}
-	run.UpdatedAt = e.now()
+	run.UpdatedAt = time.Now()
 
 	if err := e.Target.Commit(ctx, writes, run); err != nil {
 		if errors.Is(err, embedstore.ErrConflict) {
@@ -638,7 +624,7 @@ func (e *Engine) failAfter(
 		return stored, errors.Join(cause, err)
 	}
 	stored.AddUsage(spent)
-	stored.UpdatedAt = e.now()
+	stored.UpdatedAt = time.Now()
 	if err := e.Store.SaveRun(recording, stored); err != nil {
 		return stored, errors.Join(cause, err)
 	}
@@ -660,7 +646,7 @@ func (e *Engine) abort(
 		return stored, cause
 	}
 	stored.AddUsage(spent)
-	stored.UpdatedAt = e.now()
+	stored.UpdatedAt = time.Now()
 	if err := e.Store.SaveRun(ctx, stored); err != nil {
 		return stored, errors.Join(cause, fmt.Errorf("count the tokens spent: %w", err))
 	}

@@ -111,7 +111,7 @@ func newHarnessState(
 	return &harness{
 		engine: &embedengine.Engine{
 			Spec: desired, Source: source, Provider: provider, Target: target, Store: store,
-			Bounds: bounds, Worker: "worker-a", Now: func() time.Time { return at },
+			Bounds: bounds, Worker: "worker-a",
 		},
 		source: source, provider: provider, target: target, store: store,
 	}

@@ -88,7 +88,7 @@ type Backend interface {
 	// there yet.
 	TargetColumnExists(ctx context.Context, spec embedgen.Spec) (bool, error)
 	// ReadStructure reads back the schema verification measures.
-	ReadStructure(ctx context.Context, spec embedgen.Spec, activePointer string) (embedverify.Structure, error)
+	ReadStructure(ctx context.Context, spec embedgen.Spec) (embedverify.Structure, error)
 	// VerificationCorpus walks both sides of the comparison in one read.
 	VerificationCorpus(ctx context.Context, spec embedgen.Spec) (embedverify.Corpus, error)
 	// CountGenerationRows counts the vectors a registered generation holds, for
