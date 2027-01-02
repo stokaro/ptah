@@ -13,7 +13,7 @@ func MayEndSavepoint(statement, dialect string) bool {
 	if ddltx.ClassOf(dialect) != ddltx.ImplicitCommit {
 		return false
 	}
-	tokens := significantTokens(statement, dialectlexer.Options(dialect))
+	tokens := lexer.Significant(statement, dialectlexer.Options(dialect))
 	if len(tokens) == 0 {
 		return false
 	}

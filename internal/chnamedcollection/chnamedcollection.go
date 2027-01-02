@@ -150,14 +150,7 @@ func WithoutValues(statement string) string {
 }
 
 func significant(statement string) []lexer.Token {
-	scanner := lexer.NewLexerWithOptions(statement, dialectlexer.Options(platform.ClickHouse))
-	var tokens []lexer.Token
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(statement, dialectlexer.Options(platform.ClickHouse))
 }
 
 // quotedReference returns the variable a string literal names when a reference

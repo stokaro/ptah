@@ -2,7 +2,6 @@ package pgtable
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -12,8 +11,11 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var partitionMemberOwner = ownerservice.On("PostgreSQL partition member", PersistenceTargets()...)
 
 // PartitionMemberService converts, compares and plans partition membership using
 // captured data. Its zero value is ready for concurrent use and performs no
@@ -24,7 +26,7 @@ type PartitionMemberService struct{}
 // A normalization fact stays behind: it describes one declaration and one server.
 // Cancellation, invalid values, or invalid directions return no partial batch.
 func (PartitionMemberService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	return convertTableFeatures(ctx, request, "partition member", convertPartitionMember)
+	return partitionMemberOwner.Convert(ctx, request, convertPartitionMember)
 }
 
 func convertPartitionMember(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
@@ -57,18 +59,19 @@ func convertPartitionMember(from schemaext.Representation, value schemaext.Value
 // a connected server stays undecided, and a source with no syntax for a partition
 // asks nothing by leaving it out.
 func (PartitionMemberService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
+	if err := partitionMemberOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{PartitionMemberKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid %s comparison kinds", schemaext.ErrInvalidValue, PartitionMemberKind)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
-		change, reason, err := comparePartitionMember(request, owner)
+		change, reason, err := comparePartitionMember(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -83,7 +86,7 @@ func (PartitionMemberService) CompareFacets(ctx context.Context, request schemae
 	return completedPersistence(ctx, result)
 }
 
-func comparePartitionMember(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*PartitionMemberChange, string, error) {
+func comparePartitionMember(request facetindex.Comparison, owner schemaext.ParentState) (*PartitionMemberChange, string, error) {
 	if !HoldsPersistence(owner.Subject) {
 		return nil, "", fmt.Errorf("%w: partition member requires a table subject", schemaext.ErrInvalidValue)
 	}
@@ -127,20 +130,18 @@ func comparePartitionMember(request schemaext.FacetComparisonRequest, owner sche
 // and undeclared. Dropping a partitioned table drops its partitions, so the plan
 // would destroy what the declaration keeps. A parent outside the comparison, such
 // as one in a schema the run does not read, is the server's to resolve.
-func refuseRemovedPartitionParent(request schemaext.FacetComparisonRequest, subject objectidentity.ID, desired *DesiredPartitionMember) error {
+func refuseRemovedPartitionParent(request facetindex.Comparison, subject objectidentity.ID, desired *DesiredPartitionMember) error {
 	parent := objectidentity.NewBuilder(request.Identifiers).TableParts(desired.ParentSchema, desired.Parent)
-	for _, owner := range request.Owners {
-		if owner.Subject.Key() == parent.Key() && owner.Current && !owner.Desired {
-			return fmt.Errorf("%w: PostgreSQL table %s is declared a partition of %s, which the database holds and the desired schema does not declare; dropping a partitioned table drops its partitions",
-				ptaherr.ErrUnsupportedFeature, subject.Path(), parent.Path())
-		}
+	if owner, found := request.Owner(parent); found && owner.Current && !owner.Desired {
+		return fmt.Errorf("%w: PostgreSQL table %s is declared a partition of %s, which the database holds and the desired schema does not declare; dropping a partitioned table drops its partitions",
+			ptaherr.ErrUnsupportedFeature, subject.Path(), parent.Path())
 	}
 	return nil
 }
 
 // comparePartitionMembers compares a partition with its declaration: another
 // parent, or a bound the connected server spells otherwise, is a change.
-func comparePartitionMembers(request schemaext.FacetComparisonRequest, desired *DesiredPartitionMember, current *ObservedPartitionMember) (*PartitionMemberChange, string, error) {
+func comparePartitionMembers(request facetindex.Comparison, desired *DesiredPartitionMember, current *ObservedPartitionMember) (*PartitionMemberChange, string, error) {
 	builder := objectidentity.NewBuilder(request.Identifiers)
 	moved := &PartitionMemberChange{Before: current, After: desired}
 	if builder.TableParts(desired.ParentSchema, desired.Parent).Key() != builder.TableParts(current.ParentSchema, current.Parent).Key() {
@@ -163,12 +164,12 @@ func describesPartitionMembers(coverage schemaext.Coverage, subject objectidenti
 	return slices.Contains([]schemaext.KnowledgeState{schemaext.Complete, schemaext.Absent, schemaext.Defaulted}, coverage.Lookup(PartitionMemberKind, subject).State)
 }
 
-func partitionMemberOperands(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*DesiredPartitionMember, *ObservedPartitionMember, error) {
-	desired, _, err := schemaext.FacetAs[*DesiredPartitionMember](tableFacets(request.Desired, subject), PartitionMemberKind)
+func partitionMemberOperands(request facetindex.Comparison, subject objectidentity.ID) (*DesiredPartitionMember, *ObservedPartitionMember, error) {
+	desired, _, err := schemaext.FacetAs[*DesiredPartitionMember](request.DesiredValues(subject), PartitionMemberKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*ObservedPartitionMember](tableFacets(request.Current, subject), PartitionMemberKind)
+	current, _, err := schemaext.FacetAs[*ObservedPartitionMember](request.CurrentValues(subject), PartitionMemberKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -199,7 +200,7 @@ func partitionMemberOperands(request schemaext.FacetComparisonRequest, subject o
 // them and after the parent's, so the columns agree when the server checks them.
 // Errors and cancellation discard all receipts.
 func (PartitionMemberService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
+	if err := partitionMemberOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{PartitionMemberKind}) {
@@ -214,7 +215,7 @@ func (PartitionMemberService) PlanFeatures(ctx context.Context, request featurep
 		}
 		steps, err := planPartitionMove(request, record, i)
 		if err != nil {
-			return completedPersistence(ctx, partitionMoveRefusal(err, i))
+			return completedPersistence(ctx, partitionMovePlanner.RefuseChange(i, err))
 		}
 		plan := featureplan.ChangePlan{Subject: record.Subject, Kind: PartitionMemberChangeKind, Strategy: "detach the table from the parent it holds and attach it to the declared one"}
 		for _, step := range steps {
@@ -303,46 +304,31 @@ func planPartitionMove(request featureplan.Request, record schemaext.ChangeRecor
 	return steps, nil
 }
 
-// partitionMoveRefusal reports a move the plan cannot carry out.
-func partitionMoveRefusal(err error, change int) featureplan.Result {
-	code := schemavalidation.UnsupportedFeature
-	if errors.Is(err, schemaext.ErrInvalidValue) {
-		code = schemavalidation.InvalidSchema
-	}
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: code, Kind: string(PartitionMemberChangeKind), Feature: "PostgreSQL table partitions", Message: err.Error()},
-		Change:  new(change),
-	}}}
-}
+// partitionMovePlanner refuses a move the plan cannot carry out.
+var partitionMovePlanner = ownerservice.Planner{Feature: "PostgreSQL table partitions", Model: PartitionMemberKind, Change: PartitionMemberChangeKind}
 
 // ReverseChanges swaps each move's operands, so a rollback returns the table to
 // the parent and bound it held.
 func (PartitionMemberService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
-		return nil, err
+	return partitionMemberOwner.Reverse(ctx, request, reversePartitionMember)
+}
+
+func reversePartitionMember(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*PartitionMemberChange)
+	if !ok || !HoldsPersistence(record.Subject) {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a partition member change on a table", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*PartitionMemberChange)
-		if !ok || !HoldsPersistence(record.Subject) {
-			return nil, fmt.Errorf("%w: reversal requires a partition member change on a table", schemaext.ErrInvalidValue)
-		}
-		inverse, err := change.Reverse()
-		if err != nil {
-			return nil, err
-		}
-		reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
-			Strategy:     "return the table to the parent and bound it held",
-			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: PartitionMemberKind}}}
-		if inverse.Before != nil {
-			reversal.ForwardState[0].Value = new(*inverse.Before)
-		}
-		result = append(result, reversal)
+	inverse, err := change.Reverse()
+	if err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return completedPersistence(ctx, result)
+	reversal := schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: record.Subject, Value: inverse},
+		Strategy:     "return the table to the parent and bound it held",
+		ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: PartitionMemberKind}}}
+	if inverse.Before != nil {
+		reversal.ForwardState[0].Value = new(*inverse.Before)
+	}
+	return reversal, nil
 }
 
 func partitionMemberParent(target string, table featureplan.Table) (string, error) {

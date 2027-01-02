@@ -31,7 +31,7 @@ func Provider() engine.Provider {
 	models := oratype.Kinds()
 	return engine.Provider{
 		ID:     oratype.Owner,
-		Codecs: slices.Concat(oratype.Codecs(), oratype.ChangeCodecs(), oratype.OperationCodecs()),
+		Codecs: oratype.Codecs(),
 		// A description that does not describe a kind, such as a document
 		// whose blocks of that kind the compatibility surface left out,
 		// describes none of the owner's types of the kind either.

@@ -161,7 +161,7 @@ func renderedStatements(c *qt.C, nodes []ast.Node) []string {
 	c.Helper()
 	sql, err := builtin.RenderSQL("clickhouse", nodes...)
 	c.Assert(err, qt.IsNil)
-	return sqlutil.SplitStatementsForDialect("clickhouse", sql)
+	return sqlutil.SplitStatementsWithoutCommentsForDialect(sql, "clickhouse")
 }
 
 func named(statements []string, table string) []string {

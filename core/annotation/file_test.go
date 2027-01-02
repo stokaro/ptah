@@ -79,6 +79,7 @@ func TestTables_Owning_FailurePath(t *testing.T) {
 	}{
 		{name: "a struct that maps to no table", structName: "Holder",
 			wantErr: `struct Holder maps to no table in this file; name the table with the table attribute`},
+		{name: "no struct and no table", wantErr: `no struct holds the declaration; name its table with the table attribute`},
 		{name: "a table the file does not declare", structName: "Holder", table: "other",
 			wantErr: `table "other" is not declared in this file, and a gauge is declared beside its table`},
 		{name: "a name two schemas declare", structName: "Holder", table: "events",

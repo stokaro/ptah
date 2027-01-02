@@ -5,9 +5,8 @@ import (
 	"fmt"
 	"slices"
 
-	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
 // ExclusionService compares, converts and reverses exclusion state in batches.
@@ -18,33 +17,7 @@ type ExclusionService struct{}
 // Prediction fills default timing and drops source metadata and probe results.
 // Invalid requests and cancellation return no partial batch or input mutation.
 func (ExclusionService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if ctx == nil {
-		return nil, exclusionModelError(request.From, "EXCLUDE conversion requires a context")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !slices.Contains(PersistenceTargets(), platform.NormalizeDialect(request.Target)) {
-		return nil, fmt.Errorf("%w: EXCLUDE conversion on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	if request.From == request.To || request.From != schemaext.Desired && request.From != schemaext.Observed || request.To != schemaext.Desired && request.To != schemaext.Observed {
-		return nil, exclusionModelError(request.From, "invalid EXCLUDE conversion direction")
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convertExclusion(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return ownerservice.On("EXCLUDE", PersistenceTargets()...).Convert(ctx, request, convertExclusion)
 }
 
 func convertExclusion(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {

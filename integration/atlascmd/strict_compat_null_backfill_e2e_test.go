@@ -103,7 +103,7 @@ func diffNullBackfill(c *qt.C, compat string, env []string, diff nullBackfillDif
 	c.Assert(written, qt.HasLen, 1)
 	content, err := os.ReadFile(filepath.Join(dir, written[0]))
 	c.Assert(err, qt.IsNil)
-	return sqlutil.SplitSQLStatementsForDialect(sqlutil.StripCommentsForDialect(string(content), platform.Postgres), platform.Postgres)
+	return sqlutil.SplitStatementsWithCommentsForDialect(sqlutil.StripCommentsForDialect(string(content), platform.Postgres), platform.Postgres)
 }
 
 // runOnNullRow runs the statements on a database built from target, stops at

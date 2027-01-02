@@ -91,7 +91,7 @@ func IsDDLAction(tokens []lexer.Token) bool {
 	if len(tokens) == 0 {
 		return false
 	}
-	switch NormalizedIdentifier(tokens[0]) {
+	switch Keyword(tokens, 0) {
 	case "CREATE", "ALTER", "DROP", "RENAME":
 		return true
 	default:
@@ -122,9 +122,9 @@ func TopLevelValueAfterKeyword(tokens []lexer.Token, keyword string, start int) 
 			depth++
 		case tokens[index].MatchOperatorValue(")"):
 			depth = max(depth-1, 0)
-		case depth == 0 && NormalizedIdentifier(tokens[index]) == "SELECT":
+		case depth == 0 && Keyword(tokens, index) == "SELECT":
 			return "", false
-		case depth == 0 && NormalizedIdentifier(tokens[index]) == keyword:
+		case depth == 0 && Keyword(tokens, index) == keyword:
 			index++
 			assigned := false
 			if index < len(tokens) && tokens[index].MatchOperatorValue("=") {
@@ -342,11 +342,11 @@ func (g NameGrammar) ddlMutationTargets(tokens []lexer.Token) [][]string {
 		return nil
 	}
 	kind := NormalizedIdentifier(tokens[kindIndex])
-	if kind == "INDEX" || TokenSequenceAt(tokens, kindIndex, "UNIQUE", "INDEX") ||
-		TokenSequenceAt(tokens, kindIndex, "FULLTEXT", "INDEX") ||
-		TokenSequenceAt(tokens, kindIndex, "SPATIAL", "INDEX") ||
-		TokenSequenceAt(tokens, kindIndex, "CLUSTERED", "INDEX") ||
-		TokenSequenceAt(tokens, kindIndex, "NONCLUSTERED", "INDEX") {
+	if kind == "INDEX" || lexer.KeywordsAt(tokens, kindIndex, "UNIQUE", "INDEX") ||
+		lexer.KeywordsAt(tokens, kindIndex, "FULLTEXT", "INDEX") ||
+		lexer.KeywordsAt(tokens, kindIndex, "SPATIAL", "INDEX") ||
+		lexer.KeywordsAt(tokens, kindIndex, "CLUSTERED", "INDEX") ||
+		lexer.KeywordsAt(tokens, kindIndex, "NONCLUSTERED", "INDEX") {
 		return g.targetAfterKeyword(tokens, "ON", kindIndex+1)
 	}
 
@@ -693,25 +693,11 @@ func typographicName(value string) (string, bool) {
 	return strings.TrimSuffix(name, "\u201d"), quoted
 }
 
-// TokenSequenceAt reports whether the tokens from index on read as values, word
-// by word.
-func TokenSequenceAt(tokens []lexer.Token, index int, values ...string) bool {
-	if index < 0 || index+len(values) > len(tokens) {
-		return false
-	}
-	for offset, value := range values {
-		if NormalizedIdentifier(tokens[index+offset]) != value {
-			return false
-		}
-	}
-	return true
-}
-
-// ContainsTokenSequence reports whether values appear in tokens, word by word,
-// anywhere.
-func ContainsTokenSequence(tokens []lexer.Token, values ...string) bool {
-	for index := range len(tokens) {
-		if TokenSequenceAt(tokens, index, values...) {
+// ContainsKeywords reports whether the unquoted words stand in tokens one after
+// another, anywhere.
+func ContainsKeywords(tokens []lexer.Token, words ...string) bool {
+	for index := range tokens {
+		if lexer.KeywordsAt(tokens, index, words...) {
 			return true
 		}
 	}
@@ -723,7 +709,7 @@ func ContainsTokenSequence(tokens []lexer.Token, values ...string) bool {
 // is not the word.
 func FindKeyword(tokens []lexer.Token, value string, start int) int {
 	for index := max(start, 0); index < len(tokens); index++ {
-		if Keyword(tokens, index) == value {
+		if lexer.KeywordsAt(tokens, index, value) {
 			return index
 		}
 	}

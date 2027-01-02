@@ -421,9 +421,9 @@ func atlasMigrateApplySplitStatements(sql, dialect string) []string {
 func splitWithoutComments(sql, dialect string) []string {
 	if strings.TrimSpace(dialect) == "" {
 		normalized := sqlutil.NormalizeClientDelimiters(sql)
-		return sqlutil.SplitSQLStatements(sqlutil.StripComments(normalized))
+		return sqlutil.SplitStatementsWithComments(sqlutil.StripComments(normalized))
 	}
-	statements := sqlutil.SplitSQLStatementsForDialect(sql, dialect)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect(sql, dialect)
 	filtered := statements[:0]
 	for _, stmt := range statements {
 		stmt = strings.TrimSpace(sqlutil.StripCommentsForDialect(stmt, dialect))

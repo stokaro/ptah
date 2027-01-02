@@ -6,11 +6,13 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var viewSecurityOwner = ownerservice.On("ClickHouse view security", platform.ClickHouse)
 
 // ViewSecurityService reconstructs the prior security clause of views from
 // captured operands. It performs no inspection. Its zero value is ready for
@@ -24,38 +26,19 @@ type ViewSecurityService struct{}
 // so that reversal carries no change and states the limitation. Errors and
 // cancellation return no partial batch, and no input operand is changed.
 func (ViewSecurityService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: view security reversal requires a context", schemaext.ErrInvalidValue)
+	return viewSecurityOwner.Reverse(ctx, request, reverseViewSecurityChange)
+}
+
+func reverseViewSecurityChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*chdiff.ViewSecurity)
+	view := record.Subject.Kind == objectidentity.KindView || record.Subject.Kind == objectidentity.KindMatView
+	if !ok || !view || record.Subject.Name.Empty() {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a ClickHouse security change on a view", schemaext.ErrInvalidValue)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if err := chdiff.ValidateViewSecurity(change); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	if request.Target != platform.ClickHouse {
-		return nil, fmt.Errorf("%w: ClickHouse view security reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*chdiff.ViewSecurity)
-		view := record.Subject.Kind == objectidentity.KindView || record.Subject.Kind == objectidentity.KindMatView
-		if !ok || !view || record.Subject.Name.Empty() {
-			return nil, fmt.Errorf("%w: reversal requires a ClickHouse security change on a view", schemaext.ErrInvalidValue)
-		}
-		if err := chdiff.ValidateViewSecurity(change); err != nil {
-			return nil, err
-		}
-		reversal, err := reverseViewSecurity(record.Subject, change)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversal)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return reverseViewSecurity(record.Subject, change)
 }
 
 func reverseViewSecurity(subject objectidentity.ID, change *chdiff.ViewSecurity) (schemaext.Reversal, error) {

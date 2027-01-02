@@ -344,7 +344,7 @@ func (r *repeatableEngineTarget) columns(c *qt.C, relation string) int {
 	if r.engine.catalogColumns != "" {
 		query = r.engine.catalogColumns
 	}
-	query = sqlutil.Rebind(r.engine.dialect, query)
+	query = sqlutil.Rebind(query, r.engine.dialect)
 	var count int
 	c.Assert(r.conn.QueryRowContext(context.Background(), query, relation).Scan(&count), qt.IsNil)
 	return count

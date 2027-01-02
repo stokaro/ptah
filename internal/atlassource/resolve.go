@@ -109,6 +109,9 @@ func (s Set) ResolveHolding(ctx context.Context, opts ResolveOptions, hold HoldF
 		if err := allowances.Apply(state.Schema); err != nil {
 			return err
 		}
+		if state.DB == nil {
+			schemafile.ReportFunctionCycles(ctx, opts.ReportIgnored, state.Schema)
+		}
 		validateSchema := opts.ValidateSchema
 		if state.DB != nil && opts.ValidateInspectedSchema != nil {
 			validateSchema = opts.ValidateInspectedSchema

@@ -48,13 +48,13 @@ type DynamicRollbackOptions struct {
 	// TargetConnection is the live database the plan would be applied to. It is
 	// read, never written, by planning.
 	TargetConnection *dbschema.DatabaseConnection
-	// DevDatabaseURL is an ephemeral database the planner replays the
+	// ShadowDatabaseURL is an ephemeral database the planner replays the
 	// migration directory into, to materialize the target state. It must hold
 	// no table when planning starts, and it is empty again when planning
-	// returns.
-	DevDatabaseURL string
-	// FS is the migration filesystem the target state is replayed from.
-	FS fs.FS
+	// returns. Messages call it the dev database.
+	ShadowDatabaseURL string
+	// MigrationsFS is the migration filesystem the target state is replayed from.
+	MigrationsFS fs.FS
 	// TargetVersion is the version the database is being rolled back to. The
 	// dev database is migrated up to exactly this version, and the schema it
 	// then holds is what the plan drives the live database towards.
@@ -67,14 +67,15 @@ type DynamicRollbackOptions struct {
 	RevisionTableFormat migrator.RevisionTableFormat
 	// ConnectTimeout bounds the dev database connection attempt.
 	ConnectTimeout time.Duration
-	// RevisionsTable names the revision table this run was configured with. The
-	// plan leaves it alone, with the tables Ptah keeps beside it and the ones
-	// under the default names.
-	RevisionsTable string
-	// RevisionsSchema names the schema this run was configured to keep that
-	// table in. Empty is the target connection's own schema. A table with the
+	// MetadataTables are the target's own bookkeeping tables, which no
+	// migration creates: the revision table and its companions under the names
+	// the migrator was configured with. The plan leaves them alone, and the
+	// tables under the default names with them.
+	MetadataTables []string
+	// MetadataSchema names the schema this run was configured to keep those
+	// tables in. Empty is the target connection's own schema. A table with the
 	// same name in another schema is compared like any other.
-	RevisionsSchema string
+	MetadataSchema string
 	// Exclude names objects the comparison leaves out of both the live
 	// database and the replayed target state, in the selector grammar of
 	// `ptah schema diff --exclude`, so the plan neither drops nor creates them.
@@ -245,11 +246,11 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	if opts.TargetConnection == nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: a target database connection is required")
 	}
-	if opts.DevDatabaseURL == "" {
+	if opts.ShadowDatabaseURL == "" {
 		return DynamicRollbackPlan{}, fmt.Errorf(
 			"dynamic rollback planning failed: a dev database URL is required to materialize the target schema")
 	}
-	if opts.FS == nil {
+	if opts.MigrationsFS == nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: a migration filesystem is required")
 	}
 	// A selector that can never be honored is refused before the dev database
@@ -281,7 +282,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 	if err := devConn.SchemaWriter().DropAllTables(ctx); err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: drop all objects: %w", err)
 	}
-	mig, err := migrator.NewFSMigrator(devConn, opts.FS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
+	mig, err := migrator.NewFSMigrator(devConn, opts.MigrationsFS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
 	if err != nil {
 		return DynamicRollbackPlan{}, fmt.Errorf("dynamic rollback planning failed: register migrations: %w", err)
 	}
@@ -321,7 +322,7 @@ func PlanDynamicRollback(ctx context.Context, opts DynamicRollbackOptions) (plan
 		// the ones this run configured, the dev database in the default ones.
 		// Compared, the target's tables read as tables the rollback drops, and
 		// the record of every applied migration goes with them.
-		HistoryTables:          revisiontable.ConfiguredIn(string(opts.RevisionTableFormat), opts.RevisionsSchema, opts.RevisionsTable),
+		HistoryTables:          revisiontable.NamedIn(string(opts.RevisionTableFormat), opts.MetadataSchema, opts.MetadataTables),
 		ExcludeSources:         opts.ExcludeSources,
 		RefuseUnmatchedExclude: opts.RefuseUnmatchedExclude,
 		Diagnostics:            opts.Diagnostics,
@@ -420,7 +421,7 @@ func openDistinctDevDatabase(
 	ctx context.Context,
 	opts DynamicRollbackOptions,
 ) (*dbschema.DatabaseConnection, error) {
-	sameDatabase, err := shadowdb.MayAddressSameDatabase(ctx, opts.TargetConnection, opts.DevDatabaseURL)
+	sameDatabase, err := shadowdb.MayAddressSameDatabase(ctx, opts.TargetConnection, opts.ShadowDatabaseURL)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"dynamic rollback planning failed: compare target and dev databases: %w", err)
@@ -429,10 +430,10 @@ func openDistinctDevDatabase(
 		return nil, fmt.Errorf(
 			"dynamic rollback planning failed: dev database must be distinct from target database")
 	}
-	forgetTrust := shadowdb.RecordTrust(opts.DevDatabaseURL, opts.Trust.guardTrust())
+	forgetTrust := shadowdb.RecordTrust(opts.ShadowDatabaseURL, opts.Trust.guardTrust())
 	defer forgetTrust()
 	connectCtx, cancelConnect := connectContext(ctx, opts.ConnectTimeout)
-	devConn, err := dbschema.ConnectToDatabase(connectCtx, opts.DevDatabaseURL)
+	devConn, err := dbschema.ConnectToDatabase(connectCtx, opts.ShadowDatabaseURL)
 	cancelConnect()
 	if err != nil {
 		return nil, fmt.Errorf("dynamic rollback planning failed: connect to dev database: %w", err)

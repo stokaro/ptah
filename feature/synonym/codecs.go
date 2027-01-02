@@ -8,6 +8,7 @@ import (
 	"ptah.run/core/ast"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/namedobject"
 )
 
 // ChangeKind identifies a change of one synonym.
@@ -35,18 +36,15 @@ var (
 // encoder writes: a key in another letter case, a null, and an omitted value
 // written out are refused. Every refusal is a [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
-	return []schemaext.Codec{
-		schemaext.ModelCodec[*DesiredSynonym]{
-			Prototype: &DesiredSynonym{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(definition),
-			Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, desiredShape); return err }, Validate: ValidateDesired,
-		}.Codec(),
-		schemaext.ModelCodec[*ObservedSynonym]{
-			Prototype: &ObservedSynonym{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(definition),
-			Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, observedShape); return err }, Validate: ValidateObserved,
-		}.Codec(),
-		changeCodec(),
-		operationCodec(),
-	}
+	desired := schemaext.ModelCodec[*DesiredSynonym]{
+		Prototype: &DesiredSynonym{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(definition),
+		Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, desiredShape); return err }, Validate: ValidateDesired,
+	}.Codec()
+	observed := schemaext.ModelCodec[*ObservedSynonym]{
+		Prototype: &ObservedSynonym{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(definition),
+		Shape: func(data json.RawMessage) error { _, err := schemaext.DecodeObject(data, observedShape); return err }, Validate: ValidateObserved,
+	}.Codec()
+	return []schemaext.Codec{desired, observed, changeCodec(desired, observed), operationCodec()}
 }
 
 // Coverage records what one source knows about synonyms: knowledge for every
@@ -77,43 +75,27 @@ func (v *Change) Copy() *Change {
 	if v == nil {
 		return nil
 	}
-	result := &Change{}
-	if v.Before != nil {
-		before := *v.Before
-		result.Before = &before
-	}
-	if v.After != nil {
-		after := *v.After
-		result.After = &after
-	}
-	return result
+	return &Change{Before: namedobject.Copy(v.Before), After: namedobject.Copy(v.After)}
 }
 
 // RemovesState reports whether the change drops a synonym the declaration no
 // longer names. A retarget drops and creates one alias and removes nothing a
 // caller applying additively wants kept.
-func (v *Change) RemovesState() bool { return v != nil && v.After == nil }
+func (v *Change) RemovesState() bool { return v != nil && namedobject.Removes(v.Before, v.After) }
 
 // ValidateChange requires an operand, valid operands, and one synonym on both
 // sides.
 func ValidateChange(v *Change) error {
-	if v == nil || (v.Before == nil && v.After == nil) {
-		return fmt.Errorf("%w: a synonym change requires an operand", schemaext.ErrInvalidValue)
+	if v == nil {
+		v = &Change{}
 	}
-	if v.Before != nil {
-		if err := ValidateObserved(v.Before); err != nil {
-			return err
-		}
-	}
-	if v.After != nil {
-		if err := ValidateDesired(v.After); err != nil {
-			return err
-		}
-	}
-	if v.Before != nil && v.After != nil && !sameAlias(v.Before.Synonym, v.After.Synonym) {
-		return fmt.Errorf("%w: synonym change operands name different synonyms", schemaext.ErrInvalidValue)
-	}
-	return nil
+	return namedobject.ValidateOperands("synonym", v.Before, v.After, ValidateObserved, ValidateDesired,
+		func(before *ObservedSynonym, after *DesiredSynonym) error {
+			if !sameAlias(before.Synonym, after.Synonym) {
+				return fmt.Errorf("%w: synonym change operands name different synonyms", schemaext.ErrInvalidValue)
+			}
+			return nil
+		})
 }
 
 // sameAlias reports whether two synonyms can be one alias. A read leaves the
@@ -126,29 +108,10 @@ func sameAlias(a, b Synonym) bool {
 	return strings.TrimSpace(a.Schema) == "" || strings.TrimSpace(b.Schema) == "" || loose(a.Schema) == loose(b.Schema)
 }
 
-func changeCodec() schemaext.Codec {
-	shape := schemaext.ObjectShape{Name: "synonym change", Allowed: []string{"before", "after"}}
-	return schemaext.ModelCodec[*Change]{
-		Prototype: &Change{}, Representation: schemaext.Change, Version: 1,
-		Definition: json.RawMessage(`{"before":"the observed synonym; omitted when the change adds it","after":"the declared synonym; omitted when the change drops it"}`),
-		Shape: func(data json.RawMessage) error {
-			fields, err := schemaext.DecodeObject(data, shape)
-			if err != nil {
-				return err
-			}
-			codecs := Codecs()
-			for key, codec := range map[string]schemaext.Codec{"after": codecs[0], "before": codecs[1]} {
-				if raw, found := fields[key]; found {
-					if _, err := codec.Decode(raw); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		},
-		Validate: ValidateChange,
-		Clone:    (*Change).Copy,
-	}.Codec()
+func changeCodec(desired, observed schemaext.Codec) schemaext.Codec {
+	return namedobject.ChangeCodec("synonym change",
+		`{"before":"the observed synonym; omitted when the change adds it","after":"the declared synonym; omitted when the change drops it"}`,
+		&Change{}, observed, desired, ValidateChange, (*Change).Copy)
 }
 
 // Action is what an [Operation] does.

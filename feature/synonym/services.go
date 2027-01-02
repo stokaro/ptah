@@ -1,10 +1,8 @@
 package synonym
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -12,21 +10,42 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/namedobject"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
+// model is the synonym as [namedobject] compares, reverses, converts and
+// reports it.
+func model() namedobject.Model[*DesiredSynonym, *ObservedSynonym, *Change] {
+	return namedobject.Model[*DesiredSynonym, *ObservedSynonym, *Change]{
+		Owner: ownerservice.Owner{Label: "synonym", Serves: supported},
+		Models: ownerservice.Models[*DesiredSynonym, *ObservedSynonym]{
+			Noun: "synonym", ValidateDesired: ValidateDesired, ValidateObserved: ValidateObserved,
+			Observed: (*DesiredSynonym).Observed, Desired: (*ObservedSynonym).Desired,
+		},
+		Kind: Kind, ChangeKind: ChangeKind, Metric: "synonyms",
+		ValidateRef: ValidateRef, Key: identityKey,
+		DesiredLabel:  func(v *DesiredSynonym) string { return v.QualifiedName() },
+		ObservedLabel: func(v *ObservedSynonym) string { return v.QualifiedName() },
+		Accept:        func(target string, v *DesiredSynonym) error { return validateTarget(target, v.Synonym) },
+		SameValue: func(semantics identifier.Semantics, declared *DesiredSynonym, observed *ObservedSynonym) bool {
+			return SameTarget(semantics, declared.Target, observed.Target)
+		},
+		Duplicate: func(first, second schemaext.Object) error {
+			return fmt.Errorf("%w: synonyms %s and %s are one synonym under the target's identifier rules",
+				schemaext.ErrDuplicate, first.Ref.Path(), second.Ref.Path())
+		},
+		Change: func(observed *ObservedSynonym, declared *DesiredSynonym) *Change {
+			return (&Change{Before: observed, After: declared}).Copy()
+		},
+		Operands: func(change *Change) (*ObservedSynonym, *DesiredSynonym, error) {
+			if err := ValidateChange(change); err != nil {
+				return nil, nil, err
+			}
+			return change.Before, change.After, nil
+		},
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !supported(target) {
-		return fmt.Errorf("%w: synonym %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
 }
 
 // CompareService compares declared and read synonyms without database access.
@@ -46,161 +65,15 @@ type CompareService struct{}
 // and the drops. A synonym it leaves alone or adopts is counted on neither
 // side. Invalid input and cancellation return a zero result.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
-		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) || len(request.Requests) != 0 {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: synonym comparison takes only its own kind and no change request", schemaext.ErrInvalidValue)
-	}
-	desired, err := collect[*DesiredSynonym](request.Target, request.Identifiers, request.Desired.Objects)
-	if err != nil {
-		return schemaext.ObjectComparisonResult{}, err
-	}
-	current, err := collect[*ObservedSynonym](request.Target, request.Identifiers, request.Current.Objects)
-	if err != nil {
-		return schemaext.ObjectComparisonResult{}, err
-	}
-	unrepresentable := unrepresentableKeys(request.Identifiers, request.Current.Coverage)
-	result := schemaext.ObjectComparisonResult{Complete: true, Desired: request.Desired, Counts: []schemaext.ObjectCount{{Kind: ChangeKind}}}
-	keys := make([]objectidentity.Key, 0, len(desired)+len(current))
-	for key := range desired {
-		keys = append(keys, key)
-	}
-	for key := range current {
-		if _, found := desired[key]; !found {
-			keys = append(keys, key)
-		}
-	}
-	slices.SortFunc(keys, func(a, b objectidentity.Key) int {
-		x, y := label(desired, current, a), label(desired, current, b)
-		return cmp.Or(cmp.Compare(x[0], y[0]), cmp.Compare(x[1], y[1]))
-	})
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
-			return schemaext.ObjectComparisonResult{}, err
-		}
-		wanted, held := desired[key], current[key]
-		declared, observed := wanted.value, held.value
-		switch {
-		case observed == nil && unrepresentable[key].State == schemaext.Unrepresentable:
-			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{
-				Kind: Kind, Subject: wanted.ref, Reason: unrepresentable[key].Reason,
-			})
-			// The read found the alias and could not describe it, so an add
-			// would fail on the synonym the database holds.
-		case observed == nil:
-			result.Changes = append(result.Changes, record(wanted.ref, nil, declared))
-			result.Counts[0].Added++
-		case declared == nil && !removable(request.Desired.Coverage, held.ref):
-			var err error
-			if result.Desired.Objects, err = result.Desired.Objects.With(schemaext.Object{Ref: held.ref, Value: observed.Desired()}); err != nil {
-				return schemaext.ObjectComparisonResult{}, err
-			}
-		case declared == nil:
-			result.Changes = append(result.Changes, record(held.ref, observed, nil))
-			result.Counts[0].Removed++
-		default:
-			result.Counts[0].Matched++
-			if !SameTarget(request.Identifiers, declared.Target, observed.Target) {
-				result.Changes = append(result.Changes, record(wanted.ref, observed, declared))
-			}
-		}
-	}
-	return result, ctx.Err()
+	return model().Compare(ctx, request)
 }
 
-// label orders the synonyms of a comparison: by the name without case, then by
-// the name as written, so two aliases a case-sensitive collation keeps apart
-// still take one order.
-func label(desired map[objectidentity.Key]entry[*DesiredSynonym], current map[objectidentity.Key]entry[*ObservedSynonym], key objectidentity.Key) [2]string {
-	var name string
-	if synonym := desired[key].value; synonym != nil {
-		name = synonym.QualifiedName()
-	} else {
-		name = current[key].value.QualifiedName()
-	}
-	return [2]string{loose(name), name}
-}
-
-func record(subject objectidentity.ID, before *ObservedSynonym, after *DesiredSynonym) schemaext.ChangeRecord {
-	return schemaext.ChangeRecord{Subject: subject, Value: (&Change{Before: before, After: after}).Copy()}
-}
-
-// identityKey is a synonym's alias under the builder's identifier rules, see
-// [Synonym.RefWith].
-func identityKey(builder objectidentity.Builder, ref objectidentity.ID) objectidentity.Key {
-	return Synonym{Schema: ref.Schema.Source, Name: ref.Name.Source}.RefWith(builder.Semantics()).Key()
-}
-
-// unrepresentableKeys is every synonym a read found and could not describe,
-// such as one through an Oracle database link, keyed like [collect] keys it.
-func unrepresentableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]schemaext.Knowledge {
-	builder := objectidentity.NewBuilder(semantics)
-	keys := make(map[objectidentity.Key]schemaext.Knowledge)
-	for _, record := range coverage.SubjectRecords() {
-		if record.Kind == Kind && record.Knowledge.State == schemaext.Unrepresentable {
-			keys[identityKey(builder, record.Subject)] = record.Knowledge
-		}
-	}
-	return keys
-}
-
-// removable reports whether the desired source knows the synonym's absence:
-// it can declare synonyms, so leaving one out asks for its drop.
-func removable(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	switch coverage.Lookup(Kind, ref).State {
-	case schemaext.Complete, schemaext.Absent:
-		return true
-	default:
-		return false
-	}
-}
-
-// entry is one object of a side: its identity and its value.
-type entry[V any] struct {
-	ref   objectidentity.ID
-	value V
-}
-
-// collect keys each synonym of a side by its alias under the target's
-// identifier rules, so an alias in the connection's default schema written
-// with the schema and one written without it are one synonym, as they are on
-// the server. Each entry keeps the object's own identity, which a change names.
-// Two synonyms of one side that the rules make one alias are refused with
-// [schemaext.ErrDuplicate]: a source may declare Syn and syn, which the
-// target holds as one synonym under a case-insensitive collation.
-func collect[V interface {
-	schemaext.Value
-	comparable
-}](target string, semantics identifier.Semantics, objects schemaext.Objects) (map[objectidentity.Key]entry[V], error) {
-	builder := objectidentity.NewBuilder(semantics)
-	all, err := objects.All()
-	if err != nil {
-		return nil, err
-	}
-	values := make(map[objectidentity.Key]entry[V], len(all))
-	for _, object := range all {
-		if err := ValidateRef(object.Ref); err != nil {
-			return nil, err
-		}
-		value, ok := object.Value.(V)
-		var zero V
-		if !ok || value == zero {
-			return nil, fmt.Errorf("%w: unexpected synonym value %T", schemaext.ErrInvalidValue, object.Value)
-		}
-		if declaration, isDeclared := object.Value.(*DesiredSynonym); isDeclared {
-			if err := validateTarget(target, declaration.Synonym); err != nil {
-				return nil, err
-			}
-		}
-		key := identityKey(builder, object.Ref)
-		if previous, seen := values[key]; seen {
-			return nil, fmt.Errorf("%w: synonyms %s and %s are one synonym under the target's identifier rules",
-				schemaext.ErrDuplicate, previous.ref.Path(), object.Ref.Path())
-		}
-		values[key] = entry[V]{ref: object.Ref, value: value}
-	}
-	return values, nil
+// identityKey is a synonym's alias under the target's identifier rules, see
+// [Synonym.RefWith]: an alias in the connection's default schema written with
+// the schema and one written without it are one synonym, as they are on the
+// server.
+func identityKey(semantics identifier.Semantics, ref objectidentity.ID) (objectidentity.Key, bool) {
+	return Synonym{Schema: ref.Schema.Source, Name: ref.Name.Source}.RefWith(semantics).Key(), true
 }
 
 // PlanService plans synonym changes and the synonyms a whole-schema render
@@ -238,7 +111,7 @@ func changePhase(target string) (featureplan.Phase, string) {
 // PlanFeatures returns complete receipts. Errors describe invalid requests or
 // cancellation.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := model().Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -301,7 +174,7 @@ func declarationPlacement(target string) (featureplan.Phase, string, bool) {
 // PlanDeclarations creates each declared synonym for a whole-schema render,
 // placed as [declarationPlacement] says.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := model().Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -400,38 +273,7 @@ type ReverseService struct{}
 // or cancellation. An added synonym is dropped, a dropped one created again
 // for the target it had, and a retargeted one pointed back at that target.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, change := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		value, ok := change.Value.(*Change)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires a synonym change", schemaext.ErrInvalidValue)
-		}
-		if err := ValidateChange(value); err != nil {
-			return nil, err
-		}
-		reversed := &Change{}
-		var forward []schemaext.ProjectedValue
-		if value.After != nil {
-			after, err := value.After.Observed()
-			if err != nil {
-				return nil, err
-			}
-			reversed.Before = after
-			forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: Kind, Value: after.Clone()}}
-		}
-		if value.Before != nil {
-			reversed.After = value.Before.Desired()
-		}
-		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: change.Subject, Value: reversed},
-			ForwardState: forward, Strategy: "restore the synonym as the read found it"})
-	}
-	return result, ctx.Err()
+	return model().Reverse(ctx, request)
 }
 
 // ConvertService converts synonyms between their representations.
@@ -439,37 +281,7 @@ type ConvertService struct{}
 
 // ConvertFeatures converts an ordered batch without mutating inputs.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		var converted schemaext.Value
-		var err error
-		switch {
-		case request.From == schemaext.Desired && request.To == schemaext.Observed:
-			declared, ok := value.(*DesiredSynonym)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected a desired synonym, got %T", schemaext.ErrInvalidValue, value)
-			}
-			converted, err = declared.Observed()
-		case request.From == schemaext.Observed && request.To == schemaext.Desired:
-			observed, ok := value.(*ObservedSynonym)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected an observed synonym, got %T", schemaext.ErrInvalidValue, value)
-			}
-			if err = ValidateObserved(observed); err == nil {
-				converted = observed.Desired()
-			}
-		default:
-			return nil, fmt.Errorf("%w: invalid synonym conversion direction", schemaext.ErrInvalidValue)
-		}
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return model().Convert(ctx, request)
 }
 
 // ReportService reports captured synonyms without inspecting a server. Its
@@ -486,27 +298,5 @@ func Definitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch value := value.(type) {
-		case *DesiredSynonym:
-			err = ValidateDesired(value)
-		case *ObservedSynonym:
-			err = ValidateObserved(value)
-		default:
-			err = fmt.Errorf("%w: unexpected synonym value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: "synonyms", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return model().Report(ctx, request)
 }

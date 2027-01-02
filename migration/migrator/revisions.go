@@ -491,7 +491,7 @@ func normalizeAtlasRevisionHash(hash string) string {
 }
 
 func migrationStatementCount(sqlText string) int {
-	return len(sqlutil.SplitStatements(sqlText))
+	return len(sqlutil.SplitStatementsWithoutComments(sqlText))
 }
 
 func migrationStatementCountForDialect(sqlText, dialect string) int {
@@ -1458,7 +1458,7 @@ func (m *Migrator) dirtyRevision(ctx context.Context) (*MigrationRevision, error
 	}
 	var revision *MigrationRevision
 	err = m.withMigrationMetadataSession(ctx, func(scoped *Migrator) error {
-		query := sqlutil.Rebind(scoped.conn.Info().Dialect, scoped.getDirtyRevisionSQL())
+		query := sqlutil.Rebind(scoped.getDirtyRevisionSQL(), scoped.conn.Info().Dialect)
 		args := []any{RevisionStateApplied}
 		if scoped.revisionTableFormat.isAtlas() {
 			args = nil
@@ -1492,7 +1492,7 @@ func (m *Migrator) getRevisionByVersionArg(ctx context.Context, version any) (*M
 
 	var revision *MigrationRevision
 	err = m.withMigrationMetadataSession(ctx, func(scoped *Migrator) error {
-		query := sqlutil.Rebind(scoped.conn.Info().Dialect, scoped.getRevisionSQL())
+		query := sqlutil.Rebind(scoped.getRevisionSQL(), scoped.conn.Info().Dialect)
 		scanned, err := scoped.scanRevisionRow(
 			scoped.conn.QueryRowContext(ctx, query, version),
 		)
@@ -1799,7 +1799,7 @@ func (m *Migrator) discardRolledBackFailure(ctx context.Context, failure error) 
 	if revision == nil || !revision.Dirty || !isZeroProgressUpFailure(*revision) {
 		return nil
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.deleteMigrationSQL())
+	query := sqlutil.Rebind(m.deleteMigrationSQL(), m.conn.Info().Dialect)
 	if err := m.deleteMigrationRevisionOn(recordCtx, m.conn, migration, query); err != nil {
 		return fmt.Errorf("discard rolled-back migration failure %d: %w", m.versionText(version), err)
 	}
@@ -2301,8 +2301,8 @@ func (m *Migrator) claimRevisionRestart(
 	if restarted > 0 {
 		return nil
 	}
-	read := sqlutil.Rebind(m.conn.Info().Dialect,
-		fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE version = ?%s", m.qualifiedMigrationsTable(), guard.terms))
+	read := sqlutil.Rebind(fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE version = ?%s", m.qualifiedMigrationsTable(), guard.terms),
+		m.conn.Info().Dialect)
 	var matched int
 	err = conn.QueryRowContext(ctx, read, append([]any{m.migrationRevisionVersionArg(migration)}, guard.args...)...).Scan(&matched)
 	if err != nil {
@@ -2323,7 +2323,7 @@ func (m *Migrator) rewriteRevisionRow(
 	query string,
 	args []any,
 ) (sql.Result, error) {
-	result, err := conn.ExecContext(ctx, sqlutil.Rebind(m.conn.Info().Dialect, query), args...)
+	result, err := conn.ExecContext(ctx, sqlutil.Rebind(query, m.conn.Info().Dialect), args...)
 	if err != nil {
 		return nil, fmt.Errorf("restart the revision row of migration %s: %w", migration.RevisionVersion(), err)
 	}
@@ -2467,7 +2467,7 @@ func (m *Migrator) settleRevisionInsert(
 	if plan.recordsAfterBody {
 		return fmt.Errorf("%w: %w", errBatchClaimLost, insertErr)
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.getRevisionSQL())
+	query := sqlutil.Rebind(m.getRevisionSQL(), m.conn.Info().Dialect)
 	revision, err := m.scanRevisionRow(conn.QueryRowContext(ctx, query, m.migrationRevisionVersionArg(migration)))
 	if err != nil {
 		return insertErr
@@ -2483,7 +2483,7 @@ func (m *Migrator) beginNativeMigrationRevisionOn(
 	startedAt time.Time,
 	alreadyApplied int,
 ) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.beginMigrationSQL())
+	query := sqlutil.Rebind(m.beginMigrationSQL(), m.conn.Info().Dialect)
 	return executeSQLOn(
 		ctx,
 		conn,
@@ -2508,7 +2508,7 @@ func (m *Migrator) beginAtlasMigrationRevisionOn(
 	startedAt time.Time,
 	alreadyApplied int,
 ) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.beginMigrationSQL())
+	query := sqlutil.Rebind(m.beginMigrationSQL(), m.conn.Info().Dialect)
 	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
@@ -2548,7 +2548,7 @@ func (m *Migrator) completeMigrationRevisionOn(
 	if m.revisionTableFormat.isAtlas() {
 		return m.completeAtlasMigrationRevisionOn(ctx, conn, migration, startedAt)
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.completeMigrationSQL())
+	query := sqlutil.Rebind(m.completeMigrationSQL(), m.conn.Info().Dialect)
 	return executeSQLOn(
 		ctx,
 		conn,
@@ -2569,7 +2569,7 @@ func (m *Migrator) completeAtlasMigrationRevisionOn(
 	migration *Migration,
 	startedAt time.Time,
 ) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.completeMigrationSQL())
+	query := sqlutil.Rebind(m.completeMigrationSQL(), m.conn.Info().Dialect)
 	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
@@ -2644,8 +2644,8 @@ func (m *Migrator) writeRevisionProgress(
 	if written > 0 {
 		return nil
 	}
-	read := sqlutil.Rebind(m.conn.Info().Dialect,
-		fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE version = ?", m.qualifiedMigrationsTable()))
+	read := sqlutil.Rebind(fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE version = ?", m.qualifiedMigrationsTable()),
+		m.conn.Info().Dialect)
 	var rows int64
 	if err := conn.QueryRowContext(ctx, read, m.migrationRevisionVersionArg(migration)).Scan(&rows); err != nil {
 		return fmt.Errorf("read the updated revision row of migration %s: %w", migration.RevisionVersion(), err)
@@ -2666,7 +2666,7 @@ func (m *Migrator) checkpointMigrationRevisionStatement(
 	event StatementEvent,
 	direction MigrationDirection,
 ) (string, []any) {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.checkpointMigrationSQL())
+	query := sqlutil.Rebind(m.checkpointMigrationSQL(), m.conn.Info().Dialect)
 	if m.revisionTableFormat.isAtlas() {
 		return query, []any{
 			event.Index,
@@ -2713,7 +2713,7 @@ func (m *Migrator) markMigrationStatementInFlightOn(
 	if handled, err := m.markProviderStatementInFlight(ctx, conn, migration, startedAt, statement, direction); handled {
 		return err
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
+	query := sqlutil.Rebind(m.failMigrationSQL(), m.conn.Info().Dialect)
 	shown := recordedText(statement.shown)
 	if m.revisionTableFormat.isAtlas() {
 		return m.writeRevisionProgress(ctx, conn, migration, query, []any{
@@ -2780,7 +2780,7 @@ func (m *Migrator) beginRollbackRevision(
 	if m.revisionTableFormat.isAtlas() {
 		return m.beginAtlasRollbackRevision(ctx, migration, startedAt)
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.beginRollbackSQL())
+	query := sqlutil.Rebind(m.beginRollbackSQL(), m.conn.Info().Dialect)
 	return executeSQLOn(
 		ctx,
 		m.conn,
@@ -2802,7 +2802,7 @@ func (m *Migrator) beginAtlasRollbackRevision(
 	migration *Migration,
 	startedAt time.Time,
 ) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.beginRollbackSQL())
+	query := sqlutil.Rebind(m.beginRollbackSQL(), m.conn.Info().Dialect)
 	return executeSQLOn(
 		ctx,
 		m.conn,
@@ -2919,7 +2919,7 @@ type failedRevision struct {
 // failedRevisionStatement is the statement that records failed with applied
 // of the body's statements committed, and its arguments.
 func (m *Migrator) failedRevisionStatement(failed failedRevision, applied int) (string, []any) {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.failMigrationSQL())
+	query := sqlutil.Rebind(m.failMigrationSQL(), m.conn.Info().Dialect)
 	if m.revisionTableFormat.isAtlas() {
 		return query, []any{
 			applied,
@@ -3284,10 +3284,10 @@ func (m *Migrator) writeBaselineMigrations(ctx context.Context, conn *dbschema.D
 }
 
 func (m *Migrator) writeBaselineMigrationRows(ctx context.Context, conn *dbschema.DatabaseConnection, migrations []*Migration) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedMigrationSQL())
+	query := sqlutil.Rebind(m.forceAppliedMigrationSQL(), m.conn.Info().Dialect)
 	for _, migration := range migrations {
 		if !m.forceAppliedReplacesRow() {
-			deleteSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.deleteMigrationSQL())
+			deleteSQL := sqlutil.Rebind(m.deleteMigrationSQL(), m.conn.Info().Dialect)
 			if err := conn.Writer().ExecuteSQL(ctx, deleteSQL, m.migrationRevisionVersionArg(migration)); err != nil {
 				return fmt.Errorf("failed to prepare baseline revision %d: %w", m.versionText(migration.Version), err)
 			}
@@ -3935,7 +3935,7 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 	)
 	if _, err := tx.ExecContext(
 		ctx,
-		sqlutil.Rebind(m.conn.Info().Dialect, deleteSQL),
+		sqlutil.Rebind(deleteSQL, m.conn.Info().Dialect),
 		deleteArgs...,
 	); err != nil {
 		return fmt.Errorf("failed to remove Atlas revisions above %d: %w", m.versionText(version), err)
@@ -3943,8 +3943,8 @@ func (m *Migrator) writeAtlasSetRevisionRows(
 
 	revisions := newSetRevisionIndex(existing)
 
-	insertSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.insertAtlasRevisionSQL())
-	setAppliedSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.setAtlasRevisionAppliedSQL())
+	insertSQL := sqlutil.Rebind(m.insertAtlasRevisionSQL(), m.conn.Info().Dialect)
+	setAppliedSQL := sqlutil.Rebind(m.setAtlasRevisionAppliedSQL(), m.conn.Info().Dialect)
 	for _, migration := range migrations {
 		revision, exists := revisions.find(migration)
 		if exists && revision.State == RevisionStateApplied {
@@ -3997,7 +3997,7 @@ func (m *Migrator) writePtahSetRevisionRows(
 		deleteSQL = fmt.Sprintf("DELETE FROM %s", m.qualifiedMigrationsTable())
 		deleteArgs = nil
 	}
-	if _, err := tx.ExecContext(ctx, sqlutil.Rebind(m.conn.Info().Dialect, deleteSQL), deleteArgs...); err != nil {
+	if _, err := tx.ExecContext(ctx, sqlutil.Rebind(deleteSQL, m.conn.Info().Dialect), deleteArgs...); err != nil {
 		return fmt.Errorf("failed to remove revisions above %d: %w", m.versionText(version), err)
 	}
 
@@ -4006,8 +4006,8 @@ func (m *Migrator) writePtahSetRevisionRows(
 		revisionsByVersion[revision.Version] = revision
 	}
 
-	insertSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.beginMigrationSQL())
-	updateSQL := sqlutil.Rebind(m.conn.Info().Dialect, m.setPtahRevisionAppliedSQL())
+	insertSQL := sqlutil.Rebind(m.beginMigrationSQL(), m.conn.Info().Dialect)
+	updateSQL := sqlutil.Rebind(m.setPtahRevisionAppliedSQL(), m.conn.Info().Dialect)
 	for _, migration := range migrations {
 		revision, exists := revisionsByVersion[migration.Version]
 		if exists && revision.State == RevisionStateApplied {
@@ -4631,7 +4631,7 @@ func (m *Migrator) forceAppliedMigration(ctx context.Context, migration *Migrati
 	if m.revisionTableFormat.isAtlas() {
 		return m.forceAppliedAtlasMigration(ctx, migration)
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedMigrationSQL())
+	query := sqlutil.Rebind(m.forceAppliedMigrationSQL(), m.conn.Info().Dialect)
 	return executeSQLOn(
 		ctx,
 		m.conn,
@@ -4648,7 +4648,7 @@ func (m *Migrator) forceAppliedMigration(ctx context.Context, migration *Migrati
 }
 
 func (m *Migrator) forceAppliedAtlasMigration(ctx context.Context, migration *Migration) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedMigrationSQL())
+	query := sqlutil.Rebind(m.forceAppliedMigrationSQL(), m.conn.Info().Dialect)
 	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,
@@ -4735,7 +4735,7 @@ func (m *Migrator) forceAppliedExistingRow(ctx context.Context, migration *Migra
 	if m.revisionTableFormat.isAtlas() {
 		return m.forceAppliedExistingAtlasRow(ctx, migration)
 	}
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedPtahUpdateSQL())
+	query := sqlutil.Rebind(m.forceAppliedPtahUpdateSQL(), m.conn.Info().Dialect)
 	return executeSQLOn(
 		ctx,
 		m.conn,
@@ -4752,7 +4752,7 @@ func (m *Migrator) forceAppliedExistingRow(ctx context.Context, migration *Migra
 }
 
 func (m *Migrator) forceAppliedExistingAtlasRow(ctx context.Context, migration *Migration) error {
-	query := sqlutil.Rebind(m.conn.Info().Dialect, m.forceAppliedAtlasUpdateSQL())
+	query := sqlutil.Rebind(m.forceAppliedAtlasUpdateSQL(), m.conn.Info().Dialect)
 	total := m.migrationStatementCount(migration.body(MigrationDirectionUp))
 	return executeSQLOn(
 		ctx,

@@ -283,7 +283,7 @@ func New() *Renderer {
 
 // NewWithCapabilities creates a PostgreSQL-family renderer configured for a
 // concrete target capability set. The dialect label controls diagnostics and
-// GetDialect output; SQL emission is controlled by caps.
+// what Dialect returns; SQL emission is controlled by caps.
 func NewWithCapabilities(caps capability.Capabilities, dialect string) *Renderer {
 	normalized := platform.NormalizeDialect(dialect)
 	if normalized == "" {
@@ -639,16 +639,6 @@ func (r *Renderer) escapeRoleTargetList(roles string) string {
 		parts[i] = r.escapeRoleTarget(strings.TrimSpace(role))
 	}
 	return strings.Join(parts, ", ")
-}
-
-// GetDialect returns the database dialect (alias for Dialect for compatibility)
-func (r *Renderer) GetDialect() string {
-	return r.Dialect()
-}
-
-// GetOutput returns the current generated SQL output (alias for Output for compatibility)
-func (r *Renderer) GetOutput() string {
-	return r.Output()
 }
 
 // renderCreateTable renders CREATE TABLE with PostgreSQL-specific handling
@@ -4133,7 +4123,7 @@ func (r *Renderer) renderRevokePrivilege(node *ast.RevokePrivilegeNode) error {
 // renderRawSQL renders a literal SQL fragment verbatim and appends a trailing
 // semicolon if the fragment doesn't already end with one. The caller owns
 // correctness of the embedded SQL. The trailing `;` is essential — downstream
-// SplitSQLStatements (used by the migrator to apply each statement separately
+// SplitStatementsWithComments (used by the migrator to apply each statement separately
 // for MySQL compatibility) tokenizes on semicolons, and a dollar-quoted body
 // that ends with `$tag$\n` would otherwise merge with the following statement
 // into one chunk that Postgres rejects with `syntax error at or near "DO"`.

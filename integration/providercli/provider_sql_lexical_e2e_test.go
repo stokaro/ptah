@@ -102,7 +102,7 @@ func TestProviderHostSplitsByTheDollarRulesAProviderStates(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Cleanup(host.Close)
 
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.text, "fixture"), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.text, "fixture"), qt.DeepEquals, test.want)
 		})
 	}
 }
@@ -143,7 +143,7 @@ func TestProviderHostQuotesAndSplitsNamesByTheIdentifierEscapesAProviderStates(t
 			c.Assert(err, qt.IsNil)
 			c.Assert(sqlident.Quote(test.engine, name), qt.Equals, test.wantQuoted)
 			c.Assert(rendered, qt.Equals, "SELECT "+test.wantQuoted+" FROM `t`")
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(text, test.engine), qt.DeepEquals, test.wantSplit)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(text, test.engine), qt.DeepEquals, test.wantSplit)
 		})
 	}
 }

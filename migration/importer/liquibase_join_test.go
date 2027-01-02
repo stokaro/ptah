@@ -111,7 +111,7 @@ func TestLiquibaseJoin_StatementsStaySeparate_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.Migrations, qt.HasLen, 1)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(result.Migrations[0].UpSQL, test.dialect), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(result.Migrations[0].UpSQL, test.dialect), qt.DeepEquals, test.want)
 		})
 	}
 }

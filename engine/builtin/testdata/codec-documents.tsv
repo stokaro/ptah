@@ -1,0 +1,77 @@
+ptah.run/clickhouse/add-skipping-index	operation	{"expression":"a","granularity":0,"if_not_exists":true,"index_type":"","name":"i"}
+ptah.run/clickhouse/add-skipping-index	operation	{"expression":"a","granularity":1,"index_type":"minmax","name":"i"}
+ptah.run/clickhouse/alter-storage	operation	{"change":{"after":{"engine":{"state":"explicit","value":"MergeTree"},"order_by":{"state":"explicit","value":"(id, b)"},"partition_by":{"state":"explicit"},"primary_key":{"state":"explicit","value":"id"},"sample_by":{"state":"explicit"},"settings":{"state":"explicit"},"ttl":{"state":"explicit"}},"before":{"engine":"MergeTree","order_by":"id","partition_by":"","primary_key":"id","sample_by":"","settings":"","ttl":""}},"columns":[{"codec":"LZ4","comment":"c","name":"b","type":"UInt8"}]}
+ptah.run/clickhouse/alter-storage	operation	{"change":{"after":{"engine":{"state":"explicit","value":"MergeTree"},"order_by":{"state":"explicit","value":"(id, b)"},"partition_by":{"state":"explicit"},"primary_key":{"state":"explicit","value":"id"},"sample_by":{"state":"explicit"},"settings":{"state":"explicit"},"ttl":{"state":"explicit"}},"before":{"engine":"MergeTree","order_by":"id","partition_by":"","primary_key":"id","sample_by":"","settings":"","ttl":""}}}
+ptah.run/clickhouse/column	desired	{"codec":"LZ4"}
+ptah.run/clickhouse/column	desired	{"codec":"ZSTD(1)","ttl":"d + toIntervalDay(1)"}
+ptah.run/clickhouse/column	observed	{"codec":"LZ4"}
+ptah.run/clickhouse/column	observed	{"codec":"ZSTD(1)","ttl":"d + toIntervalDay(1)"}
+ptah.run/clickhouse/column-change	change	{"after":{"codec":"explicit","ttl":"d + INTERVAL 2 DAY"},"before":{"codec":"ZSTD(1)","ttl":"d + toIntervalDay(1)"}}
+ptah.run/clickhouse/drop-skipping-index	operation	{"name":"i"}
+ptah.run/clickhouse/index-change	change	{"after":{"granularity":{"state":"explicit","value":4},"index_type":{"state":"explicit","value":"bloom_filter"}},"before":{"granularity":1,"index_type":"minmax"}}
+ptah.run/clickhouse/modify-column-storage	operation	{"change":{"after":{"codec":"LZ4"},"before":{}},"column":"c"}
+ptah.run/clickhouse/modify-column-storage	operation	{"change":{"after":{"ttl":"d"},"before":{"codec":"LZ4"}},"column":"c","type":"String"}
+ptah.run/clickhouse/modify-refresh	operation	{"schedule":{"append":true,"depends_on":["a.b","c"],"interval":"2 HOUR","mode":"EVERY","offset":"10 MINUTE","randomize":"5 MINUTE"}}
+ptah.run/clickhouse/modify-refresh	operation	{"schedule":{"interval":"1 HOUR","mode":"EVERY"}}
+ptah.run/clickhouse/modify-view-security	operation	{"security":{"definer":"bob","mode":"DEFINER"}}
+ptah.run/clickhouse/modify-view-security	operation	{"security":{"mode":"INVOKER"}}
+ptah.run/clickhouse/probe-view-security	operation	{"database":"d","refresh_engine":"MergeTree","security":{"definer":"bob","mode":"DEFINER"}}
+ptah.run/clickhouse/probe-view-security	operation	{"security":{"mode":"INVOKER"}}
+ptah.run/clickhouse/refresh	desired	{"append":true,"depends_on":["a.b","c"],"interval":"2 HOUR","mode":"EVERY","offset":"10 MINUTE","randomize":"5 MINUTE"}
+ptah.run/clickhouse/refresh	desired	{"interval":"1 HOUR","mode":"EVERY"}
+ptah.run/clickhouse/refresh	observed	{"append":true,"depends_on":["a.b","c"],"interval":"2 HOUR","mode":"EVERY","offset":"10 MINUTE","randomize":"5 MINUTE"}
+ptah.run/clickhouse/refresh	observed	{"interval":"1 HOUR","mode":"EVERY"}
+ptah.run/clickhouse/refresh-change	change	{"after":{"append":true,"depends_on":["a.b","c"],"interval":"2 HOUR","mode":"EVERY","offset":"10 MINUTE","randomize":"5 MINUTE"},"before":{"interval":"1 HOUR","mode":"EVERY"}}
+ptah.run/clickhouse/refresh-change	change	{"after":{"interval":"1 HOUR","mode":"EVERY"},"before":null}
+ptah.run/clickhouse/row-policy	desired	{"composition":"permissive","filter":"a = 1","roles":{"all":true,"except":["x"]}}
+ptah.run/clickhouse/row-policy	desired	{"filter":"a = 2","roles":{"names":["b","r"]}}
+ptah.run/clickhouse/row-policy	observed	{"composition":"permissive","filter":"a = 1","roles":{"all":true,"except":["x"]}}
+ptah.run/clickhouse/row-policy-change	change	{"access":{"access":"unknown","reason":"x"},"after":{"filter":"a = 2","roles":{"names":["b","r"]}},"before":null}
+ptah.run/clickhouse/row-policy-change	change	{"access":{"access":"unknown","reason":"x"},"after":{"filter":"a = 2","roles":{"names":["b","r"]}},"before":{"composition":"permissive","filter":"a = 1","roles":{"all":true,"except":["x"]}}}
+ptah.run/clickhouse/row-policy-command	operation	{"action":"CREATE","database":"","filter_set":true,"name":"p","roles_set":true,"table":"t","values":{"filter":"a = 2","roles":{"names":["b","r"]}}}
+ptah.run/clickhouse/row-policy-command	operation	{"action":"DROP","database":"","filter_set":false,"name":"p","roles_set":false,"table":"t","values":null}
+ptah.run/clickhouse/row-policy-operation	operation	{"change":{"access":{"access":"unknown","reason":"x"},"after":{"filter":"a = 2","roles":{"names":["b","r"]}},"before":{"composition":"permissive","filter":"a = 1","roles":{"all":true,"except":["x"]}}},"database":"","name":"p","table":"t"}
+ptah.run/clickhouse/skipping-index	desired	{"granularity":{"state":"explicit","value":4},"index_type":{"state":"explicit","value":"bloom_filter"}}
+ptah.run/clickhouse/skipping-index	observed	{"granularity":1,"index_type":"minmax"}
+ptah.run/clickhouse/table	desired	{"engine":{"state":"default"}}
+ptah.run/clickhouse/table	desired	{"engine":{"state":"explicit","value":"MergeTree"},"order_by":{"state":"explicit","value":"id"},"partition_by":{"state":"explicit"},"primary_key":{"state":"explicit","value":"id"},"sample_by":{"state":"explicit"},"settings":{"state":"explicit"},"ttl":{"state":"explicit","value":"d + INTERVAL 1 DAY"}}
+ptah.run/clickhouse/table	observed	{"engine":"MergeTree","order_by":"id","partition_by":"","primary_key":"id","sample_by":"","settings":"","ttl":""}
+ptah.run/clickhouse/table	observed	{"engine":"ReplicatedMergeTree('/clickhouse/{uuid}/{shard}', '{replica}')","order_by":"id","partition_by":"","primary_key":"id","replica_defaults":{"name":"{replica}","path":"/clickhouse/{uuid}/{shard}"},"sample_by":"","settings":"","ttl":""}
+ptah.run/clickhouse/table-change	change	{"after":{"engine":{"state":"explicit","value":"MergeTree"},"order_by":{"state":"explicit","value":"(id, b)"},"partition_by":{"state":"explicit"},"primary_key":{"state":"explicit","value":"id"},"sample_by":{"state":"explicit"},"settings":{"state":"explicit"},"ttl":{"state":"explicit"}},"before":{"engine":"MergeTree","order_by":"id","partition_by":"","primary_key":"id","sample_by":"","settings":"","ttl":""}}
+ptah.run/clickhouse/view-security	desired	{"definer":"bob","mode":"DEFINER"}
+ptah.run/clickhouse/view-security	desired	{"mode":"INVOKER"}
+ptah.run/clickhouse/view-security	observed	{"definer":"bob","mode":"DEFINER"}
+ptah.run/clickhouse/view-security	observed	{"mode":"INVOKER"}
+ptah.run/clickhouse/view-security-change	change	{"access":{"access":"unknown","reason":"x"},"after":{"mode":"INVOKER"},"before":null}
+ptah.run/clickhouse/view-security-change	change	{"access":{"access":"unknown","reason":"x"},"after":{"mode":"INVOKER"},"before":{"definer":"bob","mode":"DEFINER"}}
+ptah.run/clickhouse/view-storage	desired	{"inner":{"columns":"`id` UInt64","engine":"MergeTree","order_by":"id"}}
+ptah.run/clickhouse/view-storage	desired	{"schema":"s","table":"t"}
+ptah.run/clickhouse/view-storage	observed	{"columns_unread":"why","inner":{"columns":"`id` UInt64","engine":"MergeTree","order_by":"id"},"stored_columns":"`id` UInt64"}
+ptah.run/clickhouse/view-storage	observed	{"schema":"s","table":"t"}
+ptah.run/clickhouse/workload-entity	desired	{"resource":{"clauses":[{"access":"read","disk":"d"},{"access":"write"}]}}
+ptah.run/clickhouse/workload-entity	desired	{"workload":{"parent":"all","settings":[{"name":"max_io_requests","value":"10"},{"name":"weight","resource":"r","value":"2"}]}}
+ptah.run/clickhouse/workload-entity	observed	{"resource":{"clauses":[{"access":"read","disk":"d"},{"access":"write"}]}}
+ptah.run/clickhouse/workload-entity	observed	{"workload":{"parent":"all","settings":[{"name":"max_io_requests","value":"10"},{"name":"weight","resource":"r","value":"2"}]}}
+ptah.run/clickhouse/workload-entity-change	change	{"after":{"resource":{"clauses":[{"access":"read","disk":"e"}]}},"before":{"resource":{"clauses":[{"access":"read","disk":"d"},{"access":"write"}]}}}
+ptah.run/clickhouse/workload-entity-change	change	{"after":{"workload":{"parent":"all","settings":[{"name":"max_io_requests","value":"10"},{"name":"weight","resource":"r","value":"2"}]}},"before":null}
+ptah.run/clickhouse/workload-entity-operation	operation	{"change":{"after":{"workload":{"parent":"all","settings":[{"name":"max_io_requests","value":"10"},{"name":"weight","resource":"r","value":"2"}]}},"before":null},"name":"w"}
+ptah.run/cockroachdb/alter-row-ttl	operation	{"change":{"after":{"ttl_expire_after":"2 days"},"before":{"ttl_expire_after":"1 day"}}}
+ptah.run/cockroachdb/alter-row-ttl	operation	{"change":{"before":{"ttl_expire_after":"1 day"}}}
+ptah.run/cockroachdb/row-ttl	desired	{"ttl_delete_batch_size":6,"ttl_delete_rate_limit":8,"ttl_disable_changefeed_replication":true,"ttl_expiration_expression":"x","ttl_expire_after":"1 day","ttl_job_cron":"@daily","ttl_label_metrics":true,"ttl_pause":true,"ttl_row_stats_poll_interval":"10m","ttl_select_batch_size":5,"ttl_select_rate_limit":7}
+ptah.run/cockroachdb/row-ttl	observed	{"ttl_delete_batch_size":6,"ttl_delete_rate_limit":8,"ttl_disable_changefeed_replication":true,"ttl_expiration_expression":"x","ttl_expire_after":"1 day","ttl_job_cron":"@daily","ttl_label_metrics":true,"ttl_pause":true,"ttl_row_stats_poll_interval":"10m","ttl_select_batch_size":5,"ttl_select_rate_limit":7}
+ptah.run/cockroachdb/row-ttl-change	change	{"after":{"ttl_expiration_expression":"e","ttl_select_batch_size":9223372036854775807},"before":{"ttl_expire_after":"1 day"}}
+ptah.run/timescaledb/continuous-aggregate	desired	{"body":"SELECT 1","comment":"c","materialized_only":true,"normalized":{"body":" SELECT 1;"},"struct_name":"S"}
+ptah.run/timescaledb/continuous-aggregate	desired	{"body":"SELECT 1"}
+ptah.run/timescaledb/continuous-aggregate	observed	{"definition":"SELECT 2","hypertable_name":"m","hypertable_schema":"public","materialized_only":false,"reads":[{"name":"m","schema":"public"},{"name":"n"}]}
+ptah.run/timescaledb/continuous-aggregate	observed	{"definition":"SELECT 2"}
+ptah.run/timescaledb/continuous-aggregate-change	change	{"after":{"body":"SELECT 1","comment":"c","materialized_only":true,"normalized":{"body":" SELECT 1;"},"struct_name":"S"},"before":null}
+ptah.run/timescaledb/continuous-aggregate-change	change	{"after":{"body":"SELECT 1","comment":"c","materialized_only":true,"normalized":{"body":" SELECT 1;"},"struct_name":"S"},"before":{"definition":"SELECT 2","hypertable_name":"m","hypertable_schema":"public","materialized_only":false,"reads":[{"name":"m","schema":"public"},{"name":"n"}]}}
+ptah.run/timescaledb/continuous-aggregate-operation	operation	{"change":{"after":null,"before":{"definition":"SELECT 2","hypertable_name":"m","hypertable_schema":"public","materialized_only":false,"reads":[{"name":"m","schema":"public"},{"name":"n"}]},"read_by":["a.b"]},"name":"a","schema":""}
+ptah.run/timescaledb/continuous-aggregate-operation	operation	{"change":{"after":{"body":"SELECT 1","comment":"c","materialized_only":true,"normalized":{"body":" SELECT 1;"},"struct_name":"S"},"before":null},"name":"a","schema":"s"}
+ptah.run/timescaledb/create-hypertable	operation	{"hypertable":{"chunk_interval":"1 day","column":"ts","comment":"c","if_not_exists":true},"table":"s.t"}
+ptah.run/timescaledb/create-hypertable	operation	{"hypertable":{"column":"ts"},"integer_dimension":true,"table":"t"}
+ptah.run/timescaledb/hypertable	desired	{"chunk_interval":"1 day","column":"ts","comment":"c","if_not_exists":true}
+ptah.run/timescaledb/hypertable	desired	{"column":"ts"}
+ptah.run/timescaledb/hypertable	observed	{"chunk_interval":"7 days","column":"ts","column_type":"timestamptz","dimensions":1}
+ptah.run/timescaledb/hypertable-change	change	{"after":{"chunk_interval":"1 day","column":"ts","comment":"c","if_not_exists":true},"before":null}
+ptah.run/timescaledb/hypertable-change	change	{"after":{"column":"x"},"before":{"chunk_interval":"7 days","column":"ts","column_type":"timestamptz","dimensions":1}}

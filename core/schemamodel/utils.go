@@ -1,7 +1,6 @@
 package schemamodel
 
 import (
-	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -12,6 +11,7 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/toposort"
 )
 
 // BuildDependencyGraph derives the dependency maps of r from its declarations
@@ -947,8 +947,30 @@ func sortFunctionsByDependencies(r *Database) {
 
 	functionMap := buildFunctionMap(r.Functions)
 	sorted := performTopologicalSort(r.FunctionDependencies, functionMap)
-	handleCircularDependencies(&sorted, r.Functions)
+	// A function on a cycle, and one that calls it, has no place in the order.
+	// They stay, after the ones that have, and [Database.FunctionCycles] names
+	// the cycle.
+	addRemainingFunctions(&sorted, r.Functions)
 	r.Functions = sorted
+}
+
+// FunctionCycles returns the groups of functions and procedures that call one
+// another, directly or through others, as FunctionDependencies records the
+// calls. The names of a group are sorted, and so are the groups. A routine that
+// calls only itself is in none, and an unfinalized model has none.
+//
+// No order creates every routine of a group after the ones it calls. A server
+// that checks a body when it creates the routine refuses the first one it is
+// given, as PostgreSQL does for LANGUAGE sql, and one that does not, such as
+// PostgreSQL for LANGUAGE plpgsql, accepts them in any order. So a cycle is no
+// error here, and the caller decides what to say about it.
+func (r *Database) FunctionCycles() [][]string {
+	if r == nil {
+		return nil
+	}
+	cycles := toposort.Cycles(slices.Sorted(maps.Keys(r.FunctionDependencies)), r.FunctionDependencies)
+	slices.SortFunc(cycles, slices.Compare)
+	return cycles
 }
 
 // buildFunctionMap creates a map for quick function lookup by name. A name
@@ -1026,16 +1048,11 @@ func insertSortedString(values []string, value string) []string {
 	return values
 }
 
-// handleCircularDependencies detects and handles circular dependencies in function relationships.
-func handleCircularDependencies(sorted *[]Function, allFunctions []Function) {
-	if len(*sorted) != len(allFunctions) {
-		slog.Warn("Circular dependency detected in function relationships. Some functions may not be ordered correctly.")
-		addRemainingFunctions(sorted, allFunctions)
-	}
-}
-
 // addRemainingFunctions adds any functions not included in the sorted list to the end.
 func addRemainingFunctions(sorted *[]Function, allFunctions []Function) {
+	if len(*sorted) == len(allFunctions) {
+		return
+	}
 	for _, function := range allFunctions {
 		if !isFunctionInSorted(function, *sorted) {
 			*sorted = append(*sorted, function)

@@ -94,14 +94,7 @@ func opensValue(tokens []lexer.Token, i int) bool {
 // boundTokens is bound as the PostgreSQL lexer reads it, without white space
 // and comments.
 func boundTokens(bound string) []lexer.Token {
-	scan := lexer.NewLexerWithOptions(bound, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(bound, dialectlexer.Options(platform.Postgres))
 }
 
 // isNumber reports whether token is an unsigned decimal number: digits, with

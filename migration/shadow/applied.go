@@ -35,12 +35,12 @@ type AppliedVerifyOptions struct {
 	// ShadowDatabaseURL is an ephemeral database the verification replays the
 	// applied history into. It must hold nothing the reset would drop when the
 	// verification starts, it is empty again when the verification returns,
-	// and its live realm must be distinct from TargetConn's.
+	// and its live realm must be distinct from TargetConnection's.
 	ShadowDatabaseURL string
-	// TargetConn is the already-open database whose applied history is
+	// TargetConnection is the already-open database whose applied history is
 	// checked. It is introspected and compared against, never written, and it
 	// is required.
-	TargetConn *dbschema.DatabaseConnection
+	TargetConnection *dbschema.DatabaseConnection
 	// Migrations are the migrations the target's history records as applied,
 	// in replay order, as [migrator.AppliedHistory] holds them. Empty is a
 	// history that applied nothing, and the target is then compared with an
@@ -166,7 +166,7 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 
 	if err := validateConnection(
 		ctx,
-		opts.TargetConn,
+		opts.TargetConnection,
 		shadowConn,
 		opts.Dialect,
 		opts.Capabilities,
@@ -212,12 +212,12 @@ func VerifyApplied(ctx context.Context, opts AppliedVerifyOptions) (result Appli
 // readTarget reads the target, and refuses a side that compares the names the
 // target holds in another way.
 func (o AppliedVerifyOptions) readTarget(ctx context.Context, side replaySide) (*catalog.Database, error) {
-	schemas, err := o.readSchemas(ctx, o.TargetConn)
+	schemas, err := o.readSchemas(ctx, o.TargetConnection)
 	if err != nil {
 		return nil, appliedError("target-introspect", "target_scope_error", "resolve target schemas", err)
 	}
 	target, verr := readTargetSchema(ctx, side.agrees, targetRead{
-		conn: o.TargetConn, runtime: o.Runtime, dialect: o.Dialect, schemas: schemas,
+		conn: o.TargetConnection, runtime: o.Runtime, dialect: o.Dialect, schemas: schemas,
 	})
 	if verr != nil {
 		return nil, wrapAppliedError(verr)
@@ -233,7 +233,7 @@ func (o AppliedVerifyOptions) compare(
 	if err != nil {
 		return AppliedResult{}, err
 	}
-	targetSchema = revisiontable.WithoutOn(targetSchema, o.MetadataTables, o.TargetConn.Info())
+	targetSchema = revisiontable.WithoutOn(targetSchema, o.MetadataTables, o.TargetConnection.Info())
 	if o.Scope != nil {
 		targetSchema, replayed, err = o.Scope(ctx, targetSchema, replayed)
 		if err != nil {
@@ -242,7 +242,7 @@ func (o AppliedVerifyOptions) compare(
 	}
 	diff, undecided, err := schemadiff.CompareWithDatabaseReportingUndecidedAdditions(
 		ctx,
-		o.TargetConn,
+		o.TargetConnection,
 		replayed,
 		targetSchema,
 		compareReplayedPatterns(o.CompareOptions, patterns),
@@ -302,7 +302,7 @@ func (o AppliedVerifyOptions) convertReplayed(
 	// Where a schema is a database, the replay's grants name the shadow
 	// database. They are the target's own grants, so they are compared under
 	// the target's database.
-	target := o.TargetConn.Info()
+	target := o.TargetConnection.Info()
 	predicted = schemacompare.RebindDatabase(predicted, source, target)
 	replayed, err := dbschematogo.ConvertDBSchemaToGoSchema(ctx, predicted, target.Dialect, o.Runtime)
 	if err != nil {
@@ -397,8 +397,8 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 		return appliedError("configuration", "runtime_error", "select feature runtime", err)
 	}
 	dialect := opts.Dialect
-	if opts.TargetConn != nil {
-		dialect = opts.TargetConn.Info().Dialect
+	if opts.TargetConnection != nil {
+		dialect = opts.TargetConnection.Info().Dialect
 	}
 	if err := sqlitevirtual.ValidateToggle(dialect); err != nil {
 		return appliedError(
@@ -408,7 +408,7 @@ func validateAppliedOptions(ctx context.Context, opts AppliedVerifyOptions) erro
 			err,
 		)
 	}
-	if err := targetConnectionRequiredError(opts.TargetConn, "target database connection is required"); err != nil {
+	if err := targetConnectionRequiredError(opts.TargetConnection, "target database connection is required"); err != nil {
 		return wrapAppliedError(err)
 	}
 	return nil

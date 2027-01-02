@@ -2,6 +2,7 @@ package pgextension
 
 import (
 	"encoding/json"
+	"slices"
 
 	"ptah.run/core/schemaext"
 )
@@ -29,14 +30,21 @@ var (
 		Required: []string{"schema", "version", "relocatable"}, NonEmpty: []string{"provides", "dependent_foreign_tables", "requires", "source_order"}}
 )
 
-// Codecs returns the version-one desired and observed codecs of the
-// extension model, in that order. Each call returns independent definitions.
-// The codecs validate representation invariants; they resolve no defaults and
-// claim no support. A decoder accepts only the spelling the encoder writes,
-// so an omitted value written out, such as an empty version, is refused. The
-// codecs write the members sorted and once each. Every refusal is a
-// [schemaext.InvalidModelError] wrapping [schemaext.ErrInvalidValue].
+// Codecs returns every codec the owner registers, all of version one: the
+// desired and the observed one of the extension model, in that order, then
+// those of [ChangeCodec] and [OperationCodecs]. Each call returns independent
+// definitions. The codecs validate representation invariants; they resolve no
+// defaults and claim no support. A decoder accepts only the spelling the
+// encoder writes, so an omitted value written out, such as an empty version,
+// is refused. The codecs write the members sorted and once each. Every
+// refusal is a [schemaext.InvalidModelError] wrapping
+// [schemaext.ErrInvalidValue].
 func Codecs() []schemaext.Codec {
+	return slices.Concat(modelCodecs(), []schemaext.Codec{ChangeCodec()}, OperationCodecs())
+}
+
+// modelCodecs are the codecs of a declared and of a read extension.
+func modelCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DesiredExtension]{
 			Prototype: &DesiredExtension{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredDefinition),

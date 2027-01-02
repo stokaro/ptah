@@ -116,15 +116,8 @@ func newStatementTokens(target string, claim sqlext.Claim) *statementTokens {
 	if platform.NormalizeDialect(target) == "" {
 		options = lexer.Options{BackslashEscapes: true}
 	}
-	scan := lexer.NewLexerWithOptions(claim.Text, options)
-	tokens := &statementTokens{target: target, lexing: options, offset: claim.Offset, end: len(claim.Text), selection: claim.Selection}
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment:
-		default:
-			tokens.tokens = append(tokens.tokens, token)
-		}
-	}
+	tokens := &statementTokens{target: target, lexing: options, offset: claim.Offset, end: len(claim.Text), selection: claim.Selection,
+		tokens: lexer.Significant(claim.Text, options)}
 	return tokens
 }
 

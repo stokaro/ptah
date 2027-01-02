@@ -79,7 +79,7 @@ var mysqlServerStatements = []mysqlServerStatement{
 // [sessionAccount.operation].
 func mysqlServerStatementOf(tokens []lexer.Token) (mysqlServerStatement, bool) {
 	for _, statement := range mysqlServerStatements {
-		if replay.TokenSequenceAt(tokens, 0, statement.words...) {
+		if lexer.KeywordsAt(tokens, 0, statement.words...) {
 			return statement, true
 		}
 	}
@@ -88,7 +88,7 @@ func mysqlServerStatementOf(tokens []lexer.Token) (mysqlServerStatement, bool) {
 	}
 	for _, item := range setItems(tokens) {
 		for _, statement := range mysqlServerStatements {
-			if statement.words[0] == "SET" && replay.TokenSequenceAt(tokens, item, statement.words[1:]...) {
+			if statement.words[0] == "SET" && lexer.KeywordsAt(tokens, item, statement.words[1:]...) {
 				return statement, true
 			}
 		}
@@ -110,7 +110,7 @@ func mysqlLeadingOperation(tokens []lexer.Token, scope replay.Scope) string {
 		return ""
 	case isMySQLCompoundStatement(tokens):
 		return "compound statement"
-	case replay.TokenSequenceAt(tokens, 0, "IMPORT", "TABLE"):
+	case lexer.KeywordsAt(tokens, 0, "IMPORT", "TABLE"):
 		return "IMPORT TABLE external data operation"
 	default:
 		return ""

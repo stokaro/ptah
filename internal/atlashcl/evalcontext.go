@@ -19,6 +19,7 @@ import (
 	"github.com/zclconf/go-cty/cty/function"
 	"github.com/zclconf/go-cty/cty/function/stdlib"
 
+	"ptah.run/internal/docrefusal"
 	"ptah.run/internal/hcldiag"
 )
 
@@ -201,26 +202,17 @@ var variableAttrs = []string{"default", "description", "type"}
 
 func parseVariableBlock(ctx *hcl.EvalContext, block *hclsyntax.Block) (schemaVariable, error) {
 	if len(block.Labels) != 1 {
-		return schemaVariable{}, fmt.Errorf(
-			"parse HCL schema at %s: variable block requires exactly one label",
-			block.TypeRange.String(),
-		)
+		return schemaVariable{}, refusalAt(block.TypeRange, "variable block requires exactly one label")
 	}
 	for _, nested := range block.Body.Blocks {
 		if nested.Type == "validation" {
 			continue
 		}
-		return schemaVariable{}, fmt.Errorf(
-			"parse HCL schema at %s: unsupported variable block %q",
-			nested.TypeRange.String(), nested.Type,
-		)
+		return schemaVariable{}, refusalAt(nested.TypeRange, "unsupported variable block %q", nested.Type)
 	}
 	for _, name := range sortedAttrNames(block.Body.Attributes) {
 		if !slices.Contains(variableAttrs, name) {
-			return schemaVariable{}, fmt.Errorf(
-				"parse HCL schema at %s: unsupported variable attribute %q",
-				block.Body.Attributes[name].NameRange.String(), name,
-			)
+			return schemaVariable{}, refusalAt(block.Body.Attributes[name].NameRange, "unsupported variable attribute %q", name)
 		}
 	}
 	return variableFromAttrs(ctx, block)
@@ -233,10 +225,7 @@ func variableFromAttrs(ctx *hcl.EvalContext, block *hclsyntax.Block) (schemaVari
 		// Measured: the pinned binary refuses a schema-file variable with no
 		// type ("The argument \"type\" is required"). Accepting one exits 0 on
 		// a file that binary refuses.
-		return schemaVariable{}, fmt.Errorf(
-			"parse HCL schema at %s: variable %q requires a type",
-			block.TypeRange.String(), variable.name,
-		)
+		return schemaVariable{}, refusalAt(block.TypeRange, "variable %q requires a type", variable.name)
 	}
 	typ, err := variableType(variable.name, typeAttr)
 	if err != nil {
@@ -250,13 +239,11 @@ func variableFromAttrs(ctx *hcl.EvalContext, block *hclsyntax.Block) (schemaVari
 	}
 	value, diags := defaultAttr.Expr.Value(ctx)
 	if diags.HasErrors() {
-		return schemaVariable{}, fmt.Errorf(
-			"parse HCL schema: variable %q default: %s", variable.name, hcldiag.Stable(diags).Error(),
-		)
+		return schemaVariable{}, diagnosed(fmt.Sprintf("parse HCL schema: variable %q default: ", variable.name), fmt.Sprintf("variable %q default: ", variable.name), diags)
 	}
 	converted, err := convertVariable(value, variable.typ)
 	if err != nil {
-		return schemaVariable{}, fmt.Errorf("variable %q: %s", variable.name, err)
+		return schemaVariable{}, refusalReading(defaultAttr.Expr.Range(), err, fmt.Sprintf("variable %q: %s", variable.name, err))
 	}
 	variable.defValue = converted
 	variable.hasDefault = true
@@ -268,14 +255,14 @@ func variableValue(variable schemaVariable, overrides map[string]cty.Value) (cty
 	if ok {
 		converted, err := convertVariable(override, variable.typ)
 		if err != nil {
-			return cty.NilVal, fmt.Errorf("variable %q: %s", variable.name, err)
+			return cty.NilVal, &docrefusal.CallerError{Err: fmt.Errorf("variable %q: %s", variable.name, err)}
 		}
 		return converted, nil
 	}
 	if !variable.hasDefault {
 		// Byte-identical to the pinned binary's diagnostic, so a script that
 		// matches on it keeps working across the two.
-		return cty.NilVal, fmt.Errorf("missing value for required variable %q", variable.name)
+		return cty.NilVal, &docrefusal.CallerError{Err: fmt.Errorf("missing value for required variable %q", variable.name)}
 	}
 	return variable.defValue, nil
 }
@@ -305,7 +292,7 @@ func variableType(name string, attr *hclsyntax.Attribute) (cty.Type, error) {
 	if typ, ok := VariableType(attr.Expr); ok {
 		return typ, nil
 	}
-	return cty.NilType, fmt.Errorf("parse HCL schema at %s: variable %q type is not supported: supported types are %s", attr.NameRange.String(), name, VariableTypes)
+	return cty.NilType, refusalAt(attr.NameRange, "variable %q type is not supported: supported types are %s", name, VariableTypes)
 }
 
 // rootTraversalName returns the single-step traversal name an expression is,
@@ -357,7 +344,8 @@ func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, e
 			return nil
 		}
 		if i := slices.Index(stack, name); i >= 0 {
-			return fmt.Errorf("parse HCL schema: local dependency cycle: %s -> %s", strings.Join(stack[i:], " -> "), name)
+			reason := fmt.Errorf("local dependency cycle: %s -> %s", strings.Join(stack[i:], " -> "), name)
+			return refusalReading(attr.NameRange, reason, fmt.Sprintf("parse HCL schema: %v", reason))
 		}
 		stack = append(stack, name)
 		for _, ref := range localDependencies(attr.Expr) {
@@ -368,10 +356,10 @@ func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, e
 		stack = stack[:len(stack)-1]
 		value, diags := attr.Expr.Value(ctx)
 		if diags.HasErrors() {
-			return fmt.Errorf("parse HCL schema: local %q: %s", name, hcldiag.Stable(diags).Error())
+			return diagnosed(fmt.Sprintf("parse HCL schema: local %q: ", name), fmt.Sprintf("local %q: ", name), diags)
 		}
 		if err := budget.Add(value, attr.NameRange); err != nil {
-			return err
+			return refusalReading(attr.NameRange, hcldiag.ErrLocalsLimit, err.Error())
 		}
 		values[name] = value
 		ctx.Variables[localNamespace] = cty.ObjectVal(values)
@@ -388,19 +376,13 @@ func bindLocals(ctx *hcl.EvalContext, body *hclsyntax.Body) (*hcl.EvalContext, e
 
 func collectLocals(block *hclsyntax.Block, pending hclsyntax.Attributes) error {
 	if len(block.Labels) > 0 {
-		return fmt.Errorf(
-			"parse HCL schema at %s: locals block does not take a label",
-			block.TypeRange.String(),
-		)
+		return refusalAt(block.TypeRange, "locals block does not take a label")
 	}
 	for _, nested := range block.Body.Blocks {
 		if nested.Type == "validation" {
 			continue
 		}
-		return fmt.Errorf(
-			"parse HCL schema at %s: unsupported locals block %q",
-			nested.TypeRange.String(), nested.Type,
-		)
+		return refusalAt(nested.TypeRange, "unsupported locals block %q", nested.Type)
 	}
 	maps.Copy(pending, block.Body.Attributes)
 	return nil

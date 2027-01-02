@@ -42,30 +42,33 @@ const RowTTLKind schemaext.Kind = "ptah.run/cockroachdb/row-ttl"
 // default. A false flag is not a separate state: the server stores no flag set
 // to false, and `SET (ttl_pause = false)` erases a stored one exactly as
 // `RESET (ttl_pause)` does.
+//
+// Its JSON form names each parameter it sets once, by the storage parameter's
+// own name.
 type Policy struct {
 	// ExpirationExpression is the SQL expression whose value is when a row
 	// expires. Its text is kept verbatim, including whitespace and case.
-	ExpirationExpression string
+	ExpirationExpression string `json:"ttl_expiration_expression,omitempty"`
 	// ExpireAfter is the interval after a row is written at which it expires.
-	ExpireAfter string
+	ExpireAfter string `json:"ttl_expire_after,omitempty"`
 	// RowStatsPollInterval is how often the job reports row statistics.
-	RowStatsPollInterval string
+	RowStatsPollInterval string `json:"ttl_row_stats_poll_interval,omitempty"`
 	// JobCron is the cron schedule of the deletion job.
-	JobCron string
+	JobCron string `json:"ttl_job_cron,omitempty"`
 	// SelectBatchSize is the number of rows the job selects per batch.
-	SelectBatchSize *int64
+	SelectBatchSize *int64 `json:"ttl_select_batch_size,omitempty"`
 	// DeleteBatchSize is the number of rows the job deletes per batch.
-	DeleteBatchSize *int64
+	DeleteBatchSize *int64 `json:"ttl_delete_batch_size,omitempty"`
 	// SelectRateLimit is the number of rows the job selects per second.
-	SelectRateLimit *int64
+	SelectRateLimit *int64 `json:"ttl_select_rate_limit,omitempty"`
 	// DeleteRateLimit is the number of rows the job deletes per second.
-	DeleteRateLimit *int64
+	DeleteRateLimit *int64 `json:"ttl_delete_rate_limit,omitempty"`
 	// Pause pauses the deletion job without removing the policy.
-	Pause bool
+	Pause bool `json:"ttl_pause,omitempty"`
 	// LabelMetrics labels the job's metrics with the table name.
-	LabelMetrics bool
+	LabelMetrics bool `json:"ttl_label_metrics,omitempty"`
 	// DisableChangefeedReplication omits the job's deletes from changefeeds.
-	DisableChangefeedReplication bool
+	DisableChangefeedReplication bool `json:"ttl_disable_changefeed_replication,omitempty"`
 }
 
 // Clone returns a policy that shares no counts with p.
@@ -105,14 +108,14 @@ func (p Policy) IsZero() bool { return p.Same(Policy{}) }
 // engine's default. Removing the policy is the absence of this value under
 // complete source coverage.
 type DesiredRowTTL struct {
-	Policy Policy
+	Policy
 }
 
 // ObservedRowTTL is the policy a table read found in pg_class.reloptions, in
 // the spelling the server stores. Its absence on a table the read covered is
 // an observed absence.
 type ObservedRowTTL struct {
-	Policy Policy
+	Policy
 }
 
 // Kind returns the owned row-level TTL identity.

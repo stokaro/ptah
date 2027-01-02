@@ -112,7 +112,7 @@ func (s *foreignKeySession) statements(sqlText string, args []any) []string {
 	if s == nil || len(args) > 0 {
 		return []string{sqlText}
 	}
-	if statements := sqlutil.SplitSQLStatementsForDialect(sqlText, platform.SQLite); len(statements) > 1 {
+	if statements := sqlutil.SplitStatementsWithCommentsForDialect(sqlText, platform.SQLite); len(statements) > 1 {
 		return statements
 	}
 	return []string{sqlText}

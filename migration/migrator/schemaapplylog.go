@@ -324,9 +324,9 @@ func (l *SchemaApplyLog) insert(ctx context.Context, m *Migrator, seq int64, ent
 	if insert == "" {
 		insert = "INSERT"
 	}
-	query := sqlutil.Rebind(m.connectionDialect(), fmt.Sprintf(
+	query := sqlutil.Rebind(fmt.Sprintf(
 		`%s INTO %s (run_id, seq, run_reference, state, actor, actor_source, actor_origin, plan_name, plan_digest, statement_count, error_position, logged_at, error, error_stmt)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.qualifiedMetadataTable(revisiontable.ApplyLog)))
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.qualifiedMetadataTable(revisiontable.ApplyLog)), m.connectionDialect())
 	var position any
 	if entry.Position > 0 {
 		position = entry.Position
@@ -379,7 +379,7 @@ func (m *Migrator) schemaApplyLogEngineClause(ctx context.Context) (string, erro
 		return revisionEngineClauseFor(dialect, ""), nil
 	}
 	var engine string
-	query := sqlutil.Rebind(dialect, table.DatabaseEngineQuery)
+	query := sqlutil.Rebind(table.DatabaseEngineQuery, dialect)
 	if err := m.conn.QueryRowContext(ctx, query, m.metadataTableSchemaName()).Scan(&engine); err != nil {
 		return "", fmt.Errorf("read the engine of the database the schema apply log is created in: %w", err)
 	}

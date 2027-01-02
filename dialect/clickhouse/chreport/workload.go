@@ -26,7 +26,7 @@ func WorkloadEntityDefinitions() []schemaext.ReportDefinition {
 // representation. Invalid values, nil context, and cancellation return no
 // partial batch.
 func (WorkloadEntityService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	return countValues(ctx, request, "workload entity", chschema.WorkloadEntityKind, "clickhouse_workload_entities", validateWorkloadEntityValue)
+	return countValues(ctx, request, chschema.WorkloadEntityKind, "clickhouse_workload_entities", validateWorkloadEntityValue)
 }
 
 func validateWorkloadEntityValue(value schemaext.Value, representation schemaext.Representation) error {

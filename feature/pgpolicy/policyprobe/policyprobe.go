@@ -16,10 +16,10 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgpolicy/policyrender"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/probetext"
 	"ptah.run/internal/probetx"
 	"ptah.run/internal/sqlident"
@@ -63,20 +63,16 @@ type probe struct {
 	value    *pgpolicy.DesiredPolicy
 }
 
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL row-security", Serves: platform.IsPostgresFamily}
+
 // NormalizeObjects returns every declared policy, with Normalized attached to
 // those the server answered for, and to those whose clause means what the
 // database's clause means where the server could not be asked, as for a session
 // that could not open an isolated transaction. A declaration whose answer the
 // model cannot hold comes back unchanged.
 func (Service) NormalizeObjects(ctx context.Context, request schemaext.NormalizationRequest) (schemaext.NormalizationResult, error) {
-	if ctx == nil {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "normalization"); err != nil {
 		return schemaext.NormalizationResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.NormalizationResult{}, fmt.Errorf("%w: PostgreSQL row-security normalization on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if request.Session == nil {
 		return schemaext.NormalizationResult{}, fmt.Errorf("%w: normalization requires a probe session", schemaext.ErrInvalidValue)

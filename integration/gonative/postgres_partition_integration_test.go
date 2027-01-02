@@ -44,7 +44,7 @@ func TestPostgreSQLPartitionedTableExecuteIntegration(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(legacyRenderedSQL(sqlText), qt.Contains, "PARTITION BY RANGE (x, (y * 2))")
 
-	for _, stmt := range sqlutil.SplitStatements(sqlText) {
+	for _, stmt := range sqlutil.SplitStatementsWithoutComments(sqlText) {
 		_, err = db.Exec(stmt)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement failed: %s", stmt))
 	}

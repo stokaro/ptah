@@ -294,7 +294,7 @@ func uncast(argument []lexer.Token) []lexer.Token {
 		switch cast := lastCast(argument); {
 		case cast > 0:
 			argument = argument[:cast]
-		case len(argument) > 1 && argument[0].MatchOperatorValue("(") && closingParenthesis(argument, 0) == len(argument)-1:
+		case inParentheses(argument, 0):
 			argument = argument[1 : len(argument)-1]
 		case castCall(argument) > 0:
 			argument = argument[2:castCall(argument)]
@@ -309,8 +309,7 @@ func uncast(argument []lexer.Token) []lexer.Token {
 // castCall returns the index of the AS of an argument that is `CAST(value AS
 // type)`, or -1.
 func castCall(argument []lexer.Token) int {
-	if wordAt(argument, 0) != "CAST" || len(argument) < 2 || !argument[1].MatchOperatorValue("(") ||
-		closingParenthesis(argument, 1) != len(argument)-1 {
+	if wordAt(argument, 0) != "CAST" || !inParentheses(argument, 1) {
 		return -1
 	}
 	for index := len(argument) - 2; index > 2; index-- {

@@ -175,13 +175,7 @@ func unbracketed(name string) string {
 // label is a word followed by one colon, which T-SQL writes nowhere else
 // outside a string: the scope qualifier of OBJECT::name has two.
 func readPiece(text string, options lexer.Options) piece {
-	var tokens []lexer.Token
-	lexr := lexer.NewLexerWithOptions(text, options)
-	for token := lexr.NextToken(); token.Type != lexer.TokenEOF; token = lexr.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
+	tokens := lexer.Significant(text, options)
 	var read piece
 	read.module = definesModule(tokens)
 	if read.module {

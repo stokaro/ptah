@@ -22,7 +22,7 @@ const exclusionCreationStrategy = "add each named exclusion constraint after its
 // Missing or duplicate parents and invalid objects refuse the complete batch.
 // The service performs no I/O and never mutates its inputs.
 func (ExclusionService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := exclusionContext(ctx, request.Target); err != nil {
+	if err := exclusionOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -124,7 +124,7 @@ func createdExclusionStep(target string, caps capability.Capabilities, parent ob
 }
 
 func exclusionDeclarationRefusal(err error, index int) featureplan.DeclarationResult {
-	refusal := exclusionRefusal(err, nil, nil).Diagnostics[0].Problem
-	refusal.Kind = string(ExclusionKind)
-	return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{Object: new(index), Problem: refusal}}}
+	return featureplan.DeclarationResult{Complete: true, Diagnostics: []featureplan.DeclarationDiagnostic{{
+		Object: new(index), Problem: exclusionPlanner.Problem(ExclusionKind, err),
+	}}}
 }

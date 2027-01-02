@@ -35,7 +35,7 @@ var statementBodyTriggers = []string{
 // each ended by a semicolon, which neither splitter keeps.
 var statementBodyScript = strings.Join(statementBodyTriggers, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_TriggerCompoundStatementBody ends a trigger
+// TestSplitStatementsWithCommentsForDialect_TriggerCompoundStatementBody ends a trigger
 // whose body is one compound statement without BEGIN at the semicolon after the
 // END that closes it, on every dialect with MySQL's trigger grammar and in a
 // script read with no dialect. A FOLLOWS clause with a quoted name and a
@@ -43,7 +43,7 @@ var statementBodyScript = strings.Join(statementBodyTriggers, ";\n") + ";"
 // the body. A splitter that reads only BEGIN ...
 // END bodies ends the first trigger after its first SET and runs END IF as a
 // statement of its own (stokaro/ptah#7253).
-func TestSplitSQLStatementsForDialect_TriggerCompoundStatementBody(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_TriggerCompoundStatementBody(t *testing.T) {
 	tests := []struct {
 		name    string
 		dialect string
@@ -56,7 +56,7 @@ func TestSplitSQLStatementsForDialect_TriggerCompoundStatementBody(t *testing.T)
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(statementBodyScript, test.dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(statementBodyScript, test.dialect)
 
 			c.Assert(statements, qt.DeepEquals, statementBodyTriggers)
 		})

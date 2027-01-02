@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"ptah.run/core/ast"
@@ -69,6 +70,41 @@ func New(additional ...engine.Provider) (*engine.Runtime, error) {
 		return nil, err
 	}
 	return assembleSchemaServices(providers, additional)
+}
+
+// Select assembles a runtime of the built-in targets, the bundled feature owners
+// that owners names and explicit additional providers, such as
+//
+//	builtin.Select([]string{pgextension.Owner, pgpolicy.Owner})
+//
+// An owner is named by its identity, the Owner constant of its package. It comes
+// whole: its source readers, its codecs and every service, on each target it
+// serves. An owner that is left out is absent the same way, so the runtime
+// ignores its Go directives and refuses its models. The targets are always
+// registered, each with the services of its own engine, as [New] registers them,
+// and naming the owner of one, such as sqlitetable.Owner, adds nothing.
+//
+// An identity no bundled provider has is refused with
+// [engine.ErrInvalidRegistration], and the error lists the ones there are. An
+// additional provider may take the identity of an owner that is left out.
+func Select(owners []string, additional ...engine.Provider) (*engine.Runtime, error) {
+	providers, err := bundledProviders()
+	if err != nil {
+		return nil, err
+	}
+	var bundledOwners []string
+	for _, provider := range providers {
+		bundledOwners = append(bundledOwners, provider.ID)
+	}
+	for _, owner := range owners {
+		if !slices.Contains(bundledOwners, owner) {
+			return nil, fmt.Errorf("%w: no bundled owner %q; the bundled owners are %s",
+				engine.ErrInvalidRegistration, owner, strings.Join(bundledOwners, ", "))
+		}
+	}
+	return assembleSchemaServices(slices.DeleteFunc(providers, func(provider engine.Provider) bool {
+		return len(provider.Targets) == 0 && !slices.Contains(owners, provider.ID)
+	}), additional)
 }
 
 func bundledProviders() ([]engine.Provider, error) {

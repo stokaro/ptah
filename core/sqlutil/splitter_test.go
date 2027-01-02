@@ -8,7 +8,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-func TestSplitSQLStatements_HappyPath(t *testing.T) {
+func TestSplitStatementsWithComments_HappyPath(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -60,13 +60,13 @@ func TestSplitSQLStatements_HappyPath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-func TestSplitSQLStatements_StringLiterals(t *testing.T) {
+func TestSplitStatementsWithComments_StringLiterals(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -95,7 +95,7 @@ func TestSplitSQLStatements_StringLiterals(t *testing.T) {
 			// ordinary character (standard_conforming_strings), so a quote is
 			// escaped by doubling it. A doubled quote keeps the embedded
 			// semicolon inside the single statement. The backslash-escaped form
-			// is covered per-dialect in TestSplitSQLStatementsForDialect_StringEscaping.
+			// is covered per-dialect in TestSplitStatementsWithCommentsForDialect_StringEscaping.
 			name:     "standard doubled-quote escape keeps semicolon in one statement",
 			input:    `INSERT INTO users (name) VALUES ('John''s; data')`,
 			expected: []string{`INSERT INTO users (name) VALUES ('John''s; data')`},
@@ -113,17 +113,17 @@ func TestSplitSQLStatements_StringLiterals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-// TestSplitSQLStatements_StringLiteralInjection guards against a semicolon
+// TestSplitStatementsWithComments_StringLiteralInjection guards against a semicolon
 // inside a string literal leaking out and being mis-split into an extra
 // statement. The dialect-less splitter is standard-conforming (PostgreSQL-safe:
 // backslash is literal, quotes are escaped by doubling).
-func TestSplitSQLStatements_StringLiteralInjection(t *testing.T) {
+func TestSplitStatementsWithComments_StringLiteralInjection(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -157,17 +157,17 @@ func TestSplitSQLStatements_StringLiteralInjection(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-// TestSplitSQLStatementsForDialect_StringEscaping verifies that string-literal
+// TestSplitStatementsWithCommentsForDialect_StringEscaping verifies that string-literal
 // escaping is applied per dialect: PostgreSQL treats a backslash literally
 // (standard_conforming_strings) while MySQL processes C-style backslash
 // escapes. The same bytes therefore split differently, which is correct.
-func TestSplitSQLStatementsForDialect_StringEscaping(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_StringEscaping(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -221,7 +221,7 @@ func TestSplitSQLStatementsForDialect_StringEscaping(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatementsForDialect(tt.input, tt.dialect)
+			result := sqlutil.SplitStatementsWithCommentsForDialect(tt.input, tt.dialect)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
@@ -271,7 +271,7 @@ func TestStripCommentsForDialect_MySQLPreservesSemanticSyntax(t *testing.T) {
 	})
 }
 
-func TestSplitSQLStatements_PostgreSQLDollarQuoted(t *testing.T) {
+func TestSplitStatementsWithComments_PostgreSQLDollarQuoted(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -311,13 +311,13 @@ func TestSplitSQLStatements_PostgreSQLDollarQuoted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-func TestSplitSQLStatements_MySQLCompoundTrigger(t *testing.T) {
+func TestSplitStatementsWithComments_MySQLCompoundTrigger(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -371,13 +371,13 @@ END`,
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-func TestSplitSQLStatements_ClientDelimiters(t *testing.T) {
+func TestSplitStatementsWithComments_ClientDelimiters(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -468,13 +468,13 @@ LANGUAGE plpgsql;`,
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-func TestSplitSQLStatements_CompoundRoutineBodies(t *testing.T) {
+func TestSplitStatementsWithComments_CompoundRoutineBodies(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE PROCEDURE CompProc(IN p INT)
@@ -495,7 +495,7 @@ END;
 
 CREATE TABLE after_routines (id INT);`
 
-	result := sqlutil.SplitSQLStatements(input)
+	result := sqlutil.SplitStatementsWithComments(input)
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE PROCEDURE CompProc(IN p INT)
@@ -516,7 +516,7 @@ END`,
 	})
 }
 
-func TestSplitSQLStatements_CompoundRoutineWithScalarAndParenthesizedIF(t *testing.T) {
+func TestSplitStatementsWithComments_CompoundRoutineWithScalarAndParenthesizedIF(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE PROCEDURE parenthesized_if()
@@ -530,7 +530,7 @@ END;
 
 CREATE TABLE after_proc (id INT);`
 
-	result := sqlutil.SplitSQLStatements(input)
+	result := sqlutil.SplitStatementsWithComments(input)
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE PROCEDURE parenthesized_if()
@@ -545,7 +545,7 @@ END`,
 	})
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerProcedureWithoutBegin(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerProcedureWithoutBegin(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE PROCEDURE [dbo].[list_users] AS
@@ -554,7 +554,7 @@ SELECT 2 AS [second];
 GO /* deploy */
 CREATE TABLE after_proc (id int);`
 
-	result := sqlutil.SplitSQLStatementsForDialect(input, "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(input, "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE PROCEDURE [dbo].[list_users] AS
@@ -564,14 +564,14 @@ SELECT 2 AS [second];`,
 	})
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerGoBatchCount(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerGoBatchCount(t *testing.T) {
 	c := qt.New(t)
 
 	input := `INSERT INTO audit_log ([message]) VALUES ('repeat me');
 GO 2
 INSERT INTO audit_log ([message]) VALUES ('once');`
 
-	result := sqlutil.SplitSQLStatementsForDialect(input, "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(input, "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`INSERT INTO audit_log ([message]) VALUES ('repeat me')`,
@@ -580,14 +580,14 @@ INSERT INTO audit_log ([message]) VALUES ('once');`
 	})
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerBracketIdentifierIsAtomic(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerBracketIdentifierIsAtomic(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE TABLE [semi;GO--/*name] ([id] int);
 GO
 CREATE TABLE [next] ([id] int);`
 
-	result := sqlutil.SplitSQLStatementsForDialect(input, "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(input, "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{
 		"CREATE TABLE [semi;GO--/*name] ([id] int)",
@@ -595,17 +595,17 @@ CREATE TABLE [next] ([id] int);`
 	})
 }
 
-// TestSplitSQLStatementsForDialect_SQLiteBracketIdentifierIsAtomic: SQLite
+// TestSplitStatementsWithCommentsForDialect_SQLiteBracketIdentifierIsAtomic: SQLite
 // quotes a name with brackets, and SQLite 3.51 creates every table below, so
 // nothing between the brackets ends a statement or opens a comment or a
 // string, whichever spelling names the dialect.
-func TestSplitSQLStatementsForDialect_SQLiteBracketIdentifierIsAtomic(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLiteBracketIdentifierIsAtomic(t *testing.T) {
 	input := "CREATE TABLE [a;b] ([c--d] INTEGER);\nCREATE TABLE [it's/*x] ([e] INTEGER);\nSELECT 1;"
 	for _, dialect := range []string{"sqlite", "sqlite3", "libsql"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			result := sqlutil.SplitSQLStatementsForDialect(input, dialect)
+			result := sqlutil.SplitStatementsWithCommentsForDialect(input, dialect)
 
 			c.Assert(result, qt.DeepEquals, []string{
 				"CREATE TABLE [a;b] ([c--d] INTEGER)",
@@ -644,14 +644,14 @@ func TestStripCommentsForDialect_SQLServerPreservesTemporaryTable(t *testing.T) 
 	c.Assert(result, qt.Equals, "CREATE TABLE #stage ([id] int); ")
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerPreservesTemporaryTables(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerPreservesTemporaryTables(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE TABLE #stage ([id] int);
 INSERT INTO #stage VALUES (1);
 CREATE TABLE ##shared_stage ([id] int);`
 
-	result := sqlutil.SplitSQLStatementsForDialect(input, "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(input, "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{
 		"CREATE TABLE #stage ([id] int)",
@@ -660,7 +660,7 @@ CREATE TABLE ##shared_stage ([id] int);`
 	})
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerCreateOrAlterProc(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerCreateOrAlterProc(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE OR ALTER PROC [dbo].[list_users] AS
@@ -669,7 +669,7 @@ SELECT 2 AS [second];
 GO
 CREATE TABLE after_proc (id int);`
 
-	result := sqlutil.SplitSQLStatementsForDialect(input, "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(input, "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE OR ALTER PROC [dbo].[list_users] AS
@@ -679,7 +679,7 @@ SELECT 2 AS [second];`,
 	})
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerTriggerWithoutBegin(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerTriggerWithoutBegin(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE TRIGGER [dbo].[audit_users]
@@ -691,7 +691,7 @@ INSERT INTO [dbo].[audit_log] ([message]) VALUES ('second');
 GO
 CREATE TABLE after_trigger (id int);`
 
-	result := sqlutil.SplitSQLStatementsForDialect(input, "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(input, "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE TRIGGER [dbo].[audit_users]
@@ -704,7 +704,7 @@ INSERT INTO [dbo].[audit_log] ([message]) VALUES ('second');`,
 	})
 }
 
-func TestSplitSQLStatements_CompoundBodiesWithCaseExpressions(t *testing.T) {
+func TestSplitStatementsWithComments_CompoundBodiesWithCaseExpressions(t *testing.T) {
 	c := qt.New(t)
 
 	input := `CREATE TRIGGER before_tbl_insert BEFORE INSERT ON tbl BEGIN SELECT CASE
@@ -717,7 +717,7 @@ BEGIN ATOMIC
 select case when x % 2 = 0 then true else false end;
 END;`
 
-	result := sqlutil.SplitSQLStatements(input)
+	result := sqlutil.SplitStatementsWithComments(input)
 
 	c.Assert(result, qt.DeepEquals, []string{
 		`CREATE TRIGGER before_tbl_insert BEFORE INSERT ON tbl BEGIN SELECT CASE
@@ -731,7 +731,7 @@ END`,
 	})
 }
 
-func TestSplitSQLStatements_Comments(t *testing.T) {
+func TestSplitStatementsWithComments_Comments(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -768,13 +768,13 @@ func TestSplitSQLStatements_Comments(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-func TestSplitSQLStatements_EdgeCases(t *testing.T) {
+func TestSplitStatementsWithComments_EdgeCases(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -829,13 +829,13 @@ func TestSplitSQLStatements_EdgeCases(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
-			result := sqlutil.SplitSQLStatements(tt.input)
+			result := sqlutil.SplitStatementsWithComments(tt.input)
 			c.Assert(result, qt.DeepEquals, tt.expected)
 		})
 	}
 }
 
-func TestSplitSQLStatements_RealWorldExample(t *testing.T) {
+func TestSplitStatementsWithComments_RealWorldExample(t *testing.T) {
 	c := qt.New(t)
 
 	// This is the exact example from the user's issue
@@ -889,7 +889,7 @@ CREATE TABLE users (
 )`,
 	}
 
-	result := sqlutil.SplitSQLStatements(input)
+	result := sqlutil.SplitStatementsWithComments(input)
 	c.Assert(result, qt.DeepEquals, expected)
 }
 
@@ -1183,7 +1183,7 @@ ORDER BY post_count DESC; `,
 func TestRemoveComments_RealWorldExample(t *testing.T) {
 	c := qt.New(t)
 
-	// Same example as used in SplitSQLStatements test
+	// Same example as used in SplitStatementsWithComments test
 	input := ` -- POSTGRES TABLE: products --
 CREATE TABLE products (
   id SERIAL PRIMARY KEY NOT NULL,
@@ -1241,7 +1241,7 @@ CREATE TABLE users (
 func TestRemoveComments_Integration(t *testing.T) {
 	c := qt.New(t)
 
-	// Test that StripComments + SplitSQLStatements works correctly together
+	// Test that StripComments + SplitStatementsWithComments works correctly together
 	input := `-- First statement
 SELECT * FROM users -- get users
 WHERE active = true; -- only active
@@ -1261,7 +1261,7 @@ INSERT INTO logs (message) VALUES ('Test -- not a comment'); `
 	c.Assert(withoutComments, qt.Equals, expected)
 
 	// Then split into statements
-	statements := sqlutil.SplitSQLStatements(withoutComments)
+	statements := sqlutil.SplitStatementsWithComments(withoutComments)
 	expectedStatements := []string{
 		"SELECT * FROM users \nWHERE active = true",
 		"INSERT INTO logs (message) VALUES ('Test -- not a comment')",
@@ -1270,7 +1270,7 @@ INSERT INTO logs (message) VALUES ('Test -- not a comment'); `
 	c.Assert(statements, qt.DeepEquals, expectedStatements)
 }
 
-// TestSplitSQLStatementsForDialect_SQLServerProcedureEndsWhereItsBlockEnds is
+// TestSplitStatementsWithCommentsForDialect_SQLServerProcedureEndsWhereItsBlockEnds is
 // stokaro/ptah#4461.
 //
 // A T-SQL BEGIN opens a block unless the word after it makes it a statement
@@ -1279,7 +1279,7 @@ INSERT INTO logs (message) VALUES ('Test -- not a comment'); `
 // a transaction or a TRY/CATCH swallow the table after the procedure and made
 // END CONVERSATION cut the procedure in two. Each body is followed by the same
 // CREATE TABLE, which must stay a statement of its own.
-func TestSplitSQLStatementsForDialect_SQLServerProcedureEndsWhereItsBlockEnds(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerProcedureEndsWhereItsBlockEnds(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		body string
@@ -1299,21 +1299,21 @@ func TestSplitSQLStatementsForDialect_SQLServerProcedureEndsWhereItsBlockEnds(t 
 			c := qt.New(t)
 			procedure := "CREATE PROCEDURE p AS\nBEGIN\n  " + test.body + "\nEND"
 
-			result := sqlutil.SplitSQLStatementsForDialect(procedure+";\nCREATE TABLE after_p (id int);\n", "sqlserver")
+			result := sqlutil.SplitStatementsWithCommentsForDialect(procedure+";\nCREATE TABLE after_p (id int);\n", "sqlserver")
 
 			c.Assert(result, qt.DeepEquals, []string{procedure, "CREATE TABLE after_p (id int)"})
 		})
 	}
 }
 
-// TestSplitSQLStatementsForDialect_SQLServerBodyOfTryAndCatch covers a body
+// TestSplitStatementsWithCommentsForDialect_SQLServerBodyOfTryAndCatch covers a body
 // that is a TRY and a CATCH with no block around them. The routine ends at the
 // semicolon after END CATCH, and a semicolon inside the CATCH does not end it.
-func TestSplitSQLStatementsForDialect_SQLServerBodyOfTryAndCatch(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerBodyOfTryAndCatch(t *testing.T) {
 	c := qt.New(t)
 	procedure := "CREATE PROCEDURE p AS\nBEGIN TRY\n  UPDATE t SET c = 1;\nEND TRY\nBEGIN CATCH\n  SELECT 1;\nEND CATCH"
 
-	result := sqlutil.SplitSQLStatementsForDialect(procedure+";\nCREATE TABLE after_p (id int);\n", "sqlserver")
+	result := sqlutil.SplitStatementsWithCommentsForDialect(procedure+";\nCREATE TABLE after_p (id int);\n", "sqlserver")
 
 	c.Assert(result, qt.DeepEquals, []string{procedure, "CREATE TABLE after_p (id int)"})
 }
@@ -1339,5 +1339,5 @@ func TestStripCommentsPreservesTokenBoundaries(t *testing.T) {
 	const input = "INSERT INTO t/*note*/SELECT 5-/*minus*/-3"
 	const want = "INSERT INTO t SELECT 5- -3"
 	c.Assert(sqlutil.StripComments(input), qt.Equals, want)
-	c.Assert(sqlutil.SplitStatementsForDialect("sqlite", input), qt.DeepEquals, []string{want})
+	c.Assert(sqlutil.SplitStatementsWithoutCommentsForDialect(input, "sqlite"), qt.DeepEquals, []string{want})
 }

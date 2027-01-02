@@ -2,12 +2,12 @@ package serverobject
 
 import (
 	"context"
-	"fmt"
 
 	"ptah.run/core/featureplan"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
 // Model is how an owner validates and converts the two representations of one
@@ -24,62 +24,19 @@ type Model[D, O schemaext.Value] struct {
 
 // Convert converts an ordered batch without mutating inputs.
 func (m Model[D, O]) Convert(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := m.Kind.Check(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	converted := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		switch {
-		case request.From == schemaext.Desired && request.To == schemaext.Observed:
-			declared, err := checked(m.Kind, value, m.ValidateDesired)
-			if err != nil {
-				return nil, err
-			}
-			converted = append(converted, m.Observed(declared))
-		case request.From == schemaext.Observed && request.To == schemaext.Desired:
-			held, err := checked(m.Kind, value, m.ValidateCurrent)
-			if err != nil {
-				return nil, err
-			}
-			converted = append(converted, m.Desired(held))
-		default:
-			return nil, fmt.Errorf("%w: invalid %s conversion direction", schemaext.ErrInvalidValue, m.Kind.Label)
-		}
-	}
-	return converted, ctx.Err()
+	return m.Kind.Owner().Convert(ctx, request, m.models().Convert)
 }
 
 // Report counts each value of the requested representation once under metric.
 func (m Model[D, O]) Report(ctx context.Context, request schemaext.ReportingRequest, metric string) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: %s reporting requires a context", schemaext.ErrInvalidValue, m.Kind.Label)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		if request.Representation == schemaext.Desired {
-			_, err = checked(m.Kind, value, m.ValidateDesired)
-		} else {
-			_, err = checked(m.Kind, value, m.ValidateCurrent)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: m.Kind.Model, Counts: []schemaext.MetricCount{{Name: metric, Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Report(ctx, request, m.models().CountOnce(m.Kind.Model, metric))
 }
 
-func checked[V schemaext.Value](k Kind, value schemaext.Value, validate func(V) error) (V, error) {
-	typed, ok := value.(V)
-	if !ok {
-		var none V
-		return none, fmt.Errorf("%w: unexpected %s value %T", schemaext.ErrInvalidValue, k.Label, value)
+func (m Model[D, O]) models() ownerservice.Models[D, O] {
+	return ownerservice.Models[D, O]{
+		Noun: "ClickHouse " + m.Kind.Label, ValidateDesired: m.ValidateDesired, ValidateObserved: m.ValidateCurrent,
+		Observed: func(declared D) (O, error) { return m.Observed(declared), nil }, Desired: m.Desired,
 	}
-	return typed, validate(typed)
 }
 
 // Planned is one change of a batch as its owner plans it: the steps it takes and

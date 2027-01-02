@@ -39,7 +39,7 @@ func CommitsPart(statement, dialect string) bool {
 		return err != nil || sqlserverbatch.RunsSeveral(read)
 	}
 	options := dialectlexer.Options(dialect)
-	tokens := significantTokens(statement, options)
+	tokens := lexer.Significant(statement, options)
 	if len(tokens) == 0 {
 		return false
 	}

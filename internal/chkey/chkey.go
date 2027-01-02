@@ -171,18 +171,7 @@ func DottedName(expression string) (string, bool) {
 // significantTokens lexes clause as ClickHouse SQL, without whitespace and
 // comments.
 func significantTokens(clause string) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(clause, dialectlexer.Options(platform.ClickHouse))
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.Significant(clause, dialectlexer.Options(platform.ClickHouse))
 }
 
 // isIdentifier reports whether token names something: a bare or backticked
@@ -225,9 +214,8 @@ func Ungroup(key string) (string, bool) {
 	if len(tokens) > 0 && tokens[0].MatchIdentifierValue("tuple") {
 		open = 1
 	}
-	last := len(tokens) - 1
-	if last <= open || !tokens[open].MatchOperatorValue("(") || closingParenthesis(tokens, open) != last {
+	if !enclosesRest(tokens, open) {
 		return key, false
 	}
-	return strings.TrimSpace(key[tokens[open].Start+1 : tokens[last].Start]), true
+	return strings.TrimSpace(key[tokens[open].Start+1 : tokens[len(tokens)-1].Start]), true
 }

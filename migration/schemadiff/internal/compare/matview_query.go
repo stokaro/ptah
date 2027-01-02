@@ -32,15 +32,7 @@ import (
 // follows it. A comparison made without options reaches this function that
 // way.
 func MaterializedViewQuery(body, dialect string) string {
-	var words []lexer.Token
-	l := lexer.NewLexerWithOptions(body, dialectlexer.Options(dialect))
-	for token := l.NextToken(); token.Type != lexer.TokenEOF; token = l.NextToken() {
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenSemicolon:
-			continue
-		}
-		words = append(words, token)
-	}
+	words := lexer.WithoutSemicolons(lexer.Significant(body, dialectlexer.Options(dialect)))
 	if cut, ok := dataClauseStart(words); ok {
 		return strings.TrimSpace(body[:cut])
 	}

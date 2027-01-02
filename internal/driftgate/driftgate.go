@@ -269,7 +269,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		Runtime:           c.opts.Runtime,
 		Stored:            stored,
 		ShadowDatabaseURL: c.opts.ShadowURL,
-		TargetConn:        c.opts.Conn,
+		TargetConnection:  c.opts.Conn,
 		Migrations:        history.Migrations,
 		Repeatables:       history.Repeatables,
 		Dialect:           info.Dialect,

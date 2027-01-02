@@ -95,7 +95,7 @@ func (b storedBodies) reads(stmt string, tokens []lexer.Token, definition mysqls
 		return false
 	case definition.Verb != "CREATE" || definition.Kind != mysqlstored.Trigger && definition.Kind != mysqlstored.Function:
 		return false
-	case replay.ContainsIdentifier(tokens, "SONAME") || aggregate(tokens) || otherLanguage(tokens, definition):
+	case replay.ContainsKeywords(tokens, "SONAME") || aggregate(tokens) || otherLanguage(tokens, definition):
 		return false
 	}
 	return b.account.definesAsRun(definition, b.reading)

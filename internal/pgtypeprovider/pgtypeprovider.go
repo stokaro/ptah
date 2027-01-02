@@ -40,7 +40,7 @@ func Targets() []string {
 func Provider() engine.Provider {
 	provider := engine.Provider{
 		ID:     pgtype.Owner,
-		Codecs: slices.Concat(pgtype.Codecs(), pgtype.ChangeCodecs(), pgtype.OperationCodecs()),
+		Codecs: pgtype.Codecs(),
 		// A description that does not describe a kind, such as a document
 		// whose blocks of that kind the compatibility surface left out,
 		// describes none of the owner's types of the kind either. Domains

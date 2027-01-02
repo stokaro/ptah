@@ -113,11 +113,11 @@ WHERE table_schema = current_schema() AND table_name = ? AND table_type = 'BASE 
 // ColumnExists asks information_schema in the configured schema, or in
 // current_schema() when none is configured.
 func (catalog) ColumnExists(ctx context.Context, q migratorext.Queryer, table migratorext.Table, column string) (bool, error) {
-	query := sqlutil.Rebind(platform.Postgres, `
+	query := sqlutil.Rebind(`
 SELECT COUNT(*)
 FROM information_schema.columns
 WHERE table_schema = COALESCE(NULLIF(?, ''), current_schema())
-  AND table_name = ? AND column_name = ?`)
+  AND table_name = ? AND column_name = ?`, platform.Postgres)
 	return migratorext.InformationSchemaColumnExists(ctx, q, query, table.ConfiguredSchema, table, column)
 }
 
@@ -125,11 +125,11 @@ WHERE table_schema = COALESCE(NULLIF(?, ''), current_schema())
 // BIGINT.
 func (catalog) WidenVersion(ctx context.Context, q migratorext.Queryer, table migratorext.Table) error {
 	var dataType string
-	if err := q.QueryRowContext(ctx, sqlutil.Rebind(platform.Postgres, `
+	if err := q.QueryRowContext(ctx, sqlutil.Rebind(`
 SELECT data_type
 FROM information_schema.columns
 WHERE table_schema = COALESCE(NULLIF(?, ''), current_schema())
-  AND table_name = ? AND column_name = 'version'`),
+  AND table_name = ? AND column_name = 'version'`, platform.Postgres),
 		table.ConfiguredSchema,
 		table.Name,
 	).Scan(&dataType); err != nil {
@@ -215,7 +215,7 @@ func checkScript(text string) error {
 	if !strings.Contains(strings.ToLower(text), "stdin") {
 		return nil
 	}
-	for i, statement := range sqlutil.SplitStatementsForDialect(platform.Postgres, text) {
+	for i, statement := range sqlutil.SplitStatementsWithoutCommentsForDialect(text, platform.Postgres) {
 		if copiesFromStdin(statement) {
 			return fmt.Errorf("statement %d uses COPY FROM STDIN, which requires a client data stream. Export the rows with pg_dump --inserts", i+1)
 		}

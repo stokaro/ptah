@@ -2,10 +2,7 @@ package pgtable
 
 import (
 	"context"
-	"fmt"
 
-	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 )
 
@@ -13,37 +10,7 @@ import (
 // predicts their forward state. It performs no inspection. Missing operands,
 // unsupported targets and cancellation discard the whole batch.
 func (ExclusionService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := exclusionContext(ctx, request.Target); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		reverse, err := reverseExclusion(record)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reverse)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func exclusionContext(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: EXCLUDE requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !platform.IsPostgresFamily(target) {
-		return fmt.Errorf("%w: EXCLUDE on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
+	return exclusionOwner.Reverse(ctx, request, reverseExclusion)
 }
 
 func reverseExclusion(record schemaext.ChangeRecord) (schemaext.Reversal, error) {

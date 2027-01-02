@@ -61,7 +61,7 @@ type PropertyService struct{}
 // declaration that states nothing leaves the key out. Any failure returns no
 // partial batch.
 func (PropertyService) DecodeProperties(ctx context.Context, request schemaext.PropertyDecodeRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "decoding"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "decoding"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.Value, 0, len(request.Fragments))
@@ -100,7 +100,7 @@ func decodeFragment(format schemaext.PropertyFormat, fragment schemaext.Property
 // EncodeProperties writes each declaration as its property. Any failure
 // returns no partial batch.
 func (PropertyService) EncodeProperties(ctx context.Context, request schemaext.PropertyEncodeRequest) ([]schemaext.PropertyFragment, error) {
-	if err := checkTarget(ctx, request.Target, "encoding"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "encoding"); err != nil {
 		return nil, err
 	}
 	result := make([]schemaext.PropertyFragment, 0, len(request.Values))
@@ -293,14 +293,7 @@ func readClaim(claim sqlext.Claim) (schemaext.Facets, error) {
 
 // significant are the tokens of text without whitespace and comments.
 func significant(text string) []lexer.Token {
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(Targets()[0]))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(text, dialectlexer.Options(Targets()[0]))
 }
 
 // engineToken is the engine a token names, a string or a quoted name without

@@ -95,7 +95,7 @@ func (p protection) refuseReplayStatement(tokens []lexer.Token, scope replay.Sco
 	}
 	// It reads a remote server's catalog into foreign tables of the dev
 	// database, which the cleanup drops; only the read reaches past the server.
-	if first == "IMPORT" && replay.ContainsTokenSequence(tokens, "FOREIGN", "SCHEMA") && !scope.TrustedSQL {
+	if first == "IMPORT" && replay.ContainsKeywords(tokens, "FOREIGN", "SCHEMA") && !scope.TrustedSQL {
 		return replay.Refuse(dialect, "IMPORT FOREIGN SCHEMA")
 	}
 	if operation := postgresGlobalDCLOrMetadata(tokens); operation != "" &&
@@ -221,9 +221,9 @@ func (p protection) protectedPostgresMutationNamespace(tokens []lexer.Token) str
 		return namespace
 	}
 
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "ALTER":
-		if replay.TokenSequenceAt(tokens, 1, "DEFAULT", "PRIVILEGES") {
+		if lexer.KeywordsAt(tokens, 1, "DEFAULT", "PRIVILEGES") {
 			return p.protectedPostgresSchemaClause(tokens)
 		}
 		return p.protectedNewSchema(tokens)
@@ -242,16 +242,16 @@ func (p protection) protectedPostgresMutationNamespace(tokens []lexer.Token) str
 
 func (p protection) protectedPostgresSelectIntoNamespace(tokens []lexer.Token) string {
 	tokens = replay.LeadingCTEExecutableTokens(tokens)
-	if replay.NormalizedIdentifier(tokens[0]) != "SELECT" {
+	if replay.Keyword(tokens, 0) != "SELECT" {
 		return ""
 	}
 	for index := 1; index < len(tokens); index++ {
-		if replay.NormalizedIdentifier(tokens[index]) != "INTO" {
+		if replay.Keyword(tokens, index) != "INTO" {
 			continue
 		}
 		targetIndex := index + 1
 		for targetIndex < len(tokens) {
-			switch replay.NormalizedIdentifier(tokens[targetIndex]) {
+			switch replay.Keyword(tokens, targetIndex) {
 			case "GLOBAL", "LOCAL", "TEMP", "TEMPORARY", "UNLOGGED", "TABLE":
 				targetIndex++
 			default:
@@ -271,7 +271,7 @@ func (p protection) protectedPostgresSelectIntoNamespace(tokens []lexer.Token) s
 // its target is the object it creates, which no lookup finds, and
 // [protection.createdTargetNamespace] reads it.
 func mutationTargetClass(tokens []lexer.Token) catalogClass {
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "DELETE", "INSERT", "MERGE", "TRUNCATE", "UPDATE":
 		return classRelation
 	case "ALTER", "DROP":
@@ -296,8 +296,8 @@ func mutationTargetClass(tokens []lexer.Token) catalogClass {
 func createsIndex(tokens []lexer.Token) bool {
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	return kindIndex != replay.MutationTargetNotFound &&
-		(replay.TokenSequenceAt(tokens, kindIndex, "INDEX") ||
-			replay.TokenSequenceAt(tokens, kindIndex, "UNIQUE", "INDEX"))
+		(lexer.KeywordsAt(tokens, kindIndex, "INDEX") ||
+			lexer.KeywordsAt(tokens, kindIndex, "UNIQUE", "INDEX"))
 }
 
 // createdTargetNamespace returns the namespace the server owns that a CREATE
@@ -308,7 +308,7 @@ func createsIndex(tokens []lexer.Token) bool {
 // of; the others are read by
 // [protection.protectedPostgresNamedSpecialDDLNamespace].
 func (p protection) createdTargetNamespace(tokens []lexer.Token) string {
-	if replay.NormalizedIdentifier(tokens[0]) != "CREATE" || createsIndex(tokens) {
+	if replay.Keyword(tokens, 0) != "CREATE" || createsIndex(tokens) {
 		return ""
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
@@ -352,7 +352,7 @@ func (p protection) protectedNamespaceFromMutationTarget(
 
 	kindIndex := replay.StatementObjectKindIndex(tokens)
 	if kindIndex != replay.MutationTargetNotFound &&
-		replay.NormalizedIdentifier(tokens[kindIndex]) == "SCHEMA" &&
+		replay.Keyword(tokens, kindIndex) == "SCHEMA" &&
 		p.isProtectedPostgresNamespace(target[0]) {
 		return target[0]
 	}
@@ -382,11 +382,11 @@ func (p protection) protectedNewSchema(tokens []lexer.Token) string {
 
 func (p protection) protectedPostgresSchemaClause(tokens []lexer.Token) string {
 	for index := 0; index+1 < len(tokens); index++ {
-		if replay.NormalizedIdentifier(tokens[index]) != "SCHEMA" {
+		if replay.Keyword(tokens, index) != "SCHEMA" {
 			continue
 		}
 		if index > 0 {
-			previous := replay.NormalizedIdentifier(tokens[index-1])
+			previous := replay.Keyword(tokens, index-1)
 			if previous != "IN" && previous != "ON" {
 				continue
 			}
@@ -411,7 +411,7 @@ func (p protection) protectedPostgresMutationListNamespace(tokens []lexer.Token)
 		if kindIndex >= len(tokens) {
 			return ""
 		}
-		kind := replay.NormalizedIdentifier(tokens[kindIndex])
+		kind := replay.Keyword(tokens, kindIndex)
 		if !postgresDropSupportsObjectList(tokens, kindIndex, kind) {
 			return ""
 		}
@@ -430,7 +430,7 @@ func (p protection) protectedPostgresMutationListNamespace(tokens []lexer.Token)
 		)
 	case "TRUNCATE":
 		index := 1
-		if replay.TokenSequenceAt(tokens, index, "TABLE") {
+		if lexer.KeywordsAt(tokens, index, "TABLE") {
 			index++
 		}
 		return p.protectedPostgresObjectListNamespace(
@@ -451,9 +451,9 @@ func postgresDropSupportsObjectList(tokens []lexer.Token, kindIndex int, kind st
 		"TABLE", "TYPE", "VIEW":
 		return true
 	case "FOREIGN":
-		return replay.TokenSequenceAt(tokens, kindIndex, "FOREIGN", "TABLE")
+		return lexer.KeywordsAt(tokens, kindIndex, "FOREIGN", "TABLE")
 	case "MATERIALIZED":
-		return replay.TokenSequenceAt(tokens, kindIndex, "MATERIALIZED", "VIEW")
+		return lexer.KeywordsAt(tokens, kindIndex, "MATERIALIZED", "VIEW")
 	default:
 		return false
 	}
@@ -465,7 +465,7 @@ func (p protection) protectedPostgresSpecialMutationNamespace(tokens []lexer.Tok
 	case "ALTER", "CREATE", "DROP":
 		return p.protectedPostgresSpecialDDLNamespace(tokens)
 	case "IMPORT":
-		if replay.ContainsTokenSequence(tokens, "FOREIGN", "SCHEMA") {
+		if replay.ContainsKeywords(tokens, "FOREIGN", "SCHEMA") {
 			return p.protectedPostgresNamespaceAfterKeyword(
 				tokens,
 				"INTO",
@@ -474,9 +474,9 @@ func (p protection) protectedPostgresSpecialMutationNamespace(tokens []lexer.Tok
 			)
 		}
 	case "REFRESH":
-		if replay.TokenSequenceAt(tokens, 1, "MATERIALIZED", "VIEW") {
+		if lexer.KeywordsAt(tokens, 1, "MATERIALIZED", "VIEW") {
 			index := 3
-			if replay.TokenSequenceAt(tokens, index, "CONCURRENTLY") {
+			if lexer.KeywordsAt(tokens, index, "CONCURRENTLY") {
 				index++
 			}
 			return p.protectedNameAt(classRelation)(tokens, index)
@@ -499,7 +499,7 @@ func (p protection) protectedPostgresSpecialDDLNamespace(tokens []lexer.Token) s
 	case "INDEX":
 		// CREATE INDEX names the table after ON, which the mutation targets
 		// read; ALTER INDEX names the index itself.
-		if replay.NormalizedIdentifier(tokens[0]) != "ALTER" {
+		if replay.Keyword(tokens, 0) != "ALTER" {
 			return ""
 		}
 		return p.protectedNameAt(classRelation)(tokens, nameGrammar.ObjectNameIndex(tokens, kindIndex))
@@ -518,7 +518,7 @@ func (p protection) protectedPostgresSpecialDDLNamespace(tokens []lexer.Token) s
 			p.protectedNameAt(classRelation),
 		)
 	case "CONSTRAINT":
-		if !replay.TokenSequenceAt(tokens, kindIndex, "CONSTRAINT", "TRIGGER") {
+		if !lexer.KeywordsAt(tokens, kindIndex, "CONSTRAINT", "TRIGGER") {
 			return ""
 		}
 		return p.protectedPostgresNamespaceAfterKeyword(
@@ -529,7 +529,7 @@ func (p protection) protectedPostgresSpecialDDLNamespace(tokens []lexer.Token) s
 		)
 	case "RULE":
 		keyword := "ON"
-		if replay.NormalizedIdentifier(tokens[0]) == "CREATE" {
+		if replay.Keyword(tokens, 0) == "CREATE" {
 			keyword = "TO"
 		}
 		return p.protectedPostgresNamespaceAfterKeyword(
@@ -545,8 +545,8 @@ func (p protection) protectedPostgresSpecialDDLNamespace(tokens []lexer.Token) s
 
 func postgresSpecialDDLKindIndex(tokens []lexer.Token) int {
 	index := 1
-	if replay.NormalizedIdentifier(tokens[0]) == "CREATE" &&
-		replay.TokenSequenceAt(tokens, index, "OR", "REPLACE") {
+	if replay.Keyword(tokens, 0) == "CREATE" &&
+		lexer.KeywordsAt(tokens, index, "OR", "REPLACE") {
 		index += 2
 	}
 	return index
@@ -559,14 +559,14 @@ func (p protection) protectedPostgresNamedSpecialDDLNamespace(
 ) string {
 	nameIndex := kindIndex + 1
 	if kind == "OPERATOR" &&
-		(replay.TokenSequenceAt(tokens, nameIndex, "CLASS") ||
-			replay.TokenSequenceAt(tokens, nameIndex, "FAMILY")) {
+		(lexer.KeywordsAt(tokens, nameIndex, "CLASS") ||
+			lexer.KeywordsAt(tokens, nameIndex, "FAMILY")) {
 		nameIndex++
 	}
 	nameIndex = nameGrammar.SkipNameModifiers(tokens, nameIndex)
 	class, _ := objectKindClass(tokens, kindIndex)
 	nameAt := p.protectedNameAt(class)
-	if replay.NormalizedIdentifier(tokens[0]) == "CREATE" {
+	if replay.Keyword(tokens, 0) == "CREATE" {
 		nameAt = p.createdNameAt
 	}
 	if namespace := p.protectedPostgresObjectListNamespace(
@@ -590,7 +590,7 @@ func (p protection) protectedPostgresNamedSpecialDDLNamespace(
 
 func (p protection) protectedPostgresReindexNamespace(tokens []lexer.Token) string {
 	for index := 1; index < len(tokens); index++ {
-		switch replay.NormalizedIdentifier(tokens[index]) {
+		switch replay.Keyword(tokens, index) {
 		case "DATABASE", "SYSTEM":
 			return ""
 		case "INDEX", "TABLE":
@@ -610,7 +610,7 @@ func (p protection) protectedPostgresNamespaceAfterKeyword(
 	start int,
 	targetAt func([]lexer.Token, int) string,
 ) string {
-	index := findPostgresKeyword(tokens, keyword, start)
+	index := replay.FindKeyword(tokens, keyword, start)
 	if index == replay.MutationTargetNotFound {
 		return ""
 	}
@@ -622,7 +622,7 @@ func (p protection) protectedPostgresNamespaceAfterKeyword(
 }
 
 func (p protection) protectedPostgresObjectTarget(tokens []lexer.Token) string {
-	onIndex := findPostgresKeyword(tokens, "ON", 1)
+	onIndex := replay.FindKeyword(tokens, "ON", 1)
 	if onIndex == replay.MutationTargetNotFound || onIndex+1 >= len(tokens) {
 		return ""
 	}
@@ -634,9 +634,9 @@ func (p protection) protectedPostgresObjectTarget(tokens []lexer.Token) string {
 	switch class, ok := objectKindClass(tokens, onIndex+1); {
 	case classWidth == 0:
 		targetAt = p.protectedNameAt(classRelation)
-	case classWidth == 1 && replay.NormalizedIdentifier(tokens[onIndex+1]) == "SCHEMA":
+	case classWidth == 1 && replay.Keyword(tokens, onIndex+1) == "SCHEMA":
 		targetAt = p.protectedPostgresNamespaceObjectAt
-	case classWidth == 1 && replay.NormalizedIdentifier(tokens[onIndex+1]) == "COLUMN":
+	case classWidth == 1 && replay.Keyword(tokens, onIndex+1) == "COLUMN":
 		targetAt = p.protectedColumnAt
 	case ok:
 		targetAt = p.protectedNameAt(class)
@@ -650,11 +650,11 @@ func (p protection) protectedPostgresObjectTarget(tokens []lexer.Token) string {
 		return namespace
 	}
 
-	kind := replay.NormalizedIdentifier(tokens[onIndex+1])
+	kind := replay.Keyword(tokens, onIndex+1)
 	if kind != "CONSTRAINT" && kind != "POLICY" && kind != "RULE" && kind != "TRIGGER" {
 		return ""
 	}
-	relationOnIndex := findPostgresKeyword(tokens, "ON", targetIndex+1)
+	relationOnIndex := replay.FindKeyword(tokens, "ON", targetIndex+1)
 	if relationOnIndex == replay.MutationTargetNotFound {
 		return ""
 	}
@@ -684,7 +684,7 @@ func (p protection) protectedPostgresObjectListNamespace(
 	expectTarget := true
 	depth := 0
 	for index := start; index < len(tokens); index++ {
-		if depth == 0 && stopKeyword != "" && postgresKeywordAt(tokens[index], stopKeyword) {
+		if depth == 0 && stopKeyword != "" && lexer.KeywordsAt(tokens, index, stopKeyword) {
 			return ""
 		}
 		if tokens[index].MatchOperatorValue("(") {
@@ -788,20 +788,20 @@ func postgresGlobalDCLOrMetadata(tokens []lexer.Token) string {
 	case "COMMENT", "SECURITY":
 		return postgresGlobalMetadataOperation(tokens)
 	case "CREATE":
-		if replay.TokenSequenceAt(tokens, 1, "GROUP") {
+		if lexer.KeywordsAt(tokens, 1, "GROUP") {
 			return "CREATE GROUP"
 		}
 	case "DROP":
-		if replay.TokenSequenceAt(tokens, 1, "GROUP") {
+		if lexer.KeywordsAt(tokens, 1, "GROUP") {
 			return "DROP GROUP"
 		}
-		if replay.TokenSequenceAt(tokens, 1, "OWNED") {
+		if lexer.KeywordsAt(tokens, 1, "OWNED") {
 			return "DROP OWNED"
 		}
 	case "GRANT", "REVOKE":
 		return postgresGlobalPrivilegeOperation(tokens)
 	case "REASSIGN":
-		if replay.TokenSequenceAt(tokens, 1, "OWNED") {
+		if lexer.KeywordsAt(tokens, 1, "OWNED") {
 			return "REASSIGN OWNED"
 		}
 	}
@@ -821,13 +821,13 @@ func postgresGlobalAlterOperation(tokens []lexer.Token) string {
 	switch {
 	case isGlobalAllRolesDefaultPrivileges(tokens):
 		return "ALTER DEFAULT PRIVILEGES FOR ALL ROLES without IN SCHEMA"
-	case replay.TokenSequenceAt(tokens, 1, "GROUP"):
+	case lexer.KeywordsAt(tokens, 1, "GROUP"):
 		return "ALTER GROUP"
-	case replay.TokenSequenceAt(tokens, 1, "LARGE", "OBJECT"):
+	case lexer.KeywordsAt(tokens, 1, "LARGE", "OBJECT"):
 		return "ALTER LARGE OBJECT"
-	case replay.TokenSequenceAt(tokens, 1, "EXTENSION"):
+	case lexer.KeywordsAt(tokens, 1, "EXTENSION"):
 		return "ALTER EXTENSION"
-	case replay.TokenSequenceAt(tokens, 1, "SCHEMA"):
+	case lexer.KeywordsAt(tokens, 1, "SCHEMA"):
 		return "ALTER SCHEMA metadata"
 	default:
 		return ""
@@ -837,15 +837,15 @@ func postgresGlobalAlterOperation(tokens []lexer.Token) string {
 // isGlobalAllRolesDefaultPrivileges reports ALTER DEFAULT PRIVILEGES FOR ALL
 // ROLES without IN SCHEMA.
 func isGlobalAllRolesDefaultPrivileges(tokens []lexer.Token) bool {
-	return replay.TokenSequenceAt(tokens, 1, "DEFAULT", "PRIVILEGES", "FOR", "ALL", "ROLES") &&
-		!replay.ContainsTokenSequence(tokens, "IN", "SCHEMA")
+	return lexer.KeywordsAt(tokens, 1, "DEFAULT", "PRIVILEGES", "FOR", "ALL", "ROLES") &&
+		!replay.ContainsKeywords(tokens, "IN", "SCHEMA")
 }
 
 func postgresGlobalPrivilegeOperation(tokens []lexer.Token) string {
 	first := replay.NormalizedIdentifier(tokens[0])
 	recipientKeyword := postgresPrivilegeRecipientKeyword(tokens)
-	onIndex := findPostgresKeyword(tokens, "ON", 1)
-	recipientIndex := findPostgresKeyword(tokens, recipientKeyword, 1)
+	onIndex := replay.FindKeyword(tokens, "ON", 1)
+	recipientIndex := replay.FindKeyword(tokens, recipientKeyword, 1)
 	if onIndex == replay.MutationTargetNotFound ||
 		(recipientIndex != replay.MutationTargetNotFound && onIndex > recipientIndex) {
 		return first + " role membership"
@@ -855,20 +855,20 @@ func postgresGlobalPrivilegeOperation(tokens []lexer.Token) string {
 	}
 
 	classIndex := onIndex + 1
-	if replay.NormalizedIdentifier(tokens[classIndex]) == "ALL" {
+	if replay.Keyword(tokens, classIndex) == "ALL" {
 		classIndex++
 	}
 	if classIndex >= len(tokens) {
 		return first + " global privilege"
 	}
-	switch replay.NormalizedIdentifier(tokens[classIndex]) {
+	switch replay.Keyword(tokens, classIndex) {
 	case "DATABASE", "LANGUAGE", "PARAMETER", "ROLE", "SCHEMA", "TABLEGROUP", "TABLESPACE":
 		return first + " database or global privilege"
 	case "FOREIGN":
 		return first + " foreign server privilege"
 	case "LARGE":
-		if replay.TokenSequenceAt(tokens, classIndex, "LARGE", "OBJECT") ||
-			replay.TokenSequenceAt(tokens, classIndex, "LARGE", "OBJECTS") {
+		if lexer.KeywordsAt(tokens, classIndex, "LARGE", "OBJECT") ||
+			lexer.KeywordsAt(tokens, classIndex, "LARGE", "OBJECTS") {
 			return first + " large object privilege"
 		}
 	case "SERVER":
@@ -885,7 +885,7 @@ func postgresSchemaStateReturned(tokens []lexer.Token, scope replay.Scope) bool 
 		return false
 	}
 	return scope.SchemaStateReturned ||
-		(scope.SchemaCommentReturned && replay.NormalizedIdentifier(tokens[0]) == "COMMENT")
+		(scope.SchemaCommentReturned && replay.Keyword(tokens, 0) == "COMMENT")
 }
 
 // postgresSchemaStateStatement reports a comment on a schema, or a privilege
@@ -893,11 +893,11 @@ func postgresSchemaStateReturned(tokens []lexer.Token, scope replay.Scope) bool 
 // see [replay.Scope.SchemaStateReturned]. A security label is not one, because
 // no reset reads it.
 func postgresSchemaStateStatement(tokens []lexer.Token) bool {
-	onIndex := findPostgresKeyword(tokens, "ON", 1)
-	if onIndex == replay.MutationTargetNotFound || replay.NormalizedIdentifier(replay.TokenAt(tokens, onIndex+1)) != "SCHEMA" {
+	onIndex := replay.FindKeyword(tokens, "ON", 1)
+	if onIndex == replay.MutationTargetNotFound || replay.Keyword(tokens, onIndex+1) != "SCHEMA" {
 		return false
 	}
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "COMMENT", "GRANT", "REVOKE":
 		return true
 	}
@@ -921,7 +921,7 @@ func postgresSchemaStateStatement(tokens []lexer.Token) bool {
 // the run.
 func (p protection) commentOnDroppedObject(tokens []lexer.Token, survivors replay.CleanupSurvivors) bool {
 	if !survivors.Recorded || len(tokens) != 6 ||
-		!replay.TokenSequenceAt(tokens, 0, "COMMENT", "ON") || !replay.TokenSequenceAt(tokens, 4, "IS") {
+		!lexer.KeywordsAt(tokens, 0, "COMMENT", "ON") || !lexer.KeywordsAt(tokens, 4, "IS") {
 		return false
 	}
 	name := tokens[3]
@@ -929,7 +929,7 @@ func (p protection) commentOnDroppedObject(tokens []lexer.Token, survivors repla
 		return false
 	}
 	stored := storedName(name)
-	switch replay.NormalizedIdentifier(tokens[2]) {
+	switch replay.Keyword(tokens, 2) {
 	case "EXTENSION":
 		return !slices.Contains(survivors.Extensions, stored)
 	case "SCHEMA":
@@ -939,37 +939,46 @@ func (p protection) commentOnDroppedObject(tokens []lexer.Token, survivors repla
 }
 
 func postgresGlobalMetadataOperation(tokens []lexer.Token) string {
-	onIndex := findPostgresKeyword(tokens, "ON", 1)
+	onIndex := replay.FindKeyword(tokens, "ON", 1)
 	if onIndex == replay.MutationTargetNotFound || onIndex+1 >= len(tokens) {
 		return ""
 	}
-	switch replay.NormalizedIdentifier(tokens[onIndex+1]) {
+	switch replay.Keyword(tokens, onIndex+1) {
 	case "ACCESS", "CAST", "DATABASE", "EVENT", "EXTENSION", "LANGUAGE", "PUBLICATION",
 		"ROLE", "SCHEMA", "SERVER", "SUBSCRIPTION", "TABLEGROUP", "TABLESPACE", "TRANSFORM":
 		return replay.NormalizedIdentifier(tokens[0]) + " ON global metadata"
 	case "FOREIGN":
 		return replay.NormalizedIdentifier(tokens[0]) + " ON foreign server metadata"
 	case "LARGE":
-		if replay.TokenSequenceAt(tokens, onIndex+1, "LARGE", "OBJECT") {
+		if lexer.KeywordsAt(tokens, onIndex+1, "LARGE", "OBJECT") {
 			return replay.NormalizedIdentifier(tokens[0]) + " ON large object metadata"
 		}
 	}
 	return ""
 }
 
+// setsRole reports whether a SET changes the role, with its name at index.
+// Quotes do not change the answer: `SET "role" TO app_owner` sets the parameter
+// that SET ROLE sets.
+func setsRole(tokens []lexer.Token, index int) bool {
+	return replay.NormalizedIdentifier(replay.TokenAt(tokens, index)) == "ROLE"
+}
+
 func postgresRoleOrAuthorizationChange(tokens []lexer.Token) string {
-	if replay.NormalizedIdentifier(tokens[0]) != "SET" {
+	if replay.Keyword(tokens, 0) != "SET" {
 		return ""
 	}
 
-	if replay.TokenSequenceAt(tokens, 1, "ROLE") ||
-		replay.TokenSequenceAt(tokens, 1, "LOCAL", "ROLE") ||
-		replay.TokenSequenceAt(tokens, 1, "SESSION", "ROLE") {
+	name := 1
+	if lexer.KeywordsAt(tokens, 1, "LOCAL") || lexer.KeywordsAt(tokens, 1, "SESSION") {
+		name++
+	}
+	if setsRole(tokens, name) {
 		return "SET ROLE"
 	}
-	if replay.TokenSequenceAt(tokens, 1, "SESSION", "AUTHORIZATION") ||
-		replay.TokenSequenceAt(tokens, 1, "LOCAL", "SESSION", "AUTHORIZATION") ||
-		replay.TokenSequenceAt(tokens, 1, "SESSION", "SESSION", "AUTHORIZATION") {
+	if lexer.KeywordsAt(tokens, 1, "SESSION", "AUTHORIZATION") ||
+		lexer.KeywordsAt(tokens, 1, "LOCAL", "SESSION", "AUTHORIZATION") ||
+		lexer.KeywordsAt(tokens, 1, "SESSION", "SESSION", "AUTHORIZATION") {
 		return "SET SESSION AUTHORIZATION"
 	}
 	return ""
@@ -999,9 +1008,9 @@ func cockroachGlobalOperation(tokens []lexer.Token) string {
 func cockroachClusterSettingOperation(tokens []lexer.Token) string {
 	first := replay.NormalizedIdentifier(tokens[0])
 	switch {
-	case first == "SET" && replay.TokenSequenceAt(tokens, 1, "CLUSTER", "SETTING"):
+	case first == "SET" && lexer.KeywordsAt(tokens, 1, "CLUSTER", "SETTING"):
 		return "SET CLUSTER SETTING"
-	case first == "RESET" && replay.TokenSequenceAt(tokens, 1, "CLUSTER", "SETTING"):
+	case first == "RESET" && lexer.KeywordsAt(tokens, 1, "CLUSTER", "SETTING"):
 		return "RESET CLUSTER SETTING"
 	default:
 		return ""
@@ -1012,18 +1021,18 @@ func cockroachGlobalDDLOperation(tokens []lexer.Token) string {
 	first := replay.NormalizedIdentifier(tokens[0])
 	switch {
 	case (first == "CREATE" || first == "ALTER" || first == "DROP") &&
-		replay.TokenSequenceAt(tokens, 1, "CHANGEFEED"):
+		lexer.KeywordsAt(tokens, 1, "CHANGEFEED"):
 		return first + " CHANGEFEED"
 	case (first == "CREATE" || first == "ALTER" || first == "DROP") &&
-		replay.TokenSequenceAt(tokens, 1, "EXTERNAL", "CONNECTION"):
+		lexer.KeywordsAt(tokens, 1, "EXTERNAL", "CONNECTION"):
 		return first + " EXTERNAL CONNECTION"
 	case (first == "CREATE" || first == "ALTER" || first == "DROP") &&
-		replay.TokenSequenceAt(tokens, 1, "TENANT"):
+		lexer.KeywordsAt(tokens, 1, "TENANT"):
 		return first + " TENANT"
 	case (first == "CREATE" || first == "ALTER" || first == "DROP") &&
-		replay.TokenSequenceAt(tokens, 1, "SCHEDULE"):
+		lexer.KeywordsAt(tokens, 1, "SCHEDULE"):
 		return first + " SCHEDULE"
-	case first == "ALTER" && replay.TokenSequenceAt(tokens, 1, "RANGE"):
+	case first == "ALTER" && lexer.KeywordsAt(tokens, 1, "RANGE"):
 		return "ALTER RANGE"
 	default:
 		return ""
@@ -1036,10 +1045,10 @@ func cockroachJobOrIOOperation(tokens []lexer.Token) string {
 	case "BACKUP", "EXPORT", "IMPORT", "RESTORE":
 		return first
 	case "CANCEL", "PAUSE", "RESUME":
-		if replay.TokenSequenceAt(tokens, 1, "JOB") ||
-			replay.TokenSequenceAt(tokens, 1, "JOBS") ||
-			replay.TokenSequenceAt(tokens, 1, "SCHEDULE") ||
-			replay.TokenSequenceAt(tokens, 1, "SCHEDULES") {
+		if lexer.KeywordsAt(tokens, 1, "JOB") ||
+			lexer.KeywordsAt(tokens, 1, "JOBS") ||
+			lexer.KeywordsAt(tokens, 1, "SCHEDULE") ||
+			lexer.KeywordsAt(tokens, 1, "SCHEDULES") {
 			return first + " cluster job"
 		}
 	default:
@@ -1051,7 +1060,7 @@ func cockroachJobOrIOOperation(tokens []lexer.Token) string {
 func yugabyteGlobalOperation(tokens []lexer.Token) string {
 	first := replay.NormalizedIdentifier(tokens[0])
 	if (first == "CREATE" || first == "ALTER" || first == "DROP") &&
-		replay.TokenSequenceAt(tokens, 1, "TABLEGROUP") {
+		lexer.KeywordsAt(tokens, 1, "TABLEGROUP") {
 		return first + " TABLEGROUP"
 	}
 	return ""
@@ -1060,7 +1069,7 @@ func yugabyteGlobalOperation(tokens []lexer.Token) string {
 func postgresSessionOrControlOperation(tokens []lexer.Token) string {
 	first := replay.NormalizedIdentifier(tokens[0])
 	if first == "REINDEX" &&
-		(replay.ContainsIdentifier(tokens, "DATABASE") || replay.ContainsIdentifier(tokens, "SYSTEM")) {
+		(replay.ContainsKeywords(tokens, "DATABASE") || replay.ContainsKeywords(tokens, "SYSTEM")) {
 		return "REINDEX database or system"
 	}
 	if first == "SET" || first == "RESET" {
@@ -1126,7 +1135,7 @@ func selectsIntoPostgresTemporaryObject(tokens []lexer.Token) bool {
 // dangerousPostgresFunctionCall names the first call the replay refuses, as
 // [functionReach] answers for the function called.
 func dangerousPostgresFunctionCall(tokens []lexer.Token, scope replay.Scope) string {
-	if definesPostgresRoutine(tokens) || replay.NormalizedIdentifier(tokens[0]) == "CALL" {
+	if definesPostgresRoutine(tokens) || replay.Keyword(tokens, 0) == "CALL" {
 		return ""
 	}
 	operation, _ := refusedPostgresCall(tokens, scope)
@@ -1263,31 +1272,31 @@ func definesPostgresRoutine(tokens []lexer.Token) bool {
 		return false
 	}
 	index := 1
-	if first == "CREATE" && replay.TokenSequenceAt(tokens, index, "OR", "REPLACE") {
+	if first == "CREATE" && lexer.KeywordsAt(tokens, index, "OR", "REPLACE") {
 		index += 2
 	}
-	return replay.TokenSequenceAt(tokens, index, "FUNCTION") ||
-		replay.TokenSequenceAt(tokens, index, "PROCEDURE") ||
-		first == "ALTER" && replay.TokenSequenceAt(tokens, index, "ROUTINE")
+	return lexer.KeywordsAt(tokens, index, "FUNCTION") ||
+		lexer.KeywordsAt(tokens, index, "PROCEDURE") ||
+		first == "ALTER" && lexer.KeywordsAt(tokens, index, "ROUTINE")
 }
 
 func postgresObjectClassWidth(tokens []lexer.Token, index int) int {
-	switch replay.NormalizedIdentifier(tokens[index]) {
+	switch replay.Keyword(tokens, index) {
 	case "ACCESS", "EVENT", "LARGE", "MATERIALIZED":
 		return 2
 	case "FOREIGN":
-		if replay.TokenSequenceAt(tokens, index, "FOREIGN", "DATA", "WRAPPER") {
+		if lexer.KeywordsAt(tokens, index, "FOREIGN", "DATA", "WRAPPER") {
 			return 3
 		}
 		return 2
 	case "OPERATOR":
-		if replay.TokenSequenceAt(tokens, index, "OPERATOR", "CLASS") ||
-			replay.TokenSequenceAt(tokens, index, "OPERATOR", "FAMILY") {
+		if lexer.KeywordsAt(tokens, index, "OPERATOR", "CLASS") ||
+			lexer.KeywordsAt(tokens, index, "OPERATOR", "FAMILY") {
 			return 2
 		}
 		return 1
 	case "TEXT":
-		if replay.TokenSequenceAt(tokens, index, "TEXT", "SEARCH") {
+		if lexer.KeywordsAt(tokens, index, "TEXT", "SEARCH") {
 			return min(3, len(tokens)-index)
 		}
 		return 1
@@ -1303,21 +1312,8 @@ func postgresObjectClassWidth(tokens []lexer.Token, index int) int {
 }
 
 func postgresPrivilegeRecipientKeyword(tokens []lexer.Token) string {
-	if len(tokens) > 0 && replay.NormalizedIdentifier(tokens[0]) == "REVOKE" {
+	if len(tokens) > 0 && replay.Keyword(tokens, 0) == "REVOKE" {
 		return "FROM"
 	}
 	return "TO"
-}
-
-func findPostgresKeyword(tokens []lexer.Token, value string, start int) int {
-	for index := max(start, 0); index < len(tokens); index++ {
-		if postgresKeywordAt(tokens[index], value) {
-			return index
-		}
-	}
-	return replay.MutationTargetNotFound
-}
-
-func postgresKeywordAt(token lexer.Token, value string) bool {
-	return token.Type == lexer.TokenIdentifier && strings.EqualFold(token.Value, value)
 }

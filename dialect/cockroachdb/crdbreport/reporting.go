@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/cockroachdb/crdbschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service reports captured row-level TTL without inspecting a server. Its zero
@@ -25,26 +26,14 @@ func Definitions() []schemaext.ReportDefinition {
 // table value. Errors and cancellation expose no partial report. Nil context or
 // invalid values wrap schemaext.ErrInvalidValue; inputs remain unchanged.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, report)
+}
+
+func report(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	if err := validateValue(value, as); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if request.Representation != schemaext.Desired && request.Representation != schemaext.Observed {
-		return nil, fmt.Errorf("%w: reporting requires a schema representation", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := validateValue(value, request.Representation); err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: crdbschema.RowTTLKind, Counts: []schemaext.MetricCount{{Name: "cockroachdb_row_ttl_tables", Value: 1}}})
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return reports, nil
+	return ownerservice.Count(crdbschema.RowTTLKind, "cockroachdb_row_ttl_tables"), nil
 }
 
 func validateValue(value schemaext.Value, representation schemaext.Representation) error {

@@ -3,8 +3,6 @@
 package pgdefaultprivilegeprovider
 
 import (
-	"slices"
-
 	"ptah.run/core/annotation"
 	"ptah.run/core/hclext"
 	"ptah.run/core/platform"
@@ -36,7 +34,7 @@ func Provider() engine.Provider {
 		SQL:         []sqlext.Extension{pgdefaultprivilegesource.SQL()},
 		HCL:         []hclext.Extension{pgdefaultprivilegesource.HCL()},
 		Annotations: []annotation.Extension{pgdefaultprivilegesource.Annotations()}, YAML: []yamlext.Extension{pgdefaultprivilegesource.YAML()},
-		Codecs:    slices.Concat(pgdefaultprivilege.Codecs(), []schemaext.Codec{pgdefaultprivilege.ChangeCodec(), pgdefaultprivilege.OperationCodec()}),
+		Codecs:    pgdefaultprivilege.Codecs(),
 		OffTarget: []engine.OffTargetPolicy{{Kinds: []schemaext.Kind{pgdefaultprivilege.DefaultPrivilegeKind}, Action: schemaext.OffTargetSkip, Label: "PostgreSQL default privileges"}}}
 	models := []schemaext.Kind{pgdefaultprivilege.DefaultPrivilegeKind}
 	changes := []schemaext.Kind{pgdefaultprivilege.ChangeKind}

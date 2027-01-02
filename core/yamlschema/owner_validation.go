@@ -6,6 +6,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"ptah.run/core/ptaherr"
+	"ptah.run/internal/docrefusal"
 	"ptah.run/internal/yamlvalue"
 )
 
@@ -32,7 +34,7 @@ func syntaxValidationCopy(node *yaml.Node, copies map[*yaml.Node]*yaml.Node) (*y
 	copies[node] = &cloned
 	if node.Kind == yaml.ScalarNode && (node.Tag == "!!int" || node.Tag == "!!float") && !nonFiniteScalar(node) {
 		if _, err := yamlvalue.ExactNumber(node.Tag, node.Value); err != nil {
-			return nil, fmt.Errorf("line %d: %w", node.Line, err)
+			return nil, docrefusal.At(ptaherr.ParseError{Line: node.Line, Column: node.Column, Err: err}, fmt.Sprintf("line %d: %v", node.Line, err))
 		}
 		cloned.Tag = "!!str"
 	}

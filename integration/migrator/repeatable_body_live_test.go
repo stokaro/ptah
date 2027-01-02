@@ -52,9 +52,9 @@ func (r *repeatableEngineTarget) body(c *qt.C, identity string) keptBody {
 	c.Helper()
 	var body []byte
 	var kept int
-	query := sqlutil.Rebind(r.engine.dialect,
-		"SELECT body, CASE WHEN body IS NULL THEN 0 ELSE 1 END FROM "+r.recordTable()+" WHERE "+
-			sqlident.Ident(r.engine.dialect, "identity")+" = ?")
+	query := sqlutil.Rebind("SELECT body, CASE WHEN body IS NULL THEN 0 ELSE 1 END FROM "+r.recordTable()+" WHERE "+
+		sqlident.Ident(r.engine.dialect, "identity")+" = ?",
+		r.engine.dialect)
 	c.Assert(r.conn.QueryRowContext(context.Background(), query, identity).Scan(&body, &kept), qt.IsNil)
 	return keptBody{Body: string(body), Kept: kept == 1}
 }

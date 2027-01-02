@@ -325,7 +325,7 @@ func splitSchemaInspectSQL(sqlText string, opts schemaInspectSplitOptions) (sche
 	if strings.TrimSpace(sqlText) == "" {
 		return schemaInspectArchive{Files: []schemaInspectArchiveFile{sqlMainFile(nil)}}, nil
 	}
-	statements := sqlutil.SplitSQLStatements(sqlText)
+	statements := sqlutil.SplitStatementsWithComments(sqlText)
 	// Require a recognizable schema statement in a nonempty document. JSON
 	// and Mermaid output must not become an object file.
 	if !anyRecognizedSQLStatement(statements, opts.Dialect) {

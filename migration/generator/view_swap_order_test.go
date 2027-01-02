@@ -35,7 +35,7 @@ func heldOverT(views []catalog.View, matViews []catalog.MaterializedView) *catal
 
 // viewLikeDrops is the view and materialized view drops of sql, in order.
 func viewLikeDrops(sql string) []string {
-	return slices.DeleteFunc(sqlutil.SplitSQLStatements(sql), func(statement string) bool {
+	return slices.DeleteFunc(sqlutil.SplitStatementsWithComments(sql), func(statement string) bool {
 		return !strings.HasPrefix(statement, "DROP VIEW") && !strings.HasPrefix(statement, "DROP MATERIALIZED VIEW")
 	})
 }

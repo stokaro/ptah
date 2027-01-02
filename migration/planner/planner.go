@@ -508,7 +508,7 @@ func (p RenderedPlan) sqlStatements(fragments []string) []PlannedStatement {
 		// further on.
 		text := carry.String() + fragment
 		carry.Reset()
-		pieces := sqlutil.SplitSQLStatementsForSession(text, p.Dialect, p.Request.Capabilities)
+		pieces := sqlutil.SplitStatementsWithCommentsForSession(text, p.Dialect, p.Request.Capabilities)
 		executable := len(pieces)
 		for executable > 0 && strings.TrimSpace(sqlutil.StripCommentsForSession(pieces[executable-1], p.Dialect, p.Request.Capabilities)) == "" {
 			executable--
@@ -518,7 +518,7 @@ func (p RenderedPlan) sqlStatements(fragments []string) []PlannedStatement {
 		}
 		carry.WriteString(trailingPieces(text, pieces, executable))
 	}
-	for _, piece := range sqlutil.SplitSQLStatementsForSession(carry.String(), p.Dialect, p.Request.Capabilities) {
+	for _, piece := range sqlutil.SplitStatementsWithCommentsForSession(carry.String(), p.Dialect, p.Request.Capabilities) {
 		statements = append(statements, PlannedStatement{SQL: piece, Node: -1})
 	}
 	return statements

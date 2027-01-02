@@ -106,7 +106,7 @@ func verifyBaselineWithShadow(ctx context.Context, dir, shadowURL string) error 
 	defer dbschema.CloseAndWarn(target)
 	return shadow.VerifyBaseline(ctx, shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: shadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsFS:      shadowClaimHistory,
 		Version:           2,
 		Dialect:           "sqlite",
@@ -123,7 +123,7 @@ func verifyRollbackWithShadow(ctx context.Context, dir, shadowURL string) error 
 	return shadow.VerifyRollback(ctx, shadow.RollbackVerifyOptions{
 		TargetConnection:  target,
 		ShadowDatabaseURL: shadowURL,
-		FS:                shadowClaimHistory,
+		MigrationsFS:      shadowClaimHistory,
 		CurrentVersion:    2,
 		TargetVersion:     1,
 	})
@@ -137,9 +137,9 @@ func planDynamicRollbackWithDev(ctx context.Context, dir, devURL string) error {
 	}
 	defer dbschema.CloseAndWarn(target)
 	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
-		TargetConnection: target,
-		DevDatabaseURL:   devURL,
-		FS: fstest.MapFS{
+		TargetConnection:  target,
+		ShadowDatabaseURL: devURL,
+		MigrationsFS: fstest.MapFS{
 			"1_users.sql": {Data: []byte("CREATE TABLE users (id INTEGER PRIMARY KEY);")},
 			"2_posts.sql": {Data: []byte("CREATE TABLE posts (id INTEGER PRIMARY KEY);")},
 		},
@@ -285,7 +285,7 @@ func TestVerifyBaseline_FailedReplayHandsTheShadowBackEmpty_FailurePath(t *testi
 
 	err = shadow.VerifyBaseline(c.Context(), shadow.BaselineVerifyOptions{
 		ShadowDatabaseURL: shadowURL,
-		TargetConn:        target,
+		TargetConnection:  target,
 		MigrationsFS: fstest.MapFS{
 			"0000000001_users.up.sql":   shadowClaimHistory["0000000001_users.up.sql"],
 			"0000000001_users.down.sql": shadowClaimHistory["0000000001_users.down.sql"],

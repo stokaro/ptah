@@ -45,6 +45,7 @@ import (
 	"ptah.run/internal/preflight"
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/repaircommand"
+	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/rollbacklimit"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/urlname"
@@ -1325,7 +1326,7 @@ func verifyRollbackOnShadow(
 	err = shadow.VerifyRollback(ctx, shadow.RollbackVerifyOptions{
 		TargetConnection:  v.targetConnection,
 		ShadowDatabaseURL: shadowDB,
-		FS:                v.migrationsFS,
+		MigrationsFS:      v.migrationsFS,
 		CurrentVersion:    v.currentVersion,
 		TargetVersion:     v.targetVersion,
 		ProviderOptions: append([]migrator.FSProviderOption{
@@ -1602,19 +1603,19 @@ func deriveRollback(cmd *cobra.Command, r dynamicRollback, emit cliobs.Emitter) 
 	ctx := schemacompare.WithIgnoredExtensions(readscope.LeaveOutWithSetting(cmd.Context(), dbcli.ProjectFile), r.ignoredExtensions)
 	ctx = schemacompare.WithProjectDiffPolicy(ctx, r.projectPolicy)
 	plan, err := shadow.PlanDynamicRollback(ctx, shadow.DynamicRollbackOptions{
-		Runtime:          r.runtime,
-		TargetConnection: r.conn,
-		DevDatabaseURL:   devURL,
-		FS:               r.migrationsFS,
-		TargetVersion:    r.targetVersion,
+		Runtime:           r.runtime,
+		TargetConnection:  r.conn,
+		ShadowDatabaseURL: devURL,
+		MigrationsFS:      r.migrationsFS,
+		TargetVersion:     r.targetVersion,
 		ProviderOptions: append([]migrator.FSProviderOption{
 			migrator.WithMigrationDirFormat(r.dirFormat),
 			migrator.WithAtlasTemplateData(migrationfile.AtlasTemplateData{Env: r.atlasEnv}),
 		}, r.providerOptions...),
 		RevisionTableFormat: r.revisionFormat,
 		ConnectTimeout:      r.connectTimeout,
-		RevisionsTable:      r.revisionsTable,
-		RevisionsSchema:     r.revisionsSchema,
+		MetadataTables:      revisiontable.Configured(string(r.revisionFormat), r.revisionsTable),
+		MetadataSchema:      r.revisionsSchema,
 		Exclude:             r.exclude,
 		ExcludeSources:      r.excludeSources,
 		// The derived plan executes, as the plan of `schema apply` does, so a

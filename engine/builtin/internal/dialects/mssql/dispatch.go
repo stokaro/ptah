@@ -30,7 +30,7 @@ func (r *Renderer) VisitNode(node ast.Node) error { //nolint:gocyclo // one case
 	case *ast.ExtensionStatement:
 		return r.renderExtensionNode(n)
 	case *ast.ExtensionAlterOperation:
-		return nodedispatch.RefuseExtension(r.GetDialect(), node)
+		return nodedispatch.RefuseExtension(r.Dialect(), node)
 	case *ast.StatementList:
 		return r.renderStatementList(n)
 
@@ -41,7 +41,7 @@ func (r *Renderer) VisitNode(node ast.Node) error { //nolint:gocyclo // one case
 	case *ast.CreateDatabaseNode:
 		return r.renderCreateDatabase(n)
 	case *ast.AlterTableNode:
-		if err := nodedispatch.RefuseAlterExtensions(r.GetDialect(), n); err != nil {
+		if err := nodedispatch.RefuseAlterExtensions(r.Dialect(), n); err != nil {
 			return err
 		}
 		return r.renderAlterTable(n)

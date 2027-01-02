@@ -526,7 +526,7 @@ func statementStartsWith(keywords ...string) tokenMatcher {
 				atStatementStart = true
 				continue
 			}
-			if atStatementStart && matchesKeywordSequence(ctx.tokens[i:], keywords) {
+			if atStatementStart && lexer.KeywordsAt(ctx.tokens, i, keywords...) {
 				return true
 			}
 			atStatementStart = ctx.inBody && token.Type == lexer.TokenIdentifier &&
@@ -534,18 +534,6 @@ func statementStartsWith(keywords ...string) tokenMatcher {
 		}
 		return false
 	}
-}
-
-func matchesKeywordSequence(tokens []lexer.Token, keywords []string) bool {
-	if len(tokens) < len(keywords) {
-		return false
-	}
-	for i, keyword := range keywords {
-		if !IsKeyword(tokens[i], keyword) {
-			return false
-		}
-	}
-	return true
 }
 
 // packageCallAnyOf matches a name used to call something: qualified, as
@@ -592,7 +580,7 @@ func containsKeyword(keyword string) tokenMatcher {
 func keywordSequenceWithStringArgument(keywords ...string) tokenMatcher {
 	return func(ctx scanContext) bool {
 		for i := range ctx.tokens {
-			if !matchesKeywordSequence(ctx.tokens[i:], keywords) {
+			if !lexer.KeywordsAt(ctx.tokens, i, keywords...) {
 				continue
 			}
 			next := i + len(keywords)
@@ -611,7 +599,7 @@ func keywordSequenceWithStringArgument(keywords ...string) tokenMatcher {
 func tableOptionPath(first, second string) tokenMatcher {
 	return func(ctx scanContext) bool {
 		for i := range ctx.tokens {
-			if !matchesKeywordSequence(ctx.tokens[i:], []string{first, second}) {
+			if !lexer.KeywordsAt(ctx.tokens, i, first, second) {
 				continue
 			}
 			next := i + 2
@@ -842,7 +830,7 @@ func stringArgumentAfter(keywords ...string) tokenMatcher {
 // strict about the token type on purpose: a quoted identifier spelled like a
 // keyword is a name, and a string literal carrying one is data.
 func IsKeyword(token lexer.Token, keyword string) bool {
-	return token.Type == lexer.TokenIdentifier && strings.EqualFold(token.Value, keyword)
+	return token.MatchIdentifierValue(keyword)
 }
 
 // DialectUsesBackslashEscapes reports the string-escape interpretation a
@@ -876,18 +864,7 @@ func SignificantTokens(statement string, backslashEscapes bool, dialect string) 
 	// dropped as a comment by a lexer that did not know the rule. Escape mode
 	// is the one field that varies, because it is session state; every other
 	// rule the dialect has is fixed and belongs to dialectlexer.
-	lexr := lexer.NewLexerWithOptions(statement, tokenOptions(backslashEscapes, dialect))
-	var tokens []lexer.Token
-	for {
-		token := lexr.NextToken()
-		if token.Type == lexer.TokenEOF {
-			return foldUnicodeEscapedIdentifiers(tokens)
-		}
-		if token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment {
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return foldUnicodeEscapedIdentifiers(lexer.Significant(statement, tokenOptions(backslashEscapes, dialect)))
 }
 
 // tokenOptions are the lexer rules a statement is scanned by: the dialect's

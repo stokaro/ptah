@@ -181,9 +181,8 @@ func embeddedRocksDBDirectory(tokens []lexer.Token, index int) bool {
 		open >= len(tokens) || !tokens[open].MatchOperatorValue("(") {
 		return false
 	}
-	closing := closingGroup(tokens, open)
 	depth := 0
-	for _, token := range tokens[open+1 : closing] {
+	for _, token := range tokens[open+1 : max(open+1, afterGroup(tokens, open)-1)] {
 		switch {
 		case token.MatchOperatorValue("("):
 			depth++

@@ -204,7 +204,7 @@ func TestReplayTrust_HappyPathRecordsTheShadowURLWhileTheReplayRuns(t *testing.T
 			_, err := shadow.VerifyApplied(c.Context(), shadow.AppliedVerifyOptions{
 				Runtime:           builtintest.Runtime(),
 				ShadowDatabaseURL: shadowURL,
-				TargetConn:        target,
+				TargetConnection:  target,
 				Migrations:        []*migrator.Migration{items},
 				Dialect:           target.Info().Dialect,
 				Trust:             test.trust,

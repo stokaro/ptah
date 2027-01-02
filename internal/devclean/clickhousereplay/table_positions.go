@@ -63,7 +63,7 @@ func tablePositions(tokens []lexer.Token) []tablePosition {
 			}
 		case read.precedesATable(index):
 			mark(index+1, tableExpression)
-		case keywordAt(tokens, index, "IN") && !inFunctionSyntax(tokens, read.enclosing[index], "position"):
+		case lexer.KeywordsAt(tokens, index, "IN") && !inFunctionSyntax(tokens, read.enclosing[index], "position"):
 			mark(index+1, membershipOperand)
 		}
 	}
@@ -86,7 +86,7 @@ type tableReading struct {
 // that is part of the syntax of extract, substring, trim or overlay or of IS
 // DISTINCT FROM.
 func (r tableReading) tableFrom(index int) bool {
-	return keywordAt(r.tokens, index, "FROM") && !keywordAt(r.tokens, index-1, "DISTINCT") &&
+	return lexer.KeywordsAt(r.tokens, index, "FROM") && !lexer.KeywordsAt(r.tokens, index-1, "DISTINCT") &&
 		!inFunctionSyntax(r.tokens, r.enclosing[index], "extract", "substring", "trim", "overlay")
 }
 
@@ -98,15 +98,15 @@ func (r tableReading) tableFrom(index int) bool {
 func (r tableReading) precedesATable(index int) bool {
 	tokens := r.tokens
 	switch {
-	case keywordAt(tokens, index, "JOIN"):
-		return !keywordAt(tokens, index-1, "ARRAY")
-	case keywordAt(tokens, index, "TABLE"):
+	case lexer.KeywordsAt(tokens, index, "JOIN"):
+		return !lexer.KeywordsAt(tokens, index-1, "ARRAY")
+	case lexer.KeywordsAt(tokens, index, "TABLE"):
 		return !tableNamesTheObject(tokens, index)
-	case keywordAt(tokens, index, "DESCRIBE"), keywordAt(tokens, index, "DESC"):
-		return index == 0 && !keywordAt(tokens, index+1, "TABLE")
-	case keywordAt(tokens, index, "AS"):
+	case lexer.KeywordsAt(tokens, index, "DESCRIBE"), lexer.KeywordsAt(tokens, index, "DESC"):
+		return index == 0 && !lexer.KeywordsAt(tokens, index+1, "TABLE")
+	case lexer.KeywordsAt(tokens, index, "AS"):
 		return r.sourceAs(index)
-	case keywordAt(tokens, index, "ELSE"):
+	case lexer.KeywordsAt(tokens, index, "ELSE"):
 		return inFunctionSyntax(tokens, r.enclosing[index], "viewifpermitted")
 	case tokens[index].MatchOperatorValue("("):
 		return index > 0 && isNameToken(tokens[index-1]) && strings.EqualFold(tokenText(tokens[index-1]), "loop")
@@ -130,24 +130,19 @@ func (r tableReading) sourceAs(index int) bool {
 // a table.
 func sourceQueryStart(tokens []lexer.Token, enclosing []int, start int) int {
 	for index := max(start, 0); index+1 < len(tokens); index++ {
-		if enclosing[index] != -1 || !keywordAt(tokens, index, "AS") {
+		if enclosing[index] != -1 || !lexer.KeywordsAt(tokens, index, "AS") {
 			continue
 		}
 		next := index + 1
 		if tokens[next].MatchOperatorValue("(") {
 			return index
 		}
-		query := keywordAt(tokens, next, "SELECT") || keywordAt(tokens, next, "WITH") || keywordAt(tokens, next, "FROM")
+		query := lexer.KeywordsAt(tokens, next, "SELECT") || lexer.KeywordsAt(tokens, next, "WITH") || lexer.KeywordsAt(tokens, next, "FROM")
 		if query && (next+1 >= len(tokens) || !tokens[next+1].MatchOperatorValue(".")) {
 			return index
 		}
 	}
 	return len(tokens)
-}
-
-// keywordAt reports the bare word value at index, in any letter case.
-func keywordAt(tokens []lexer.Token, index int, value string) bool {
-	return clickHouseKeywordSequenceAt(tokens, index, value)
 }
 
 // enclosingGroups returns, for each index of tokens, the index of the
@@ -200,10 +195,10 @@ func inFunctionSyntax(tokens []lexer.Token, open int, names ...string) bool {
 // be on the list: 26.11 prints ALTER TABLE t (ADD COLUMN ...), with ( after
 // the table's name.
 func tableNamesTheObject(tokens []lexer.Token, index int) bool {
-	if keywordAt(tokens, index-1, "INTO") || keywordAt(tokens, index-1, "TO") {
+	if lexer.KeywordsAt(tokens, index-1, "INTO") || lexer.KeywordsAt(tokens, index-1, "TO") {
 		return true
 	}
-	if keywordAt(tokens, 0, "DESCRIBE") || keywordAt(tokens, 0, "DESC") {
+	if lexer.KeywordsAt(tokens, 0, "DESCRIBE") || lexer.KeywordsAt(tokens, 0, "DESC") {
 		return false
 	}
 	return replay.StatementObjectKindIndex(tokens) == index
@@ -236,10 +231,10 @@ func fromListCommas(tokens []lexer.Token, from int) []int {
 			}
 			depth--
 		case depth > 0:
-		case token.Type == lexer.TokenIdentifier && fromListEnd[strings.ToUpper(token.Value)] && keywordAt(tokens, index, strings.ToUpper(token.Value)):
+		case token.Type == lexer.TokenIdentifier && fromListEnd[strings.ToUpper(token.Value)] && lexer.KeywordsAt(tokens, index, strings.ToUpper(token.Value)):
 			return commas
-		case keywordAt(tokens, index, "JOIN"):
-			arrayJoin = keywordAt(tokens, index-1, "ARRAY")
+		case lexer.KeywordsAt(tokens, index, "JOIN"):
+			arrayJoin = lexer.KeywordsAt(tokens, index-1, "ARRAY")
 		case token.MatchOperatorValue(",") && !arrayJoin:
 			commas = append(commas, index)
 		}

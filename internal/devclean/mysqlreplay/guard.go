@@ -139,7 +139,7 @@ func unsafeMySQLReplayOperation(tokens []lexer.Token, scope replay.Scope) string
 	case "CALL":
 		return "CALL sublanguage"
 	case "LOAD":
-		if !scope.TrustedSQL && (replay.TokenSequenceAt(tokens, 1, "DATA") || replay.TokenSequenceAt(tokens, 1, "XML")) {
+		if !scope.TrustedSQL && (lexer.KeywordsAt(tokens, 1, "DATA") || lexer.KeywordsAt(tokens, 1, "XML")) {
 			return first + " external data operation"
 		}
 	case "SET":
@@ -153,7 +153,7 @@ func unsafeMySQLReplayOperation(tokens []lexer.Token, scope replay.Scope) string
 			return "prepared statement"
 		}
 	case "ALTER":
-		if replay.TokenSequenceAt(tokens, 1, "INSTANCE") {
+		if lexer.KeywordsAt(tokens, 1, "INSTANCE") {
 			return "ALTER INSTANCE"
 		}
 	}
@@ -179,7 +179,7 @@ func rejectMySQLCrossDatabaseTargets(dialect, database string, targets [][]strin
 // mysqlMutationTargets reads the names a statement writes to, each as its
 // parts. tokens are significant tokens of stmt, without a leading WITH.
 func mysqlMutationTargets(stmt string, tokens []lexer.Token) [][]string {
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "RENAME":
 		return mysqlRenameTargets(tokens)
 	case "INSERT", "REPLACE":
@@ -194,7 +194,7 @@ func mysqlMutationTargets(stmt string, tokens []lexer.Token) [][]string {
 		// DROP TABLES is DROP TABLE to both servers, and TABLES is no kind of
 		// object the shared reader knows. DROP TABLE, VIEW and MariaDB's
 		// DROP SEQUENCE each take a list of names.
-		if replay.TokenSequenceAt(tokens, 1, "TABLES") {
+		if lexer.KeywordsAt(tokens, 1, "TABLES") {
 			return replay.CommaSeparatedQualifiedTargets(tokens, replay.ObjectNameIndex(tokens, 1), "")
 		}
 		kindIndex := replay.StatementObjectKindIndex(tokens)
@@ -209,7 +209,7 @@ func mysqlMutationTargets(stmt string, tokens []lexer.Token) [][]string {
 		// A planned trigger swap runs under LOCK TABLES. The lock ends with
 		// the replay session, so only a table outside the realm makes it
 		// unsafe: that would hold writes off a database the run does not own.
-		if replay.TokenSequenceAt(tokens, 1, "TABLES") || replay.TokenSequenceAt(tokens, 1, "TABLE") {
+		if lexer.KeywordsAt(tokens, 1, "TABLES") || lexer.KeywordsAt(tokens, 1, "TABLE") {
 			return replay.CommaSeparatedQualifiedTargets(tokens, 2, "")
 		}
 	}
@@ -255,7 +255,7 @@ func mysqlRenameTargets(tokens []lexer.Token) [][]string {
 	if index < len(tokens) && isKeyword(tokens[index], "TABLE", "TABLES") {
 		index++
 	}
-	if replay.TokenSequenceAt(tokens, index, "IF", "EXISTS") {
+	if lexer.KeywordsAt(tokens, index, "IF", "EXISTS") {
 		index += 2
 	}
 	var targets [][]string
@@ -295,12 +295,12 @@ func isGlobalMySQLDDL(tokens []lexer.Token) bool {
 	if kindIndex == replay.MutationTargetNotFound {
 		return false
 	}
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "DATABASE", "SCHEMA", "USER", "ROLE", "SERVER", "TABLESPACE",
 		"UNDO", "LOGFILE", "RESOURCE":
 		return true
 	case "SPATIAL":
-		return replay.TokenSequenceAt(tokens, kindIndex, "SPATIAL", "REFERENCE", "SYSTEM")
+		return lexer.KeywordsAt(tokens, kindIndex, "SPATIAL", "REFERENCE", "SYSTEM")
 	default:
 		return false
 	}
@@ -379,11 +379,11 @@ const clientCharacterSetRemedy = "convert the history to utf8mb4 and remove the 
 func setsClientCharacterSet(tokens []lexer.Token) bool {
 	for _, at := range setItems(tokens) {
 		switch {
-		case replay.TokenSequenceAt(tokens, at, "NAMES") || replay.TokenSequenceAt(tokens, at, "CHARSET"):
+		case lexer.KeywordsAt(tokens, at, "NAMES") || lexer.KeywordsAt(tokens, at, "CHARSET"):
 			if !namesUTF8(tokens, at+1) {
 				return true
 			}
-		case replay.TokenSequenceAt(tokens, at, "CHARACTER", "SET"):
+		case lexer.KeywordsAt(tokens, at, "CHARACTER", "SET"):
 			if !namesUTF8(tokens, at+2) {
 				return true
 			}
@@ -425,7 +425,7 @@ func namesUTF8(tokens []lexer.Token, at int) bool {
 func externalFileOperation(tokens []lexer.Token, scope replay.Scope) bool {
 	for i, token := range tokens {
 		if isKeyword(token, "SONAME") && (isKeyword(tokens[0], "INSTALL", "UNINSTALL") ||
-			isKeyword(tokens[0], "CREATE") && replay.ContainsIdentifier(tokens[:i], "FUNCTION")) {
+			isKeyword(tokens[0], "CREATE") && replay.ContainsKeywords(tokens[:i], "FUNCTION")) {
 			return true
 		}
 		if !scope.TrustedSQL && isKeyword(token, "INTO") && i+1 < len(tokens) && isKeyword(tokens[i+1], "OUTFILE", "DUMPFILE") {

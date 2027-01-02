@@ -546,7 +546,7 @@ func loadInspectDeclaration(
 		// --url env://src` against a file with a required variable the block
 		// supplies is exit 0 there and was exit 1 here, `missing value for
 		// required variable "tenant"`.
-		return schemafile.LoadSources(ctx, set.SchemaFileSources(), schemafile.Options{
+		schema, err := schemafile.LoadSources(ctx, set.SchemaFileSources(), schemafile.Options{
 			Contexts:              opts.Runtime,
 			YAML:                  opts.Runtime.YAML(),
 			SQL:                   opts.Runtime.SQL(),
@@ -564,6 +564,11 @@ func loadInspectDeclaration(
 			UnrequestedSchemas:    opts.UnrequestedSchemas,
 			Vars:                  opts.Vars,
 		})
+		if err != nil {
+			return nil, err
+		}
+		schemafile.ReportFunctionCycles(ctx, opts.Diagnostics, schema)
+		return schema, nil
 	}
 	// Each resolves to a schema IR rather than to files: an external program
 	// prints one, a registry artifact records one, and a composition merges

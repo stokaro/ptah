@@ -994,9 +994,9 @@ func runAtlasRevisionTableIntegration(t *testing.T, dbURL string) {
 	c.Assert(seedMigrator.Initialize(ctx), qt.IsNil)
 	_, err = conn.ExecContext(ctx, "CREATE TABLE ptah_issue_275_seed (id INT PRIMARY KEY)")
 	c.Assert(err, qt.IsNil)
-	insertRevision := sqlutil.Rebind(conn.Info().Dialect, `INSERT INTO atlas_schema_revisions
+	insertRevision := sqlutil.Rebind(`INSERT INTO atlas_schema_revisions
 (version, description, type, applied, total, executed_at, execution_time, error, error_stmt, hash, partial_hashes, operator_version)
-VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?)`)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?)`, conn.Info().Dialect)
 	_, err = conn.ExecContext(ctx, insertRevision,
 		"20240101120000",
 		"Seed",
@@ -1230,9 +1230,9 @@ func runAtlasDotMetadataIntegration(t *testing.T, dbURL string) {
 	mig = mig.WithRevisionTableFormat(migrator.RevisionTableFormatAtlas)
 	c.Assert(mig.MigrateUpWithOptions(ctx, migrator.MigrateUpOptions{Amount: 1}), qt.IsNil)
 
-	insertMetadata := sqlutil.Rebind(conn.Info().Dialect, `INSERT INTO atlas_schema_revisions
+	insertMetadata := sqlutil.Rebind(`INSERT INTO atlas_schema_revisions
 (version, description, type, applied, total, executed_at, execution_time, error, error_stmt, hash, partial_hashes, operator_version)
-VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?)`)
+VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, NULL, ?)`, conn.Info().Dialect)
 	_, err = conn.ExecContext(
 		ctx,
 		insertMetadata,
@@ -1940,8 +1940,8 @@ func markIssue819RevisionDirty(c *qt.C, conn *dbschema.DatabaseConnection, versi
 	c.Helper()
 
 	query := sqlutil.Rebind(
-		conn.Info().Dialect,
 		`UPDATE atlas_schema_revisions SET type = 1, applied = 0, total = 1, error = 'broken' WHERE version = ?`,
+		conn.Info().Dialect,
 	)
 	_, err := conn.ExecContext(context.Background(), query, version)
 	c.Assert(err, qt.IsNil)

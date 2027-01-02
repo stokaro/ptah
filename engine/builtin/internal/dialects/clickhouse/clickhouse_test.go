@@ -868,11 +868,10 @@ func TestDialectAndOutputHelpers(t *testing.T) {
 	c := qt.New(t)
 	r := clickhouse.New()
 	c.Assert(r.Dialect(), qt.Equals, "clickhouse")
-	c.Assert(r.GetDialect(), qt.Equals, "clickhouse")
 	out, err := r.Render(ast.NewComment("hello"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(out, qt.Equals, "-- hello\n")
-	c.Assert(r.GetOutput(), qt.Equals, r.Output())
+	c.Assert(r.Output(), qt.Equals, out)
 }
 
 func executableLines(output string) []string {

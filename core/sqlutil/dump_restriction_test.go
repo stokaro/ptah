@@ -31,14 +31,14 @@ CREATE TABLE public.t (id integer NOT NULL);
 // The restrict lines belong to no statement, so a migration holding a dump
 // sends the server its statements alone, and the source statements a run
 // hashes and reports keep the same positions.
-func TestSplitSQLStatements_DumpRestriction(t *testing.T) {
+func TestSplitStatementsWithComments_DumpRestriction(t *testing.T) {
 	c := qt.New(t)
 
-	c.Assert(sqlutil.SplitStatementsForDialect("postgres", pgDump18Script), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithoutCommentsForDialect(pgDump18Script, "postgres"), qt.DeepEquals, []string{
 		"SET statement_timeout = 0",
 		"CREATE TABLE public.t (id integer NOT NULL)",
 	})
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(pgDump18Script, "postgres"), qt.DeepEquals, []string{
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(pgDump18Script, "postgres"), qt.DeepEquals, []string{
 		"--\n-- PostgreSQL database dump\n--\n\n-- Dumped from database version 18.1\n\nSET statement_timeout = 0",
 		"CREATE TABLE public.t (id integer NOT NULL)",
 		"--\n-- PostgreSQL database dump complete\n--",
@@ -51,7 +51,7 @@ func TestSplitSQLStatements_DumpRestriction(t *testing.T) {
 
 // Every other meta-command stays where it was written, and so does a restrict
 // line inside a statement, so the server receives it and refuses it.
-func TestSplitSQLStatements_OtherMetaCommandsStay(t *testing.T) {
+func TestSplitStatementsWithComments_OtherMetaCommandsStay(t *testing.T) {
 	for _, test := range []struct {
 		name, sql string
 		want      []string
@@ -75,7 +75,7 @@ func TestSplitSQLStatements_OtherMetaCommandsStay(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.sql, "postgres"), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.sql, "postgres"), qt.DeepEquals, test.want)
 			c.Assert(sqlutil.SplitSourceStatements(test.sql, "postgres"), qt.HasLen, len(test.want))
 		})
 	}

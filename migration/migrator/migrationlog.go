@@ -709,10 +709,10 @@ func (m *Migrator) writeMigrationLogEntry(ctx context.Context, entry MigrationLo
 	if insert == "" {
 		insert = "INSERT"
 	}
-	query := sqlutil.Rebind(dialect, fmt.Sprintf(
+	query := sqlutil.Rebind(fmt.Sprintf(
 		`%s INTO %s (run_id, seq, operation, version, state, actor, actor_source, checksum, logged_at, error,
     run_reference, actor_origin, repeatable)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.migrationLogTable()))
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, insert, m.migrationLogTable()), dialect)
 	return entry, executeSQLOn(ctx, m.conn, query,
 		entry.RunID, entry.Seq, entry.Operation, entry.Version, string(entry.State),
 		nullableText(entry.Actor), string(entry.ActorSource), nullableText(entry.Checksum),

@@ -100,7 +100,7 @@ func Body(server Server, statement string) (string, error) {
 	case read.commented[last]:
 		return "", fmt.Errorf("%w: its head ends inside an executable comment", ErrUnreadableBody)
 	}
-	if (definition.Kind == Function || definition.Kind == Procedure) && isWord(read.tokens, last+1, "USING") {
+	if (definition.Kind == Function || definition.Kind == Procedure) && lexer.KeywordsAt(read.tokens, last+1, "USING") {
 		return "", fmt.Errorf("%w: USING library imports on a MySQL routine are not supported", ErrUnreadableBody)
 	}
 	body := withoutTerminator(server, strings.TrimLeft(statement[read.tokens[last].End:], " \t\r\n\f\v"))
@@ -186,11 +186,11 @@ func (r *headRead) unreadable(statement string, commentErr error, reason string)
 // first unquoted FOR EACH ROW is the head's.
 func (r *headRead) triggerHeadEnd(at int) (int, bool) {
 	for index := at; index+2 < len(r.tokens); index++ {
-		if !isWord(r.tokens, index, "FOR") || !isWord(r.tokens, index+1, "EACH") || !isWord(r.tokens, index+2, "ROW") {
+		if !lexer.KeywordsAt(r.tokens, index, "FOR") || !lexer.KeywordsAt(r.tokens, index+1, "EACH") || !lexer.KeywordsAt(r.tokens, index+2, "ROW") {
 			continue
 		}
 		last := index + 2
-		if (isWord(r.tokens, last+1, "FOLLOWS") || isWord(r.tokens, last+1, "PRECEDES")) && last+2 < len(r.tokens) {
+		if (lexer.KeywordsAt(r.tokens, last+1, "FOLLOWS") || lexer.KeywordsAt(r.tokens, last+1, "PRECEDES")) && last+2 < len(r.tokens) {
 			last += 2
 		}
 		return last, true
@@ -202,7 +202,7 @@ func (r *headRead) triggerHeadEnd(at int) (int, bool) {
 // routine of kind, Function or Procedure, which starts at at with the
 // parameter list.
 func (r *headRead) routineHeadEnd(statement string, at int, kind string) (int, bool) {
-	last, ok := r.closingParenthesis(at)
+	last, ok := lexer.Closing(r.tokens, at)
 	if ok && kind == Function {
 		last, ok = r.returnsEnd(statement, last+1)
 	}
@@ -218,7 +218,7 @@ func (r *headRead) routineHeadEnd(statement string, at int, kind string) (int, b
 // body can start with, such as BINARY; a RETURN on a line of its own starts
 // the body.
 func (r *headRead) returnsEnd(statement string, at int) (int, bool) {
-	returns := isWord(r.tokens, at, "RETURNS") || isWord(r.tokens, at, "RETURN")
+	returns := lexer.KeywordsAt(r.tokens, at, "RETURNS") || lexer.KeywordsAt(r.tokens, at, "RETURN")
 	if !returns || r.newlineBefore(statement, at) {
 		return 0, false
 	}
@@ -233,27 +233,6 @@ func (r *headRead) returnsEnd(statement string, at int) (int, bool) {
 // the one before it.
 func (r *headRead) newlineBefore(statement string, index int) bool {
 	return strings.Contains(statement[r.tokens[index-1].End:r.tokens[index].Start], "\n")
-}
-
-// closingParenthesis returns the index of the parenthesis that closes the
-// one at at.
-func (r *headRead) closingParenthesis(at int) (int, bool) {
-	if at >= len(r.tokens) || !r.tokens[at].MatchOperatorValue("(") {
-		return 0, false
-	}
-	depth := 0
-	for index := at; index < len(r.tokens); index++ {
-		switch {
-		case r.tokens[index].MatchOperatorValue("("):
-			depth++
-		case r.tokens[index].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return index, true
-			}
-		}
-	}
-	return 0, false
 }
 
 // CharacteristicsEnd returns the index after the routine characteristics
@@ -277,11 +256,11 @@ func CharacteristicsEnd(tokens []lexer.Token, at int) int {
 // and at itself where none stands there.
 func characteristic(tokens []lexer.Token, at int) int {
 	switch {
-	case isWord(tokens, at, "COMMENT") && at+1 < len(tokens) && tokens[at+1].Type == lexer.TokenString:
+	case lexer.KeywordsAt(tokens, at, "COMMENT") && at+1 < len(tokens) && tokens[at+1].Type == lexer.TokenString:
 		return at + 2
-	case isWord(tokens, at, "LANGUAGE") && at+1 < len(tokens) && tokens[at+1].Type == lexer.TokenIdentifier:
+	case lexer.KeywordsAt(tokens, at, "LANGUAGE") && at+1 < len(tokens) && tokens[at+1].Type == lexer.TokenIdentifier:
 		return at + 2
-	case isWord(tokens, at, "SQL") && isWord(tokens, at+1, "SECURITY") && at+2 < len(tokens):
+	case lexer.KeywordsAt(tokens, at, "SQL") && lexer.KeywordsAt(tokens, at+1, "SECURITY") && at+2 < len(tokens):
 		return at + 3
 	}
 	for _, words := range characteristicWords {

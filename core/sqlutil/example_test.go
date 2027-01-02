@@ -15,7 +15,7 @@ func ExampleRebind() {
 	const query = `UPDATE users SET name = ? WHERE id = ? AND note <> 'why?'`
 
 	for _, dialect := range []string{"postgres", "sqlserver", "oracle", "mysql"} {
-		fmt.Printf("%s\n  %s\n", dialect, sqlutil.Rebind(dialect, query))
+		fmt.Printf("%s\n  %s\n", dialect, sqlutil.Rebind(query, dialect))
 	}
 
 	// Output:
@@ -29,19 +29,19 @@ func ExampleRebind() {
 	//   UPDATE users SET name = ? WHERE id = ? AND note <> 'why?'
 }
 
-// ExampleSplitStatements feeds a small script through the one-call
+// ExampleSplitStatementsWithoutComments feeds a small script through the one-call
 // composition: comments are stripped and the remainder is split into
 // executable statements. The semicolon inside the string literal does not
 // split the INSERT, and the comments do not survive into the output — this is
 // the form a caller executes statements in, not the source text (for that,
 // see [sqlutil.SplitSourceStatements]).
-func ExampleSplitStatements() {
+func ExampleSplitStatementsWithoutComments() {
 	script := `-- seed schema
 CREATE TABLE notes (id INT, body TEXT);
 INSERT INTO notes VALUES (1, 'first; not a terminator'); /* trailing note */
 `
 
-	for i, stmt := range sqlutil.SplitStatements(script) {
+	for i, stmt := range sqlutil.SplitStatementsWithoutComments(script) {
 		fmt.Printf("%d: %s\n", i+1, stmt)
 	}
 
@@ -50,14 +50,14 @@ INSERT INTO notes VALUES (1, 'first; not a terminator'); /* trailing note */
 	// 2: INSERT INTO notes VALUES (1, 'first; not a terminator')
 }
 
-// ExampleSplitStatementsForDialect shows why the dialect matters when
+// ExampleSplitStatementsWithoutCommentsForDialect shows why the dialect matters when
 // replaying a migration file. The MySQL script declares its own terminator
 // with a DELIMITER directive so the trigger body can carry semicolons, and
 // its string literal hides a semicolon behind a backslash-escaped quote — a
 // C-style escape only the MySQL/MariaDB/ClickHouse scanners honor. With
 // dialect "mysql" the trigger comes back whole; a dialect-blind split would
 // have cut it inside the literal.
-func ExampleSplitStatementsForDialect() {
+func ExampleSplitStatementsWithoutCommentsForDialect() {
 	script := `DELIMITER $$
 CREATE TRIGGER audit_note AFTER INSERT ON notes
 FOR EACH ROW
@@ -67,7 +67,7 @@ END$$
 DELIMITER ;
 DROP TABLE drafts;`
 
-	for i, stmt := range sqlutil.SplitStatementsForDialect("mysql", script) {
+	for i, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, "mysql") {
 		fmt.Printf("-- statement %d --\n%s\n", i+1, stmt)
 	}
 
@@ -86,7 +86,7 @@ DROP TABLE drafts;`
 // executable one. SplitSourceStatements keeps each statement as it was
 // written — the newline before the terminator stays in Text, and Terminated
 // records whether a semicolon closed the statement at all — while
-// SplitSQLStatementsForDialect trims both sides and drops the terminator.
+// SplitStatementsWithCommentsForDialect trims both sides and drops the terminator.
 // Anything hashing statement bytes needs the verbatim form, because the two
 // spellings below digest differently.
 func ExampleSplitSourceStatements() {
@@ -95,7 +95,7 @@ func ExampleSplitSourceStatements() {
 	for _, stmt := range sqlutil.SplitSourceStatements(sql, "postgres") {
 		fmt.Printf("%q terminated=%t\n", stmt.Text, stmt.Terminated)
 	}
-	for _, stmt := range sqlutil.SplitSQLStatementsForDialect(sql, "postgres") {
+	for _, stmt := range sqlutil.SplitStatementsWithCommentsForDialect(sql, "postgres") {
 		fmt.Printf("%q\n", stmt)
 	}
 

@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/ownerservice"
 )
 
 // The metric names. A table's switches count only where they are on, since a
@@ -42,24 +43,15 @@ func Definitions() []schemaext.ReportDefinition {
 // representation, or an invalid one, is refused, and cancellation returns no
 // partial report.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, report)
+}
+
+func report(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	counts, err := count(value, as)
+	if err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		counts, err := count(value, request.Representation)
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: counts})
-	}
-	return reports, ctx.Err()
+	return schemaext.ValueReport{Kind: value.Kind(), Counts: counts}, nil
 }
 
 func count(value schemaext.Value, representation schemaext.Representation) ([]schemaext.MetricCount, error) {

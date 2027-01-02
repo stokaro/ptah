@@ -148,18 +148,7 @@ func readingFor(dialect string) bodyReading {
 // tokenize drops whitespace and comments, which carry no lineage and would
 // otherwise have to be skipped at every step below.
 func tokenize(body string, reading bodyReading) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(body, reading.options)
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenSemicolon:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.WithoutSemicolons(lexer.Significant(body, reading.options))
 }
 
 // selectAndFrom locates the select list's bounds: the token after SELECT, and

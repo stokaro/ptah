@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/wireshape"
 )
 
 // ColumnKind identifies the storage clauses of one ClickHouse column: its
@@ -196,11 +197,11 @@ func ColumnCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DesiredColumn]{
 			Prototype: &DesiredColumn{}, Representation: schemaext.Desired, Version: 1, Definition: ColumnWireDefinition(),
-			Shape: decodeColumnShape, Validate: ValidateDesiredColumn,
+			Shape: wireshape.Object(columnShape), Validate: ValidateDesiredColumn,
 		}.Codec(),
 		schemaext.ModelCodec[*ObservedColumn]{
 			Prototype: &ObservedColumn{}, Representation: schemaext.Observed, Version: 1, Definition: ColumnWireDefinition(),
-			Shape: decodeColumnShape, Validate: ValidateObservedColumn,
+			Shape: wireshape.Object(columnShape), Validate: ValidateObservedColumn,
 		}.Codec(),
 	}
 }
@@ -213,9 +214,4 @@ var columnCoverageSource = schemaext.OwnedCoverageSource(Owner, ColumnCodecs)
 // column it declares without a clause declares the clause absent.
 func ColumnCoverage(representation schemaext.Representation, knowledge schemaext.Knowledge, subjects []schemaext.SubjectCoverage) (schemaext.Coverage, error) {
 	return columnCoverageSource(ColumnKind, representation, knowledge, subjects)
-}
-
-func decodeColumnShape(data json.RawMessage) error {
-	_, err := schemaext.DecodeObject(data, columnShape)
-	return err
 }

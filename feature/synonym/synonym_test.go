@@ -302,7 +302,7 @@ func TestOperation_CompileIsOneStatementOfAnOracleMigrationFile(t *testing.T) {
 	block := render(c, platform.Oracle, capability.ForDialect(platform.Oracle),
 		operation(synonym.Compile, "", synonym.Synonym{Name: "s", Target: "t"}))[0]
 
-	statements := sqlutil.SplitSQLStatementsForDialect("CREATE SYNONYM s FOR t;\n"+block+"\nCREATE TABLE t2 (id NUMBER);\n", platform.Oracle)
+	statements := sqlutil.SplitStatementsWithCommentsForDialect("CREATE SYNONYM s FOR t;\n"+block+"\nCREATE TABLE t2 (id NUMBER);\n", platform.Oracle)
 
 	c.Assert(statements, qt.DeepEquals, []string{"CREATE SYNONYM s FOR t", block, "CREATE TABLE t2 (id NUMBER)"})
 }

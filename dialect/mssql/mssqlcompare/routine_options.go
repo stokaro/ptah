@@ -8,11 +8,14 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var routineOwner = ownerservice.On("SQL Server routine options", platform.SQLServer)
 
 // RoutineOptionsService compares the options SQL Server routines' headers
 // write, the principal they run as among them. Its zero value is ready for
@@ -36,20 +39,15 @@ type RoutineOptionsService struct{}
 // ENCRYPTION, whose reason the read names. The declarations are returned as
 // they were. Invalid input and cancellation return a zero result.
 func (RoutineOptionsService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := routineOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if platform.NormalizeDialect(request.Target) != platform.SQLServer {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: SQL Server routine options comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{mssqlschema.RoutineOptionsKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported SQL Server routine options comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -57,7 +55,7 @@ func (RoutineOptionsService) CompareFacets(ctx context.Context, request schemaex
 		if !mssqlschema.HoldsRoutineOptions(owner.Subject) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: routine options attach to a routine, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, undecided, err := compareRoutineOptions(request, owner)
+		change, undecided, err := compareRoutineOptions(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -75,7 +73,7 @@ func (RoutineOptionsService) CompareFacets(ctx context.Context, request schemaex
 // compareRoutineOptions returns the change one routine needs, or the reason
 // it cannot be decided. Each value is validated, a routine on one side only
 // included.
-func compareRoutineOptions(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*mssqldiff.RoutineOptions, string, error) {
+func compareRoutineOptions(request facetindex.Comparison, owner schemaext.ParentState) (*mssqldiff.RoutineOptions, string, error) {
 	desired, current, err := routineOptionsValues(request, owner.Subject)
 	if err != nil {
 		return nil, "", err
@@ -116,8 +114,8 @@ func compareRoutineOptions(request schemaext.FacetComparisonRequest, owner schem
 
 // routineOptionsValues returns the options each side gives subject, nil for
 // none, each one validated.
-func routineOptionsValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*mssqlschema.DesiredRoutineOptions, *mssqlschema.ObservedRoutineOptions, error) {
-	desired, _, err := schemaext.FacetAs[*mssqlschema.DesiredRoutineOptions](routineFacets(request.Desired, subject), mssqlschema.RoutineOptionsKind)
+func routineOptionsValues(request facetindex.Comparison, subject objectidentity.ID) (*mssqlschema.DesiredRoutineOptions, *mssqlschema.ObservedRoutineOptions, error) {
+	desired, _, err := schemaext.FacetAs[*mssqlschema.DesiredRoutineOptions](request.DesiredValues(subject), mssqlschema.RoutineOptionsKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -126,7 +124,7 @@ func routineOptionsValues(request schemaext.FacetComparisonRequest, subject obje
 			return nil, nil, err
 		}
 	}
-	current, _, err := schemaext.FacetAs[*mssqlschema.ObservedRoutineOptions](routineFacets(request.Current, subject), mssqlschema.RoutineOptionsKind)
+	current, _, err := schemaext.FacetAs[*mssqlschema.ObservedRoutineOptions](request.CurrentValues(subject), mssqlschema.RoutineOptionsKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -161,15 +159,6 @@ func limitedRoutineOptions(coverage schemaext.Coverage, subject objectidentity.I
 		return knowledge.Reason, true
 	}
 	return fallback, true
-}
-
-func routineFacets(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }
 
 // sameRoutineOptions applies catalog name equivalence before comparing values.

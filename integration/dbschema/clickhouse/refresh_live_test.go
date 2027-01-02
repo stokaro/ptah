@@ -109,7 +109,7 @@ func planRefresh(c *qt.C, conn *dbschema.DatabaseConnection, desired *schemamode
 	c.Assert(err, qt.IsNil)
 	down, err := builtin.RenderSQL("clickhouse", plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
-	return sqlutil.SplitStatementsForDialect("clickhouse", up), sqlutil.SplitStatementsForDialect("clickhouse", down)
+	return sqlutil.SplitStatementsWithoutCommentsForDialect(up, "clickhouse"), sqlutil.SplitStatementsWithoutCommentsForDialect(down, "clickhouse")
 }
 
 func assertConverged(c *qt.C, conn *dbschema.DatabaseConnection, desired *schemamodel.Database, current *catalog.Database) {

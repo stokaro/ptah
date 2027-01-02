@@ -702,19 +702,7 @@ func (m *Migrator) postgresUnsafeCreateStates(
 // significantSQLTokens tokenizes sqlText for dialect and drops whitespace and
 // comments, leaving the token stream a grammar scan can walk by position.
 func significantSQLTokens(sqlText, dialect string) []lexer.Token {
-	lexr := lexer.NewLexerWithOptions(sqlText, checkLexerOptions(dialect))
-	var tokens []lexer.Token
-	for {
-		token := lexr.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.Significant(sqlText, checkLexerOptions(dialect))
 }
 
 // PostgreSQL renames an index to the explicit constraint name when attaching

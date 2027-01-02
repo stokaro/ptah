@@ -1775,7 +1775,7 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 		text = step.Assert.Query
 	}
 	dialect := r.conn.Info().Dialect
-	parts := sqlutil.SplitSQLStatementsForDialect(text, dialect)
+	parts := sqlutil.SplitStatementsWithCommentsForDialect(text, dialect)
 	parts = slices.DeleteFunc(parts, func(s string) bool { return strings.TrimSpace(sqlutil.StripCommentsForDialect(s, dialect)) == "" })
 	if len(parts) == 0 {
 		return false, "the step has no SQL statement"

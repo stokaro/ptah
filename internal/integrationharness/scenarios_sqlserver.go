@@ -87,7 +87,7 @@ func testDynamicSQLServerIdentitySchemaBracketReservedWords(
 			}
 		}
 
-		for _, stmt := range sqlutil.SplitSQLStatementsForDialect(sqlText, platform.SQLServer) {
+		for _, stmt := range sqlutil.SplitStatementsWithCommentsForDialect(sqlText, platform.SQLServer) {
 			if err := conn.Writer().ExecuteSQL(ctx, stmt); err != nil {
 				return fmt.Errorf("execute rendered SQL Server statement %q: %w", stmt, err)
 			}

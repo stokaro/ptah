@@ -40,7 +40,7 @@ func TestViewColumnNamesSurviveCatalogReadAndReplayE2E(t *testing.T) {
 
 			ddl, err := builtin.RenderSQL(dialect, &ast.CreateViewNode{Name: "VC_REPLAY", Body: read.Views[pos].Body})
 			c.Assert(err, qt.IsNil)
-			statements := sqlutil.SplitSQLStatementsForDialect(ddl, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(ddl, dialect)
 			c.Assert(statements, qt.HasLen, 1)
 			_, err = conn.ExecContext(ctx, statements[0])
 			c.Assert(err, qt.IsNil)
@@ -74,7 +74,7 @@ func TestTerminatedViewBodyPreservesItsCheckOptionE2E(t *testing.T) {
 				Name: "VC_CHECKED", Body: "SELECT id FROM vc_base WHERE id > 0;", WithCheck: true,
 			})
 			c.Assert(err, qt.IsNil)
-			statements := sqlutil.SplitSQLStatementsForDialect(ddl, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(ddl, dialect)
 			c.Assert(statements, qt.HasLen, 1)
 			_, err = conn.ExecContext(ctx, statements[0])
 			c.Assert(err, qt.IsNil)

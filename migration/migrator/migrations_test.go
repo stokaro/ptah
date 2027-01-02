@@ -155,7 +155,7 @@ func TestMigrationStatus_NoPending(t *testing.T) {
 	c.Assert(status.HasPendingChanges, qt.IsFalse)
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerGoBatchSeparator(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerGoBatchSeparator(t *testing.T) {
 	c := qt.New(t)
 
 	sql := `-- create first table
@@ -174,7 +174,7 @@ GO -- trailing client separator comment
 	})
 }
 
-func TestSplitSQLStatementsForDialect_SQLServerPreservesBracketCommentMarkers(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerPreservesBracketCommentMarkers(t *testing.T) {
 	c := qt.New(t)
 
 	sql := `CREATE TABLE [owner's--/*value]]x] ([id] INT);

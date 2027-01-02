@@ -2,6 +2,7 @@ package annotation
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -87,6 +88,9 @@ type Tables []Table
 // identify a unique table in this file.
 func (t Tables) Owning(structName, table, part string) (int, error) {
 	if table == "" {
+		if structName == "" {
+			return -1, errors.New("no struct holds the declaration; name its table with the table attribute")
+		}
 		for index, declared := range t {
 			if declared.Struct == structName {
 				return index, nil

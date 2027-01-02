@@ -10,11 +10,10 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/timescaledb/tsdiff"
 	"ptah.run/dialect/timescaledb/tsschema"
+	"ptah.run/internal/facetindex"
 )
 
 // HypertableService compares the hypertable settings of surviving tables. Its
@@ -33,20 +32,15 @@ type HypertableService struct{}
 // Unavailable current state for a declared hypertable is undecided, never an
 // empty successful diff. Inputs remain unchanged.
 func (HypertableService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: TimescaleDB comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{tsschema.HypertableKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported TimescaleDB facet comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
@@ -56,10 +50,10 @@ func (HypertableService) CompareFacets(ctx context.Context, request schemaext.Fa
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate hypertable owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !request.Includes(tsschema.HypertableKind, owner.Subject) {
+		if !indexed.Includes(tsschema.HypertableKind, owner.Subject) {
 			continue
 		}
-		if err := compareHypertable(request, owner, &result); err != nil {
+		if err := compareHypertable(indexed, owner, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -69,7 +63,7 @@ func (HypertableService) CompareFacets(ctx context.Context, request schemaext.Fa
 	return result, nil
 }
 
-func compareHypertable(request schemaext.FacetComparisonRequest, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
+func compareHypertable(request facetindex.Comparison, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
 	desired, current, err := hypertableValues(request, owner.Subject)
 	if err != nil {
 		return err
@@ -93,7 +87,7 @@ func compareHypertable(request schemaext.FacetComparisonRequest, owner schemaext
 		return nil
 	}
 	if desired == nil && unknown(desiredKnowledge) {
-		return adopt(result, owner.Subject, current)
+		return adopt(request, result, owner.Subject, current)
 	}
 	currentKnowledge := request.Current.Coverage.Lookup(tsschema.HypertableKind, owner.Subject)
 	if current == nil && unknown(currentKnowledge) {
@@ -116,7 +110,7 @@ func compareHypertable(request schemaext.FacetComparisonRequest, owner schemaext
 // adopt keeps the partitioning the server holds in the effective declaration of
 // a source that cannot describe it. An observation that cannot become a
 // declaration stays unmanaged; no change is planned for it either way.
-func adopt(result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *tsschema.ObservedHypertable) error {
+func adopt(request facetindex.Comparison, result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *tsschema.ObservedHypertable) error {
 	if current == nil {
 		return nil
 	}
@@ -124,31 +118,15 @@ func adopt(result *schemaext.FacetComparisonResult, subject objectidentity.ID, c
 	if err != nil {
 		return err
 	}
-	for i, record := range result.Desired.Records {
-		if record.Subject.Key() != subject.Key() {
-			continue
-		}
-		values, err := record.Values.With(declared)
-		if err != nil {
-			return err
-		}
-		result.Desired.Records[i].Values = values
-		return nil
-	}
-	facets, err := schemaext.NewFacets(declared)
-	if err != nil {
-		return err
-	}
-	result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: subject, Values: facets})
-	return nil
+	return request.Adopt(result, subject, declared)
 }
 
-func hypertableValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*tsschema.DesiredHypertable, *tsschema.ObservedHypertable, error) {
-	desired, _, err := schemaext.FacetAs[*tsschema.DesiredHypertable](facetValues(request.Desired, subject), tsschema.HypertableKind)
+func hypertableValues(request facetindex.Comparison, subject objectidentity.ID) (*tsschema.DesiredHypertable, *tsschema.ObservedHypertable, error) {
+	desired, _, err := schemaext.FacetAs[*tsschema.DesiredHypertable](request.DesiredValues(subject), tsschema.HypertableKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*tsschema.ObservedHypertable](facetValues(request.Current, subject), tsschema.HypertableKind)
+	current, _, err := schemaext.FacetAs[*tsschema.ObservedHypertable](request.CurrentValues(subject), tsschema.HypertableKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -163,15 +141,6 @@ func hypertableValues(request schemaext.FacetComparisonRequest, subject objectid
 		}
 	}
 	return desired, current, nil
-}
-
-func facetValues(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }
 
 func limited(coverage schemaext.Coverage, subject objectidentity.ID) bool {

@@ -9,10 +9,12 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgpolicy"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.Owner{Label: "PostgreSQL row-security", Serves: platform.IsPostgresFamily}
 
 // Service converts policies and table switches. Its zero value is ready for
 // concurrent use and never reads a database.
@@ -30,34 +32,7 @@ type Service struct{}
 // no prediction can name it. An observation projects to the declaration that
 // asks for exactly what it holds.
 func (Service) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: conversion requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !platform.IsPostgresFamily(request.Target) {
-		return nil, fmt.Errorf("%w: PostgreSQL row-security conversion on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||
-		(request.To != schemaext.Desired && request.To != schemaext.Observed) || request.From == request.To {
-		return nil, fmt.Errorf("%w: invalid row-security conversion direction", schemaext.ErrInvalidValue)
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		converted, err := convert(request.From, value)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return serviceOwner.Convert(ctx, request, convert)
 }
 
 func convert(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {

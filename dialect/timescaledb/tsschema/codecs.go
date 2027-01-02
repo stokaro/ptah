@@ -2,9 +2,9 @@ package tsschema
 
 import (
 	"encoding/json"
-	"fmt"
 
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/wireshape"
 )
 
 const (
@@ -23,6 +23,7 @@ const (
 // Codecs returns the version-one desired and observed codecs of both models.
 // Each call returns independent definitions. The codecs validate
 // representation invariants; they resolve no defaults and claim no support.
+// Every refusal is a [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
 	return append(HypertableCodecs(), ContinuousAggregateCodecs()...)
 }
@@ -31,8 +32,18 @@ func Codecs() []schemaext.Codec {
 // order.
 func HypertableCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
-		modelCodec(&DesiredHypertable{}, schemaext.Desired, desiredHypertableDefinition, validateDesiredHypertablePayload, decodeDesiredHypertable),
-		modelCodec(&ObservedHypertable{}, schemaext.Observed, observedHypertableDefinition, validateObservedHypertablePayload, decodeObservedHypertable),
+		schemaext.ModelCodec[*DesiredHypertable]{
+			Prototype: &DesiredHypertable{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredHypertableDefinition),
+			Shape: wireshape.Object(schemaext.ObjectShape{Name: "TimescaleDB hypertable",
+				Allowed: []string{"column", "chunk_interval", "if_not_exists", "comment"}, Required: []string{"column"}}),
+			Validate: ValidateDesiredHypertable,
+		}.Codec(),
+		schemaext.ModelCodec[*ObservedHypertable]{
+			Prototype: &ObservedHypertable{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(observedHypertableDefinition),
+			Shape: wireshape.Object(schemaext.ObjectShape{Name: "TimescaleDB hypertable",
+				Allowed: []string{"column", "column_type", "chunk_interval", "dimensions"}, Required: []string{"column", "dimensions"}}),
+			Validate: ValidateObservedHypertable,
+		}.Codec(),
 	}
 }
 
@@ -40,138 +51,49 @@ func HypertableCodecs() []schemaext.Codec {
 // in that order.
 func ContinuousAggregateCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
-		modelCodec(&DesiredContinuousAggregate{}, schemaext.Desired, desiredAggregateDefinition, validateDesiredAggregatePayload, decodeDesiredAggregate),
-		modelCodec(&ObservedContinuousAggregate{}, schemaext.Observed, observedAggregateDefinition, validateObservedAggregatePayload, decodeObservedAggregate),
+		schemaext.ModelCodec[*DesiredContinuousAggregate]{
+			Prototype: &DesiredContinuousAggregate{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredAggregateDefinition),
+			Shape: desiredAggregateShape, Validate: ValidateDesiredContinuousAggregate,
+		}.Codec(),
+		schemaext.ModelCodec[*ObservedContinuousAggregate]{
+			Prototype: &ObservedContinuousAggregate{}, Representation: schemaext.Observed, Version: 1, Definition: json.RawMessage(observedAggregateDefinition),
+			Shape: observedAggregateShape, Validate: ValidateObservedContinuousAggregate,
+		}.Codec(),
 	}
 }
 
-func modelCodec(prototype schemaext.Value, representation schemaext.Representation, definition string,
-	validate func(schemaext.Payload) error, decode func(json.RawMessage) (schemaext.Payload, error),
-) schemaext.Codec {
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		if err := validate(payload); err != nil {
-			return nil, err
-		}
-		return json.Marshal(payload)
-	}
-	return schemaext.Codec{
-		Prototype: prototype, Representation: representation, Version: 1, Definition: json.RawMessage(definition),
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			if err := validate(payload); err != nil {
-				return nil, err
-			}
-			value, ok := payload.(schemaext.Value)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected a TimescaleDB value, got %T", schemaext.ErrInvalidValue, payload)
-			}
-			return schemaext.CloneValue(value)
-		},
-		Encode: encode, Canonical: encode, Decode: decode,
-	}
-}
-
-func validateDesiredHypertablePayload(payload schemaext.Payload) error {
-	value, ok := payload.(*DesiredHypertable)
-	if !ok {
-		return fmt.Errorf("%w: expected a desired hypertable, got %T", schemaext.ErrInvalidValue, payload)
-	}
-	return ValidateDesiredHypertable(value)
-}
-
-func validateObservedHypertablePayload(payload schemaext.Payload) error {
-	value, ok := payload.(*ObservedHypertable)
-	if !ok {
-		return fmt.Errorf("%w: expected an observed hypertable, got %T", schemaext.ErrInvalidValue, payload)
-	}
-	return ValidateObservedHypertable(value)
-}
-
-func validateDesiredAggregatePayload(payload schemaext.Payload) error {
-	value, ok := payload.(*DesiredContinuousAggregate)
-	if !ok {
-		return fmt.Errorf("%w: expected a desired continuous aggregate, got %T", schemaext.ErrInvalidValue, payload)
-	}
-	return ValidateDesiredContinuousAggregate(value)
-}
-
-func validateObservedAggregatePayload(payload schemaext.Payload) error {
-	value, ok := payload.(*ObservedContinuousAggregate)
-	if !ok {
-		return fmt.Errorf("%w: expected an observed continuous aggregate, got %T", schemaext.ErrInvalidValue, payload)
-	}
-	return ValidateObservedContinuousAggregate(value)
-}
-
-func decodeDesiredHypertable(data json.RawMessage) (schemaext.Payload, error) {
-	if _, err := wireObject(data, "hypertable", []string{"column", "chunk_interval", "if_not_exists", "comment"}, []string{"column"}); err != nil {
-		return nil, err
-	}
-	value, err := schemaext.DecodeJSON[*DesiredHypertable](data)
+func desiredAggregateShape(data json.RawMessage) error {
+	body := []string{"body"}
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "TimescaleDB continuous aggregate",
+		Allowed: []string{"body", "materialized_only", "comment", "struct_name", "normalized"}, Required: body})
 	if err != nil {
-		return nil, err
-	}
-	if err := ValidateDesiredHypertable(value); err != nil {
-		return nil, err
-	}
-	return value, nil
-}
-
-func decodeObservedHypertable(data json.RawMessage) (schemaext.Payload, error) {
-	if _, err := wireObject(data, "hypertable", []string{"column", "column_type", "chunk_interval", "dimensions"}, []string{"column", "dimensions"}); err != nil {
-		return nil, err
-	}
-	value, err := schemaext.DecodeJSON[*ObservedHypertable](data)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateObservedHypertable(value); err != nil {
-		return nil, err
-	}
-	return value, nil
-}
-
-func decodeDesiredAggregate(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := wireObject(data, "continuous aggregate", []string{"body", "materialized_only", "comment", "struct_name", "normalized"}, []string{"body"})
-	if err != nil {
-		return nil, err
+		return err
 	}
 	if normalized, found := fields["normalized"]; found {
-		if _, err := wireObject(normalized, "normalized body", []string{"body"}, []string{"body"}); err != nil {
-			return nil, err
-		}
+		_, err = schemaext.DecodeObject(normalized, schemaext.ObjectShape{Name: "TimescaleDB normalized body", Allowed: body, Required: body})
 	}
-	value, err := schemaext.DecodeJSON[*DesiredContinuousAggregate](data)
-	if err != nil {
-		return nil, err
-	}
-	if err := ValidateDesiredContinuousAggregate(value); err != nil {
-		return nil, err
-	}
-	return value, nil
+	return err
 }
 
-func decodeObservedAggregate(data json.RawMessage) (schemaext.Payload, error) {
-	fields, err := wireObject(data, "continuous aggregate", []string{"definition", "materialized_only", "hypertable_schema", "hypertable_name", "reads"}, []string{"definition"})
+func observedAggregateShape(data json.RawMessage) error {
+	fields, err := schemaext.DecodeObject(data, schemaext.ObjectShape{Name: "TimescaleDB continuous aggregate",
+		Allowed: []string{"definition", "materialized_only", "hypertable_schema", "hypertable_name", "reads"}, Required: []string{"definition"}})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if data, found := fields["reads"]; found {
-		reads, err := schemaext.DecodeJSON[[]json.RawMessage](data)
-		if err != nil {
-			return nil, err
-		}
-		for _, read := range reads {
-			if _, err := wireObject(read, "aggregate name", []string{"schema", "name"}, []string{"name"}); err != nil {
-				return nil, err
-			}
-		}
+	encoded, found := fields["reads"]
+	if !found {
+		return nil
 	}
-	value, err := schemaext.DecodeJSON[*ObservedContinuousAggregate](data)
+	reads, err := schemaext.DecodeJSON[[]json.RawMessage](encoded)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := ValidateObservedContinuousAggregate(value); err != nil {
-		return nil, err
+	for _, read := range reads {
+		if _, err := schemaext.DecodeObject(read, schemaext.ObjectShape{Name: "TimescaleDB aggregate name",
+			Allowed: []string{"schema", "name"}, Required: []string{"name"}}); err != nil {
+			return err
+		}
 	}
-	return value, nil
+	return nil
 }

@@ -25,7 +25,7 @@ func renderConformanceSQL(c *qt.C, target *schemamodel.Database, dialect string)
 }
 
 func execConformanceSQL(c *qt.C, db *sql.DB, sqlText, fixture string) {
-	for _, stmt := range sqlutil.SplitStatements(sqlText) {
+	for _, stmt := range sqlutil.SplitStatementsWithoutComments(sqlText) {
 		_, err := db.Exec(stmt)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s schema statement must apply: %s", fixture, stmt))
 	}

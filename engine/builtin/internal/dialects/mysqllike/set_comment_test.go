@@ -52,7 +52,7 @@ func TestVisitNode_AlterTableSetsTheTableComment(t *testing.T) {
 
 			c.Assert(renderer.VisitNode(alter), qt.IsNil)
 
-			c.Assert(renderer.GetOutput(), qt.Contains, tt.want)
+			c.Assert(renderer.Output(), qt.Contains, tt.want)
 		})
 	}
 }
@@ -77,5 +77,5 @@ func TestVisitNode_AlterTableSetColumnCommentIsRefused(t *testing.T) {
 	err := renderer.VisitNode(alter)
 
 	c.Assert(err, qt.ErrorMatches, `.*MODIFY COLUMN.*"email".*"users".*`)
-	c.Assert(renderer.GetOutput(), qt.Not(qt.Contains), "COMMENT")
+	c.Assert(renderer.Output(), qt.Not(qt.Contains), "COMMENT")
 }

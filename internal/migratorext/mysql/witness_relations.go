@@ -329,12 +329,5 @@ func anyWord(token lexer.Token, words ...string) bool {
 // significantTokens reads statement as dialect writes it, without white space
 // and comments. An executable comment stays, as a token of an unknown type.
 func significantTokens(statement, dialect string) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(statement, dialectlexer.Options(dialect))
-	var tokens []lexer.Token
-	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(statement, dialectlexer.Options(dialect))
 }

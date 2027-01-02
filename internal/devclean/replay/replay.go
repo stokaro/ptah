@@ -194,19 +194,7 @@ type Service struct {
 // Tokens returns the tokens of stmt that carry meaning, read with opts:
 // whitespace, comments and semicolons are left out.
 func Tokens(stmt string, opts lexer.Options) []lexer.Token {
-	lex := lexer.NewLexerWithOptions(stmt, opts)
-	var tokens []lexer.Token
-	for {
-		token := lex.NextToken()
-		switch token.Type {
-		case lexer.TokenWhitespace, lexer.TokenComment, lexer.TokenSemicolon:
-			continue
-		case lexer.TokenEOF:
-			return tokens
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.WithoutSemicolons(lexer.Significant(stmt, opts))
 }
 
 // Refuse returns the refusal of one statement: dialect is the engine whose

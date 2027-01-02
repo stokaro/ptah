@@ -152,7 +152,7 @@ func mysqlTableReach(tokens []lexer.Token, start int) [][]string {
 		case isKeyword(tokens[index], "CONVERT") && isKeyword(replay.TokenAt(tokens, index+1), "TABLE"):
 			targets = append(targets, qualifiedNameAt(tokens, index+2)...)
 		case isKeyword(tokens[index], "CONVERT") && isKeyword(replay.TokenAt(tokens, index+1), "PARTITION") &&
-			replay.TokenSequenceAt(tokens, index+3, "TO", "TABLE"):
+			lexer.KeywordsAt(tokens, index+3, "TO", "TABLE"):
 			targets = append(targets, qualifiedNameAt(tokens, index+5)...)
 		case isKeyword(tokens[index], "UNION"):
 			targets = append(targets, unionTables(tokens, index+1)...)
@@ -384,7 +384,7 @@ func mysqlRoutineReach(tokens []lexer.Token) [][]string {
 			isOperatorAt(tokens, index+1, "("):
 			targets = append(targets, qualifiedNameAt(tokens, index+2)...)
 			continue
-		case replay.TokenSequenceAt(tokens, index, "NEXT", "VALUE", "FOR"):
+		case lexer.KeywordsAt(tokens, index, "NEXT", "VALUE", "FOR"):
 			targets = append(targets, qualifiedNameAt(tokens, index+3)...)
 			continue
 		}

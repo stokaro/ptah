@@ -80,7 +80,7 @@ func statementObjectNames(tokens []lexer.Token) []objectName {
 			names = append(names, namesAfterKind(tokens, 2)...)
 		}
 	case "GRANT", "REVOKE":
-		if on := findPostgresKeyword(tokens, "ON", 1); on != replay.MutationTargetNotFound {
+		if on := replay.FindKeyword(tokens, "ON", 1); on != replay.MutationTargetNotFound {
 			names = append(names, namesAfterKind(tokens, on+1)...)
 		}
 	}
@@ -97,7 +97,7 @@ func ddlObjectNames(tokens []lexer.Token) []objectName {
 		return tableAfterOn(tokens, 2)
 	case wordAt(tokens, 1) == "STATISTICS":
 		return statisticsNames(tokens)
-	case replay.TokenSequenceAt(tokens, 1, "DEFAULT", "PRIVILEGES"):
+	case lexer.KeywordsAt(tokens, 1, "DEFAULT", "PRIVILEGES"):
 		return defaultPrivilegeSchemas(tokens)
 	}
 	kindIndex := replay.StatementObjectKindIndex(tokens)
@@ -227,7 +227,7 @@ func namesAt(tokens []lexer.Token, index int, shape nameShape) []objectName {
 
 // tableAfterOn returns the table named after the first ON from index on.
 func tableAfterOn(tokens []lexer.Token, index int) []objectName {
-	on := findPostgresKeyword(tokens, "ON", index)
+	on := replay.FindKeyword(tokens, "ON", index)
 	if on == replay.MutationTargetNotFound {
 		return nil
 	}

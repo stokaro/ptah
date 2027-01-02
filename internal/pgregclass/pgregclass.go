@@ -28,7 +28,7 @@ import (
 // none.
 func Constants(expression string) []string {
 	opts := dialectlexer.Options(platform.Postgres)
-	tokens := codeTokens(expression, opts)
+	tokens := lexer.Significant(expression, opts)
 	var constants []string
 	for i := range tokens {
 		if !castToRegclass(tokens, i) {
@@ -78,7 +78,7 @@ type Relation struct {
 // a constant that is not a valid name.
 func Relations(text, dialect string) []Relation {
 	opts := dialectlexer.Options(dialect)
-	tokens := codeTokens(text, opts)
+	tokens := lexer.Significant(text, opts)
 	var relations []Relation
 	for i := range tokens {
 		if !castToRegclass(tokens, i) && !castByName(tokens, i) && !sequenceArgument(tokens, i) {
@@ -93,21 +93,6 @@ func Relations(text, dialect string) []Relation {
 		}
 	}
 	return relations
-}
-
-// codeTokens returns the tokens of text but white space and comments.
-func codeTokens(text string, opts lexer.Options) []lexer.Token {
-	scanner := lexer.NewLexerWithOptions(text, opts)
-	var tokens []lexer.Token
-	for {
-		token := scanner.NextToken()
-		if token.Type == lexer.TokenEOF {
-			return tokens
-		}
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
 }
 
 // isConstant reports whether token is a string constant. The lexer reads a

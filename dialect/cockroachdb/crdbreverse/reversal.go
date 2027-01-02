@@ -7,12 +7,14 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/cockroachdb/crdbdiff"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/cockroachdb/internal/ttlsql"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("CockroachDB", platform.CockroachDB)
 
 // Service reconstructs row-level TTL from complete operands. Its zero value is
 // ready for concurrent use and never reads a database.
@@ -23,34 +25,15 @@ type Service struct{}
 // absence, in place. ForwardState predicts the policy the forward change
 // leaves; it is a planning input, never inspection evidence.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reversal requires a context", schemaext.ErrInvalidValue)
+	return serviceOwner.Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*crdbdiff.RowTTL)
+	if !ok {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a CockroachDB row-level TTL change", schemaext.ErrInvalidValue)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if request.Target != platform.CockroachDB {
-		return nil, fmt.Errorf("%w: CockroachDB reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*crdbdiff.RowTTL)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires a CockroachDB row-level TTL change", schemaext.ErrInvalidValue)
-		}
-		reversal, err := reverse(record, change)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversal)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return reverse(record, change)
 }
 
 func reverse(record schemaext.ChangeRecord, change *crdbdiff.RowTTL) (schemaext.Reversal, error) {

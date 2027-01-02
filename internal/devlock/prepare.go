@@ -75,7 +75,7 @@ func applyPrepared(ctx context.Context, conn *dbschema.DatabaseConnection, basel
 		return err
 	}
 	guard = guard.WithSchemaStateReturned(state.ReturnsSchemaState()).WithDatabaseRoles(state.DatabaseRoles).WithPublications(state.Publications).WithSurvivors(state.Survivors)
-	statements := sqlutil.SplitStatementsForDialect(conn.Info().Dialect, baseline)
+	statements := sqlutil.SplitStatementsWithoutCommentsForDialect(baseline, conn.Info().Dialect)
 	for i, statement := range statements {
 		if err := guard.ValidateStatement(statement); err != nil {
 			return fmt.Errorf("dev baseline statement %d: %w", i+1, err)

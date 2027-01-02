@@ -18,6 +18,7 @@ import (
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/internal/objectpairs"
+	"ptah.run/internal/ownerservice"
 )
 
 // Service compares security policies by schema and name. Its zero value is
@@ -65,6 +66,8 @@ type kept struct {
 	policy *mssqlschema.DesiredSecurityPolicy
 }
 
+var policyOwner = ownerservice.On("SQL Server security policy", platform.SQLServer)
+
 // CompareObjects never treats an unread namespace as empty: a declared policy
 // whose presence was not established is undecided, and an observed policy a
 // description could not express is kept rather than dropped. It counts the
@@ -72,14 +75,8 @@ type kept struct {
 // drops. A policy it keeps or leaves undecided is counted on neither side.
 // Inputs remain unchanged.
 func (Service) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := policyOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if platform.NormalizeDialect(request.Target) != platform.SQLServer {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: SQL Server security policy comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{mssqlschema.SecurityPolicyKind}) || len(request.Requests) != 0 {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: security policy comparison takes only its own kind and no change request", schemaext.ErrInvalidValue)

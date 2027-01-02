@@ -15,7 +15,10 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var viewSecurityOwner = ownerservice.On("ClickHouse view security", platform.ClickHouse)
 
 // ViewSecurityService plans changes to the security clause of views. A view
 // that the common plan keeps changes in place with chast.ModifyViewSecurity: a
@@ -31,14 +34,8 @@ type ViewSecurityService struct{}
 // keeps, which is taking its clause away, and INVOKER on a materialized view.
 // Errors describe invalid requests or cancellation.
 func (ViewSecurityService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: view security planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := viewSecurityOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse view security planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 {
 		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse view security planning takes no parent kinds", schemaext.ErrInvalidValue)
@@ -50,9 +47,7 @@ func (ViewSecurityService) PlanFeatures(ctx context.Context, request featureplan
 		}
 		contribution, plan, err := planViewSecurityChange(request, record, i)
 		if err != nil {
-			refused := refusal(chdiff.ViewSecurityKind, err, new(i), nil)
-			refused.Diagnostics[0].Problem.Feature = "ClickHouse view security planning"
-			return refused, nil
+			return ownerservice.Planner{Feature: "ClickHouse view security planning", Change: chdiff.ViewSecurityKind}.RefuseChange(i, err), nil
 		}
 		if len(contribution.Steps) > 0 {
 			result.Contributions = append(result.Contributions, contribution)

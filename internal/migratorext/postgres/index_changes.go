@@ -64,7 +64,7 @@ func indexesOnDroppedTarget(ctx context.Context, q migratorext.RowsQueryer, ref 
 	if err != nil || !target.TargetFound {
 		return nil, err
 	}
-	query := sqlutil.Rebind(platform.Postgres, `
+	query := sqlutil.Rebind(`
 		SELECT i.relname
 		FROM pg_catalog.pg_class t
 		JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
@@ -73,7 +73,7 @@ func indexesOnDroppedTarget(ctx context.Context, q migratorext.RowsQueryer, ref 
 		WHERE n.nspname=? AND t.relname=? AND (?::text='' OR EXISTS (
 			SELECT 1 FROM pg_catalog.pg_attribute a
 			WHERE a.attrelid=t.oid AND a.attname=? AND a.attnum=ANY(x.indkey)
-		))`)
+		))`, platform.Postgres)
 	rows, err := q.QueryContext(ctx, query, target.TargetSchema, target.TargetTable, ref.DroppedColumn, ref.DroppedColumn)
 	if err != nil {
 		return nil, fmt.Errorf("inspect indexes on dropped target: %w", err)
@@ -97,13 +97,13 @@ func (indexGuard) Refresh(ctx context.Context, q migratorext.RowsQueryer, identi
 	if identity.RelationID == "" {
 		return indexState(ctx, q, ref)
 	}
-	query := sqlutil.Rebind(platform.Postgres, `
+	query := sqlutil.Rebind(`
 		SELECT n.nspname, t.relname, i.relname
 		FROM pg_catalog.pg_index x
 		JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
 		JOIN pg_catalog.pg_class t ON t.oid=x.indrelid
 		JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
-		WHERE x.indexrelid=?::oid`)
+		WHERE x.indexrelid=?::oid`, platform.Postgres)
 	rows, err := q.QueryContext(ctx, query, identity.RelationID)
 	if err != nil {
 		return migratorext.IndexState{}, fmt.Errorf("resolve observed index: %w", err)

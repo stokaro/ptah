@@ -24,7 +24,7 @@ func TestChangeCodec_RoundTripsEachTransition(t *testing.T) {
 		{name: "a removal", change: &crdbdiff.RowTTL{Before: &crdbschema.ObservedRowTTL{Policy: policy}},
 			wire: `{"before":{"ttl_expiration_expression":"expires_at","ttl_select_batch_size":5}}`},
 		{name: "a change", change: &crdbdiff.RowTTL{Before: &crdbschema.ObservedRowTTL{Policy: policy}, After: &crdbschema.DesiredRowTTL{Policy: crdbschema.Policy{ExpireAfter: "1 day"}}},
-			wire: `{"after":{"ttl_expire_after":"1 day"},"before":{"ttl_expiration_expression":"expires_at","ttl_select_batch_size":5}}`},
+			wire: `{"before":{"ttl_expiration_expression":"expires_at","ttl_select_batch_size":5},"after":{"ttl_expire_after":"1 day"}}`},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

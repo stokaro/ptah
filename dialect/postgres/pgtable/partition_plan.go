@@ -23,7 +23,7 @@ func (PartitionService) PlanFeatures(ctx context.Context, request featureplan.Re
 func planTableParents(ctx context.Context, request featureplan.Request, kind schemaext.Kind,
 	plan func(string, featureplan.Table) (string, error),
 ) (featureplan.Result, error) {
-	if err := persistenceContext(ctx, request.Target); err != nil {
+	if err := partitionOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.Changes) > 0 || !slices.Equal(request.ParentKinds, []schemaext.Kind{kind}) {

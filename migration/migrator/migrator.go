@@ -1754,7 +1754,7 @@ func (m *Migrator) columnExistsIn(ctx context.Context, described migratorext.Tab
 	if metadataCatalog := m.services().Catalog; metadataCatalog != nil {
 		return metadataCatalog.ColumnExists(ctx, m.conn, described, column)
 	}
-	query := sqlutil.Rebind(m.connectionDialect(), migratorext.InformationSchemaColumnsQuery)
+	query := sqlutil.Rebind(migratorext.InformationSchemaColumnsQuery, m.connectionDialect())
 	return migratorext.InformationSchemaColumnExists(ctx, m.conn, query, described.ConfiguredSchema, described, column)
 }
 
@@ -2853,7 +2853,7 @@ func (m *Migrator) migrateDownToLocked(ctx context.Context, targetVersion int64,
 		// lives in, so a file that moves name resolution, such as MySQL's USE,
 		// cannot send the next file's delete to another database's table.
 		// Rebound once: the version is bound as a parameter.
-		deleteSQL := sqlutil.Rebind(run.conn.Info().Dialect, run.deleteMigrationSQL())
+		deleteSQL := sqlutil.Rebind(run.deleteMigrationSQL(), run.conn.Info().Dialect)
 		for index, migration := range migrationsToRollback {
 			deferred, err := run.rollbackMigration(ctx, migration, deleteSQL, index)
 			if err != nil {

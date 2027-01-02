@@ -84,7 +84,8 @@ func ValidateVariables(ctx *hcl.EvalContext, blocks []*hclsyntax.Block, sensitiv
 		}
 		for _, rule := range variable.Body.Blocks {
 			if err := validateVariable(ctx, rule, sensitive); err != nil {
-				return fmt.Errorf("variable %q validation at %s: %w", variable.Labels[0], rule.TypeRange, err)
+				return refusalReading(rule.TypeRange, fmt.Errorf("variable %q validation: %w", variable.Labels[0], err),
+					fmt.Sprintf("variable %q validation at %s: %v", variable.Labels[0], rule.TypeRange, err))
 			}
 		}
 	}

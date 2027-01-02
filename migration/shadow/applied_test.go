@@ -94,7 +94,7 @@ func appliedOptions(target *dbschema.DatabaseConnection, history migrator.Applie
 	opts := shadow.AppliedVerifyOptions{
 		Runtime:           builtintest.Runtime(),
 		ShadowDatabaseURL: shadowDatabase,
-		TargetConn:        target,
+		TargetConnection:  target,
 		Migrations:        history.Migrations,
 		Dialect:           "sqlite",
 		Capabilities:      target.Info().Capabilities,

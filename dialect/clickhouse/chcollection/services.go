@@ -286,24 +286,18 @@ type ReverseService struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := kind.Check(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return kind.Owner().Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*Change)
+	if !ok {
+		return schemaext.Reversal{}, refused("reversal requires a named collection change, got %T", record.Value)
 	}
-	reversals := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*Change)
-		if !ok {
-			return nil, refused("reversal requires a named collection change, got %T", record.Value)
-		}
-		if err := ValidateChange(change); err != nil {
-			return nil, err
-		}
-		reversals = append(reversals, reverse(record, change))
+	if err := ValidateChange(change); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return reversals, ctx.Err()
+	return reverse(record, change), nil
 }
 
 func reverse(record schemaext.ChangeRecord, change *Change) schemaext.Reversal {

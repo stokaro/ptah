@@ -15,7 +15,10 @@ import (
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var rowPolicyOwner = ownerservice.On("ClickHouse row policy", platform.ClickHouse)
 
 // RowPolicyService plans changes to ClickHouse row policies whose table the
 // plan keeps. Every change is one statement: CREATE ROW POLICY, DROP ROW
@@ -34,14 +37,8 @@ type RowPolicyService struct{}
 // PlanFeatures returns complete receipts or a completed refusal with no usable
 // prefix. Errors describe invalid requests or cancellation.
 func (RowPolicyService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: row policy planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := rowPolicyOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse row policy planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{chschema.RowPolicyKind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse row policy planning assesses only the row policy model", schemaext.ErrInvalidValue)
@@ -57,7 +54,7 @@ func (RowPolicyService) PlanFeatures(ctx context.Context, request featureplan.Re
 			if canceled := ctx.Err(); canceled != nil {
 				return featureplan.Result{}, canceled
 			}
-			return rowPolicyRefusal(err, new(i), nil), nil
+			return rowPolicyPlanner.RefuseChange(i, err), nil
 		}
 		contribution.Steps = append(contribution.Steps, step)
 		result.Changes = append(result.Changes, plan)
@@ -72,7 +69,7 @@ func (RowPolicyService) PlanFeatures(ctx context.Context, request featureplan.Re
 				if canceled := ctx.Err(); canceled != nil {
 					return featureplan.Result{}, canceled
 				}
-				return rowPolicyRefusal(err, nil, new(i)), nil
+				return rowPolicyPlanner.RefuseParent(i, err), nil
 			}
 			contribution.Steps = append(contribution.Steps, steps...)
 			result.Parents = append(result.Parents, parent)
@@ -87,14 +84,8 @@ func (RowPolicyService) PlanFeatures(ctx context.Context, request featureplan.Re
 	return result, nil
 }
 
-func rowPolicyRefusal(err error, change, parent *int) featureplan.Result {
-	refused := refusal(chdiff.RowPolicyKind, err, change, parent)
-	refused.Diagnostics[0].Problem.Feature = "ClickHouse row policy planning"
-	if parent != nil {
-		refused.Diagnostics[0].Problem.Kind = string(chschema.RowPolicyKind)
-	}
-	return refused
-}
+// rowPolicyPlanner refuses what the service cannot plan.
+var rowPolicyPlanner = ownerservice.Planner{Feature: "ClickHouse row policy planning", Model: chschema.RowPolicyKind, Change: chdiff.RowPolicyKind}
 
 // planRowPolicyParent accounts for a table's row policies through an
 // operation on the table.

@@ -20,18 +20,9 @@ func ReadsColumn(expression string, columns []string) bool {
 	if expression == "" {
 		return false
 	}
-	var tokens []lexer.Token
-	for scan := lexer.NewLexerWithOptions(expression, dialectlexer.Options("postgres")); ; {
-		token := scan.NextToken()
-		if token.Type == lexer.TokenEOF {
-			break
-		}
-		if token.MatchIdentifierValue("SELECT") {
-			return false
-		}
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
+	tokens := lexer.Significant(expression, dialectlexer.Options("postgres"))
+	if slices.ContainsFunc(tokens, func(token lexer.Token) bool { return token.MatchIdentifierValue("SELECT") }) {
+		return false
 	}
 	for at := range tokens {
 		if name, ok := nameAt(tokens, at); ok && slices.Contains(columns, name) && namesColumn(tokens, at) {

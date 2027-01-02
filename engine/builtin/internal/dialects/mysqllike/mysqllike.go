@@ -513,16 +513,6 @@ func (r *Renderer) Render(node ast.Node) (string, error) {
 	return r.Output(), nil
 }
 
-// GetDialect returns the database dialect (alias for Dialect for compatibility)
-func (r *Renderer) GetDialect() string {
-	return r.Dialect()
-}
-
-// GetOutput returns the current generated SQL output (alias for Output for compatibility)
-func (r *Renderer) GetOutput() string {
-	return r.Output()
-}
-
 func (r *Renderer) renderUpsert(_ *ast.UpsertNode) error {
 	return fmt.Errorf("%w: %s: upsert rendering is not implemented", ptaherr.ErrUnsupportedFeature, r.dialect)
 }
@@ -1653,7 +1643,7 @@ func (r *Renderer) writeIndexAlteration(node *ast.AlterTableNode, operation ast.
 // Putting it here puts two statements in one element of
 // [renderer.GetOrderedCreateStatements], and that list is not always split
 // before it is executed. [planner.GenerateSchemaDiffSQLStatements] runs
-// sqlutil.SplitSQLStatements over its output, which is why the planner path
+// sqlutil.SplitStatementsWithComments over its output, which is why the planner path
 // survives it; the compatibility dev-database path does not. `materializeOnDev`
 // passes each element unchanged to ExecuteSQL, and convertMySQLURL does not
 // enable go-sql-driver's multiStatements option, so materializing any desired

@@ -46,12 +46,9 @@ func SameResult(declared, held string) bool {
 
 // words are the tokens of text without white space and comments.
 func words(text string) []string {
-	scanner := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.SQLServer))
 	var found []string
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			found = append(found, token.Value)
-		}
+	for _, token := range lexer.Significant(text, dialectlexer.Options(platform.SQLServer)) {
+		found = append(found, token.Value)
 	}
 	return found
 }

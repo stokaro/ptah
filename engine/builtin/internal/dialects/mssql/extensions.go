@@ -35,7 +35,7 @@ func (r *Renderer) renderExtensionNode(node ast.Node) error {
 	if err != nil {
 		return err
 	}
-	context := renderer.ExtensionContext{Target: r.GetDialect(), Capabilities: r.capabilities()}
+	context := renderer.ExtensionContext{Target: r.Dialect(), Capabilities: r.capabilities()}
 	if gated, ok := statement.Payload.(gatedPayload); ok {
 		// The payload is checked first, so a payload no owner renders is
 		// refused rather than given a skip line.

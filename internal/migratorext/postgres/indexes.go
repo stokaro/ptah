@@ -176,19 +176,7 @@ func (i unusableIndex) quotedName() string {
 // whitespace and comments, leaving the token stream a grammar scan can walk by
 // position.
 func significantTokens(sqlText string) []lexer.Token {
-	lexr := lexer.NewLexerWithOptions(sqlText, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for {
-		token := lexr.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.Significant(sqlText, dialectlexer.Options(platform.Postgres))
 }
 
 func matchesAnyKeyword(token lexer.Token, keywords ...string) bool {
@@ -803,14 +791,14 @@ func targetsAcrossSchemas(
 	q migratorext.RowsQueryer,
 	ref migratorext.IndexRef,
 ) ([]migratorext.IndexState, error) {
-	query := sqlutil.Rebind(platform.Postgres, `
+	query := sqlutil.Rebind(`
 		SELECT n.nspname, t.relname, t.relkind::text
 		FROM pg_class t
 		JOIN pg_namespace n ON n.oid = t.relnamespace
 		WHERE t.relkind IN ('r', 'p', 'm')
 		  AND t.relname = ?
 		  AND `+pgsystemschema.PostgresNonSystemSchemasPredicate(platform.Postgres)+`
-		ORDER BY n.nspname`)
+		ORDER BY n.nspname`, platform.Postgres)
 	rows, err := q.QueryContext(ctx, query, ref.Table)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve unqualified index targets across PostgreSQL schemas: %w", err)
@@ -864,12 +852,12 @@ func resolveTarget(
 		predicate = "t.relname = ? AND n.nspname = ?"
 		args = append(args, ref.Schema)
 	}
-	query := sqlutil.Rebind(platform.Postgres, fmt.Sprintf(`
+	query := sqlutil.Rebind(fmt.Sprintf(`
 		SELECT n.nspname, t.relname, t.relkind::text
 		FROM pg_class t
 		JOIN pg_namespace n ON n.oid = t.relnamespace
 		WHERE t.relkind IN ('r', 'p', 'm') AND %s
-		LIMIT 1`, predicate))
+		LIMIT 1`, predicate), platform.Postgres)
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("failed to resolve index target table: %w", err)
@@ -898,7 +886,7 @@ func resolveNamedRelation(
 	q migratorext.RowsQueryer,
 	state *migratorext.IndexState,
 ) error {
-	query := sqlutil.Rebind(platform.Postgres, `
+	query := sqlutil.Rebind(`
 		SELECT c.oid::text, c.relkind::text,
 		       COALESCE(tn.nspname, ''),
 		       COALESCE(t.relname, ''),
@@ -910,7 +898,7 @@ func resolveNamedRelation(
 		LEFT JOIN pg_class t ON t.oid = ix.indrelid
 		LEFT JOIN pg_namespace tn ON tn.oid = t.relnamespace
 		WHERE n.nspname = ? AND c.relname = ?
-		LIMIT 1`)
+		LIMIT 1`, platform.Postgres)
 	rows, err := q.QueryContext(ctx, query, state.TargetSchema, state.Name)
 	if err != nil {
 		return fmt.Errorf("failed to inspect index relation: %w", err)
@@ -949,12 +937,12 @@ func resolveDropped(
 	if ref.Schema != "" {
 		return ref.IndexName(), true, nil
 	}
-	query := sqlutil.Rebind(platform.Postgres, `
+	query := sqlutil.Rebind(`
 		SELECT n.nspname, c.relname
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE c.relname = ? AND pg_catalog.pg_table_is_visible(c.oid)
-		LIMIT 1`)
+		LIMIT 1`, platform.Postgres)
 	rows, err := q.QueryContext(ctx, query, ref.Name)
 	if err != nil {
 		return migratorext.IndexName{}, false, fmt.Errorf("failed to resolve dropped index: %w", err)

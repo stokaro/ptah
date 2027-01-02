@@ -47,14 +47,7 @@ func StoredName(name string) Matcher {
 // is an operator, not a comment. The options are asked for by name because the
 // package is shared and holds no dialect of its own to pass.
 func Tokens(expression string) []lexer.Token {
-	var tokens []lexer.Token
-	scanner := lexer.NewLexerWithOptions(expression, dialectlexer.Options("postgres"))
-	for token := scanner.NextToken(); token.Type != lexer.TokenEOF; token = scanner.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(expression, dialectlexer.Options("postgres"))
 }
 
 // Qualifiers returns, in order, the index of each token that is the table's

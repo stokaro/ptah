@@ -144,7 +144,7 @@ func (m *Migrator) refuseForeignExistingMetadataTable(ctx context.Context, table
 	}
 	var owner, role string
 	var mine bool
-	err = m.conn.QueryRowContext(ctx, sqlutil.Rebind(m.connectionDialect(), query), args...).
+	err = m.conn.QueryRowContext(ctx, sqlutil.Rebind(query, m.connectionDialect()), args...).
 		Scan(&owner, &role, &mine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
@@ -178,7 +178,7 @@ func (m *Migrator) refuseForeignMetadataSchema(ctx context.Context, table string
 // ownerRow runs one owner query on the migrator's connection, in the
 // placeholders its dialect takes.
 func (m *Migrator) ownerRow(ctx context.Context, query string, args ...any) dataext.Row {
-	return m.conn.QueryRowContext(ctx, sqlutil.Rebind(m.connectionDialect(), query), args...)
+	return m.conn.QueryRowContext(ctx, sqlutil.Rebind(query, m.connectionDialect()), args...)
 }
 
 // refuseForeignSchema is [Migrator.refuseForeignMetadataSchema] over the

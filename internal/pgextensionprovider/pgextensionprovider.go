@@ -6,8 +6,6 @@
 package pgextensionprovider
 
 import (
-	"slices"
-
 	"ptah.run/core/annotation"
 	"ptah.run/core/coverage"
 	"ptah.run/core/hclext"
@@ -38,7 +36,7 @@ func Targets() []string {
 func Provider() engine.Provider {
 	provider := engine.Provider{
 		ID:     pgextension.Owner,
-		Codecs: slices.Concat(pgextension.Codecs(), []schemaext.Codec{pgextension.ChangeCodec()}, pgextension.OperationCodecs()),
+		Codecs: pgextension.Codecs(),
 		// A description that does not describe extensions, such as a document
 		// whose extension blocks the compatibility surface left out,
 		// describes none of the owner's extensions either.

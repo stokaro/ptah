@@ -72,7 +72,7 @@ func TestVerifyRollback_LivePostgresHandsTheShadowBackEmpty(t *testing.T) {
 		return shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 			TargetConnection:  target,
 			ShadowDatabaseURL: shadowURL,
-			FS:                shadowClaimPostgresHistory,
+			MigrationsFS:      shadowClaimPostgresHistory,
 			CurrentVersion:    2,
 			TargetVersion:     1,
 		})
@@ -101,7 +101,7 @@ func TestVerifyRollback_LivePostgresRefusesAShadowHoldingATable(t *testing.T) {
 	err := shadow.VerifyRollback(c.Context(), shadow.RollbackVerifyOptions{
 		TargetConnection:  target,
 		ShadowDatabaseURL: shadowURL,
-		FS:                shadowClaimPostgresHistory,
+		MigrationsFS:      shadowClaimPostgresHistory,
 		CurrentVersion:    2,
 		TargetVersion:     1,
 	})

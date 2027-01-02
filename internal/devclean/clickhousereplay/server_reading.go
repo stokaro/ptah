@@ -276,7 +276,7 @@ func readStatement(tokens []lexer.Token) statementReading {
 		}
 	}
 	if object, ok := readCreatedObject(tokens); ok {
-		if clickHouseKeywordSequenceAt(tokens, object.afterName, "UUID") && object.afterName+1 < len(tokens) {
+		if lexer.KeywordsAt(tokens, object.afterName, "UUID") && object.afterName+1 < len(tokens) {
 			reading.uuid = tokenText(tokens[object.afterName+1])
 		}
 		for _, engine := range topLevelEngineNameIndexes(tokens, object.afterName) {
@@ -284,11 +284,11 @@ func readStatement(tokens []lexer.Token) statementReading {
 		}
 	}
 	for index := range tokens {
-		if !clickHouseKeywordSequenceAt(tokens, index, "INTO") && !clickHouseKeywordSequenceAt(tokens, index, "TO") {
+		if !lexer.KeywordsAt(tokens, index, "INTO") && !lexer.KeywordsAt(tokens, index, "TO") {
 			continue
 		}
 		next := index + 1
-		if clickHouseKeywordSequenceAt(tokens, next, "TABLE") {
+		if lexer.KeywordsAt(tokens, next, "TABLE") {
 			next++
 		}
 		if name, after := qualifiedName(tokens, next); after > next {
@@ -306,7 +306,7 @@ func writeReading(tokens []lexer.Token) []string {
 	if len(tokens) == 0 {
 		return nil
 	}
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "DROP", "TRUNCATE", "REPLACE", "RENAME", "EXCHANGE":
 	default:
 		return nil
@@ -381,7 +381,7 @@ func engineReading(tokens []lexer.Token, index int) string {
 	}
 	var arguments []string
 	if open := index + 1; open < len(tokens) && tokens[open].MatchOperatorValue("(") {
-		for _, token := range tokens[open+1 : closingGroup(tokens, open)] {
+		for _, token := range tokens[open+1 : max(open+1, afterGroup(tokens, open)-1)] {
 			if token.Type == lexer.TokenString {
 				arguments = append(arguments, strconv.Quote(tokenText(token)))
 			}

@@ -6,10 +6,12 @@ import (
 	"slices"
 
 	"ptah.run/core/objectidentity"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
+
+var columnOwner = ownerservice.On("MySQL column", mysqlschema.Targets()...)
 
 // ColumnService is the comparison owner of [mysqlschema.ColumnSettingsKind]
 // on columns.
@@ -23,14 +25,8 @@ type ColumnService struct{}
 // CompareFacets returns the declared settings unchanged, with no changes. It
 // refuses another target, another kind and an owner that is not a column.
 func (ColumnService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := columnOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if !slices.Contains(mysqlschema.Targets(), request.Target) {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: MySQL column comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{mysqlschema.ColumnSettingsKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported MySQL column comparison kinds", schemaext.ErrInvalidValue)

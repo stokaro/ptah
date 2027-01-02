@@ -296,7 +296,7 @@ func (m *Migrator) readRepeatableBody(ctx context.Context, identity string) ([]b
 		}
 		return m.readProviderRepeatableBody(ctx, store, identity)
 	}
-	query := sqlutil.Rebind(m.connectionDialect(), "SELECT body FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?")
+	query := sqlutil.Rebind("SELECT body FROM "+m.repeatableTable()+" WHERE "+m.repeatableIdentity()+" = ?", m.connectionDialect())
 	var body []byte
 	if err := m.conn.QueryRowContext(ctx, query, identity).Scan(&body); err != nil {
 		return nil, fmt.Errorf("failed to read the body of repeatable migration %s: %w", identity, err)
@@ -362,7 +362,7 @@ func (m *Migrator) writeRepeatableAttempt(ctx context.Context, attempt repeatabl
 	if !attempt.recorded {
 		query := "INSERT INTO " + m.repeatableTable() + " (" + m.repeatableIdentity() + ", checksum, state, attempt_checksum, attempt_order, " +
 			"transactional, run_id, attempted_at, applied_at, error) VALUES (?, '', ?, ?, ?, ?, ?, ?, NULL, NULL)"
-		return executeSQLOn(ctx, m.conn, sqlutil.Rebind(dialect, query),
+		return executeSQLOn(ctx, m.conn, sqlutil.Rebind(query, dialect),
 			repeatable.identity, RepeatableStateRunning, repeatable.checksum, attempt.order, attempt.transactionalColumn(),
 			m.migrationLogRunID, now)
 	}
@@ -373,10 +373,10 @@ func (m *Migrator) writeRepeatableAttempt(ctx context.Context, attempt repeatabl
 		m.migrationLogRunID, now, repeatable.identity,
 	}
 	if m.revisionTable().UncountedUpdates {
-		return executeSQLOn(ctx, m.conn, sqlutil.Rebind(dialect, m.repeatableUpdate(assignments, "")), args...)
+		return executeSQLOn(ctx, m.conn, sqlutil.Rebind(m.repeatableUpdate(assignments, ""), dialect), args...)
 	}
 	query := m.repeatableUpdate(assignments, repeatableOwned)
-	result, err := m.conn.ExecContext(ctx, sqlutil.Rebind(dialect, query), append(args, attempt.read.runID)...)
+	result, err := m.conn.ExecContext(ctx, sqlutil.Rebind(query, dialect), append(args, attempt.read.runID)...)
 	if err != nil {
 		return err
 	}
@@ -425,7 +425,7 @@ func (m *Migrator) scanRepeatableRowOn(
 	query string,
 	args ...any,
 ) error {
-	query = sqlutil.Rebind(m.connectionDialect(), query)
+	query = sqlutil.Rebind(query, m.connectionDialect())
 	if conn == m.conn {
 		return conn.QueryRowContext(ctx, query, args...).Scan(dest...)
 	}
@@ -502,7 +502,7 @@ func (m *Migrator) writeRepeatableOutcome(
 	identity, query string,
 	args []any,
 ) error {
-	result, err := conn.ExecContext(ctx, sqlutil.Rebind(m.connectionDialect(), query), args...)
+	result, err := conn.ExecContext(ctx, sqlutil.Rebind(query, m.connectionDialect()), args...)
 	if err != nil {
 		return err
 	}
@@ -694,8 +694,8 @@ func (m *Migrator) dropRepeatableDigest(ctx context.Context, attempt repeatableA
 		return "the next up run with --allow-dirty applies the file again",
 			m.failProviderRepeatable(ctx, store, attempt.repeatable, errRepeatableOverlapped)
 	}
-	query := sqlutil.Rebind(m.connectionDialect(), m.repeatableUpdate("checksum = '', "+
-		"run_id = CASE WHEN state = ? THEN ? ELSE run_id END, state = CASE WHEN state = ? THEN ? ELSE state END", ""))
+	query := sqlutil.Rebind(m.repeatableUpdate("checksum = '', "+
+		"run_id = CASE WHEN state = ? THEN ? ELSE run_id END, state = CASE WHEN state = ? THEN ? ELSE state END", ""), m.connectionDialect())
 	_, err = m.conn.ExecContext(ctx, query,
 		RepeatableStateRunning, m.migrationLogRunID, RepeatableStateRunning, RepeatableStateApplied, identity)
 	return applies, err

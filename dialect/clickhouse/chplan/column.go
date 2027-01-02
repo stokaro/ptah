@@ -10,7 +10,6 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chast"
 	"ptah.run/dialect/clickhouse/chdiff"
@@ -18,7 +17,10 @@ import (
 	"ptah.run/internal/chcolumn"
 	"ptah.run/internal/chkey"
 	"ptah.run/internal/modelast"
+	"ptah.run/internal/ownerservice"
 )
+
+var columnOwner = ownerservice.On("ClickHouse column storage", platform.ClickHouse)
 
 // ColumnService plans changes to the CODEC and TTL of columns a table keeps.
 // Each change is a step of chast.ModifyColumnStorage, which keeps the column's
@@ -49,14 +51,8 @@ type ColumnService struct{}
 // before one that drops such a column. Errors describe invalid requests or
 // cancellation.
 func (ColumnService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: column storage planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := columnOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse column storage planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	result := featureplan.Result{Complete: true}
 	for i, record := range request.Changes {
@@ -65,37 +61,31 @@ func (ColumnService) PlanFeatures(ctx context.Context, request featureplan.Reque
 		}
 		contribution, plan, err := planColumnChange(request, record, i)
 		if err != nil {
-			refused := refusal(chdiff.ColumnKind, err, new(i), nil)
-			refused.Diagnostics[0].Problem.Feature = "ClickHouse column storage planning"
-			return refused, nil
+			return columnPlanner.RefuseChange(i, err), nil
 		}
 		result.Contributions = append(result.Contributions, contribution)
 		result.Changes = append(result.Changes, plan)
 	}
-	for _, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{
-			Subject: table.Subject, Kind: chschema.ColumnKind, Action: table.Action, Strategy: columnParentStrategy(table.Action),
-		})
+	receipts, refused := columnPlanner.Receipts(request, columnStrategies)
+	if refused != nil {
+		return *refused, nil
 	}
+	result.Parents = receipts
+
 	return result, ctx.Err()
 }
 
-// columnParentStrategy says what becomes of the columns' clauses when the
-// common plan acts on their table.
-func columnParentStrategy(action featureplan.ParentAction) string {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE writes each column's declared codec and TTL"
-	case featureplan.RebuildTable:
-		return "the new table takes each column's codec and TTL from its declaration"
-	case featureplan.DropTable:
-		return "the columns' codecs and TTLs go with the table"
-	default:
-		return "a column the plan adds takes its declared codec and TTL, and MODIFY COLUMN keeps the clauses a column holds"
-	}
+// columnPlanner refuses what the service cannot plan.
+var columnPlanner = ownerservice.Planner{Feature: "ClickHouse column storage planning", Model: chschema.ColumnKind, Change: chdiff.ColumnKind}
+
+// columnStrategies says what becomes of the columns' clauses when the common
+// plan acts on their table.
+var columnStrategies = ownerservice.Strategies{
+	Subject: "ClickHouse column storage has",
+	Create:  "CREATE TABLE writes each column's declared codec and TTL",
+	Alter:   "a column the plan adds takes its declared codec and TTL, and MODIFY COLUMN keeps the clauses a column holds",
+	Drop:    "the columns' codecs and TTLs go with the table",
+	Rebuild: "the new table takes each column's codec and TTL from its declaration",
 }
 
 func planColumnChange(request featureplan.Request, record schemaext.ChangeRecord, position int) (plangraph.Contribution[featureplan.Operation], featureplan.ChangePlan, error) {

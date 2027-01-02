@@ -515,14 +515,7 @@ func splitStatements(dialect, text string) []string {
 // words lists the tokens of text the dialect's lexer reads, without
 // whitespace and comments.
 func words(dialect, text string) []lexer.Token {
-	var tokens []lexer.Token
-	lex := lexer.NewLexerWithOptions(text, dialectlexer.Options(dialect))
-	for token := lex.NextToken(); token.Type != lexer.TokenEOF; token = lex.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
+	return lexer.Significant(text, dialectlexer.Options(dialect))
 }
 
 // keyword is the word at i in lower case: an unquoted name, which a keyword

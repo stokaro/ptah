@@ -130,7 +130,7 @@ func (m *Migrator) transactionCommitted(ctx context.Context, migration *Migratio
 		query += " FOR UPDATE"
 	}
 	key := m.migrationRevisionVersionArg(migration)
-	row, err := m.scanRevisionRow(m.conn.QueryRowContext(readCtx, sqlutil.Rebind(m.connectionDialect(), query), key))
+	row, err := m.scanRevisionRow(m.conn.QueryRowContext(readCtx, sqlutil.Rebind(query, m.connectionDialect()), key))
 	if direction == MigrationDirectionDown {
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil
@@ -155,5 +155,5 @@ func (m *Migrator) markUncertainCommit(ctx context.Context, migration *Migration
 	} else {
 		query += " AND state = 'pending'"
 	}
-	return executeSQLOn(writeCtx, m.conn, sqlutil.Rebind(dialect, query), unknownCommitOutcomeError, m.migrationRevisionVersionArg(migration))
+	return executeSQLOn(writeCtx, m.conn, sqlutil.Rebind(query, dialect), unknownCommitOutcomeError, m.migrationRevisionVersionArg(migration))
 }

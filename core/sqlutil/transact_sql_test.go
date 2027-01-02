@@ -8,7 +8,7 @@ import (
 	"ptah.run/core/sqlutil"
 )
 
-// TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes
+// TestSplitStatementsWithCommentsForDialect_SQLServerEndsAStatementWhereTheServerDoes
 // pins the pieces a T-SQL script is sent as, each a batch of its own. Each row
 // is a shape that sqlcmd runs as written on SQL Server 2022 and 2025. Cut at
 // every semicolon outside a routine body, the blocks and the MERGE rows fail
@@ -16,7 +16,7 @@ import (
 // END without its BEGIN, and a MERGE sent without its semicolon is refused.
 // Cut at every statement the server reads, the rows with no semicolon between
 // two statements fail with Msg 137, since a variable lives in its batch.
-func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerEndsAStatementWhereTheServerDoes(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		script string
@@ -137,14 +137,14 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitSQLStatementsForDialect(test.script, "sqlserver")
+			got := sqlutil.SplitStatementsWithCommentsForDialect(test.script, "sqlserver")
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
 	}
 }
 
-// TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders
+// TestSplitStatementsWithCommentsForDialect_SQLServerKeepsADeclarationWithItsReaders
 // pins the pieces a batch is sent as from a DECLARE: the piece runs through the
 // last statement that reads a variable, table variable or cursor it declares,
 // and the statements after that reader are sent one by one again. sqlcmd runs
@@ -154,7 +154,7 @@ func TestSplitSQLStatementsForDialect_SQLServerEndsAStatementWhereTheServerDoes(
 // fails with Msg 207, and a second DECLARE of the same name fails with Msg
 // 134. A RETURN, a GOTO and a label are cut as any other statement
 // (stokaro/ptah#7066).
-func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerKeepsADeclarationWithItsReaders(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		script string
@@ -330,7 +330,7 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitSQLStatementsForDialect(test.script, "sqlserver")
+			got := sqlutil.SplitStatementsWithCommentsForDialect(test.script, "sqlserver")
 
 			c.Assert(got, qt.DeepEquals, test.want)
 			c.Assert(sqlutil.SplitSourceStatements(test.script, "sqlserver"), qt.HasLen, len(test.want))
@@ -338,15 +338,15 @@ func TestSplitSQLStatementsForDialect_SQLServerKeepsADeclarationWithItsReaders(t
 	}
 }
 
-// TestSplitSQLStatementsForDialect_SQLServerCutsAnUnreadableBatchAtEachSemicolon
+// TestSplitStatementsWithCommentsForDialect_SQLServerCutsAnUnreadableBatchAtEachSemicolon
 // pins the fallback for a batch whose statement boundaries the reader cannot
 // find: it is cut at each semicolon outside a routine body, so a statement
 // after a stray END is still sent on its own rather than as part of the text
 // before it.
-func TestSplitSQLStatementsForDialect_SQLServerCutsAnUnreadableBatchAtEachSemicolon(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerCutsAnUnreadableBatchAtEachSemicolon(t *testing.T) {
 	c := qt.New(t)
 
-	got := sqlutil.SplitSQLStatementsForDialect("SELECT 1; END; SELECT 2;\nGO\nBEGIN SELECT 3; END\n", "sqlserver")
+	got := sqlutil.SplitStatementsWithCommentsForDialect("SELECT 1; END; SELECT 2;\nGO\nBEGIN SELECT 3; END\n", "sqlserver")
 
 	c.Assert(got, qt.DeepEquals, []string{"SELECT 1", "END", "SELECT 2", "BEGIN SELECT 3; END"})
 }
@@ -355,7 +355,7 @@ func TestSplitSQLStatementsForDialect_SQLServerCutsAnUnreadableBatchAtEachSemico
 // source text of each statement a T-SQL script is sent as. The migrator pairs
 // the two lists by position, to hash each statement and to name the one that
 // failed, so every row also holds as many statements as
-// [sqlutil.SplitSQLStatementsForDialect] returns for the script. A statement
+// [sqlutil.SplitStatementsWithCommentsForDialect] returns for the script. A statement
 // with no semicolon after it keeps the rest of its text, as on every dialect.
 func TestSplitSourceStatements_SQLServerEndsAStatementWhereTheServerDoes(t *testing.T) {
 	for _, test := range []struct {
@@ -425,7 +425,7 @@ func TestSplitSourceStatements_SQLServerEndsAStatementWhereTheServerDoes(t *test
 			got := sqlutil.SplitSourceStatements(test.script, "sqlserver")
 
 			c.Assert(got, qt.DeepEquals, test.want)
-			c.Assert(got, qt.HasLen, len(sqlutil.SplitSQLStatementsForDialect(test.script, "sqlserver")))
+			c.Assert(got, qt.HasLen, len(sqlutil.SplitStatementsWithCommentsForDialect(test.script, "sqlserver")))
 		})
 	}
 }

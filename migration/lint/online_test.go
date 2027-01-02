@@ -221,7 +221,7 @@ func TestOnlineMode_GateBlocksOnTheCategory(t *testing.T) {
 	c := qt.New(t)
 	cfg := &lint.Config{Dialect: "postgres", Online: lint.OnlineRequire}
 
-	c.Assert(cfg.GateRules(), qt.DeepEquals, append(slices.Clone(lint.DefaultGateRules), lint.OnlineCategory))
+	c.Assert(cfg.GateRules(), qt.DeepEquals, append(lint.DefaultGateRules(), lint.OnlineCategory))
 }
 
 // The control: a policy that did not select the mode leaves the gate where it
@@ -230,7 +230,20 @@ func TestOnlineMode_GateIsUnchangedWithoutTheMode(t *testing.T) {
 	c := qt.New(t)
 	cfg := &lint.Config{Dialect: "postgres"}
 
-	c.Assert(cfg.GateRules(), qt.DeepEquals, lint.DefaultGateRules)
+	c.Assert(cfg.GateRules(), qt.DeepEquals, lint.DefaultGateRules())
+}
+
+// A caller that shortens its copy of the default rules shortens no gate.
+func TestDefaultGateRules_ReturnsACopy(t *testing.T) {
+	c := qt.New(t)
+	want := (&lint.Config{}).GateRules()
+
+	derived := slices.DeleteFunc(lint.DefaultGateRules(), func(rule string) bool { return rule == "destructive/drop-table" })
+
+	c.Assert(derived, qt.Not(qt.Contains), "destructive/drop-table")
+	c.Assert(want, qt.Contains, "destructive/drop-table")
+	c.Assert(lint.DefaultGateRules(), qt.DeepEquals, want)
+	c.Assert((&lint.Config{}).GateRules(), qt.DeepEquals, want)
 }
 
 // A column addition is free only when the catalog can answer for the rows that

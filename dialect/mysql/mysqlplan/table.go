@@ -7,10 +7,9 @@ import (
 
 	"ptah.run/core/featureplan"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // IndexService accounts for index options through the common table
@@ -41,54 +40,35 @@ func (TableService) PlanFeatures(ctx context.Context, request featureplan.Reques
 // it creates their owner: it plans no change and gives every table with a
 // parent action a receipt.
 func optionsPlan(ctx context.Context, request featureplan.Request, kind schemaext.Kind, name string) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := ownerservice.On(name, platform.MySQL, platform.MariaDB).Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return featureplan.Result{}, fmt.Errorf("%w: %s planning on %q", ptaherr.ErrUnsupportedDialect, name, request.Target)
 	}
 	if len(request.ParentKinds) > 0 && !slices.Equal(request.ParentKinds, []schemaext.Kind{kind}) {
 		return featureplan.Result{}, fmt.Errorf("%w: unsupported %s parent kinds", schemaext.ErrInvalidValue, name)
 	}
+	// The options have no change a plan carries out, so a refusal of one names
+	// their own kind.
+	planner := ownerservice.Planner{Feature: name + " planning", Model: kind, Change: kind}
 	result := featureplan.Result{Complete: true}
 	if len(request.Changes) > 0 {
-		return refusal(kind, name, fmt.Errorf("%s change only when their owner is created", name), new(0), nil), nil
+		return planner.RefuseChange(0, fmt.Errorf("%s change only when their owner is created", name)), nil
 	}
-	for i, table := range request.Tables {
-		if table.Action == "" || len(request.ParentKinds) == 0 {
-			continue
-		}
-		strategy, err := tableStrategy(table.Action, name)
-		if err != nil {
-			return refusal(kind, name, err, nil, new(i)), nil
-		}
-		result.Parents = append(result.Parents, featureplan.ParentPlan{Subject: table.Subject, Kind: kind, Action: table.Action, Strategy: strategy})
+	receipts, refused := planner.Receipts(request, optionsStrategies(name))
+	if refused != nil {
+		return *refused, nil
 	}
+	result.Parents = receipts
 	return result, ctx.Err()
 }
 
-func tableStrategy(action featureplan.ParentAction, name string) (string, error) {
-	switch action {
-	case featureplan.CreateTable:
-		return "CREATE TABLE writes the declared " + name, nil
-	case featureplan.AlterTable:
-		return "the " + name + " stay as they are held; they change only when their owner is created", nil
-	case featureplan.DropTable:
-		return "remove the " + name + " with the table", nil
-	case featureplan.RebuildTable:
-		return "the rebuilt table is created with the declared " + name, nil
-	default:
-		return "", fmt.Errorf("%s have no plan for parent action %q", name, action)
+// optionsStrategies says what the common table operations do with the options
+// name calls.
+func optionsStrategies(name string) ownerservice.Strategies {
+	return ownerservice.Strategies{
+		Subject: name + " have",
+		Create:  "CREATE TABLE writes the declared " + name,
+		Alter:   "the " + name + " stay as they are held; they change only when their owner is created",
+		Drop:    "remove the " + name + " with the table",
+		Rebuild: "the rebuilt table is created with the declared " + name,
 	}
-}
-
-func refusal(kind schemaext.Kind, name string, err error, change, parent *int) featureplan.Result {
-	return featureplan.Result{Complete: true, Diagnostics: []featureplan.Diagnostic{{
-		Problem: schemavalidation.Diagnostic{Code: schemavalidation.UnsupportedFeature, Kind: string(kind),
-			Feature: name + " planning", Message: err.Error()},
-		Change: change, Parent: parent,
-	}}}
 }

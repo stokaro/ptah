@@ -610,7 +610,7 @@ func (p *parser) resolveReference(claim ownerClaim, written writtenReference) (h
 	if refers == "table" {
 		position, err := tablelookup.Declared(p.db.Tables, written.text)
 		if err != nil {
-			return asWritten, fmt.Errorf("%s: %w", origin, err)
+			return asWritten, refusalReading(claim.block.TypeRange, err, fmt.Sprintf("%s: %v", origin, err))
 		}
 		if position >= 0 {
 			table := p.db.Tables[position]
@@ -626,7 +626,8 @@ func (p *parser) resolveReference(claim ownerClaim, written writtenReference) (h
 	}
 	ref, ok := tableref.Parse(text)
 	if !ok {
-		return asWritten, fmt.Errorf("%s: %w: %q is not a %s reference", origin, ptaherr.ErrInvalidAttributeValue, text, refers)
+		reason := fmt.Errorf("%w: %q is not a %s reference", ptaherr.ErrInvalidAttributeValue, text, refers)
+		return asWritten, refusalReading(claim.block.TypeRange, reason, fmt.Sprintf("%s: %v", origin, reason))
 	}
 	return hclext.Reference{Kind: refers, Schema: ref.Schema, Name: ref.Name}, nil
 }
@@ -717,7 +718,7 @@ func (p *parser) addOwnerDeclarations(declarations []hclext.Declaration) error {
 		}
 		if declaration.TableSetting != nil {
 			p.tableSettings = append(p.tableSettings, TableSetting{Schema: claim.match.Claim.Schema, Table: claim.match.Claim.Name,
-				Block: claim.block.Type, Position: claim.block.TypeRange.String(), Value: declaration.TableSetting,
+				Block: claim.block.Type, Position: claim.block.TypeRange, Value: declaration.TableSetting,
 				Dialect: declaration.TableSettingDialect})
 		}
 	}

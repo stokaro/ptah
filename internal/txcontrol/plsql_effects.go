@@ -62,7 +62,7 @@ func routineEffect(name []string) blockEffect {
 // It reads the statements of the block, not the functions their expressions
 // call.
 func blockCommitsPart(statement string, options lexer.Options) bool {
-	tokens := significantTokens(statement, options)
+	tokens := lexer.Significant(statement, options)
 	return anonymousBlock(tokens) &&
 		(unreadDynamicSQL(statement, options) != "" || readBlock(tokens, options).keepsPart)
 }
@@ -197,7 +197,7 @@ func executedEffect(tokens []lexer.Token, options lexer.Options) blockEffect {
 	if !executed.literal && !executed.leadingWordDecides(options) {
 		return effectUnknown
 	}
-	inner := significantTokens(executed.text, options)
+	inner := lexer.Significant(executed.text, options)
 	switch {
 	case len(inner) == 0:
 		return effectUnknown

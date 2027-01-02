@@ -21,7 +21,7 @@ import (
 // split a body in two, keep a delimiter inside what the server reads as two
 // statements, rewrite one inside a body, or run a name to the end of the
 // text.
-func TestSplitSQLStatementsForDialect_DollarTagRule_HappyPath(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_DollarTagRule_HappyPath(t *testing.T) {
 	digitFirst := "SELECT $1abc$x; y$1abc$;\nSELECT 2;\n"
 	digitFirstDelimited := "-- atlas:delimiter |\nSELECT $1abc$x| y$1abc$|\nSELECT 2|\n"
 	outsideASCIIDelimited := "-- atlas:delimiter |\nSELECT $é$x| y$é$|\nSELECT 2|\n"
@@ -122,7 +122,7 @@ func TestSplitSQLStatementsForDialect_DollarTagRule_HappyPath(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitSQLStatementsForDialect(test.script, test.dialect)
+			got := sqlutil.SplitStatementsWithCommentsForDialect(test.script, test.dialect)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})
@@ -136,7 +136,7 @@ func TestSplitSQLStatementsForDialect_DollarTagRule_HappyPath(t *testing.T) {
 // delimiter rewrite read it so. MySQL reads the dollar signs as name
 // characters, and ClickHouse reads `$1$b$`, which nothing closes, as one
 // name, so both cut at the semicolon.
-func TestSplitSQLStatementsForDialect_DollarParameters_HappyPath(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_DollarParameters_HappyPath(t *testing.T) {
 	adjacent := "SELECT $1$b$;$b$;\nSELECT 2;\n"
 	adjacentDelimited := "-- atlas:delimiter |\nSELECT $1$b$x| y$b$|\nSELECT 2|\n"
 	for _, test := range []struct {
@@ -160,7 +160,7 @@ func TestSplitSQLStatementsForDialect_DollarParameters_HappyPath(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			c.Assert(sqlutil.SplitSQLStatementsForDialect(test.script, test.dialect), qt.DeepEquals, test.want)
+			c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(test.script, test.dialect), qt.DeepEquals, test.want)
 		})
 	}
 }

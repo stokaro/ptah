@@ -6,7 +6,6 @@ package crdbcompare
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 
 	"ptah.run/core/objectidentity"
@@ -17,7 +16,11 @@ import (
 	"ptah.run/dialect/cockroachdb/crdbdiff"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/cockroachdb/internal/ttlsql"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var serviceOwner = ownerservice.On("CockroachDB", platform.CockroachDB)
 
 // Service compares row-level TTL without database access. Its zero value is
 // ready for concurrent use. Creation and removal of a table carry its policy
@@ -32,34 +35,24 @@ type Service struct{}
 // current state with managed intent returns an undecided diagnostic, never an
 // empty successful diff. Invalid input and cancellation return a zero result.
 func (Service) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.CockroachDB {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: CockroachDB comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{crdbschema.RowTTLKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported CockroachDB facet comparison kinds", schemaext.ErrInvalidValue)
 	}
 	c := comparison{
-		request:  request,
-		result:   schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired},
-		desired:  recordIndex(request.Desired),
-		current:  recordIndex(request.Current),
-		declared: make(map[objectidentity.Key]int),
+		request: facetindex.New(request),
+		result:  schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired},
 	}
 	c.result.Desired.Records = slices.Clone(c.result.Desired.Records)
-	maps.Copy(c.declared, c.desired)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if owner.Subject.Kind != objectidentity.KindTable || owner.Subject.Name.Empty() || seen[owner.Subject.Key()] || (!owner.Desired && !owner.Current) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate CockroachDB facet owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !request.Includes(crdbschema.RowTTLKind, owner.Subject) {
+		if !c.request.Includes(crdbschema.RowTTLKind, owner.Subject) {
 			continue
 		}
 		if err := c.table(owner); err != nil {
@@ -73,22 +66,10 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 	return result, nil
 }
 
-// comparison holds one request's records indexed by subject, so each owner is
-// a lookup rather than a scan of every record.
+// comparison is one request and the result it leads to.
 type comparison struct {
-	request schemaext.FacetComparisonRequest
+	request facetindex.Comparison
 	result  schemaext.FacetComparisonResult
-	// desired and current index the request's records; declared indexes the
-	// result's desired records, which adopt extends.
-	desired, current, declared map[objectidentity.Key]int
-}
-
-func recordIndex(state schemaext.FacetState) map[objectidentity.Key]int {
-	index := make(map[objectidentity.Key]int, len(state.Records))
-	for i, record := range state.Records {
-		index[record.Subject.Key()] = i
-	}
-	return index
 }
 
 func (c *comparison) table(owner schemaext.ParentState) error {
@@ -152,18 +133,11 @@ func (c *comparison) held(subject objectidentity.ID, desired *crdbschema.Desired
 }
 
 func (c *comparison) values(subject objectidentity.ID) (*crdbschema.DesiredRowTTL, *crdbschema.ObservedRowTTL, error) {
-	var desiredFacets, currentFacets schemaext.Facets
-	if i, found := c.desired[subject.Key()]; found {
-		desiredFacets = c.request.Desired.Records[i].Values
-	}
-	if i, found := c.current[subject.Key()]; found {
-		currentFacets = c.request.Current.Records[i].Values
-	}
-	desired, _, err := schemaext.FacetAs[*crdbschema.DesiredRowTTL](desiredFacets, crdbschema.RowTTLKind)
+	desired, _, err := schemaext.FacetAs[*crdbschema.DesiredRowTTL](c.request.DesiredValues(subject), crdbschema.RowTTLKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*crdbschema.ObservedRowTTL](currentFacets, crdbschema.RowTTLKind)
+	current, _, err := schemaext.FacetAs[*crdbschema.ObservedRowTTL](c.request.CurrentValues(subject), crdbschema.RowTTLKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -183,21 +157,7 @@ func (c *comparison) values(subject objectidentity.ID) (*crdbschema.DesiredRowTT
 // An unmanaged policy is retained in the effective declaration, so a planner
 // that rebuilds the table restores it rather than dropping it.
 func (c *comparison) adopt(subject objectidentity.ID, current *crdbschema.ObservedRowTTL) error {
-	if i, found := c.declared[subject.Key()]; found {
-		values, err := c.result.Desired.Records[i].Values.With(current.Desired())
-		if err != nil {
-			return err
-		}
-		c.result.Desired.Records[i].Values = values
-		return nil
-	}
-	facets, err := schemaext.NewFacets(current.Desired())
-	if err != nil {
-		return err
-	}
-	c.declared[subject.Key()] = len(c.result.Desired.Records)
-	c.result.Desired.Records = append(c.result.Desired.Records, schemaext.FacetRecord{Subject: subject, Values: facets})
-	return nil
+	return c.request.Adopt(&c.result, subject, current.Desired())
 }
 
 // known reports knowledge that makes a missing value an absence. A desired

@@ -70,7 +70,7 @@ func TestPostgreSQLMultiSchemaGenerateApplyReadDiffIntegration(t *testing.T) {
 	c.Assert(migrationSQLForAssert, qt.Contains, "CREATE SCHEMA IF NOT EXISTS ptah_ms_billing;")
 	c.Assert(migrationSQLForAssert, qt.Contains, "REFERENCES ptah_ms_auth.ptah_ms_users(id);")
 
-	for _, stmt := range sqlutil.SplitStatements(migrationSQL) {
+	for _, stmt := range sqlutil.SplitStatementsWithoutComments(migrationSQL) {
 		_, err = db.Exec(stmt)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement failed: %s", stmt))
 	}

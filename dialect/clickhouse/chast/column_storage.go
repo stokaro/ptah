@@ -1,13 +1,13 @@
 package chast
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
+	"ptah.run/internal/wireshape"
 )
 
 // ModifyColumnStorageKind identifies an in-place change to a column's CODEC
@@ -72,57 +72,8 @@ func (v *ModifyColumnStorage) Validate() error {
 
 func columnStorageCodec() schemaext.Codec {
 	change := chdiff.ColumnCodecs()[0]
-	value := func(payload schemaext.Payload) (*ModifyColumnStorage, error) {
-		v, ok := payload.(*ModifyColumnStorage)
-		if !ok {
-			return nil, fmt.Errorf("%w: expected ClickHouse column storage operation, got %T", schemaext.ErrInvalidValue, payload)
-		}
-		if err := v.Validate(); err != nil {
-			return nil, err
-		}
-		return v, nil
-	}
-	encode := func(payload schemaext.Payload) (json.RawMessage, error) {
-		v, err := value(payload)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(v)
-	}
-	shape := schemaext.ObjectShape{
-		Name: "ClickHouse column storage operation", Allowed: []string{"column", "type", "change"},
-		Required: []string{"column", "change"}, NonEmpty: []string{"type"},
-	}
-	return schemaext.Codec{
-		Prototype: &ModifyColumnStorage{}, Representation: schemaext.Operation, Version: 1,
-		Definition: json.RawMessage(fmt.Sprintf(`{"column":"the column's name","type":"the column's type, present exactly when a TTL is set","change":%s}`, change.Definition)),
-		Clone: func(payload schemaext.Payload) (schemaext.Payload, error) {
-			v, err := value(payload)
-			if err != nil {
-				return nil, err
-			}
-			return v.CloneExtension(), nil
-		},
-		Encode: encode, Canonical: encode,
-		Decode: func(data json.RawMessage) (schemaext.Payload, error) {
-			fields, err := schemaext.DecodeObject(data, shape)
-			if err != nil {
-				return nil, err
-			}
-			decoded, err := change.Decode(fields["change"])
-			if err != nil {
-				return nil, err
-			}
-			result := &ModifyColumnStorage{Change: *decoded.(*chdiff.Column)}
-			if result.Column, err = schemaext.DecodeJSON[string](fields["column"]); err != nil {
-				return nil, err
-			}
-			if raw, found := fields["type"]; found {
-				if result.Type, err = schemaext.DecodeJSON[string](raw); err != nil {
-					return nil, err
-				}
-			}
-			return value(result)
-		},
-	}
+	return operationCodec(&ModifyColumnStorage{},
+		fmt.Sprintf(`{"column":"the column's name","type":"the column's type, present exactly when a TTL is set","change":%s}`, change.Definition),
+		wireshape.Operation(schemaext.ObjectShape{Name: "ClickHouse column storage operation",
+			Allowed: []string{"column", "type", "change"}, Required: []string{"column", "change"}, NonEmpty: []string{"type"}}, "change", change))
 }

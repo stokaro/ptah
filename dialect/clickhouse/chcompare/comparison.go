@@ -9,12 +9,15 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var tableOwner = ownerservice.On("ClickHouse", platform.ClickHouse)
 
 // Service compares resolved table settings without database access. Its zero
 // value is ready for concurrent use. Creation and removal remain parent-owned;
@@ -26,30 +29,25 @@ type Service struct{}
 // successful diff. Invalid input, unresolved defaults, errors, and cancellation
 // return a zero result. Inputs remain unchanged.
 func (Service) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := tableOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.TableKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse facet comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if owner.Subject.Kind != objectidentity.KindTable || owner.Subject.Name.Empty() || seen[owner.Subject.Key()] || (!owner.Desired && !owner.Current) {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse facet owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !request.Includes(chschema.TableKind, owner.Subject) {
+		if !indexed.Includes(chschema.TableKind, owner.Subject) {
 			continue
 		}
-		if err := compareTable(request, owner, &result); err != nil {
+		if err := compareTable(indexed, owner, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -59,7 +57,7 @@ func (Service) CompareFacets(ctx context.Context, request schemaext.FacetCompari
 	return result, nil
 }
 
-func compareTable(request schemaext.FacetComparisonRequest, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
+func compareTable(request facetindex.Comparison, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
 	desired, current, err := tableValues(request, owner.Subject)
 	if err != nil {
 		return err
@@ -92,12 +90,7 @@ func compareTable(request schemaext.FacetComparisonRequest, owner schemaext.Pare
 		if knowledge.State == schemaext.Defaulted || knowledge.State == schemaext.Absent || knowledge.State == schemaext.Complete {
 			return fmt.Errorf("%w: ClickHouse table settings require an explicit resolved declaration", schemaext.ErrInvalidValue)
 		}
-		facets, err := schemaext.NewFacets(current.Desired())
-		if err != nil {
-			return err
-		}
-		result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: owner.Subject, Values: facets})
-		return nil
+		return request.Adopt(result, owner.Subject, current.Desired())
 	}
 	projected, err := desired.Observed()
 	if err != nil {
@@ -115,12 +108,12 @@ func compareTable(request schemaext.FacetComparisonRequest, owner schemaext.Pare
 	return nil
 }
 
-func tableValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*chschema.DesiredTable, *chschema.ObservedTable, error) {
-	desired, _, err := schemaext.FacetAs[*chschema.DesiredTable](values(request.Desired, subject), chschema.TableKind)
+func tableValues(request facetindex.Comparison, subject objectidentity.ID) (*chschema.DesiredTable, *chschema.ObservedTable, error) {
+	desired, _, err := schemaext.FacetAs[*chschema.DesiredTable](request.DesiredValues(subject), chschema.TableKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*chschema.ObservedTable](values(request.Current, subject), chschema.TableKind)
+	current, _, err := schemaext.FacetAs[*chschema.ObservedTable](request.CurrentValues(subject), chschema.TableKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -135,15 +128,6 @@ func tableValues(request schemaext.FacetComparisonRequest, subject objectidentit
 		}
 	}
 	return desired, current, nil
-}
-
-func values(state schemaext.FacetState, subject objectidentity.ID) schemaext.Facets {
-	for _, record := range state.Records {
-		if record.Subject.Key() == subject.Key() {
-			return record.Values
-		}
-	}
-	return schemaext.Facets{}
 }
 
 func limited(coverage schemaext.Coverage, subject objectidentity.ID) bool {

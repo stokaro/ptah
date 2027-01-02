@@ -9,11 +9,11 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // WorkloadEntityService compares ClickHouse workload entities, resources and
@@ -51,20 +51,16 @@ type workloadEntityState struct {
 	current                *chschema.ObservedWorkloadEntity
 }
 
+var workloadOwner = ownerservice.On("ClickHouse workload entity", platform.ClickHouse)
+
 // CompareObjects returns one change for each declared entity that differs from
 // the server, and one unmanaged report for each entity the server holds and
 // the declaration does not state. It counts the declared entities it
 // compares. An entity it keeps or leaves undecided is counted on neither
 // side. Inputs remain unchanged.
 func (WorkloadEntityService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: workload entity comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := workloadOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: ClickHouse workload entity comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.WorkloadEntityKind}) {
 		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse workload entity comparison kinds", schemaext.ErrInvalidValue)

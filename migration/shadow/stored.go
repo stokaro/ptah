@@ -167,7 +167,7 @@ type replaySide struct {
 // verifyStored is [VerifyApplied] with the schema of an earlier replay.
 func verifyStored(ctx context.Context, opts AppliedVerifyOptions) (AppliedResult, error) {
 	source := opts.Stored.Server
-	if err := SameServerRules(opts.TargetConn.Info(), source); err != nil {
+	if err := SameServerRules(opts.TargetConnection.Info(), source); err != nil {
 		return AppliedResult{}, appliedError("stored-schema", "server_mismatch", "compare with the stored schema: "+err.Error(), err)
 	}
 	side := replaySide{server: source, agrees: func(_ context.Context, semantics identifier.Semantics) (bool, error) {

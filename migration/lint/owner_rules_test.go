@@ -3,7 +3,6 @@ package lint_test
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -344,7 +343,7 @@ func TestLoadConfigFS_GateRulesOfTheRuntime(t *testing.T) {
 
 	config, err := lint.LoadConfigFS(runtime, fixture(gate("design/xy101")), lint.ConfigFileName)
 	c.Assert(err, qt.IsNil)
-	c.Assert(config.GateRules(), qt.DeepEquals, append(slices.Clone(lint.DefaultGateRules), "design/xy101"))
+	c.Assert(config.GateRules(), qt.DeepEquals, append(lint.DefaultGateRules(), "design/xy101"))
 
 	_, err = lint.LoadConfigFS(must.Must(engine.New()), fixture(gate("design/xy101")), lint.ConfigFileName)
 	c.Assert(err, qt.ErrorMatches,

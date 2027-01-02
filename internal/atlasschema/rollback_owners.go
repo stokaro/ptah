@@ -27,7 +27,7 @@ func RollbackOwnerHook(mig *migrator.Migrator, conn *dbschema.DatabaseConnection
 		var statements []string
 		for _, version := range plan.Versions {
 			body := sqlutil.StripCommentsForDialect(bodies[version], info.Dialect)
-			statements = append(statements, sqlutil.SplitSQLStatementsForSession(body, info.Dialect, info.Capabilities)...)
+			statements = append(statements, sqlutil.SplitStatementsWithCommentsForSession(body, info.Dialect, info.Capabilities)...)
 		}
 		return RefuseRollbackOwners(ctx, conn, statements)
 	}

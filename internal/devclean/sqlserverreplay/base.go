@@ -25,7 +25,7 @@ func refusedWhateverTheTrust(tokens []lexer.Token, first string, scope replay.Sc
 		return replay.Refuse(platform.SQLServer, "remote EXECUTE")
 	// CREATE AGGREGATE ... EXTERNAL NAME runs an assembly's code in the
 	// server process.
-	case replay.TokenSequenceAt(tokens, 0, "CREATE", "AGGREGATE") && replay.ContainsTokenSequence(tokens, "EXTERNAL", "NAME"):
+	case lexer.KeywordsAt(tokens, 0, "CREATE", "AGGREGATE") && replay.ContainsKeywords(tokens, "EXTERNAL", "NAME"):
 		return replay.Refuse(platform.SQLServer, "CREATE AGGREGATE")
 	case isGlobalSQLServerDDL(tokens) && (!scope.TrustedSQL || !sqlServerUnconfinedServerObject(tokens)):
 		return replay.Refuse(platform.SQLServer, replay.DescribeStatementObject(tokens))
@@ -72,7 +72,7 @@ func (g guard) validateReplayStatementBase(tokens []lexer.Token, scope replay.Sc
 		// see [sqlServerExternalOrServerOperation].
 		return g.validateDBCCTable(tokens, scope.Database)
 	}
-	if sqlServerKeywordSequenceAt(tokens, 0, "ADD", "SIGNATURE") || sqlServerKeywordSequenceAt(tokens, 0, "ADD", "COUNTER", "SIGNATURE") {
+	if lexer.KeywordsAt(tokens, 0, "ADD", "SIGNATURE") || lexer.KeywordsAt(tokens, 0, "ADD", "COUNTER", "SIGNATURE") {
 		return replay.Refuse(platform.SQLServer, "ADD SIGNATURE")
 	}
 	return nil
@@ -315,15 +315,15 @@ func isGlobalSQLServerDDL(tokens []lexer.Token) bool {
 	if kindIndex == replay.MutationTargetNotFound {
 		return false
 	}
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "DATABASE", "LOGIN", "CREDENTIAL", "ENDPOINT", "AVAILABILITY":
 		return true
 	case "SERVER":
 		return true
 	case "SYNONYM":
-		return replay.NormalizedIdentifier(tokens[0]) != "DROP"
+		return replay.Keyword(tokens, 0) != "DROP"
 	case "EXTERNAL":
-		return !replay.TokenSequenceAt(tokens, kindIndex, "EXTERNAL", "TABLE")
+		return !lexer.KeywordsAt(tokens, kindIndex, "EXTERNAL", "TABLE")
 	default:
 		return false
 	}
@@ -348,9 +348,9 @@ func sqlServerUnconfinedServerObject(tokens []lexer.Token) bool {
 		return false
 	}
 	first := replay.NormalizedIdentifier(tokens[0])
-	switch replay.NormalizedIdentifier(tokens[kindIndex]) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "DATABASE":
-		switch replay.NormalizedIdentifier(replay.TokenAt(tokens, kindIndex+1)) {
+		switch replay.Keyword(tokens, kindIndex+1) {
 		case "SCOPED", "AUDIT", "ENCRYPTION":
 			return false
 		}
@@ -388,7 +388,7 @@ func containsTemporaryTarget(tokens []lexer.Token) bool {
 // would leave the replay unrun and the cleanup reading nothing, whatever the
 // run trusts.
 func sqlServerRunStopper(tokens []lexer.Token) (string, bool) {
-	if len(tokens) < 3 || replay.NormalizedIdentifier(tokens[0]) != "SET" {
+	if len(tokens) < 3 || replay.Keyword(tokens, 0) != "SET" {
 		return "", false
 	}
 	var stopper string

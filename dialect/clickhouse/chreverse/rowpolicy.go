@@ -5,10 +5,10 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // RowPolicyService reconstructs prior row policies from captured operands. It
@@ -20,46 +20,29 @@ type RowPolicyService struct{}
 // the forward plan applied stay read.
 const rowPolicyLimitation = "Restoring a row policy changes what its users can read from then on; it cannot undo rows they read while the forward plan applied."
 
+var rowPolicyOwner = ownerservice.On("ClickHouse row policy", platform.ClickHouse)
+
 // ReverseChanges returns ordered inverse changes and the policy each forward
 // change leaves. A created policy is dropped, a dropped one is created again
 // from its captured definition, and a changed one is changed back in place.
 // Each inverse carries its own access assessment. Errors and cancellation
 // return no partial batch, and no input operand is changed.
 func (RowPolicyService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: row policy reversal requires a context", schemaext.ErrInvalidValue)
+	return rowPolicyOwner.Reverse(ctx, request, reverseRowPolicyChange)
+}
+
+func reverseRowPolicyChange(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	change, ok := record.Value.(*chdiff.RowPolicy)
+	if !ok {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a ClickHouse row policy change, got %T", schemaext.ErrInvalidValue, record.Value)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if err := chschema.ValidateRowPolicyRef(record.Subject); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	if request.Target != platform.ClickHouse {
-		return nil, fmt.Errorf("%w: ClickHouse row policy reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
+	if err := chdiff.ValidateRowPolicy(change); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		change, ok := record.Value.(*chdiff.RowPolicy)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires a ClickHouse row policy change, got %T", schemaext.ErrInvalidValue, record.Value)
-		}
-		if err := chschema.ValidateRowPolicyRef(record.Subject); err != nil {
-			return nil, err
-		}
-		if err := chdiff.ValidateRowPolicy(change); err != nil {
-			return nil, err
-		}
-		reversal, err := reverseRowPolicy(record, change)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversal)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return reverseRowPolicy(record, change)
 }
 
 func reverseRowPolicy(record schemaext.ChangeRecord, change *chdiff.RowPolicy) (schemaext.Reversal, error) {

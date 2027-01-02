@@ -15,19 +15,16 @@ import (
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !supported(target) {
-		return fmt.Errorf("%w: aggregate %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
+var serviceOwner = ownerservice.Owner{Label: "aggregate", Serves: supported}
+
+// models are the two representations of an aggregate.
+var models = ownerservice.Models[*Desired, *Observed]{
+	Noun: "aggregate", ValidateDesired: ValidateDesired, ValidateObserved: ValidateObserved,
+	Observed: func(declared *Desired) (*Observed, error) { return declared.Observed(), nil },
+	Desired:  (*Observed).Desired,
 }
 
 // CompareService compares declared and read aggregates without database
@@ -52,7 +49,7 @@ type entry[V any] struct {
 // sides hold, the creations and the drops. Invalid input and cancellation
 // return a zero result.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) || len(request.Requests) != 0 {
@@ -224,7 +221,7 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 // checkPlanning refuses a target, and a release of one, that cannot create an
 // aggregate. An empty set is that of a caller that resolved none.
 func checkPlanning(ctx context.Context, target string, caps capability.Capabilities) error {
-	if err := checkTarget(ctx, target, "planning"); err != nil {
+	if err := serviceOwner.Check(ctx, target, "planning"); err != nil {
 		return err
 	}
 	if caps.Len() > 0 && !caps.Has(capability.UserAggregates) {
@@ -398,40 +395,34 @@ type ReverseService struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
+	return serviceOwner.Reverse(ctx, request, reverseChange)
+}
+
+func reverseChange(change schemaext.ChangeRecord) (schemaext.Reversal, error) {
+	value, ok := change.Value.(*Change)
+	if !ok {
+		return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires an aggregate change", schemaext.ErrInvalidValue)
 	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, change := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		value, ok := change.Value.(*Change)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires an aggregate change", schemaext.ErrInvalidValue)
-		}
-		if err := ValidateChange(value); err != nil {
-			return nil, err
-		}
-		reversed := &Change{After: value.Before.Desired(), Recreate: value.Recreate, CommentOnly: value.CommentOnly}
-		var forward []schemaext.ProjectedValue
-		if value.After != nil {
-			after := value.After.Observed()
-			if value.Before != nil && !value.Recreate {
-				// A replacement in place keeps the result type.
-				after.ResultType = value.Before.ResultType
-			}
-			reversed.Before = after
-			// A replacement that gave an argument a name cannot be replaced by
-			// the aggregate without it.
-			reversed.Recreate = reversed.Recreate || value.Before != nil && takesArgumentName(value.Before.Arguments, after.Arguments)
-			reversed.CommentOnly = reversed.CommentOnly && !reversed.Recreate
-			forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: Kind, Value: after.Clone()}}
-		}
-		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: change.Subject, Value: reversed},
-			ForwardState: forward, Strategy: "restore the aggregate as the read found it"})
+	if err := ValidateChange(value); err != nil {
+		return schemaext.Reversal{}, err
 	}
-	return result, ctx.Err()
+	reversed := &Change{After: value.Before.Desired(), Recreate: value.Recreate, CommentOnly: value.CommentOnly}
+	var forward []schemaext.ProjectedValue
+	if value.After != nil {
+		after := value.After.Observed()
+		if value.Before != nil && !value.Recreate {
+			// A replacement in place keeps the result type.
+			after.ResultType = value.Before.ResultType
+		}
+		reversed.Before = after
+		// A replacement that gave an argument a name cannot be replaced by
+		// the aggregate without it.
+		reversed.Recreate = reversed.Recreate || value.Before != nil && takesArgumentName(value.Before.Arguments, after.Arguments)
+		reversed.CommentOnly = reversed.CommentOnly && !reversed.Recreate
+		forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: Kind, Value: after.Clone()}}
+	}
+	return schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: change.Subject, Value: reversed},
+		ForwardState: forward, Strategy: "restore the aggregate as the read found it"}, nil
 }
 
 // ConvertService converts aggregates between their representations.
@@ -439,30 +430,8 @@ type ConvertService struct{}
 
 // ConvertFeatures converts an ordered batch without mutating inputs.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		switch value := value.(type) {
-		case *Desired:
-			if err := ValidateDesired(value); err != nil || request.From != schemaext.Desired || request.To != schemaext.Observed {
-				return nil, cmp.Or(err, errDirection)
-			}
-			result = append(result, value.Observed())
-		case *Observed:
-			if err := ValidateObserved(value); err != nil || request.From != schemaext.Observed || request.To != schemaext.Desired {
-				return nil, cmp.Or(err, errDirection)
-			}
-			result = append(result, value.Desired())
-		default:
-			return nil, fmt.Errorf("%w: expected an aggregate, got %T", schemaext.ErrInvalidValue, value)
-		}
-	}
-	return result, ctx.Err()
+	return serviceOwner.Convert(ctx, request, models.Convert)
 }
-
-var errDirection = fmt.Errorf("%w: invalid aggregate conversion direction", schemaext.ErrInvalidValue)
 
 // ReportService reports captured aggregates without inspecting a server. Its
 // zero value is ready for concurrent use.
@@ -478,27 +447,5 @@ func Definitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch value := value.(type) {
-		case *Desired:
-			err = ValidateDesired(value)
-		case *Observed:
-			err = ValidateObserved(value)
-		default:
-			err = fmt.Errorf("%w: unexpected aggregate value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: "aggregates", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Report(ctx, request, models.CountOnce(Kind, "aggregates"))
 }

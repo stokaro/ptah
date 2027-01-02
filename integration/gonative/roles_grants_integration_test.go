@@ -52,7 +52,7 @@ func TestPostgreSQLRolesGrantsRoundTripAndBehaviorIntegration(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	migrationSQL, err := builtin.RenderSQL("postgres", nodes...)
 	c.Assert(err, qt.IsNil)
-	for _, stmt := range sqlutil.SplitStatements(migrationSQL) {
+	for _, stmt := range sqlutil.SplitStatementsWithoutComments(migrationSQL) {
 		_, err = db.Exec(stmt)
 		c.Assert(err, qt.IsNil, qt.Commentf("statement failed: %s", stmt))
 	}
@@ -123,7 +123,7 @@ GRANT USAGE ON SCHEMA ptah_db_read_empty_schema_137 TO ptah_db_read_role_137;`)
 	c.Assert(stdout.String(), qt.Not(qt.Contains), "ptah_db_read_stranger_137")
 	c.Assert(stderr.String(), qt.Contains, "Connected to postgres database successfully!")
 	roleStatements := slices.DeleteFunc(
-		sqlutil.SplitStatements(stdout.String()),
+		sqlutil.SplitStatementsWithoutComments(stdout.String()),
 		func(statement string) bool {
 			return !strings.Contains(statement, "ptah_db_read_role_137")
 		},
@@ -508,7 +508,7 @@ func TestPostgreSQLRoleOutOfScopeIsPresentNotAbsentIntegration(t *testing.T) {
 	migrationSQL, err := builtin.RenderSQL("postgres", nodes...)
 	c.Assert(err, qt.IsNil)
 	c.Assert(migrationSQL, qt.Not(qt.Contains), "ptah_scope_outside_137")
-	for _, statement := range sqlutil.SplitStatements(migrationSQL) {
+	for _, statement := range sqlutil.SplitStatementsWithoutComments(migrationSQL) {
 		_, execErr := db.Exec(statement)
 		c.Assert(execErr, qt.IsNil, qt.Commentf("statement failed: %s", statement))
 	}

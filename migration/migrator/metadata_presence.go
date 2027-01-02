@@ -234,7 +234,7 @@ func (m *Migrator) tableExistsIn(ctx context.Context, schema, table string) (boo
 		return false, err
 	}
 	var count int64
-	if err := m.conn.QueryRowContext(ctx, sqlutil.Rebind(m.connectionDialect(), query), args...).Scan(&count); err != nil {
+	if err := m.conn.QueryRowContext(ctx, sqlutil.Rebind(query, m.connectionDialect()), args...).Scan(&count); err != nil {
 		return false, err
 	}
 	return count > 0, nil

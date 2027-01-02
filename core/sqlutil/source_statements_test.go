@@ -9,7 +9,7 @@ import (
 )
 
 // TestSplitSourceStatements pins what makes this different from
-// [sqlutil.SplitSQLStatementsForDialect], which trims both sides.
+// [sqlutil.SplitStatementsWithCommentsForDialect], which trims both sides.
 //
 // The rows that matter are the ones where the two disagree: a terminator that
 // is not flush against the statement, and comments around one. Anything that

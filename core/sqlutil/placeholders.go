@@ -32,7 +32,7 @@ import (
 // It is intended for short, hand-written templates that use only standard
 // single-quoted literals and double-quoted identifiers. Apply Rebind to
 // known templates — never to user-supplied SQL.
-func Rebind(dialect, query string) string {
+func Rebind(query, dialect string) string {
 	described := placeholderStyles.Get(dialect)
 	switch described.style {
 	case descriptor.PlaceholderDollar:

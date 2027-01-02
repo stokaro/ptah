@@ -579,7 +579,7 @@ func newPlanSelection(
 }
 
 func countRenderedStatements(sql string) int {
-	statements := sqlutil.SplitSQLStatements(sql)
+	statements := sqlutil.SplitStatementsWithComments(sql)
 	count := 0
 	for _, statement := range statements {
 		if strings.TrimSpace(sqlutil.StripComments(statement)) != "" {

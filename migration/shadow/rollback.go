@@ -24,8 +24,8 @@ type RollbackVerifyOptions struct {
 	// ShadowDatabaseURL is an ephemeral database the verification drops clean
 	// and replays the migration directory into. Its contents are discarded.
 	ShadowDatabaseURL string
-	// FS is the migration filesystem whose rollback plan is verified.
-	FS fs.FS
+	// MigrationsFS is the migration filesystem whose rollback plan is verified.
+	MigrationsFS fs.FS
 	// CurrentVersion is the target database's current migration version. The
 	// shadow database is migrated up to it before the rollback is replayed.
 	CurrentVersion int64
@@ -91,7 +91,7 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 	if opts.TargetConnection == nil {
 		return fmt.Errorf("rollback verification failed: a target database connection is required")
 	}
-	if opts.FS == nil {
+	if opts.MigrationsFS == nil {
 		return fmt.Errorf("rollback verification failed: a migration filesystem is required")
 	}
 	sameDatabase, err := shadowdb.MayAddressSameDatabase(ctx, opts.TargetConnection, opts.ShadowDatabaseURL)
@@ -144,7 +144,7 @@ func VerifyRollback(ctx context.Context, opts RollbackVerifyOptions) (resultErr 
 		return fmt.Errorf("rollback verification failed: drop all objects: %w", err)
 	}
 
-	mig, err := migrator.NewFSMigrator(shadowConn, opts.FS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
+	mig, err := migrator.NewFSMigrator(shadowConn, opts.MigrationsFS, append(slices.Clone(opts.ProviderOptions), migrator.WithoutRepeatableMigrations())...)
 	if err != nil {
 		return fmt.Errorf("rollback verification failed: register migrations: %w", err)
 	}

@@ -16,12 +16,12 @@ const openBodyScript = "DELIMITER //\n" +
 	"CREATE TABLE open_after (id int)//\n" +
 	"DELIMITER ;\n"
 
-// TestSplitStatementsForDialect_DeclaredDelimiterEndsAStatement_HappyPath ends
-// a statement at the delimiter its script declared, whatever a body the block
-// tracker reads in it holds open, so the table after the procedure is sent on
-// its own. Inside a delimited statement the tracker still cuts at a top-level
-// semicolon, since the connection sends one statement per query.
-func TestSplitStatementsForDialect_DeclaredDelimiterEndsAStatement_HappyPath(t *testing.T) {
+// TestSplitStatementsWithoutCommentsForDialect_DeclaredDelimiterEndsAStatement_HappyPath
+// ends a statement at the delimiter its script declared, whatever a body the
+// block tracker reads in it holds open, so the table after the procedure is
+// sent on its own. Inside a delimited statement the tracker still cuts at a
+// top-level semicolon, since the connection sends one statement per query.
+func TestSplitStatementsWithoutCommentsForDialect_DeclaredDelimiterEndsAStatement_HappyPath(t *testing.T) {
 	tests := []struct {
 		name   string
 		script string
@@ -52,7 +52,7 @@ func TestSplitStatementsForDialect_DeclaredDelimiterEndsAStatement_HappyPath(t *
 			t.Run(test.name+" on "+dialect, func(t *testing.T) {
 				c := qt.New(t)
 
-				got := sqlutil.SplitStatementsForDialect(dialect, test.script)
+				got := sqlutil.SplitStatementsWithoutCommentsForDialect(test.script, dialect)
 
 				c.Assert(got, qt.DeepEquals, test.want)
 			})

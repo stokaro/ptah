@@ -42,7 +42,7 @@ func testTimestampVerification(ctx context.Context, conn *dbschema.DatabaseConne
 	// row, including drivers that return timestamps as text.
 	const skew = 30 * time.Second
 	var total, valid int
-	query := sqlutil.Rebind(conn.Info().Dialect, "SELECT COUNT(*), COUNT(CASE WHEN version > 0 AND description <> '' AND applied_at BETWEEN ? AND ? THEN 1 END) FROM schema_migrations")
+	query := sqlutil.Rebind("SELECT COUNT(*), COUNT(CASE WHEN version > 0 AND description <> '' AND applied_at BETWEEN ? AND ? THEN 1 END) FROM schema_migrations", conn.Info().Dialect)
 	if err := conn.QueryRowContext(ctx, query, before.Add(-skew), after.Add(skew)).Scan(&total, &valid); err != nil {
 		return fmt.Errorf("read migration timestamps: %w", err)
 	}

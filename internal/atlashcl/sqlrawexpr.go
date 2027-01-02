@@ -140,10 +140,7 @@ func (p *parser) rejectMalformedSQLRawExprs(body *hclsyntax.Body) error {
 	first := slices.MinFunc(refusals, func(a, b sqlRawExprRefusal) int {
 		return a.rng.Start.Byte - b.rng.Start.Byte
 	})
-	return fmt.Errorf(
-		"parse HCL schema at %s: attribute %q: %s",
-		first.rng.String(), first.attrName, first.reason,
-	)
+	return refusalAt(first.rng, "attribute %q: %s", first.attrName, first.reason)
 }
 
 func (p *parser) collectSQLRawExprRefusals(body *hclsyntax.Body, out *[]sqlRawExprRefusal) {

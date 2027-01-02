@@ -17,19 +17,7 @@ type tokenList []lexer.Token
 // significantTokens reads expression the way PostgreSQL's lexer does and keeps
 // every token but whitespace and comments.
 func significantTokens(expression string) tokenList {
-	scanner := lexer.NewLexerWithOptions(expression, dialectlexer.Options(platform.Postgres))
-	var tokens tokenList
-	for {
-		token := scanner.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		default:
-			tokens = append(tokens, token)
-		}
-	}
+	return lexer.Significant(expression, dialectlexer.Options(platform.Postgres))
 }
 
 // Tokens reads text the way PostgreSQL's lexer does and returns one entry per
@@ -151,8 +139,7 @@ func (t tokenList) stringLiteralAt(position int) bool {
 
 // keywordAt reports whether the token at position is word written unquoted.
 func (t tokenList) keywordAt(position int, word string) bool {
-	return position < len(t) && t[position].Type == lexer.TokenIdentifier &&
-		identifier.FoldLower.Apply(t[position].Value) == word
+	return lexer.KeywordsAt(t, position, word)
 }
 
 func (t tokenList) keywordIn(position int, words []string) bool {

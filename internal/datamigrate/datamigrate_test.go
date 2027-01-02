@@ -137,7 +137,7 @@ func TestGenerate_RoundTripApply(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 
 	apply := func(script string) {
-		for _, stmt := range sqlutil.SplitStatementsForDialect(conn.Info().Dialect, script) {
+		for _, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, conn.Info().Dialect) {
 			_, execErr := conn.ExecContext(ctx, stmt)
 			c.Assert(execErr, qt.IsNil, qt.Commentf("stmt: %s", stmt))
 		}
@@ -213,7 +213,7 @@ type Region struct {
 	c.Assert(down, qt.Contains, `"reference"."regions"`)
 
 	apply := func(script string) {
-		for _, stmt := range sqlutil.SplitStatementsForDialect(conn.Info().Dialect, script) {
+		for _, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, conn.Info().Dialect) {
 			_, execErr := conn.ExecContext(ctx, stmt)
 			c.Assert(execErr, qt.IsNil, qt.Commentf("stmt: %s", stmt))
 		}
@@ -386,7 +386,7 @@ type regionData struct{ _ int }
 		qt.Commentf("up:\n%s", up))
 
 	apply := func(script string) {
-		for _, stmt := range sqlutil.SplitStatementsForDialect(conn.Info().Dialect, script) {
+		for _, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, conn.Info().Dialect) {
 			_, execErr := conn.ExecContext(ctx, stmt)
 			c.Assert(execErr, qt.IsNil, qt.Commentf("stmt: %s", stmt))
 		}
@@ -519,7 +519,7 @@ type widgetData struct{ _ int }
 	c.Assert(down, qt.Not(qt.Contains), "label_len")
 
 	apply := func(script string) {
-		for _, stmt := range sqlutil.SplitStatementsForDialect(conn.Info().Dialect, script) {
+		for _, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, conn.Info().Dialect) {
 			_, execErr := conn.ExecContext(ctx, stmt)
 			c.Assert(execErr, qt.IsNil, qt.Commentf("stmt: %s", stmt))
 		}
@@ -598,7 +598,7 @@ type eventData struct{ _ int }
 	c.Assert(down, qt.Contains, `INSERT INTO "events" ("created_at", "id") VALUES ('2024-03-05 06:07:08+00:00', 'A');`)
 
 	apply := func(script string) {
-		for _, stmt := range sqlutil.SplitStatementsForDialect(conn.Info().Dialect, script) {
+		for _, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, conn.Info().Dialect) {
 			_, execErr := conn.ExecContext(ctx, stmt)
 			c.Assert(execErr, qt.IsNil, qt.Commentf("stmt: %s", stmt))
 		}
@@ -662,7 +662,7 @@ type ticketData struct{ _ int }
 	c.Assert(down, qt.Contains, `INSERT INTO "tickets" ("id", "label") VALUES (1, 'alpha');`)
 
 	apply := func(script string) {
-		for _, stmt := range sqlutil.SplitStatementsForDialect(conn.Info().Dialect, script) {
+		for _, stmt := range sqlutil.SplitStatementsWithoutCommentsForDialect(script, conn.Info().Dialect) {
 			_, execErr := conn.ExecContext(ctx, stmt)
 			c.Assert(execErr, qt.IsNil, qt.Commentf("stmt: %s", stmt))
 		}

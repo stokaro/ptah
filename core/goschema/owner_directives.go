@@ -1,6 +1,7 @@
 package goschema
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -218,7 +219,7 @@ func (s *schemaParseState) declarationContext(declaration annotation.Declaration
 		file:      s.filename,
 		line:      declaration.Line,
 		directive: "//" + declaration.Directive,
-		location:  declaration.Struct,
+		location:  cmp.Or(declaration.Struct, fmt.Sprintf("%s:%d", s.filename, declaration.Line)),
 		catalog:   s.catalog,
 	}
 }

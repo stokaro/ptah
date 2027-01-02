@@ -49,5 +49,5 @@ func TestGenerateUpMigrationSQL_EndsEverySQLServerBatch(t *testing.T) {
 		"CREATE TRIGGER [trg_stmt] ON [t] AFTER INSERT AS SET NOCOUNT ON;\nGO\n"+
 			"CREATE TRIGGER [trg_block] ON [t] AFTER UPDATE AS BEGIN SET NOCOUNT ON; END;\nGO")
 	c.Assert(sql, qt.Not(qt.Contains), ";;")
-	c.Assert(sqlutil.SplitSQLStatementsForDialect(sql, platform.SQLServer), qt.HasLen, 2)
+	c.Assert(sqlutil.SplitStatementsWithCommentsForDialect(sql, platform.SQLServer), qt.HasLen, 2)
 }

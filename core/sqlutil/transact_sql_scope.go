@@ -67,7 +67,7 @@ func lastReader(names []transactSQLNames, i int) int {
 func declaredNames(statement sqlserverbatch.Statement, options lexer.Options) []string {
 	var names []string
 	if strings.EqualFold(firstWord(statement.SQL), "DECLARE") {
-		names = declaredBy(significantTokens(statement.SQL, options))
+		names = declaredBy(lexer.Significant(statement.SQL, options))
 	}
 	for _, nested := range statement.Statements {
 		names = append(names, declaredNames(nested, options)...)
@@ -108,7 +108,7 @@ func declaredBy(tokens []lexer.Token) []string {
 // [headReads]), declared ones included. The condition of an IF or a WHILE
 // reads too.
 func readNames(statement sqlserverbatch.Statement, options lexer.Options) []string {
-	names := headReads(significantTokens(statement.Head, options))
+	names := headReads(lexer.Significant(statement.Head, options))
 	for _, nested := range statement.Statements {
 		names = append(names, readNames(nested, options)...)
 	}
@@ -184,19 +184,6 @@ func variableAt(tokens []lexer.Token, i int) (string, bool) {
 // and without the brackets or double quotes that delimit it.
 func identifierName(value string) string {
 	return strings.ToLower(strings.Trim(value, `[]"`))
-}
-
-// significantTokens returns the tokens of text other than whitespace and
-// comments.
-func significantTokens(text string, options lexer.Options) []lexer.Token {
-	var tokens []lexer.Token
-	scan := lexer.NewLexerWithOptions(text, options)
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			tokens = append(tokens, token)
-		}
-	}
-	return tokens
 }
 
 // firstWord returns the leading letters of text.

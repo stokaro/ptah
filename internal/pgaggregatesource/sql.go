@@ -99,11 +99,9 @@ func newStatement(target string, claim sqlext.Claim) *statement {
 	if platform.NormalizeDialect(target) == "" {
 		s.lexing = lexer.Options{BackslashEscapes: true}
 	}
-	scan := lexer.NewLexerWithOptions(claim.Text, s.lexing)
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF && token.Type != lexer.TokenSemicolon; token = scan.NextToken() {
-		if token.Type != lexer.TokenWhitespace && token.Type != lexer.TokenComment {
-			s.tokens = append(s.tokens, token)
-		}
+	s.tokens = lexer.Significant(claim.Text, s.lexing)
+	if end := slices.IndexFunc(s.tokens, func(token lexer.Token) bool { return token.Type == lexer.TokenSemicolon }); end >= 0 {
+		s.tokens = s.tokens[:end]
 	}
 	return s
 }

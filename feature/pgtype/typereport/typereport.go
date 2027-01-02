@@ -9,6 +9,7 @@ import (
 
 	"ptah.run/core/schemaext"
 	"ptah.run/feature/pgtype"
+	"ptah.run/internal/ownerservice"
 )
 
 // The metric names, the ones the common schema statistics report the three
@@ -46,23 +47,14 @@ func Definitions() []schemaext.ReportDefinition {
 // model, or an invalid one, is refused, and cancellation returns no partial
 // report.
 func (Service) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, report)
+}
+
+func report(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	if err := validate(value, as); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := validate(value, request.Representation); err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: metrics[value.Kind()], Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return ownerservice.Count(value.Kind(), metrics[value.Kind()]), nil
 }
 
 func validate(value schemaext.Value, representation schemaext.Representation) error {

@@ -162,18 +162,7 @@ func passwordLiteral(value string) string {
 // significantTokens reads statement as PostgreSQL, leaving out whitespace and
 // comments.
 func significantTokens(statement string) []lexer.Token {
-	lexr := lexer.NewLexerWithOptions(statement, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for {
-		token := lexr.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-			continue
-		}
-		tokens = append(tokens, token)
-	}
+	return lexer.Significant(statement, dialectlexer.Options(platform.Postgres))
 }
 
 // passwordPositions reports the tokens that stand right after PASSWORD in a

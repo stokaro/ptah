@@ -226,7 +226,13 @@ func parseSQLServerRoutineHeader(
 	name = strings.TrimSpace(sql[tokens[nameIdx].Start:tokens[openParamsIdx].Start])
 	parameters = parseSQLServerRoutineParameters(sql, tokens, openParamsIdx)
 	if kind == ast.RoutineKindFunction {
-		returns = parseSQLServerRoutineReturns(sql, tokens, findSQLServerRoutineClosingParen(tokens, openParamsIdx), asIdx)
+		// RETURNS follows the list, or its opening parenthesis when nothing
+		// closes it.
+		afterParameters := openParamsIdx
+		if closing, closed := lexer.Closing(tokens, openParamsIdx); closed {
+			afterParameters = closing
+		}
+		returns = parseSQLServerRoutineReturns(sql, tokens, afterParameters, asIdx)
 	}
 	return name, parameters, returns
 }
@@ -287,36 +293,11 @@ func previousSQLServerRoutineToken(tokens []lexer.Token, idx int) int {
 }
 
 func parseSQLServerRoutineParameters(sql string, tokens []lexer.Token, openIdx int) string {
-	depth := 0
-	paramsStart := tokens[openIdx].End
-	for i := openIdx; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return strings.TrimSpace(sql[paramsStart:tokens[i].Start])
-			}
-		}
+	closing, closed := lexer.Closing(tokens, openIdx)
+	if !closed {
+		return ""
 	}
-	return ""
-}
-
-func findSQLServerRoutineClosingParen(tokens []lexer.Token, openIdx int) int {
-	depth := 0
-	for i := openIdx; i < len(tokens); i++ {
-		switch {
-		case tokens[i].MatchOperatorValue("("):
-			depth++
-		case tokens[i].MatchOperatorValue(")"):
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return openIdx
+	return strings.TrimSpace(sql[tokens[openIdx].End:tokens[closing].Start])
 }
 
 func parseSQLServerRoutineReturns(sql string, tokens []lexer.Token, afterIdx, asIdx int) string {

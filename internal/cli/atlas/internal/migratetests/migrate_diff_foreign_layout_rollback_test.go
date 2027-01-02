@@ -129,7 +129,7 @@ func compatExecSQL(c *qt.C, dbPath, sqlText, label string) {
 	c.Helper()
 	conn := compatConnect(c, dbPath)
 	defer dbschema.CloseAndWarn(conn)
-	for _, statement := range sqlutil.SplitStatements(sqlText) {
+	for _, statement := range sqlutil.SplitStatementsWithoutComments(sqlText) {
 		compatExecStatement(c, conn, statement, label)
 	}
 }

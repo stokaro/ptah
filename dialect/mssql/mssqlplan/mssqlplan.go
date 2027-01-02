@@ -16,12 +16,12 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/dialect/mssql/mssqlast"
 	"ptah.run/dialect/mssql/mssqldiff"
 	"ptah.run/dialect/mssql/mssqlschema"
+	"ptah.run/internal/ownerservice"
 )
 
 // Owner is the contribution owner of every security policy step.
@@ -59,7 +59,7 @@ type planned struct {
 // completed refusal with no usable prefix. A successful reply must join the
 // host graph before any operation is rendered or executed.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := policyOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -95,7 +95,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 // policies binding one table are refused, naming both, since the script would
 // stop at the second with Msg 33264.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := policyOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -142,18 +142,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.SQLServer {
-		return fmt.Errorf("%w: SQL Server security policy planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var policyOwner = ownerservice.On("SQL Server security policy", platform.SQLServer)
 
 func planChange(semantics identifier.Semantics, index int, record schemaext.ChangeRecord) (*planned, error) {
 	cloned, err := record.Clone()

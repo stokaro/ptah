@@ -245,10 +245,6 @@ func (p Property) IdentifierNames() []string {
 	return names
 }
 
-func (v *DesiredProperty) address() Property { return v.Property }
-
-func (v *ObservedProperty) address() Property { return v.Property }
-
 // IdentifierNames is [Property.IdentifierNames] of the declared property.
 func (v *DesiredProperty) IdentifierNames() []string { return v.Property.IdentifierNames() }
 
@@ -280,13 +276,6 @@ func part(value string) objectidentity.Part {
 	}
 	return objectidentity.Part{Source: value, Normalized: value}
 }
-
-// loose is a name without its case and its trailing spaces, and it orders
-// properties. It says nothing about which names are one: under a
-// case-sensitive collation [B] and [b] are two schemas, and under an
-// accent-insensitive one, such as Latin1_General_CI_AI, [Café] and [Cafe] are
-// one table.
-func loose(value string) string { return strings.ToLower(strings.TrimRight(value, " ")) }
 
 // DesiredObject records one declared property.
 func DesiredObject(property DesiredProperty) schemaext.Object {

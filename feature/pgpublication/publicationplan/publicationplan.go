@@ -14,13 +14,13 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemavalidation"
 	"ptah.run/feature/pgpublication"
 	"ptah.run/feature/pgpublication/publicationcompare"
 	"ptah.run/feature/pgpublication/publicationrender"
 	"ptah.run/internal/objectowner"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/pgeffects"
 )
 
@@ -59,7 +59,7 @@ type Service struct{}
 // refusal with no usable prefix. Publications belong to no table, so a
 // request that names parent kinds is refused.
 func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if !request.Policy.Statements.Valid() {
@@ -98,7 +98,7 @@ func (Service) PlanFeatures(ctx context.Context, request featureplan.Request) (f
 // PlanDeclarations creates each declared publication for a whole-schema
 // render, after the tables it names.
 func (Service) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := validateRequest(ctx, request.Target); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -133,18 +133,7 @@ func (Service) PlanDeclarations(ctx context.Context, request featureplan.Declara
 	return result, ctx.Err()
 }
 
-func validateRequest(ctx context.Context, target string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: publication planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.Postgres {
-		return fmt.Errorf("%w: PostgreSQL publication planning on %q", ptaherr.ErrUnsupportedDialect, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.On("PostgreSQL publication", platform.Postgres)
 
 // planner is what one change is planned with.
 type planner struct {

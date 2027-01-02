@@ -1,10 +1,8 @@
 package mssqlproperty
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
 
 	"ptah.run/core/ast"
 	"ptah.run/core/featureplan"
@@ -12,21 +10,44 @@ import (
 	"ptah.run/core/plangraph"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/namedobject"
+	"ptah.run/internal/ownerservice"
 )
 
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
+// model is the extended property as [namedobject] compares, reverses, converts
+// and reports it.
+func model() namedobject.Model[*DesiredProperty, *ObservedProperty, *Change] {
+	return namedobject.Model[*DesiredProperty, *ObservedProperty, *Change]{
+		Owner: ownerservice.Owner{Label: "SQL Server extended property",
+			Serves: func(target string) bool { return platform.NormalizeDialect(target) == platform.SQLServer }},
+		Models: ownerservice.Models[*DesiredProperty, *ObservedProperty]{
+			Noun: "extended property", ValidateDesired: ValidateDesired, ValidateObserved: ValidateObserved,
+			Observed: (*DesiredProperty).Observed, Desired: (*ObservedProperty).Desired,
+		},
+		Kind: Kind, ChangeKind: ChangeKind, Metric: "extended_properties",
+		ValidateRef: ValidateRef, Key: identityKey,
+		DesiredLabel:  func(v *DesiredProperty) string { return v.Label() },
+		ObservedLabel: func(v *ObservedProperty) string { return v.Label() },
+		SameValue: func(_ identifier.Semantics, declared *DesiredProperty, observed *ObservedProperty) bool {
+			return declared.Value == observed.Value
+		},
+		Duplicate: func(first, second schemaext.Object) error {
+			a, _ := RefAddress(first.Ref)
+			b, _ := RefAddress(second.Ref)
+			return fmt.Errorf("%w: extended properties %s and %s are one property under the database collation",
+				schemaext.ErrDuplicate, a.Label(), b.Label())
+		},
+		Change: func(observed *ObservedProperty, declared *DesiredProperty) *Change {
+			return (&Change{Before: observed, After: declared}).Copy()
+		},
+		Operands: func(change *Change) (*ObservedProperty, *DesiredProperty, error) {
+			if err := ValidateChange(change); err != nil {
+				return nil, nil, err
+			}
+			return change.Before, change.After, nil
+		},
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.SQLServer {
-		return fmt.Errorf("%w: SQL Server extended property %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
 }
 
 // CompareService compares declared and read extended properties without
@@ -47,152 +68,14 @@ type CompareService struct{}
 // it leaves alone or adopts is counted on neither side. Invalid input and
 // cancellation return a zero result.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
-		return schemaext.ObjectComparisonResult{}, err
-	}
-	if !slices.Equal(request.Kinds, []schemaext.Kind{Kind}) || len(request.Requests) != 0 {
-		return schemaext.ObjectComparisonResult{}, fmt.Errorf("%w: extended property comparison takes only its own kind and no change request", schemaext.ErrInvalidValue)
-	}
-	desired, err := collect[*DesiredProperty](request.Identifiers, request.Desired.Objects)
-	if err != nil {
-		return schemaext.ObjectComparisonResult{}, err
-	}
-	current, err := collect[*ObservedProperty](request.Identifiers, request.Current.Objects)
-	if err != nil {
-		return schemaext.ObjectComparisonResult{}, err
-	}
-	unreadable := unreadableKeys(request.Identifiers, request.Current.Coverage)
-	result := schemaext.ObjectComparisonResult{Complete: true, Desired: request.Desired, Counts: []schemaext.ObjectCount{{Kind: ChangeKind}}}
-	keys := make([]objectidentity.Key, 0, len(desired)+len(current))
-	for key := range desired {
-		keys = append(keys, key)
-	}
-	for key := range current {
-		if _, found := desired[key]; !found {
-			keys = append(keys, key)
-		}
-	}
-	slices.SortFunc(keys, func(a, b objectidentity.Key) int {
-		x, y := label(desired, current, a), label(desired, current, b)
-		return cmp.Or(cmp.Compare(x[0], y[0]), cmp.Compare(x[1], y[1]))
-	})
-	for _, key := range keys {
-		if err := ctx.Err(); err != nil {
-			return schemaext.ObjectComparisonResult{}, err
-		}
-		wanted, held := desired[key], current[key]
-		declared, observed := wanted.value, held.value
-		switch {
-		case observed == nil && unreadable[key].State == schemaext.Unrepresentable:
-			result.Undecided = append(result.Undecided, schemaext.UndecidedChange{
-				Kind: Kind, Subject: wanted.ref, Reason: unreadable[key].Reason,
-			})
-			// Nobody read the value, so "differs" is not a fact this comparison
-			// has, and an add would fail on the property the database holds.
-		case observed == nil:
-			result.Changes = append(result.Changes, record(wanted.ref, nil, declared))
-			result.Counts[0].Added++
-		case declared == nil && !removable(request.Desired.Coverage, held.ref):
-			var err error
-			if result.Desired.Objects, err = result.Desired.Objects.With(schemaext.Object{Ref: held.ref, Value: observed.Desired()}); err != nil {
-				return schemaext.ObjectComparisonResult{}, err
-			}
-		case declared == nil:
-			result.Changes = append(result.Changes, record(held.ref, observed, nil))
-			result.Counts[0].Removed++
-		default:
-			result.Counts[0].Matched++
-			if declared.Value != observed.Value {
-				result.Changes = append(result.Changes, record(wanted.ref, observed, declared))
-			}
-		}
-	}
-	return result, ctx.Err()
+	return model().Compare(ctx, request)
 }
 
-// label orders the properties of a comparison: by the label without case,
-// then by the label as written, so two properties a case-sensitive collation
-// keeps apart still take one order.
-func label(desired map[objectidentity.Key]entry[*DesiredProperty], current map[objectidentity.Key]entry[*ObservedProperty], key objectidentity.Key) [2]string {
-	var name string
-	if property := desired[key].value; property != nil {
-		name = property.Label()
-	} else {
-		name = current[key].value.Label()
-	}
-	return [2]string{loose(name), name}
-}
-
-func record(subject objectidentity.ID, before *ObservedProperty, after *DesiredProperty) schemaext.ChangeRecord {
-	return schemaext.ChangeRecord{Subject: subject, Value: (&Change{Before: before, After: after}).Copy()}
-}
-
-// unreadableKeys is every property the read found and could not describe the
-// value of, keyed as [collect] keys a property, so a declaration that spells
-// the table another way finds the one the read recorded where the collation
-// makes the two spellings one.
-func unreadableKeys(semantics identifier.Semantics, coverage schemaext.Coverage) map[objectidentity.Key]schemaext.Knowledge {
-	keys := make(map[objectidentity.Key]schemaext.Knowledge)
-	for _, record := range coverage.SubjectRecords() {
-		if record.Kind != Kind || record.Knowledge.State != schemaext.Unrepresentable {
-			continue
-		}
-		if property, ok := RefAddress(record.Subject); ok {
-			keys[property.RefWith(semantics).Key()] = record.Knowledge
-		}
-	}
-	return keys
-}
-
-// removable reports whether the desired source knows the property's absence:
-// it can declare extended properties, so leaving one out asks for its drop.
-func removable(coverage schemaext.Coverage, ref objectidentity.ID) bool {
-	switch coverage.Lookup(Kind, ref).State {
-	case schemaext.Complete, schemaext.Absent:
-		return true
-	default:
-		return false
-	}
-}
-
-// entry is one object of a side: its identity and its value.
-type entry[V any] struct {
-	ref   objectidentity.ID
-	value V
-}
-
-// collect keys each property of a side by [Property.RefWith] under the
-// target's identifier rules. Two properties of one side that the rules make
-// one are refused with [schemaext.ErrDuplicate]: a source may declare a
-// property on Docs and on docs, which the database holds as one under a
-// case-insensitive collation.
-func collect[V interface {
-	schemaext.Value
-	comparable
-	address() Property
-}](semantics identifier.Semantics, objects schemaext.Objects) (map[objectidentity.Key]entry[V], error) {
-	all, err := objects.All()
-	if err != nil {
-		return nil, err
-	}
-	values := make(map[objectidentity.Key]entry[V], len(all))
-	for _, object := range all {
-		if err := ValidateRef(object.Ref); err != nil {
-			return nil, err
-		}
-		value, ok := object.Value.(V)
-		var zero V
-		if !ok || value == zero {
-			return nil, fmt.Errorf("%w: unexpected extended property value %T", schemaext.ErrInvalidValue, object.Value)
-		}
-		key := value.address().RefWith(semantics).Key()
-		if previous, seen := values[key]; seen {
-			return nil, fmt.Errorf("%w: extended properties %s and %s are one property under the database collation",
-				schemaext.ErrDuplicate, previous.value.address().Label(), value.address().Label())
-		}
-		values[key] = entry[V]{ref: object.Ref, value: value}
-	}
-	return values, nil
+// identityKey is a property's identity under the target's identifier rules,
+// see [Property.RefWith].
+func identityKey(semantics identifier.Semantics, ref objectidentity.ID) (objectidentity.Key, bool) {
+	address, ok := RefAddress(ref)
+	return address.RefWith(semantics).Key(), ok
 }
 
 // PlanService plans extended property changes and the properties a
@@ -211,7 +94,7 @@ type PlanService struct{}
 // PlanFeatures returns complete receipts. Errors describe invalid requests or
 // cancellation.
 func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := model().Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
 	}
 	if len(request.ParentKinds) != 0 {
@@ -246,7 +129,7 @@ func (PlanService) PlanFeatures(ctx context.Context, request featureplan.Request
 // after every common step: a property names a table or a column, and nothing
 // the render creates reads a property.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
-	if err := checkTarget(ctx, request.Target, "planning"); err != nil {
+	if err := model().Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.DeclarationResult{}, err
 	}
 	result := featureplan.DeclarationResult{Complete: true}
@@ -328,38 +211,7 @@ type ReverseService struct{}
 // or cancellation. An added property is dropped, a dropped one added back
 // with the value it held, and a changed one set back to that value.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, change := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		value, ok := change.Value.(*Change)
-		if !ok {
-			return nil, fmt.Errorf("%w: reversal requires an extended property change", schemaext.ErrInvalidValue)
-		}
-		if err := ValidateChange(value); err != nil {
-			return nil, err
-		}
-		reversed := &Change{}
-		var forward []schemaext.ProjectedValue
-		if value.After != nil {
-			after, err := value.After.Observed()
-			if err != nil {
-				return nil, err
-			}
-			reversed.Before = after
-			forward = []schemaext.ProjectedValue{{Placement: schemaext.ObjectPlacement, Kind: Kind, Value: after.Clone()}}
-		}
-		if value.Before != nil {
-			reversed.After = &DesiredProperty{Property: value.Before.Property}
-		}
-		result = append(result, schemaext.Reversal{Change: schemaext.ChangeRecord{Subject: change.Subject, Value: reversed},
-			ForwardState: forward, Strategy: "restore the extended property as the read found it"})
-	}
-	return result, ctx.Err()
+	return model().Reverse(ctx, request)
 }
 
 // ConvertService converts extended properties between their representations.
@@ -367,37 +219,7 @@ type ConvertService struct{}
 
 // ConvertFeatures converts an ordered batch without mutating inputs.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		var converted schemaext.Value
-		var err error
-		switch {
-		case request.From == schemaext.Desired && request.To == schemaext.Observed:
-			declared, ok := value.(*DesiredProperty)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected a desired extended property, got %T", schemaext.ErrInvalidValue, value)
-			}
-			converted, err = declared.Observed()
-		case request.From == schemaext.Observed && request.To == schemaext.Desired:
-			observed, ok := value.(*ObservedProperty)
-			if !ok {
-				return nil, fmt.Errorf("%w: expected an observed extended property, got %T", schemaext.ErrInvalidValue, value)
-			}
-			if err = ValidateObserved(observed); err == nil {
-				converted = observed.Desired()
-			}
-		default:
-			return nil, fmt.Errorf("%w: invalid extended property conversion direction", schemaext.ErrInvalidValue)
-		}
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return model().Convert(ctx, request)
 }
 
 // ReportService reports captured extended properties without inspecting a
@@ -414,27 +236,5 @@ func Definitions() []schemaext.ReportDefinition {
 // ReportValues returns one report per value. Errors and cancellation expose
 // no partial report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
-	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		var err error
-		switch value := value.(type) {
-		case *DesiredProperty:
-			err = ValidateDesired(value)
-		case *ObservedProperty:
-			err = ValidateObserved(value)
-		default:
-			err = fmt.Errorf("%w: unexpected extended property value %T", schemaext.ErrInvalidValue, value)
-		}
-		if err != nil {
-			return nil, err
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: Kind, Counts: []schemaext.MetricCount{{Name: "extended_properties", Value: 1}}})
-	}
-	return reports, ctx.Err()
+	return model().Report(ctx, request)
 }

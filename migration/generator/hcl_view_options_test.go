@@ -95,8 +95,8 @@ view "v" {
 			down, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 			c.Assert(err, qt.IsNil)
 
-			c.Assert(sqlutil.SplitSQLStatements(up), qt.DeepEquals, test.up, qt.Commentf("%s", up))
-			c.Assert(sqlutil.SplitSQLStatements(down), qt.DeepEquals, test.down, qt.Commentf("%s", down))
+			c.Assert(sqlutil.SplitStatementsWithComments(up), qt.DeepEquals, test.up, qt.Commentf("%s", up))
+			c.Assert(sqlutil.SplitStatementsWithComments(down), qt.DeepEquals, test.down, qt.Commentf("%s", down))
 		})
 	}
 }

@@ -211,7 +211,9 @@ import "ptah.run/engine/builtin"
 
 `engine.New` registers caller-supplied providers; duplicate targets and aliases
 are refused. `builtin.New` selects the bundled providers and accepts explicit
-additional providers. Additional targets keep their own services; an omitted
+additional providers. `builtin.Select` takes the bundled owners a caller names,
+such as `pgextension.Owner`, each with its source readers, codecs and services.
+Additional targets keep their own services; an omitted
 service remains unavailable. Conflicting target names are refused. Runtime services
 propagate errors and cancellation without partial output. Rendering returns one
 `Fragments` entry per input node: empty for no output, or holding one or more
@@ -1127,6 +1129,16 @@ the error:
   stopped carries `Line`, `Column` and `Offset`: lines and columns count from 1,
   columns count characters with a tab as one, and `Offset` is the byte offset in
   the text as written;
+- a refusal of a YAML document by `core/yamlschema` and of an HCL document by
+  `atlascompat` holds a `*ptaherr.ParseError` too, with `File` when the caller
+  named one and a position where the reader knows it. A YAML refusal that knows
+  only the key of an object leaves the position zero. An unselected owner set, a
+  canceled context and a variable without a usable value are errors of the
+  caller and hold none;
+- `core/goschema` and `core/schemamodel` return what they find and write nothing
+  to the process logger. Functions that call one another are no error:
+  `schemamodel.Database.FunctionCycles` names them, and the caller decides what
+  to report;
 - unsupported dialect failures should support `errors.Is` with
   `ptaherr.ErrUnsupportedDialect`;
 - native operations with an uncertain durable outcome support `errors.Is` with

@@ -29,16 +29,16 @@ var blockWordStatements = []string{
 // blockWordScript is blockWordStatements as a script.
 var blockWordScript = strings.Join(blockWordStatements, ";\n") + ";"
 
-// TestSplitSQLStatementsForDialect_BlockWords ends each body at the END that
+// TestSplitStatementsWithCommentsForDialect_BlockWords ends each body at the END that
 // closes its block. Counted wherever they stand, the column begin opens a
 // block that no END closes, and the column end closes the routine early
 // (stokaro/ptah#7282).
-func TestSplitSQLStatementsForDialect_BlockWords(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_BlockWords(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		t.Run(dialect, func(t *testing.T) {
 			c := qt.New(t)
 
-			statements := sqlutil.SplitSQLStatementsForDialect(blockWordScript, dialect)
+			statements := sqlutil.SplitStatementsWithCommentsForDialect(blockWordScript, dialect)
 
 			c.Assert(statements, qt.DeepEquals, blockWordStatements)
 		})
@@ -91,18 +91,18 @@ var namedWordRoutines = []string{
 	"CREATE DEFINER=root@127.0.0.1 PROCEDURE p() BEGIN SELECT 1; SELECT 2; END",
 }
 
-// TestSplitSQLStatementsForDialect_NamedWords keeps each of
+// TestSplitStatementsWithCommentsForDialect_NamedWords keeps each of
 // namedWordRoutines one statement, apart from the statement after it. Read by
 // its spelling alone, each word that names here ends the routine at a
 // semicolon inside its body, or leaves a block open that takes the statement
 // after the routine into it (stokaro/ptah#7286).
-func TestSplitSQLStatementsForDialect_NamedWords(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_NamedWords(t *testing.T) {
 	for _, dialect := range []string{"mysql", "mariadb"} {
 		for _, routine := range namedWordRoutines {
 			t.Run(dialect+"/"+routine, func(t *testing.T) {
 				c := qt.New(t)
 
-				statements := sqlutil.SplitSQLStatementsForDialect(routine+";\nSELECT 4;", dialect)
+				statements := sqlutil.SplitStatementsWithCommentsForDialect(routine+";\nSELECT 4;", dialect)
 
 				c.Assert(statements, qt.DeepEquals, []string{routine, "SELECT 4"})
 			})

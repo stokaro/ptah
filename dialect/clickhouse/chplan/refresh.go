@@ -17,8 +17,11 @@ import (
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/chrefresh"
+	"ptah.run/internal/ownerservice"
 	"ptah.run/internal/sqlident"
 )
+
+var refreshOwner = ownerservice.On("ClickHouse refresh", platform.ClickHouse)
 
 // RefreshService plans changes to the refresh schedules of materialized views.
 // A schedule that changes to another is set in place with
@@ -35,14 +38,8 @@ type RefreshService struct{}
 // view is refused: the server refuses MODIFY REFRESH on a plain view, no ALTER
 // removes a schedule, and none adds or removes APPEND. Errors describe invalid requests or cancellation.
 func (RefreshService) PlanFeatures(ctx context.Context, request featureplan.Request) (featureplan.Result, error) {
-	if ctx == nil {
-		return featureplan.Result{}, fmt.Errorf("%w: refresh planning requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := refreshOwner.Check(ctx, request.Target, "planning"); err != nil {
 		return featureplan.Result{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse refresh planning on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if len(request.ParentKinds) > 0 {
 		return featureplan.Result{}, fmt.Errorf("%w: ClickHouse refresh planning takes no parent kinds", schemaext.ErrInvalidValue)
@@ -57,9 +54,7 @@ func (RefreshService) PlanFeatures(ctx context.Context, request featureplan.Requ
 			if canceled := ctx.Err(); canceled != nil {
 				return featureplan.Result{}, canceled
 			}
-			refused := refusal(chdiff.RefreshKind, err, new(i), nil)
-			refused.Diagnostics[0].Problem.Feature = "ClickHouse refresh planning"
-			return refused, nil
+			return ownerservice.Planner{Feature: "ClickHouse refresh planning", Change: chdiff.RefreshKind}.RefuseChange(i, err), nil
 		}
 		if len(contribution.Steps) > 0 {
 			result.Contributions = append(result.Contributions, contribution)

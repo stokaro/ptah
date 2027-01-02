@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
 // ReverseService reconstructs the inverse of user type changes from their
@@ -20,21 +21,7 @@ type ReverseService struct{}
 // ReverseChanges preserves input order and returns no partial result on error
 // or cancellation. ForwardState is a prediction, never inspection evidence.
 func (ReverseService) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if err := checkTarget(ctx, request.Target, "reversal"); err != nil {
-		return nil, err
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		reversed, err := reverse(record)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, reversed)
-	}
-	return result, ctx.Err()
+	return serviceOwner.Reverse(ctx, request, reverse)
 }
 
 func reverse(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
@@ -119,35 +106,25 @@ type ConvertService struct{}
 // it as it is, such as [ObservedDomain.Desired]. Any error, including
 // cancellation, returns no partial result.
 func (ConvertService) ConvertFeatures(ctx context.Context, request schemaext.ConversionRequest) ([]schemaext.Value, error) {
-	if err := checkTarget(ctx, request.Target, "conversion"); err != nil {
+	return serviceOwner.Convert(ctx, request, convertValue)
+}
+
+func convertValue(from schemaext.Representation, value schemaext.Value) (schemaext.Value, error) {
+	if err := validValue(value, from); err != nil {
 		return nil, err
 	}
-	if (request.From != schemaext.Desired && request.From != schemaext.Observed) ||
-		(request.To != schemaext.Desired && request.To != schemaext.Observed) || request.From == request.To {
-		return nil, fmt.Errorf("%w: invalid Oracle user type conversion direction", schemaext.ErrInvalidValue)
+	var converted schemaext.Value
+	switch typed := value.(type) {
+	case *DesiredDomain:
+		converted = typed.Observed()
+	case *DesiredObjectType:
+		converted = typed.Observed()
+	case *ObservedDomain:
+		converted = typed.Desired()
+	case *ObservedObjectType:
+		converted = typed.Desired()
 	}
-	result := make([]schemaext.Value, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := validValue(value, request.From); err != nil {
-			return nil, err
-		}
-		var converted schemaext.Value
-		switch typed := value.(type) {
-		case *DesiredDomain:
-			converted = typed.Observed()
-		case *DesiredObjectType:
-			converted = typed.Observed()
-		case *ObservedDomain:
-			converted = typed.Desired()
-		case *ObservedObjectType:
-			converted = typed.Desired()
-		}
-		result = append(result, converted)
-	}
-	return result, ctx.Err()
+	return converted, nil
 }
 
 // The metric names, the ones the common schema statistics and the PostgreSQL
@@ -178,22 +155,16 @@ func Definitions() []schemaext.ReportDefinition {
 // model, or an invalid one, is refused, and cancellation returns no partial
 // report.
 func (ReportService) ReportValues(ctx context.Context, request schemaext.ReportingRequest) ([]schemaext.ValueReport, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reporting requires a context", schemaext.ErrInvalidValue)
+	return ownerservice.Report(ctx, request, reportValue)
+}
+
+func reportValue(as schemaext.Representation, value schemaext.Value) (schemaext.ValueReport, error) {
+	if err := validValue(value, as); err != nil {
+		return schemaext.ValueReport{}, err
 	}
-	reports := make([]schemaext.ValueReport, 0, len(request.Values))
-	for _, value := range request.Values {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if err := validValue(value, request.Representation); err != nil {
-			return nil, err
-		}
-		metric := objectTypesMetric
-		if value.Kind() == DomainKind {
-			metric = domainsMetric
-		}
-		reports = append(reports, schemaext.ValueReport{Kind: value.Kind(), Counts: []schemaext.MetricCount{{Name: metric, Value: 1}}})
+	metric := objectTypesMetric
+	if value.Kind() == DomainKind {
+		metric = domainsMetric
 	}
-	return reports, ctx.Err()
+	return ownerservice.Count(value.Kind(), metric), nil
 }

@@ -57,16 +57,11 @@ func partitionSyntax(reason string) error {
 }
 
 func partitionTokens(text string) ([]lexer.Token, error) {
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment {
-			continue
-		}
+	tokens := lexer.Significant(text, dialectlexer.Options(platform.Postgres))
+	for _, token := range tokens {
 		if token.Type == lexer.TokenUnknown || token.Type == lexer.TokenSemicolon {
 			return nil, partitionSyntax("unexpected token " + token.Value)
 		}
-		tokens = append(tokens, token)
 	}
 	return tokens, nil
 }
@@ -130,20 +125,14 @@ func parsePartitionItem(text string, tokens []lexer.Token) (pgtable.PartitionPar
 	return part, nil
 }
 
-func partitionClose(tokens []lexer.Token, start int) int {
-	depth := 0
-	for i := start; i < len(tokens); i++ {
-		if tokens[i].MatchOperatorValue("(") {
-			depth++
-		}
-		if tokens[i].MatchOperatorValue(")") {
-			depth--
-			if depth == 0 {
-				return i + 1
-			}
-		}
+// partitionExpressionEnd is the index after the parentheses that open at open,
+// and 0 when nothing closes them.
+func partitionExpressionEnd(tokens []lexer.Token, open int) int {
+	closing, closed := lexer.Closing(tokens, open)
+	if !closed {
+		return 0
 	}
-	return 0
+	return closing + 1
 }
 
 func partitionIdentifier(tokens []lexer.Token, start int) (string, int, error) {
@@ -205,14 +194,14 @@ func (partitionSQL) ParseSQL(ctx context.Context, request sqlext.Request) (sqlex
 
 func partitionBase(tokens []lexer.Token) (string, int, error) {
 	if tokens[0].MatchOperatorValue("(") {
-		return "", partitionClose(tokens, 0), nil
+		return "", partitionExpressionEnd(tokens, 0), nil
 	}
 	_, after, err := partitionIdentifier(tokens, 0)
 	if err != nil {
 		return "", 0, err
 	}
 	if after < len(tokens) && tokens[after].MatchOperatorValue("(") {
-		return "", partitionClose(tokens, after), nil
+		return "", partitionExpressionEnd(tokens, after), nil
 	}
 	if after != 1 {
 		return "", 0, partitionSyntax("a column key cannot be qualified")

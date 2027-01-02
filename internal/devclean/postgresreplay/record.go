@@ -394,7 +394,7 @@ func singleFromItem(query []lexer.Token, index int) ([]string, int) {
 		next++
 	}
 	if next < len(query) && query[next].MatchOperatorValue("(") {
-		next = closingParenthesis(query, next) + 1
+		next = afterParentheses(query, next)
 	}
 	return base, next
 }
@@ -482,7 +482,7 @@ func afterIfNotExists(tokens []lexer.Token, index int) int {
 }
 
 func (g *relationGraph) applyCreate(p protection, tokens []lexer.Token) {
-	orReplace := replay.TokenSequenceAt(tokens, 1, "OR", "REPLACE")
+	orReplace := lexer.KeywordsAt(tokens, 1, "OR", "REPLACE")
 	kindIndex, life := createModifiers(tokens, postgresSpecialDDLKindIndex(tokens))
 	recursive := false
 	for index := postgresSpecialDDLKindIndex(tokens); index < kindIndex; index++ {
@@ -671,7 +671,7 @@ func viewDefinition(tokens []lexer.Token, index int) []lexer.Token {
 	for index < len(tokens) {
 		switch {
 		case tokens[index].MatchOperatorValue("("):
-			index = closingParenthesis(tokens, index) + 1
+			index = afterParentheses(tokens, index)
 		case wordAt(tokens, index) == "AS":
 			return tokens[index+1:]
 		default:
@@ -693,16 +693,16 @@ func (g *relationGraph) createRule(p protection, tokens []lexer.Token, index int
 	if !ok {
 		return
 	}
-	on := findPostgresKeyword(tokens, "ON", index+1)
+	on := replay.FindKeyword(tokens, "ON", index+1)
 	if on == replay.MutationTargetNotFound {
 		return
 	}
-	to := findPostgresKeyword(tokens, "TO", on+1)
+	to := replay.FindKeyword(tokens, "TO", on+1)
 	if to == replay.MutationTargetNotFound {
 		return
 	}
 	table, next := foldedNameAt(tokens, to+1)
-	do := findPostgresKeyword(tokens, "DO", next)
+	do := replay.FindKeyword(tokens, "DO", next)
 	if len(table) == 0 || do == replay.MutationTargetNotFound {
 		return
 	}
@@ -737,8 +737,8 @@ func (g *relationGraph) createTrigger(p protection, tokens []lexer.Token, index 
 	if !ok {
 		return
 	}
-	on := findPostgresKeyword(tokens, "ON", index+1)
-	execute := findPostgresKeyword(tokens, "EXECUTE", index+1)
+	on := replay.FindKeyword(tokens, "ON", index+1)
+	execute := replay.FindKeyword(tokens, "EXECUTE", index+1)
 	if on == replay.MutationTargetNotFound || execute == replay.MutationTargetNotFound {
 		return
 	}
@@ -852,19 +852,19 @@ func (g *relationGraph) applyAlter(p protection, tokens []lexer.Token) {
 // to this table ([tableParents]).
 func (g *relationGraph) alterRelation(p protection, node *relationNode, tokens []lexer.Token, index int) {
 	switch {
-	case replay.TokenSequenceAt(tokens, index, "RENAME", "TO"):
+	case lexer.KeywordsAt(tokens, index, "RENAME", "TO"):
 		if renamed, _ := foldedNameAt(tokens, index+2); len(renamed) == 1 {
 			g.rebind(node, relationKey{schema: node.key.schema, name: renamed[0]})
 		}
 		return
-	case replay.TokenSequenceAt(tokens, index, "SET", "SCHEMA"):
+	case lexer.KeywordsAt(tokens, index, "SET", "SCHEMA"):
 		if schema, _ := foldedNameAt(tokens, index+2); len(schema) == 1 {
 			g.rebind(node, relationKey{schema: schema[0], name: node.key.name})
 		}
 		return
 	}
 	for at := index; at < len(tokens); at++ {
-		if replay.TokenSequenceAt(tokens, at, "ATTACH", "PARTITION") {
+		if lexer.KeywordsAt(tokens, at, "ATTACH", "PARTITION") {
 			if partition, _ := foldedNameAt(tokens, at+2); len(partition) > 0 {
 				if child := g.existing(p, partition); child != nil {
 					node.children = append(node.children, relationRef{node: child})
@@ -893,7 +893,7 @@ func (g *relationGraph) renameMember(
 	table, next := foldedNameAt(tokens, index+2)
 	renamed, ok := foldedIdentifier(tokens, next+2)
 	node := g.resolve(p, table)
-	if !ok || node == nil || !replay.TokenSequenceAt(tokens, next, "RENAME", "TO") {
+	if !ok || node == nil || !lexer.KeywordsAt(tokens, next, "RENAME", "TO") {
 		return
 	}
 	byName := members(node)

@@ -67,3 +67,33 @@ func TestStable(t *testing.T) {
 		})
 	}
 }
+
+func TestCycles(t *testing.T) {
+	tests := []struct {
+		name         string
+		nodes        []string
+		dependencies map[string][]string
+		want         [][]string
+	}{
+		{name: "no nodes"},
+		{name: "a chain", nodes: []string{"a", "b"}, dependencies: map[string][]string{"a": {"b"}}},
+		{name: "a node on itself", nodes: []string{"a"}, dependencies: map[string][]string{"a": {"a"}}},
+		{
+			name:         "members in caller order, without the node that reads the cycle",
+			nodes:        []string{"c", "b", "a"},
+			dependencies: map[string][]string{"a": {"b"}, "b": {"c"}, "c": {"b"}},
+			want:         [][]string{{"c", "b"}},
+		},
+		{
+			name:         "through a node nobody names",
+			nodes:        []string{"a", "b"},
+			dependencies: map[string][]string{"a": {"x"}, "x": {"b"}, "b": {"a"}},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(toposort.Cycles(test.nodes, test.dependencies), qt.DeepEquals, test.want)
+		})
+	}
+}

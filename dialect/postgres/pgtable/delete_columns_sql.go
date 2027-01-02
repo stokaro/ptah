@@ -59,16 +59,11 @@ func deleteColumnName(token lexer.Token) (string, error) {
 	return identifier.FoldLower.Apply(token.Value), nil
 }
 func deleteColumnsTokens(text string) ([]lexer.Token, error) {
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(platform.Postgres))
-	var tokens []lexer.Token
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
-		if token.Type == lexer.TokenWhitespace || token.Type == lexer.TokenComment {
-			continue
-		}
+	tokens := lexer.Significant(text, dialectlexer.Options(platform.Postgres))
+	for _, token := range tokens {
 		if token.Type == lexer.TokenUnknown || token.Type == lexer.TokenSemicolon {
 			return nil, deleteColumnsSyntax("unexpected token " + token.Value)
 		}
-		tokens = append(tokens, token)
 	}
 	return tokens, nil
 }

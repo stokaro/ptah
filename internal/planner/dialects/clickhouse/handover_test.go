@@ -56,7 +56,7 @@ func planHeads(c *qt.C, diff *difftypes.SchemaDiff) []string {
 	sql, err := builtin.RenderSQL("clickhouse", nodes...)
 	c.Assert(err, qt.IsNil)
 	var heads []string
-	for _, statement := range sqlutil.SplitStatementsForDialect("clickhouse", sql) {
+	for _, statement := range sqlutil.SplitStatementsWithoutCommentsForDialect(sql, "clickhouse") {
 		heads = append(heads, strings.SplitN(strings.TrimSpace(statement), "\n", 2)[0])
 	}
 	return heads

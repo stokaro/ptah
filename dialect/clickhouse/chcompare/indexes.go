@@ -7,12 +7,15 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/facetindex"
+	"ptah.run/internal/ownerservice"
 )
+
+var indexOwner = ownerservice.On("ClickHouse index", platform.ClickHouse)
 
 // IndexService compares resolved skipping-index settings. Common index
 // creation, removal, and expression changes remain parent-owned. The zero
@@ -24,20 +27,15 @@ type IndexService struct{}
 // for defaults. Explicit knowledge limits produce undecided diagnostics. Errors
 // and cancellation return no partial result. Inputs remain unchanged.
 func (IndexService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: index comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := indexOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.ClickHouse {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: ClickHouse index comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{chschema.IndexKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported ClickHouse index comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	seen := make(map[objectidentity.Key]bool)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
@@ -48,10 +46,10 @@ func (IndexService) CompareFacets(ctx context.Context, request schemaext.FacetCo
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: invalid or duplicate ClickHouse index owner", schemaext.ErrInvalidValue)
 		}
 		seen[owner.Subject.Key()] = true
-		if !request.Includes(chschema.IndexKind, owner.Subject) {
+		if !indexed.Includes(chschema.IndexKind, owner.Subject) {
 			continue
 		}
-		if err := compareIndex(request, owner, &result); err != nil {
+		if err := compareIndex(indexed, owner, &result); err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
 	}
@@ -64,7 +62,7 @@ func (IndexService) CompareFacets(ctx context.Context, request schemaext.FacetCo
 // compareIndex resolves and compares settings only for an index both sides
 // hold. A new index is created from its declaration and a removed one goes
 // with its definition, so neither needs a resolved operand here.
-func compareIndex(request schemaext.FacetComparisonRequest, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
+func compareIndex(request facetindex.Comparison, owner schemaext.ParentState, result *schemaext.FacetComparisonResult) error {
 	if !owner.Desired {
 		return nil
 	}
@@ -90,7 +88,7 @@ func compareIndex(request schemaext.FacetComparisonRequest, owner schemaext.Pare
 		return nil
 	}
 	if desired == nil {
-		return adoptIndexSettings(result, owner.Subject, current)
+		return adoptIndexSettings(request, result, owner.Subject, current)
 	}
 	projected, err := desired.Observed()
 	if err != nil {
@@ -105,31 +103,20 @@ func compareIndex(request schemaext.FacetComparisonRequest, owner schemaext.Pare
 	return nil
 }
 
-func adoptIndexSettings(result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedIndex) error {
+func adoptIndexSettings(request facetindex.Comparison, result *schemaext.FacetComparisonResult, subject objectidentity.ID, current *chschema.ObservedIndex) error {
 	knowledge := result.Desired.Coverage.Lookup(chschema.IndexKind, subject)
 	if knowledge.State == schemaext.Defaulted || knowledge.State == schemaext.Absent || knowledge.State == schemaext.Complete {
 		return fmt.Errorf("%w: ClickHouse index settings require an explicit resolved declaration", schemaext.ErrInvalidValue)
 	}
-	adopted, err := values(result.Desired, subject).With(current.Desired())
-	if err != nil {
-		return err
-	}
-	for i := range result.Desired.Records {
-		if result.Desired.Records[i].Subject.Key() == subject.Key() {
-			result.Desired.Records[i].Values = adopted
-			return nil
-		}
-	}
-	result.Desired.Records = append(result.Desired.Records, schemaext.FacetRecord{Subject: subject, Values: adopted})
-	return nil
+	return request.Adopt(result, subject, current.Desired())
 }
 
-func indexValues(request schemaext.FacetComparisonRequest, subject objectidentity.ID) (*chschema.DesiredIndex, *chschema.ObservedIndex, error) {
-	desired, _, err := schemaext.FacetAs[*chschema.DesiredIndex](values(request.Desired, subject), chschema.IndexKind)
+func indexValues(request facetindex.Comparison, subject objectidentity.ID) (*chschema.DesiredIndex, *chschema.ObservedIndex, error) {
+	desired, _, err := schemaext.FacetAs[*chschema.DesiredIndex](request.DesiredValues(subject), chschema.IndexKind)
 	if err != nil {
 		return nil, nil, err
 	}
-	current, _, err := schemaext.FacetAs[*chschema.ObservedIndex](values(request.Current, subject), chschema.IndexKind)
+	current, _, err := schemaext.FacetAs[*chschema.ObservedIndex](request.CurrentValues(subject), chschema.IndexKind)
 	if err != nil {
 		return nil, nil, err
 	}

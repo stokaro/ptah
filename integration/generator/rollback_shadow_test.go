@@ -47,7 +47,7 @@ func TestVerifyRollback_HappyPathReplaysUpThenDown(t *testing.T) {
 	err := shadow.VerifyRollback(context.Background(), shadow.RollbackVerifyOptions{
 		TargetConnection:  targetConn,
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
-		FS:                os.DirFS(dir),
+		MigrationsFS:      os.DirFS(dir),
 		CurrentVersion:    2,
 		TargetVersion:     1,
 	})
@@ -80,7 +80,7 @@ func TestVerifyRollback_HappyPathReusesOneShadowDatabase(t *testing.T) {
 				"sqlite://"+filepath.Join(t.TempDir(), "target.db"),
 			),
 			ShadowDatabaseURL: shadowURL,
-			FS:                os.DirFS(dir),
+			MigrationsFS:      os.DirFS(dir),
 			CurrentVersion:    2,
 			TargetVersion:     target,
 		})
@@ -103,7 +103,7 @@ func TestVerifyRollback_FailurePathBrokenDownMigrationReported(t *testing.T) {
 	err := shadow.VerifyRollback(context.Background(), shadow.RollbackVerifyOptions{
 		TargetConnection:  targetConn,
 		ShadowDatabaseURL: "sqlite://" + filepath.Join(t.TempDir(), "shadow.db"),
-		FS:                os.DirFS(dir),
+		MigrationsFS:      os.DirFS(dir),
 		CurrentVersion:    2,
 		TargetVersion:     1,
 	})
@@ -119,13 +119,13 @@ func TestVerifyRollback_FailurePathValidatesInputs(t *testing.T) {
 
 	err := shadow.VerifyRollback(context.Background(), shadow.RollbackVerifyOptions{
 		TargetConnection: targetConn,
-		FS:               os.DirFS(t.TempDir()),
+		MigrationsFS:     os.DirFS(t.TempDir()),
 	})
 	c.Assert(err, qt.ErrorMatches, `rollback verification failed: a shadow database URL is required`)
 
 	err = shadow.VerifyRollback(context.Background(), shadow.RollbackVerifyOptions{
 		ShadowDatabaseURL: "sqlite://shadow.db",
-		FS:                os.DirFS(t.TempDir()),
+		MigrationsFS:      os.DirFS(t.TempDir()),
 	})
 	c.Assert(err, qt.ErrorMatches, `rollback verification failed: a target database connection is required`)
 
@@ -153,7 +153,7 @@ func TestVerifyRollback_FailurePathRejectsTargetAliasBeforeReset(t *testing.T) {
 	err = shadow.VerifyRollback(ctx, shadow.RollbackVerifyOptions{
 		TargetConnection:  targetConn,
 		ShadowDatabaseURL: shadowAliasURL,
-		FS:                os.DirFS(t.TempDir()),
+		MigrationsFS:      os.DirFS(t.TempDir()),
 	})
 
 	c.Check(err, qt.ErrorMatches, `rollback verification failed: shadow database must be distinct from target database`)

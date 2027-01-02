@@ -16,8 +16,8 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
 // Kind is one kind of server object: its model, and how a report and an error
@@ -50,18 +50,14 @@ func (k Kind) ValidateRef(ref objectidentity.ID) error {
 	return schemaext.ValidText(k.Label+" name", ref.Name.Source)
 }
 
+// Owner is what the shared services know of the kind's owner.
+func (k Kind) Owner() ownerservice.Owner {
+	return ownerservice.On("ClickHouse "+k.Label, platform.ClickHouse)
+}
+
 // Check refuses a canceled request and one for another target.
 func (k Kind) Check(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s %s requires a context", schemaext.ErrInvalidValue, k.Label, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if platform.NormalizeDialect(target) != platform.ClickHouse {
-		return fmt.Errorf("%w: ClickHouse %s %s on %q", ptaherr.ErrUnsupportedDialect, k.Label, stage, target)
-	}
-	return nil
+	return k.Owner().Check(ctx, target, stage)
 }
 
 // State is one name of a comparison with what each side holds under it. A

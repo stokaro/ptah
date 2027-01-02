@@ -82,7 +82,7 @@ CREATE INDEX [idx_users_status] ON [dbo].[users] ([status] ASC);`)
 // the server as one batch.
 func execSQLServerGeneratorMigration(c *qt.C, target *dbschema.DatabaseConnection, script string) {
 	c.Helper()
-	for _, statement := range sqlutil.SplitSQLStatementsForDialect(script, platform.SQLServer) {
+	for _, statement := range sqlutil.SplitStatementsWithCommentsForDialect(script, platform.SQLServer) {
 		_, err := target.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}

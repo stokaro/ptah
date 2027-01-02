@@ -52,7 +52,7 @@ func Read(dialect, element string) (Key, bool) {
 	if !respelled.Get(dialect) {
 		return Key{}, false
 	}
-	tokens := significantTokens(element, dialectlexer.Options(dialect))
+	tokens := lexer.Significant(element, dialectlexer.Options(dialect))
 	if len(tokens) < 3 || len(tokens) > 4 || !tokens[1].MatchIdentifierValue("COLLATE") {
 		return Key{}, false
 	}
@@ -93,7 +93,7 @@ func ColumnCollation(dialect, definition string) (string, bool) {
 	if !respelled.Get(dialect) {
 		return "", false
 	}
-	tokens := significantTokens(definition, dialectlexer.Options(dialect))
+	tokens := lexer.Significant(definition, dialectlexer.Options(dialect))
 	collation, declared, depth := "", false, 0
 	// The first token is the column's name, which may itself be a quoted
 	// "COLLATE".
@@ -119,21 +119,6 @@ func ColumnCollation(dialect, definition string) (string, bool) {
 		}
 	}
 	return collation, declared
-}
-
-func significantTokens(element string, options lexer.Options) []lexer.Token {
-	scanner := lexer.NewLexerWithOptions(element, options)
-	var tokens []lexer.Token
-	for {
-		token := scanner.NextToken()
-		switch token.Type {
-		case lexer.TokenEOF:
-			return tokens
-		case lexer.TokenWhitespace, lexer.TokenComment:
-		default:
-			tokens = append(tokens, token)
-		}
-	}
 }
 
 // identifierName reads the name a token spells: bare, double-quoted,

@@ -9,24 +9,11 @@ import (
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/platform/identifier"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
+	"ptah.run/internal/ownerservice"
 )
 
-// checkTarget refuses a request without a context, a canceled one, and one
-// for another target than Oracle.
-func checkTarget(ctx context.Context, target, stage string) error {
-	if ctx == nil {
-		return fmt.Errorf("%w: %s requires a context", schemaext.ErrInvalidValue, stage)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !supported(target) {
-		return fmt.Errorf("%w: Oracle user type %s on %q", ptaherr.ErrUnsupportedDialect, stage, target)
-	}
-	return nil
-}
+var serviceOwner = ownerservice.Owner{Label: "Oracle user type", Serves: supported}
 
 // CompareService compares declared and read user types without database
 // access. Its zero value is ready for concurrent use.
@@ -57,7 +44,7 @@ type CompareService struct{}
 // hold, the creations and the drops. A type it leaves alone or cannot decide
 // is counted on neither side. Inputs remain unchanged.
 func (CompareService) CompareObjects(ctx context.Context, request schemaext.ObjectComparisonRequest) (schemaext.ObjectComparisonResult, error) {
-	if err := checkTarget(ctx, request.Target, "comparison"); err != nil {
+	if err := serviceOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.ObjectComparisonResult{}, err
 	}
 	if len(request.Kinds) == 0 || slices.ContainsFunc(request.Kinds, func(kind schemaext.Kind) bool { return !slices.Contains(Kinds(), kind) }) {

@@ -7,12 +7,15 @@ import (
 
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/mysql/mysqldiff"
 	"ptah.run/dialect/mysql/mysqlschema"
+	"ptah.run/internal/facetindex"
 	"ptah.run/internal/mysqlpartition"
+	"ptah.run/internal/ownerservice"
 )
+
+var partitionOwner = ownerservice.On("MySQL partitioning", platform.MySQL, platform.MariaDB)
 
 // PartitionService compares the partitioning of MySQL and MariaDB tables.
 // Its zero value is ready for concurrent use.
@@ -31,20 +34,15 @@ type PartitionService struct{}
 // as undecided. The declarations are returned as they were. Invalid input and
 // cancellation return a zero result.
 func (PartitionService) CompareFacets(ctx context.Context, request schemaext.FacetComparisonRequest) (schemaext.FacetComparisonResult, error) {
-	if ctx == nil {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: comparison requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := partitionOwner.Check(ctx, request.Target, "comparison"); err != nil {
 		return schemaext.FacetComparisonResult{}, err
-	}
-	if request.Target != platform.MySQL && request.Target != platform.MariaDB {
-		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: MySQL partitioning comparison on %q", ptaherr.ErrUnsupportedDialect, request.Target)
 	}
 	if !slices.Equal(request.Kinds, []schemaext.Kind{mysqlschema.PartitionKind}) {
 		return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: unsupported MySQL partitioning comparison kinds", schemaext.ErrInvalidValue)
 	}
 	result := schemaext.FacetComparisonResult{Complete: true, Desired: request.Desired}
 	result.Desired.Records = slices.Clone(result.Desired.Records)
+	indexed := facetindex.New(request)
 	for _, owner := range request.Owners {
 		if err := ctx.Err(); err != nil {
 			return schemaext.FacetComparisonResult{}, err
@@ -52,7 +50,7 @@ func (PartitionService) CompareFacets(ctx context.Context, request schemaext.Fac
 		if owner.Subject.Kind != objectidentity.KindTable {
 			return schemaext.FacetComparisonResult{}, fmt.Errorf("%w: MySQL partitioning attaches to a table, not %s", schemaext.ErrInvalidValue, owner.Subject)
 		}
-		change, undecided, err := comparePartition(request, owner)
+		change, undecided, err := comparePartition(indexed, owner)
 		if err != nil {
 			return schemaext.FacetComparisonResult{}, err
 		}
@@ -70,7 +68,7 @@ func (PartitionService) CompareFacets(ctx context.Context, request schemaext.Fac
 // comparePartition returns the change one table needs, or the reason it
 // cannot be decided. Each value is validated, a table on one side only
 // included.
-func comparePartition(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*mysqldiff.Partition, string, error) {
+func comparePartition(request facetindex.Comparison, owner schemaext.ParentState) (*mysqldiff.Partition, string, error) {
 	desired, current, err := partitionsOf(request, owner)
 	if err != nil {
 		return nil, "", err
@@ -111,8 +109,8 @@ func comparePartition(request schemaext.FacetComparisonRequest, owner schemaext.
 
 // partitionsOf returns the desired and the current partitioning of one table,
 // each validated, nil where that side holds none.
-func partitionsOf(request schemaext.FacetComparisonRequest, owner schemaext.ParentState) (*mysqlschema.DesiredPartition, *mysqlschema.ObservedPartition, error) {
-	desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](facetsOf(request.Desired, owner.Subject), mysqlschema.PartitionKind)
+func partitionsOf(request facetindex.Comparison, owner schemaext.ParentState) (*mysqlschema.DesiredPartition, *mysqlschema.ObservedPartition, error) {
+	desired, _, err := schemaext.FacetAs[*mysqlschema.DesiredPartition](request.DesiredValues(owner.Subject), mysqlschema.PartitionKind)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -121,7 +119,7 @@ func partitionsOf(request schemaext.FacetComparisonRequest, owner schemaext.Pare
 			return nil, nil, err
 		}
 	}
-	current, _, err := schemaext.FacetAs[*mysqlschema.ObservedPartition](facetsOf(request.Current, owner.Subject), mysqlschema.PartitionKind)
+	current, _, err := schemaext.FacetAs[*mysqlschema.ObservedPartition](request.CurrentValues(owner.Subject), mysqlschema.PartitionKind)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -37,7 +37,7 @@ func planBothWaysExcluding(c *qt.C, desired *schemamodel.Database, current *cata
 	c.Assert(err, qt.IsNil)
 	reverse, err := builtin.RenderSQLWithCapabilities(platform.Postgres, caps, plan.Reverse.Nodes...)
 	c.Assert(err, qt.IsNil)
-	return sqlutil.SplitSQLStatements(forward), sqlutil.SplitSQLStatements(reverse)
+	return sqlutil.SplitStatementsWithComments(forward), sqlutil.SplitStatementsWithComments(reverse)
 }
 
 // TestPlanBidirectionalSchemaDiff_RebuildsAViewAnExcludedRoleOwnsBothWays

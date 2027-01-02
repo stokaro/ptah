@@ -112,7 +112,7 @@ func unreadServerNamespace(namespace string) bool {
 // writesRows reports a statement that writes the rows of the relation it
 // names: INSERT, UPDATE, DELETE, MERGE and TRUNCATE.
 func writesRows(tokens []lexer.Token) bool {
-	switch replay.NormalizedIdentifier(tokens[0]) {
+	switch replay.Keyword(tokens, 0) {
 	case "DELETE", "INSERT", "MERGE", "TRUNCATE", "UPDATE":
 		return true
 	}
@@ -179,10 +179,10 @@ func triggerArguments(tokens []lexer.Token) [][]lexer.Token {
 		return nil
 	}
 	kindIndex := postgresSpecialDDLKindIndex(tokens)
-	if !replay.TokenSequenceAt(tokens, kindIndex, "TRIGGER") && !replay.TokenSequenceAt(tokens, kindIndex, "CONSTRAINT", "TRIGGER") {
+	if !lexer.KeywordsAt(tokens, kindIndex, "TRIGGER") && !lexer.KeywordsAt(tokens, kindIndex, "CONSTRAINT", "TRIGGER") {
 		return nil
 	}
-	execute := findPostgresKeyword(tokens, "EXECUTE", kindIndex+1)
+	execute := replay.FindKeyword(tokens, "EXECUTE", kindIndex+1)
 	if execute == replay.MutationTargetNotFound {
 		return nil
 	}
@@ -330,24 +330,24 @@ func referencedFunctionReach(tokens []lexer.Token, scope replay.Scope) string {
 		return ""
 	}
 	kindIndex := postgresSpecialDDLKindIndex(tokens)
-	if replay.TokenSequenceAt(tokens, kindIndex, "DEFAULT", "CONVERSION") {
+	if lexer.KeywordsAt(tokens, kindIndex, "DEFAULT", "CONVERSION") {
 		kindIndex++
 	}
-	switch replay.NormalizedIdentifier(replay.TokenAt(tokens, kindIndex)) {
+	switch replay.Keyword(tokens, kindIndex) {
 	case "OPERATOR":
-		if replay.TokenSequenceAt(tokens, kindIndex, "OPERATOR", "CLASS") ||
-			replay.TokenSequenceAt(tokens, kindIndex, "OPERATOR", "FAMILY") {
+		if lexer.KeywordsAt(tokens, kindIndex, "OPERATOR", "CLASS") ||
+			lexer.KeywordsAt(tokens, kindIndex, "OPERATOR", "FAMILY") {
 			return operatorClassFunctionReach(tokens, kindIndex+2, scope)
 		}
 		return definitionFunctionReach(tokens, kindIndex+1, scope)
 	case "AGGREGATE", "TYPE":
 		return definitionFunctionReach(tokens, kindIndex+1, scope)
 	case "TEXT":
-		if replay.TokenSequenceAt(tokens, kindIndex, "TEXT", "SEARCH") {
+		if lexer.KeywordsAt(tokens, kindIndex, "TEXT", "SEARCH") {
 			return definitionFunctionReach(tokens, kindIndex+2, scope)
 		}
 	case "CONVERSION":
-		from := findPostgresKeyword(tokens, "FROM", kindIndex+1)
+		from := replay.FindKeyword(tokens, "FROM", kindIndex+1)
 		if from == replay.MutationTargetNotFound {
 			return ""
 		}
@@ -441,12 +441,12 @@ func clauseFunctionReach(tokens []lexer.Token, start int, scope replay.Scope) st
 // without parentheses.
 func operatorClassFunctionReach(tokens []lexer.Token, start int, scope replay.Scope) string {
 	for index := start; index+2 < len(tokens); index++ {
-		if !replay.TokenSequenceAt(tokens, index, "FUNCTION") || tokens[index+1].Type != lexer.TokenIdentifier {
+		if !lexer.KeywordsAt(tokens, index, "FUNCTION") || tokens[index+1].Type != lexer.TokenIdentifier {
 			continue
 		}
 		name := index + 2
 		if tokens[name].MatchOperatorValue("(") {
-			name = closingParenthesis(tokens, name) + 1
+			name = afterParentheses(tokens, name)
 		}
 		if operation := namedFunctionReach(tokens, name, "FUNCTION", scope); operation != "" {
 			return operation
@@ -497,7 +497,7 @@ func (p protection) parentTableNamespace(tokens []lexer.Token) string {
 	}
 	related := inheritanceParents(tokens, index)
 	for at := index; at < len(tokens); at++ {
-		if replay.TokenSequenceAt(tokens, at, "ATTACH", "PARTITION") {
+		if lexer.KeywordsAt(tokens, at, "ATTACH", "PARTITION") {
 			if partition, _ := foldedNameAt(tokens, at+2); len(partition) > 0 {
 				related = append(related, partition)
 			}

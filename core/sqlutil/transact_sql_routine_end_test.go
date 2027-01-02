@@ -145,7 +145,7 @@ func TestVerifyRoutineBodiesEnd_FailurePath(t *testing.T) {
 // where a declaration follows it, and a GO line after the declaration keeps it
 // in the body. A delimiter the script declared ends a statement whatever a
 // routine in it holds open.
-func TestSplitSQLStatementsForDialect_SQLServerRoutineEnd(t *testing.T) {
+func TestSplitStatementsWithCommentsForDialect_SQLServerRoutineEnd(t *testing.T) {
 	const block = "CREATE PROCEDURE p AS BEGIN SELECT 1; END"
 	tests := []struct {
 		name   string
@@ -197,7 +197,7 @@ func TestSplitSQLStatementsForDialect_SQLServerRoutineEnd(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			got := sqlutil.SplitSQLStatementsForDialect(test.script, platform.SQLServer)
+			got := sqlutil.SplitStatementsWithCommentsForDialect(test.script, platform.SQLServer)
 
 			c.Assert(got, qt.DeepEquals, test.want)
 		})

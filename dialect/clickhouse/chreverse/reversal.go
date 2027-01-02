@@ -8,12 +8,14 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/dialect/clickhouse/chdiff"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/clickhouse/internal/chsql"
+	"ptah.run/internal/ownerservice"
 )
+
+var tableOwner = ownerservice.On("ClickHouse", platform.ClickHouse)
 
 // Service reconstructs the storage clauses of a table from complete operands.
 // Its zero value is ready for concurrent use and never reads a database.
@@ -23,34 +25,21 @@ type Service struct{}
 // or cancellation. ForwardState is a prediction for planning, never inspection
 // evidence. Unsupported storage transitions wrap ErrUnsupportedFeature.
 func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalRequest) ([]schemaext.Reversal, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("%w: reversal requires a context", schemaext.ErrInvalidValue)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if request.Target != platform.ClickHouse {
-		return nil, fmt.Errorf("%w: ClickHouse reversal on %q", ptaherr.ErrUnsupportedDialect, request.Target)
-	}
-	result := make([]schemaext.Reversal, 0, len(request.Changes))
-	for _, record := range request.Changes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
+	return tableOwner.Reverse(ctx, request, func(record schemaext.ChangeRecord) (schemaext.Reversal, error) {
 		change, ok := record.Value.(*chdiff.Table)
 		if !ok || change == nil {
-			return nil, fmt.Errorf("%w: reversal requires a ClickHouse table change", schemaext.ErrInvalidValue)
+			return schemaext.Reversal{}, fmt.Errorf("%w: reversal requires a ClickHouse table change", schemaext.ErrInvalidValue)
 		}
 		// A change only a table created again can make reverses to one: the
 		// planner of the reverse direction creates the table again too, or
 		// refuses it in the words of the request it was not given.
 		var recreate *chsql.RecreateRequired
 		if err := chsql.ValidateStorageChange(change.Before, change.After); err != nil && !errors.As(err, &recreate) {
-			return nil, err
+			return schemaext.Reversal{}, err
 		}
 		declared, err := change.After.Observed()
 		if err != nil {
-			return nil, err
+			return schemaext.Reversal{}, err
 		}
 		after := chsql.Predicted(change.Before, declared)
 		// The table the reverse direction restores, declared as an inspection
@@ -58,17 +47,13 @@ func (Service) ReverseChanges(ctx context.Context, request schemaext.ReversalReq
 		// the engine a Replicated database takes on every supported line.
 		restored := change.Before.Desired()
 		restored.Engine.Value = chsql.DeclaredEngine(change.Before)
-		result = append(result, schemaext.Reversal{
+		return schemaext.Reversal{
 			Change:       schemaext.ChangeRecord{Subject: record.Subject, Value: &chdiff.Table{Before: after, After: restored}},
 			ForwardState: []schemaext.ProjectedValue{{Placement: schemaext.FacetPlacement, Kind: chschema.TableKind, Value: after.Clone()}},
 			Strategy:     strategy(recreate),
 			Limitations:  limitations(change.Before, after, recreate),
-		})
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return result, nil
+		}, nil
+	})
 }
 
 // strategy says how the reverse restores the storage clauses.

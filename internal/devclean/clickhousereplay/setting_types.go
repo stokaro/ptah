@@ -283,7 +283,7 @@ type settingsList struct {
 // equals sign, a comma or the list's end.
 func settingsLists(tokens []lexer.Token) []settingsList {
 	var lists []settingsList
-	if keywordAt(tokens, 0, "SET") {
+	if lexer.KeywordsAt(tokens, 0, "SET") {
 		assignments, end := settingAssignments(tokens, 1)
 		lists = append(lists, settingsList{
 			assignments: assignments,
@@ -294,17 +294,17 @@ func settingsLists(tokens []lexer.Token) []settingsList {
 	engines := engineSettingsKeywords(tokens)
 	enclosing := enclosingGroups(tokens)
 	for index := range tokens {
-		if !keywordAt(tokens, index, "SETTINGS") {
+		if !lexer.KeywordsAt(tokens, index, "SETTINGS") {
 			continue
 		}
 		start := index + 1
 		if start < len(tokens) && tokens[start].MatchOperatorValue("(") {
-			closing := closingGroup(tokens, start)
+			closing, closed := lexer.Closing(tokens, start)
 			assignments, end := settingAssignments(tokens, start+1)
 			lists = append(lists, settingsList{
 				assignments: assignments,
 				storage:     enclosing[index] != -1,
-				readable:    len(assignments) == 0 || end == closing && tokens[closing].MatchOperatorValue(")"),
+				readable:    len(assignments) == 0 || closed && end == closing,
 			})
 			continue
 		}
@@ -349,7 +349,7 @@ func engineSettingsKeywords(tokens []lexer.Token) map[int]bool {
 			if depth > 0 {
 				continue
 			}
-			if keywordAt(tokens, index, "SETTINGS") {
+			if lexer.KeywordsAt(tokens, index, "SETTINGS") {
 				if assignments, _ := settingAssignments(tokens, index+1); len(assignments) > 0 {
 					keywords[index] = true
 					break
