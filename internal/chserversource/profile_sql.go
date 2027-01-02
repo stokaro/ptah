@@ -12,27 +12,44 @@ import (
 )
 
 // ProfileSQL reads CREATE SETTINGS PROFILE. A statement that names several
-// profiles declares each of them.
+// profiles declares each of them. ALTER and DROP are read as the commands of a
+// migration, which no schema file declares an object with.
 func ProfileSQL() sqlext.Extension {
 	return sqlext.Extension{Owner: chprofile.Owner, Targets: ownTargets(), Kinds: []schemaext.Kind{chprofile.Kind},
 		Patterns: []sqlext.Pattern{
 			{Name: "create-settings-profile", Site: sqlext.Statement, Words: []string{"CREATE", "SETTINGS", "PROFILE"}, Targeted: true},
 			{Name: "create-profile", Site: sqlext.Statement, Words: []string{"CREATE", "PROFILE"}, Targeted: true},
+			{Name: alterProfile, Site: sqlext.Statement, Words: []string{"ALTER", "SETTINGS", "PROFILE"}, Targeted: true},
+			{Name: dropProfile, Site: sqlext.Statement, Words: []string{"DROP", "SETTINGS", "PROFILE"}, Targeted: true},
 		},
 		Parser:   profileStatements{},
 		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return ProfileCoverage() },
 	}
 }
 
+const (
+	alterProfile = "alter-settings-profile"
+	dropProfile  = "drop-settings-profile"
+)
+
 type profileStatements struct{}
 
-// ParseSQL reads each claim as the declaration of its profiles.
+// ParseSQL reads each claim as the declaration of its profiles, or as the
+// command of a migration.
 func (profileStatements) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.Result, error) {
 	if err := requireContext(ctx, "settings profile SQL"); err != nil {
 		return sqlext.Result{}, err
 	}
 	result := sqlext.Result{Values: make([]sqlext.Value, 0, len(request.Claims))}
 	for _, claim := range request.Claims {
+		if claim.Pattern == alterProfile || claim.Pattern == dropProfile {
+			command, err := readProfileCommand(claim.Text)
+			if err != nil {
+				return sqlext.Result{}, ptaherr.At(claim.Offset, fmt.Errorf("%w: %w", schemaext.ErrInvalidValue, err))
+			}
+			result.Values = append(result.Values, sqlext.Value{Statement: command, UnmodeledReason: migrationOnly("SETTINGS PROFILE")})
+			continue
+		}
 		read, err := readProfiles(claim.Text)
 		if err != nil {
 			return sqlext.Result{}, ptaherr.At(claim.Offset, fmt.Errorf("%w: %w", schemaext.ErrInvalidValue, err))

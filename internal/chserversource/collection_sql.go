@@ -20,26 +20,43 @@ const collectionLabel = "named collection"
 
 // CollectionSQL reads CREATE NAMED COLLECTION. A value is a literal, or a
 // reference to an environment variable, `$PTAH_SECRET_NAME`, which keeps the
-// value out of the file.
+// value out of the file. ALTER and DROP are read as the commands of a migration,
+// which no schema file declares an object with.
 func CollectionSQL() sqlext.Extension {
 	return sqlext.Extension{Owner: chcollection.Owner, Targets: ownTargets(), Kinds: []schemaext.Kind{chcollection.Kind},
 		Patterns: []sqlext.Pattern{
 			{Name: "create-named-collection", Site: sqlext.Statement, Words: []string{"CREATE", "NAMED", "COLLECTION"}, Targeted: true},
+			{Name: alterCollection, Site: sqlext.Statement, Words: []string{"ALTER", "NAMED", "COLLECTION"}, Targeted: true},
+			{Name: dropCollection, Site: sqlext.Statement, Words: []string{"DROP", "NAMED", "COLLECTION"}, Targeted: true},
 		},
 		Parser:   collectionStatements{},
 		Coverage: func(sqlext.CoverageRequest) (schemaext.Coverage, error) { return CollectionCoverage() },
 	}
 }
 
+const (
+	alterCollection = "alter-named-collection"
+	dropCollection  = "drop-named-collection"
+)
+
 type collectionStatements struct{}
 
-// ParseSQL reads each claim as the declaration of one collection.
+// ParseSQL reads each claim as the declaration of one collection, or as the
+// command of a migration.
 func (collectionStatements) ParseSQL(ctx context.Context, request sqlext.Request) (sqlext.Result, error) {
 	if err := requireContext(ctx, "named collection SQL"); err != nil {
 		return sqlext.Result{}, err
 	}
 	result := sqlext.Result{Values: make([]sqlext.Value, 0, len(request.Claims))}
 	for _, claim := range request.Claims {
+		if claim.Pattern == alterCollection || claim.Pattern == dropCollection {
+			command, err := readCollectionCommand(claim.Text)
+			if err != nil {
+				return sqlext.Result{}, ptaherr.At(claim.Offset, fmt.Errorf("%w: %w", schemaext.ErrInvalidValue, err))
+			}
+			result.Values = append(result.Values, sqlext.Value{Statement: command, UnmodeledReason: migrationOnly("NAMED COLLECTION")})
+			continue
+		}
 		name, items, err := readCollection(claim.Text)
 		if err != nil {
 			return sqlext.Result{}, ptaherr.At(claim.Offset, fmt.Errorf("%w: %w", schemaext.ErrInvalidValue, err))
@@ -93,6 +110,69 @@ func readCollection(text string) (string, []chcollection.Item, error) {
 		return "", nil, err
 	}
 	return name, items, r.End()
+}
+
+// migrationOnly says why a schema file declares nothing with an ALTER or a DROP.
+func migrationOnly(statement string) string {
+	return "ALTER and DROP " + statement + " are migration operations; a schema file states the object with one CREATE"
+}
+
+// readCollectionCommand reads one statement of these forms, measured on 24.10
+// and 26.12:
+//
+//	ALTER NAMED COLLECTION [IF EXISTS] name [SET key = literal [[NOT] OVERRIDABLE], ...] [DELETE key, ...]
+//	DROP NAMED COLLECTION [IF EXISTS] name
+//
+// No error holds a literal of the statement.
+func readCollectionCommand(text string) (*chcollection.Command, error) {
+	r := chddl.ReadSecret(collectionLabel, text)
+	if err := r.Invalid(); err != nil {
+		return nil, err
+	}
+	alter := r.Keyword("ALTER")
+	if !alter && !r.Keyword("DROP") || !r.Keywords("NAMED", "COLLECTION") {
+		return nil, r.Fail("expected ALTER or DROP NAMED COLLECTION")
+	}
+	name, err := existingName(r, r.Name)
+	if err != nil {
+		return nil, err
+	}
+	command := &chcollection.Command{Name: name}
+	if !alter {
+		return command, r.End()
+	}
+	if r.Keyword("SET") {
+		items, err := readItems(r)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			command.Set = append(command.Set, item.Key)
+		}
+	}
+	if r.Keyword("DELETE") {
+		if command.Delete, err = chddl.Names(r, r.Name); err != nil {
+			return nil, err
+		}
+	}
+	if len(command.Set)+len(command.Delete) == 0 {
+		return nil, r.Fail("expected SET or DELETE after the name")
+	}
+	return command, r.End()
+}
+
+// existingName reads the name of the object an ALTER or a DROP names, which
+// IF EXISTS may guard.
+func existingName(r *chddl.Reader, read func() (string, error)) (string, error) {
+	r.Keywords("IF", "EXISTS")
+	name, err := read()
+	if err != nil {
+		return "", err
+	}
+	if r.PeekKeyword("ON") {
+		return "", fmt.Errorf("%w: ON CLUSTER is not supported; Ptah manages the objects of the server it connects to", ptaherr.ErrUnsupportedFeature)
+	}
+	return name, nil
 }
 
 // parseItems reads the list after AS as a text of its own, which a Go

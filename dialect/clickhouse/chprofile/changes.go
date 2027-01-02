@@ -304,8 +304,9 @@ func shapeOf(shape schemaext.ObjectShape) func(json.RawMessage) error {
 }
 
 // Codecs returns the version-one desired and observed profile codecs, the
-// change codec and the operation codec. A decoder accepts only what the encoder
-// writes. Every refusal is a [schemaext.InvalidModelError].
+// change codec, the operation codec and the command codec. A decoder accepts
+// only what the encoder writes. Every refusal is a
+// [schemaext.InvalidModelError].
 func Codecs() []schemaext.Codec {
 	definition := json.RawMessage(`{"$id":"ptah.run/chprofile/v1","definition":{` + definitionWire +
 		`},"desired":{"struct_name":"the Go struct that declared it"},"observed":{"inherit_last":"true where an inherited profile wins over a setting"}}`)
@@ -320,7 +321,7 @@ func Codecs() []schemaext.Codec {
 		Canonical: func(v *Observed) *Observed { return &Observed{Definition: v.canonical(), InheritLast: v.InheritLast} },
 	}.Codec()
 	change := changeCodec(desired, observed)
-	return []schemaext.Codec{desired, observed, change, operationCodec(change)}
+	return []schemaext.Codec{desired, observed, change, operationCodec(change), commandCodec()}
 }
 
 // Coverage records what one source knows about settings profiles: knowledge for

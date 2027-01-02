@@ -139,6 +139,16 @@ func clickhouseNamedCollectionFixture() extensionFixture {
 	}}, wantSQL: "ALTER NAMED COLLECTION source SET password = $PTAH_SECRET_COLLECTION_SOURCE_PASSWORD NOT OVERRIDABLE DELETE port;\n"}
 }
 
+// authoredCommandFixtures are the statements of a migration file that Ptah reads
+// and never plans, so nothing renders them.
+func authoredCommandFixtures() []extensionFixture {
+	return []extensionFixture{
+		{payload: &chprofile.Command{Name: "analyst", Drop: true}},
+		{payload: &chcollection.Command{Name: "source", Set: []string{"host"}, Delete: []string{"port"}}},
+		{payload: &pgaggregate.DropCommand{Schema: "app", Name: "sumsq", Arguments: "float8"}},
+	}
+}
+
 func hypertableFixture() extensionFixture {
 	return extensionFixture{payload: &tsast.CreateHypertable{Table: "items", Hypertable: tsschema.DesiredHypertable{Column: "ts", ChunkInterval: "1 day"}},
 		wantSQL: "SELECT create_hypertable('\"items\"', by_range('ts', INTERVAL '1 day'), create_default_indexes => FALSE);\n"}
@@ -182,12 +192,12 @@ func partitionMoveFixture() extensionFixture {
 }
 
 func allExtensionFixtures() []extensionFixture {
-	return []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), mysqlSecondaryEngineFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), clickhouseSettingsProfileFixture(), clickhouseNamedCollectionFixture(), cockroachDBRowTTLFixture(),
+	return append(authoredCommandFixtures(), []extensionFixture{exclusionFixture(), {payload: &pgtable.ReplaceDeleteColumns{Name: "fk_parent", Columns: []string{"parent_id"}, ForeignTable: "parents", ForeignColumns: []string{"id"}, OnDelete: "SET NULL", DeleteColumns: []string{"parent_id"}}}, {payload: &pgtable.AlterPersistence{Change: pgtable.PersistenceChange{After: &pgtable.DesiredPersistence{Unlogged: true}}}}, partitionMoveFixture(), mysqlReplaceIndexFixture(), mysqlAddPartitionFixture(), mysqlSecondaryEngineFixture(), clickhouseTTLFixture(), clickhouseIndexFixture(), clickhouseDropIndexFixture(), clickhouseRefreshFixture(), clickhouseViewSecurityFixture(), clickhouseViewSecurityProbeFixture(), clickhouseColumnStorageFixture(), clickhouseRowPolicyFixture(), clickhouseRowPolicyCommandFixture(), clickhouseWorkloadEntityFixture(), clickhouseSettingsProfileFixture(), clickhouseNamedCollectionFixture(), cockroachDBRowTTLFixture(),
 		hypertableFixture(), continuousAggregateFixture(), policyFixture(), policyCommentFixture(), tableStateFixture(), securityPolicyFixture(), extendedPropertyFixture(), synonymFixture(),
 		defaultPrivilegeFixture(), pgExtensionFixture(), pgExtensionCommentFixture(), pgAggregateFixture(), pgPublicationFixture(), pgTypeCreateDomainFixture(), pgTypeAlterDomainFixture(), pgTypeCreateCompositeFixture(),
 		pgTypeAlterCompositeFixture(), pgTypeCreateRangeFixture(), pgTypeDropFixture(), pgTypeCommentFixture(),
 		oraTypeCreateDomainFixture(), oraTypeReplaceObjectTypeFixture(), oraTypeDropFixture(), roleSettingsFixture(),
-	}
+	}...)
 }
 
 // roleSettingsFixture sets one setting of a quoted role and resets another,

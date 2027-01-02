@@ -365,6 +365,7 @@ func Codecs() []schemaext.Codec {
 		}.Codec(),
 		changeCodec(),
 		operationCodec(),
+		dropCommandCodec(),
 	}
 }
 
