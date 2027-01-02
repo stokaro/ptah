@@ -149,6 +149,20 @@ func TestRenderer_CreateSequenceReportsOwnedBy(t *testing.T) {
 	c.Assert(sql, qt.Contains, "CREATE SEQUENCE [s];")
 }
 
+// A sequence that says it has no owner, or whose change takes the owner away,
+// loses nothing here: no sequence of SQL Server has one.
+func TestRenderer_SequenceWithoutAnOwnerReportsNothing(t *testing.T) {
+	c := qt.New(t)
+
+	created, err := New().Render(ast.NewCreateSequence("s").SetOwnedBy("NONE"))
+	c.Assert(err, qt.IsNil)
+	altered, err := New().Render(ast.NewAlterSequence("s").SetOwnedBy("NONE"))
+	c.Assert(err, qt.IsNil)
+
+	c.Assert(created, qt.Equals, "CREATE SEQUENCE [s];\n")
+	c.Assert(altered, qt.Equals, "")
+}
+
 // TestRenderer_AlterSequenceSpellsRestartWith pins the third refusal:
 // `ALTER SEQUENCE ... START WITH` is `Argument 'START WITH' cannot be used in
 // an ALTER SEQUENCE statement`. T-SQL spells it RESTART WITH, which also resets

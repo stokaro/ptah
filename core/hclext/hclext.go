@@ -152,7 +152,9 @@ const (
 	// variable, where `app.users` names the schema too. A reference to a
 	// `table` the document declares carries that table's schema; one that
 	// several declared tables match is refused, naming their schemas, and
-	// one that none matches is kept as written. The attribute is required: a
+	// one that none matches is kept as written. A reference to a `function`
+	// carries the schema of the one function the document declares under its
+	// name, and is kept as written otherwise. The attribute is required: a
 	// block that leaves it out, or writes a reference to another type, is
 	// refused as `<type> "<name>" requires <attribute>`. An
 	// [Attribute.Optional] reference a block leaves out has no entry.
@@ -277,13 +279,17 @@ type Block struct {
 }
 
 // Child is the shape of a block nested in an owner's block. It takes one
-// name label unless Unlabeled is true. References in children name local
+// name label unless Unlabeled or OptionalLabel is true. References in children name local
 // columns; other reference kinds are refused. Every unlisted attribute and
 // every block nested in a child is an unknown name.
 type Child struct {
 	// Unlabeled selects a block with no labels. Repeated unlabeled children
 	// keep their document order; named children must have distinct names.
 	Unlabeled bool
+	// OptionalLabel takes one name label or none, as a routine's `arg` does for
+	// an argument without a name. A child without a label has an empty name and
+	// may repeat. It is false where Unlabeled is true.
+	OptionalLabel bool
 	// Type is the child's type, such as "field".
 	Type string
 	// Attributes are the attributes it takes, in the order the frontend
@@ -703,7 +709,7 @@ func cloneChildren(children []Child) []Child {
 	}
 	cloned := make([]Child, len(children))
 	for i, child := range children {
-		cloned[i] = Child{Type: child.Type, Unlabeled: child.Unlabeled, Attributes: slices.Clone(child.Attributes)}
+		cloned[i] = Child{Type: child.Type, Unlabeled: child.Unlabeled, OptionalLabel: child.OptionalLabel, Attributes: slices.Clone(child.Attributes)}
 	}
 	return cloned
 }

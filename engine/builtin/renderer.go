@@ -60,9 +60,7 @@ import (
 	"ptah.run/dialect/mysql/mysqlschema"
 	"ptah.run/dialect/postgres/pgtable"
 	"ptah.run/engine/builtin/internal/dialects/clickhouse"
-	"ptah.run/engine/builtin/internal/dialects/mariadb"
 	"ptah.run/engine/builtin/internal/dialects/mssql"
-	"ptah.run/engine/builtin/internal/dialects/mysql"
 	"ptah.run/engine/builtin/internal/dialects/mysqllike"
 	"ptah.run/engine/builtin/internal/dialects/oracle"
 	"ptah.run/engine/builtin/internal/dialects/postgres"
@@ -149,10 +147,8 @@ func NewRendererWithCapabilities(dialect string, caps capability.Capabilities) (
 			return nil, err
 		}
 		raw = postgres.NewWithCapabilities(caps, normalizedDialect).WithOwners(owners)
-	case platform.MySQL:
-		raw = mysql.NewWithCapabilities(caps)
-	case platform.MariaDB:
-		raw = mariadb.NewWithCapabilities(caps)
+	case platform.MySQL, platform.MariaDB:
+		raw = mysqllike.NewWithCapabilities(normalizedDialect, caps)
 	case platform.ClickHouse:
 		raw = clickhouse.NewWithCapabilities(caps)
 	case platform.SQLite:
@@ -1852,6 +1848,9 @@ func validateDeclaredKeysAndConstraints(
 	if err := validateDeclaredConstraintTypes(database); err != nil {
 		return err
 	}
+	if err := validateDeclaredAssumptions(dialect, database); err != nil {
+		return err
+	}
 	if err := validateDeclaredConstraintIncludes(dialect, database); err != nil {
 		return err
 	}
@@ -1892,6 +1891,31 @@ func validateDeclaredConstraintTypes(database *schemamodel.Database) error {
 		}
 	}
 	return nil
+}
+
+// validateDeclaredAssumptions refuses an ASSUME constraint on a target whose
+// tables have none. Such a target compares no ASSUME constraints, so without
+// the refusal a declared one is left out of a plan that says nothing of it.
+func validateDeclaredAssumptions(dialect string, database *schemamodel.Database) error {
+	for _, table := range database.Tables {
+		for _, assumption := range table.Assumptions {
+			if err := refuseAssumption(dialect, assumption.Name, fmt.Sprintf("on table %q", table.QualifiedName())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// refuseAssumption refuses the ASSUME constraint name, which stands where owner
+// says, on a dialect whose descriptor has no such constraint.
+func refuseAssumption(dialect, name, owner string) error {
+	described, _ := platform.Lookup(dialect)
+	if described.Grammar.Constraints.Assume {
+		return nil
+	}
+	return fmt.Errorf("%w: %s: constraint %q %s is an ASSUME constraint, which only ClickHouse has; declare a CHECK, which every row is checked against",
+		ptaherr.ErrUnsupportedFeature, platform.NormalizeDialect(dialect), name, owner)
 }
 
 // validateDeclaredRoleNames refuses a role whose name or attributes the

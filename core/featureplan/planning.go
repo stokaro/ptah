@@ -223,8 +223,8 @@ const (
 	// accepts it places the operation after its creations and changes of those
 	// families and before its removals, in one window that creations and drops
 	// share, and the owner orders its own steps there. The migration planners
-	// of the PostgreSQL family, of SQL Server and of the MySQL family, which
-	// also plans Oracle, accept it, and so does the host of an executable
+	// of the PostgreSQL family, of SQL Server, of ClickHouse and of the MySQL
+	// family, which also plans Oracle, accept it, and so does the host of an executable
 	// provider, in its migration plans and in its whole-schema render, where a
 	// native object's owner orders the steps of a replacement in this phase.
 	// Every other host refuses it, the whole-schema render of a built-in
@@ -236,10 +236,11 @@ const (
 	// operator classes. A host that accepts it places a creation or a change
 	// after it creates schemas and before it creates or changes any other
 	// object, and a drop after it removes every other object. The migration
-	// planners of the PostgreSQL family and of SQL Server accept it, and a
-	// whole-schema render runs such a step after its schema statements and
+	// planners of the PostgreSQL family, of SQL Server and of ClickHouse accept
+	// it, and a whole-schema render runs such a step after its schema statements and
 	// before the rest; every other host refuses it. A SQL Server filegroup or
-	// partition scheme takes it, since a table may be stored on one.
+	// partition scheme takes it, since a table may be stored on one, and so does a
+	// ClickHouse named collection, which the engine of a table may name.
 	PhasePrerequisite Phase = "prerequisite"
 	// PhaseType is for an operation on a data type that columns, routine
 	// signatures and other types may name, and that may itself name an enum,

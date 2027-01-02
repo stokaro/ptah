@@ -14,7 +14,15 @@
 // a kind, the engine declares it and every read records it as not described
 // (contract 25.41), with the reason FIXTURE_NOT_DESCRIBED_REASON names, or
 // unsupported, and the provenance FIXTURE_NOT_DESCRIBED_PROVENANCE names, or
-// derived-from-target.
+// derived-from-target. Where FIXTURE_PRIMARY_KEYS is planned or observed, its
+// read reports the primary key of each table in key order, composite ones
+// included (contract 25.9), and with planned its planning service changes one
+// (contract 25.26). With FIXTURE_INDEX_STORAGE=true it keeps the storage
+// parameters of an index, which SQLite has none of, as a comment of the
+// statement that builds it (contract 26.3). With FIXTURE_TRANSPORT=references
+// or shared the definition of its retention model is a mebibyte long, and it
+// lists one of the features that keep a request of many tables small, with the
+// larger message bound (contracts 25.26 and 25.27); see transport.go.
 // It reads the constraints back from the SQLite tables it writes, in
 // the table text it writes itself, and changes a constraint or an index by
 // rebuilding its table, since SQLite adds no constraint to a table in place.
@@ -106,6 +114,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "unknown fixture table grants mode")
 		os.Exit(1)
 	}
+	keys := primaryKeysMode()
 	enumForm := os.Getenv("FIXTURE_ENUM_COLUMNS")
 	enums, known := enumForms[enumForm]
 	if !known {
@@ -162,6 +171,7 @@ func main() {
 		engine.Features = append(engine.Features, added...)
 		engine.CommonObjects = &protocol.CommonObjectSupport{Kinds: []protocol.CommonObjectSupport_Kind{protocol.CommonObjectSupport_GRANT}}
 	}
+	describeTableFacts(description, keys)
 	var blockers map[string][]*protocol.RemovalBlocker
 	if listed := os.Getenv("FIXTURE_REMOVAL_BLOCKERS"); listed != "" {
 		// The read reports the blockers the variable names, and the planning
@@ -186,7 +196,7 @@ func main() {
 		engine.Features = append(engine.Features, provider.NotDescribedFeature)
 		engine.NotDescribedKinds = []string{notDescribed}
 	}
-	owner := &owner{Provider: &backend.Provider{}, description: description, text: mode == "text" || mode == "migrations", transactional: mode == "migrations", ownsTables: ownership == "service",
+	owner := &owner{Provider: &backend.Provider{}, description: description, text: mode == "text" || mode == "migrations", transactional: mode == "migrations", ownsTables: ownership == "service", keys: keys == "planned",
 		otherSchemas: mode == "schemas", grants: grants != "", blockers: blockers, notDescribed: notDescribed, notDescribedReason: notDescribedReason, notDescribedProvenance: notDescribedProvenance,
 		operation: &protocol.Envelope{ProviderId: description.GetProviderId(), Kind: statementsKind, SchemaVersion: 1, Encoding: "json", DefinitionSha256: hex.EncodeToString(digest[:])}}
 	server := runtime.Server{Description: description, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner, SQLAnalyzer: owner,
@@ -202,6 +212,40 @@ func main() {
 	if err := runtime.Serve(server); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+// primaryKeysMode is FIXTURE_PRIMARY_KEYS: empty, observed or planned.
+func primaryKeysMode() string {
+	keys := os.Getenv("FIXTURE_PRIMARY_KEYS")
+	if keys != "" && keys != "observed" && keys != "planned" {
+		fmt.Fprintln(os.Stderr, "unknown fixture primary keys mode")
+		os.Exit(1)
+	}
+	return keys
+}
+
+// describeTableFacts declares what the program reads and plans of a table
+// beside its constraints: its primary key under keys, the storage parameters
+// of its indexes, and the wide transport.
+func describeTableFacts(description *protocol.Description, keys string) {
+	engine := description.Engines[0]
+	add := func(feature string) {
+		description.Features, engine.Features = append(description.Features, feature), append(engine.Features, feature)
+	}
+	if keys != "" {
+		description.SemanticIdentity += "-keys-" + keys
+		add(provider.ObservedPrimaryKeysFeature)
+	}
+	if keys == "planned" {
+		add(provider.PrimaryKeyChangesFeature)
+	}
+	if indexStorage() {
+		description.SemanticIdentity += "-index-storage"
+		add(provider.IndexStorageParametersFeature)
+	}
+	if feature, wide := transportModes[os.Getenv("FIXTURE_TRANSPORT")]; wide {
+		widenTransport(description, feature)
 	}
 }
 
@@ -222,6 +266,8 @@ type owner struct {
 	// ownsTables answers a receipt of kind provider.TableReceiptKind for each
 	// table, as a planning service that owns the tables does.
 	ownsTables bool
+	// keys plans the change of a primary key, by rebuilding the table.
+	keys bool
 	// otherSchemas reads a schema other than main as one that holds nothing,
 	// where the fixture otherwise refuses the read.
 	otherSchemas bool

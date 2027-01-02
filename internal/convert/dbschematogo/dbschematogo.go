@@ -202,6 +202,7 @@ func convertSchemas(database *schemamodel.Database, schemas []catalog.Schema) {
 			Name:    schema.Name,
 			Comment: schema.Comment,
 			Charset: schema.Charset,
+			Engine:  schema.Engine,
 			Collate: schema.Collate,
 		})
 	}
@@ -319,6 +320,9 @@ func convertTablesAndFields(
 		table.Mode = dbTable.Mode
 		for _, projection := range dbTable.Projections {
 			table.Projections = append(table.Projections, schemaext.TableProjection(projection))
+		}
+		for _, assumption := range dbTable.Assumptions {
+			table.Assumptions = append(table.Assumptions, schemaext.TableAssumption(assumption))
 		}
 		database.Tables = append(database.Tables, table)
 

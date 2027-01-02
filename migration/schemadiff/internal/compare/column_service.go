@@ -175,7 +175,7 @@ func commonColumnTypeChange(desired schemamodel.Field, current catalog.Column, c
 		if currentDomain && domainIdentitiesMatch(held, declared) {
 			return "", true
 		}
-		return fmt.Sprintf("%s -> %s", currentType, strings.TrimSpace(desired.Type)), true
+		return difftypes.ChangeText(currentType, strings.TrimSpace(desired.Type)), true
 	}
 	return "", false
 }

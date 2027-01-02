@@ -12,8 +12,23 @@ import (
 )
 
 // reportCountsEnabled reports whether the program declares and counts the
-// retention metrics (FIXTURE_REPORT_COUNTS=1).
-func reportCountsEnabled() bool { return os.Getenv("FIXTURE_REPORT_COUNTS") == "1" }
+// retention metrics (FIXTURE_REPORT_COUNTS=1 or omissions).
+func reportCountsEnabled() bool {
+	return os.Getenv("FIXTURE_REPORT_COUNTS") == "1" || omissionCountsEnabled()
+}
+
+// omissionCountsEnabled reports whether the reports name what an omitted
+// retention counts (FIXTURE_REPORT_COUNTS=omissions).
+func omissionCountsEnabled() bool { return os.Getenv("FIXTURE_REPORT_COUNTS") == "omissions" }
+
+// retentionReport is the report of the retention model in a representation.
+func retentionReport(representation protocol.ValueInput_Representation) *protocol.ModelReport {
+	report := &protocol.ModelReport{Kind: retentionKind, Representation: representation, Metrics: retentionMetrics()}
+	if omissionCountsEnabled() {
+		report.OmissionLabel, report.OmissionCountMetric = "seconds of retention", "fixture_retention_seconds"
+	}
+	return report
+}
 
 // retentionMetrics are the count metrics the engine reports for the retention
 // models: each value is one retained object, and contributes the seconds it

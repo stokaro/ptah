@@ -1060,7 +1060,7 @@ func TestReverseSchemaDiff_ARolledBackDropOrderComesFromThePriorGraph(t *testing
 	}
 	forward := &difftypes.SchemaDiff{
 		TablesRemoved:             difftypes.TableRemovals{{Name: "prior_child"}, {Name: "prior_parent"}},
-		DeclaredTableDependencies: deporder.GeneratedTableDependencies(schema),
+		DeclaredTableDependencies: deporder.TableGraph(schema).Dependencies,
 	}
 
 	reversed := reverseForTest(t,

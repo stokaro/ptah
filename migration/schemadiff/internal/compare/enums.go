@@ -13,23 +13,11 @@ import (
 	"ptah.run/internal/tableref"
 )
 
-// Enums compares enum types under the connection's default schema.
-//
-// It delegates to [EnumsWithSemantics] with zero semantics, which is the
-// no-default-schema rule: a blank schema stays blank and only matches a blank
-// one. Callers that have a live connection have a default schema and should
-// pass it.
-//
-// It records new and dropped types in EnumsAdded and EnumsRemoved, and a type
-// whose values were added, removed or reordered in EnumsModified, each list
-// sorted. It reads enum types only: on an engine that keeps an enum in the
-// column type, the declared enums are lowered into the columns before this
-// runs.
-func Enums(desired *schemamodel.Database, current *catalog.Database, diff *difftypes.SchemaDiff) {
-	EnumsWithSemantics(desired, current, diff, identifier.Semantics{})
-}
-
-// EnumsWithSemantics compares enum types by (schema, name) identity.
+// EnumsWithSemantics compares enum types by (schema, name) identity. It records
+// new and dropped types in EnumsAdded and EnumsRemoved, and a type whose values
+// were added, removed or reordered in EnumsModified, each list sorted. It reads
+// enum types only: on an engine that keeps an enum in the column type, the
+// declared enums are lowered into the columns before this runs.
 //
 // An enum is a TYPE, and a type's identity is its schema and its name together:
 // public.mood and extra.mood hold different values, so keying on the bare name
@@ -161,7 +149,8 @@ func enumParts(schema, name string) (enumSchema, enumName string) {
 	return "", name
 }
 
-// EnumValues compares the values of an enum both sides hold.
+// enumValues compares the values of an enum both sides hold, and returns the
+// number of values both hold beside the change.
 //
 // The order counts: PostgreSQL compares an enum by it, so `s >= 'error'` reads
 // other rows once a value stands elsewhere. The added values are listed in the
@@ -173,12 +162,6 @@ func enumParts(schema, name string) (enumSchema, enumName string) {
 //
 //	declared: high, medium, low             held: low, medium, high
 //	  nothing added or removed, reordered
-func EnumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) difftypes.EnumDiff {
-	enumDiff, _ := enumValues(genEnum, dbEnum)
-	return enumDiff
-}
-
-// enumValues is [EnumValues] with the number of values both enums hold.
 func enumValues(genEnum schemamodel.Enum, dbEnum catalog.Enum) (difftypes.EnumDiff, int) {
 	// The qualified name, so the planner can name the type it has to alter.
 	// It is the bare name for every enum that names no schema, which is every

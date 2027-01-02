@@ -4,7 +4,8 @@
 // FIXTURE_REPEATABLE_ENGINE=off keeps the feature on the provider and leaves it
 // off the engine, which the host refuses as it refuses a provider without it.
 // FIXTURE_REPEATABLE_RESERVATION=off leaves the reservation out, so a read
-// reports the record as a table.
+// reports the record as a table. FIXTURE_REPEATABLE_REFUSED=on refuses to
+// prepare the record and says why, under errors.reasons.
 package main
 
 import (
@@ -33,6 +34,10 @@ func main() {
 			description.Features = append(description.Features, provider.ReservedRepeatableRecordFeature)
 			description.Engines[0].Features = append(description.Engines[0].Features, provider.ReservedRepeatableRecordFeature)
 		}
+	}
+	if os.Getenv("FIXTURE_REPEATABLE_REFUSED") == "on" {
+		owner.Refusal = "another owner holds the record"
+		description.Features = append(description.Features, provider.ErrorReasonsFeature)
 	}
 	if err := runtime.Serve(runtime.Server{
 		Description: description, Sessions: owner, Inspector: owner, Renderer: owner, Executor: owner, Transactions: owner, History: owner,

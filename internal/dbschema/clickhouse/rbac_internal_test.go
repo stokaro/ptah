@@ -350,6 +350,17 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 			result.Rows = append(result.Rows, []driver.Value{row.role, row.member, uint8OfBool[row.admin]})
 		}
 		return result, nil
+	// The server objects beside the databases answer as an account with every
+	// privilege sees them on a server that holds none; these tests are not about
+	// them.
+	case strings.Contains(query, "FROM system.settings_profiles"), strings.Contains(query, "FROM system.settings_profile_elements"):
+		return dbtest.QueryResult{Columns: []string{"name"}}, nil
+	case strings.Contains(query, "table = 'named_collections'"):
+		return dbtest.QueryResult{Columns: []string{"name"}}, nil
+	case strings.HasPrefix(query, "CHECK GRANT"):
+		return dbtest.QueryResult{Columns: []string{"result"}, Rows: [][]driver.Value{{uint8(1)}}}, nil
+	case strings.Contains(query, "FROM system.named_collections"):
+		return dbtest.QueryResult{Columns: []string{"name", "source", "create_query", "keys", "digests"}}, nil
 	case strings.Contains(query, "FROM system.grants"):
 		return answerGrants(query, args, server.grants)
 	// The reader describes row policies now that ClickHouse carries
@@ -376,6 +387,8 @@ func answerClickHouse(query string, args []driver.NamedValue, server rbacServer)
 		return dbtest.QueryResult{Columns: []string{"table", "name", "expr", "type_full", "granularity"}}, nil
 	case strings.Contains(query, "FROM system.tables"), strings.Contains(query, "FROM system.columns"):
 		return dbtest.QueryResult{}, nil
+	case strings.Contains(query, "FROM system.databases"):
+		return dbtest.QueryResult{Columns: []string{"engine_full", "comment"}, Rows: [][]driver.Value{{"Atomic", ""}}}, nil
 	default:
 		return dbtest.QueryResult{}, fmt.Errorf("unexpected statement: %s", query)
 	}

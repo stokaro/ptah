@@ -323,6 +323,15 @@ func clonedCollectionRows() []clonedCollectionRow {
 			},
 		},
 		{
+			// Not filtered: a caller a selection leaves out still makes the
+			// server refuse the drop of a function the plan covers.
+			field: "RoutineUses", present: "sumsq", absent: "nosuch_aggregate",
+			seed: func(s *catalog.Database) {
+				s.RoutineUses = append(s.RoutineUses, catalog.RoutineUse{Schema: "public", Name: "add_square", Arguments: "double precision, double precision",
+					By: objectidentity.NewBuilder(identifier.ForDialect("postgres")).Function("sumsq", "double precision"), Label: "aggregate sumsq(double precision)"})
+			},
+		},
+		{
 			// Not filtered, for the reason RemovalBlockers is not: a plan that
 			// changes a column of a kept table must still see what reads it.
 			field: "ColumnDependents", present: "users_email_stats", absent: "nosuch_stats",

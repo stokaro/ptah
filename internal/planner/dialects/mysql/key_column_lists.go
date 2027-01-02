@@ -15,6 +15,7 @@ import (
 	"ptah.run/internal/constraintscope"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/objectlookup"
+	"ptah.run/internal/planner/columnchange"
 )
 
 // holdsOneKeyPerColumnList reports whether dialect's server holds one primary
@@ -49,11 +50,11 @@ var secondKeyRefusals = descriptortable.New(func(described descriptor.Dialect) s
 func (p *Planner) keyHolderDrops(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-	alreadyDropped map[constraintHostKey]struct{},
-) ([]ast.Node, map[constraintHostKey]struct{}) {
+	alreadyDropped map[difftypes.ConstraintIdentity]struct{},
+) ([]ast.Node, map[difftypes.ConstraintIdentity]struct{}) {
 	holders := keyHolders{diff: diff, semantics: semantics, dropped: maps.Clone(alreadyDropped), hidden: make(map[string]bool)}
 	if holders.dropped == nil {
-		holders.dropped = make(map[constraintHostKey]struct{})
+		holders.dropped = make(map[difftypes.ConstraintIdentity]struct{})
 	}
 	if diff == nil || !holdsOneKeyPerColumnList(p.targetDialect()) {
 		return nil, holders.dropped
@@ -128,7 +129,7 @@ type keyHolders struct {
 	diff      *difftypes.SchemaDiff
 	semantics identifier.Semantics
 	// dropped are the removals a drop carries out.
-	dropped map[constraintHostKey]struct{}
+	dropped map[difftypes.ConstraintIdentity]struct{}
 	// hidden are the table and column of each column key dropped by its
 	// column.
 	hidden map[string]bool
@@ -220,7 +221,7 @@ func (h keyHolders) columnStepDropsKey(table, column string) bool {
 		}
 		for _, colDiff := range tableDiff.ColumnsModified {
 			if h.semantics.ColumnIdentityKey(colDiff.ColumnName) == column &&
-				previousColumnNullable(colDiff.Changes["unique"]) &&
+				columnchange.WasTrue(colDiff.Changes["unique"]) &&
 				!uniqueColumnChangeOwnedByConstraint(h.diff, tableDiff, colDiff.ColumnName, h.semantics) {
 				return true
 			}
@@ -244,9 +245,9 @@ func (h keyHolders) columnStepDropsKey(table, column string) bool {
 func (p *Planner) columnKeysRestored(
 	diff *difftypes.SchemaDiff,
 	semantics identifier.Semantics,
-	alreadyDropped map[constraintHostKey]struct{},
-) ([]ast.Node, map[constraintHostKey]struct{}) {
-	dropped := make(map[constraintHostKey]struct{})
+	alreadyDropped map[difftypes.ConstraintIdentity]struct{},
+) ([]ast.Node, map[difftypes.ConstraintIdentity]struct{}) {
+	dropped := make(map[difftypes.ConstraintIdentity]struct{})
 	if diff == nil || !holdsOneKeyPerColumnList(p.targetDialect()) {
 		return nil, dropped
 	}

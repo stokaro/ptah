@@ -46,7 +46,8 @@ func mysql() descriptor.Dialect {
 		// bare "9.7.2", so the ladder is reached only through the declared
 		// dialect. The 8.0 steps are patch releases, each the threshold of the
 		// gate it replaced: VIEW_TABLE_USAGE at 8.0.13, enforced CHECK at
-		// 8.0.16, DROP CONSTRAINT at 8.0.19, SHOW_ROUTINE at 8.0.20
+		// 8.0.16, a secondary engine the catalog reports at 8.0.17, DROP
+		// CONSTRAINT at 8.0.19, SHOW_ROUTINE at 8.0.20
 		// (stokaro/ptah#916) and an instant column placed before existing
 		// ones at 8.0.29.
 		Capabilities: descriptor.Capabilities{
@@ -58,6 +59,7 @@ func mysql() descriptor.Dialect {
 					{Min: "8.0", Preset: "MySQL80"},
 					{Min: "8.0.13", Preset: "MySQL8013"},
 					{Min: "8.0.16", Preset: "MySQL8016"},
+					{Min: "8.0.17", Preset: "MySQL8017"},
 					{Min: "8.0.19", Preset: "MySQL8019"},
 					{Min: "8.0.20", Preset: "MySQL8020"},
 					{Min: "8.0.29", Preset: "MySQL8029"},
@@ -279,7 +281,7 @@ func mysql() descriptor.Dialect {
 			DockerDrivers: []string{"mysql"},
 			ChangeWords:   descriptor.MySQLDriverChangeWords,
 			CheckSpelling: descriptor.DevCheckSpellingUnwrapped,
-			HCL:           mysqlFamilyAtlasHCL(true),
+			HCL:           mysqlAtlasHCL(),
 		},
 
 		// Grammar: how the shared DDL parser reads the engine's DDL.
@@ -568,6 +570,15 @@ func mysqlFamilyAtlasHCL(checkEnforcement bool) descriptor.AtlasHCL {
 		ColumnProperties: []string{"charset", "on_update"},
 		IndexProperties:  []string{"parser"},
 	}
+}
+
+// mysqlAtlasHCL is [mysqlFamilyAtlasHCL] and the attributes of MySQL alone: a
+// table's secondary engine, and whether a column belongs to it.
+func mysqlAtlasHCL() descriptor.AtlasHCL {
+	hcl := mysqlFamilyAtlasHCL(true)
+	hcl.TableProperties = append(hcl.TableProperties, "secondary_engine")
+	hcl.ColumnProperties = append(hcl.ColumnProperties, "secondary")
+	return hcl
 }
 
 // mysqlFamilyDeferralRefusal is why MySQL and MariaDB refuse every deferral

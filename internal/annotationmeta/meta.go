@@ -475,6 +475,7 @@ var directives = []Directive{
 		Attributes: []Attribute{
 			attr("name", "Schema name.", valueString, true, false),
 			attr("comment", "Schema comment.", valueString, false, false),
+			attr("engine", "Database engine with its arguments and settings (ClickHouse).", valueSQL, false, false),
 		},
 	},
 	{
@@ -483,10 +484,10 @@ var directives = []Directive{
 		Scopes:      []Scope{ScopeStruct, ScopeField},
 		Attributes: []Attribute{
 			attr("name", "Constraint name.", valueString, false, false),
-			attr("type", "Constraint type: CHECK, UNIQUE, PRIMARY KEY, or FOREIGN KEY.", valueString, false, false),
+			attr("type", "Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, or ASSUME (ClickHouse).", valueString, false, false),
 			attr("table", "Explicit target table.", valueString, false, false),
 			attr("using", "Primary-key index method.", valueString, false, false),
-			attr("check", "Expression for a CHECK constraint.", valueSQL, false, false),
+			attr("check", "Expression for a CHECK or ASSUME constraint.", valueSQL, false, false),
 			attr("columns", "Comma-separated local columns.", valueList, false, false),
 			attr("include", "Comma-separated PostgreSQL INCLUDE columns for covering UNIQUE constraints.", valueList, false, false),
 			attr("nulls_distinct", "Controls NULLS DISTINCT behavior where supported.", valueBoolean, false, true),

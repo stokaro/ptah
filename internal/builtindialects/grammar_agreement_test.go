@@ -103,7 +103,9 @@ import (
 // internal/parser/trigger_if_not_exists_test.go what TriggerIfNotExists selects,
 // internal/parser/scoped_temporary_test.go what PersistentGlobalTemporaryTables
 // selects, internal/parser/database_names_test.go what DatabaseNames reads,
-// internal/parser/like_element_test.go what LikeNamesColumn reads, and
+// internal/parser/like_element_test.go what LikeNamesColumn reads,
+// internal/sqlschema/clickhouse_schema_forms_test.go what Assume,
+// DatabaseEngine and TableStructureCopy read, and
 // internal/indexkey/indexkey_test.go what KeyClauses, KeySharding and
 // BareExpressions read.
 var noOldSwitch = cmp.Options{
@@ -115,12 +117,12 @@ var noOldSwitch = cmp.Options{
 		"CaseDefaults", "IntervalDefaults", "WordCasts", "UnreadClauses", "GroupedTupleRefusal", "LikeNamesColumn",
 		"BareWordRefusal", "BareWordExpressions", "QuotedNameStrings"),
 	cmpopts.IgnoreFields(descriptor.IndexGrammar{}, "Storing", "Nonclustered", "Clustered", "KeyClauses", "KeySharding", "BareExpressions"),
-	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck"),
+	cmpopts.IgnoreFields(descriptor.ConstraintGrammar{}, "TableNotNull", "BareCheck", "Assume"),
 	cmpopts.IgnoreFields(descriptor.StatementGrammar{}, "DatabaseWildcards", "RoutineGrantsByName", "SequenceNoCache",
 		"QualifiedSequenceNames", "SequenceNoCacheWords", "SequenceJoinedNegatives", "SequenceNoOrder", "EngineArguments",
 		"GrantOptionPrivilege", "UseSwitchesDatabase", "SearchPath", "ViewIfNotExists", "ViewAttributes",
 		"TriggerDefaultsBefore", "TriggerIfNotExists", "PersistentGlobalTemporaryTables", "DatabaseNames",
-		"SelectIntoVariables", "TableQueryWithoutAs"),
+		"SelectIntoVariables", "TableQueryWithoutAs", "DatabaseEngine", "TableStructureCopy"),
 	cmpopts.IgnoreFields(descriptor.RoutineGrammar{}, "BindsBody"),
 }
 

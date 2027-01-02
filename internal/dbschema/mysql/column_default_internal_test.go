@@ -113,7 +113,7 @@ func TestReadColumns_SeparatesNoDefaultFromADefaultOfNull(t *testing.T) {
 				test.catalog, nil, nil, nil, int64(1),
 				"utf8mb4", "utf8mb4_general_ci", "", nil, "",
 			}
-			reader := NewMySQLReader(columnsDB(c, [][]driver.Value{row}).SQL, "app")
+			reader := NewMySQLReader(columnsDB(c, [][]driver.Value{row}).SQL)
 
 			columnsByTable, err := reader.readColumnsByTable(t.Context(), "app", "app", sessionAccount{version: "8.0.46", mariaDB: test.literals == literalsQuoted})
 

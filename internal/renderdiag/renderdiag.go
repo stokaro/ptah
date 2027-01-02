@@ -318,6 +318,9 @@ const (
 	// CharsetProperty is a schema's character set. Only the MySQL family has a
 	// clause for it.
 	CharsetProperty = "character set"
+	// DatabaseEngineProperty is a schema's database engine. Only ClickHouse has
+	// a clause for it.
+	DatabaseEngineProperty = "database engine"
 	// CollateProperty is a column's collation.
 	//
 	// Losing it changes which rows a comparison and a unique index treat as

@@ -54,7 +54,7 @@ func readVersioned(c *qt.C, ctx context.Context, tables ...[]driver.Value) error
 		return dbtest.QueryResult{}, nil
 	}
 	db := dbtest.Open(c, dbtest.MySQLSession(dbtest.MariaDBVersion, dbtest.MySQLAllGrants, answer))
-	_, err := mysql.NewMySQLReader(db.SQL, "").ReadSchemaContext(ctx)
+	_, err := mysql.NewMySQLReader(db.SQL).ReadSchemaContext(ctx)
 	return err
 }
 

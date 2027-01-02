@@ -22,6 +22,7 @@ import (
 	"ptah.run/internal/mssqlplacement"
 	"ptah.run/internal/mssqltypes"
 	"ptah.run/internal/renderdiag"
+	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlserverexec"
 	"ptah.run/internal/sqlservername"
 	"ptah.run/internal/sqlservertype"
@@ -85,6 +86,7 @@ func (r *Renderer) renderCreateSchema(node *ast.CreateSchemaNode) error {
 	// a declared one reaches the output nowhere here.
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CharsetProperty, node.Charset)
 	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.CollateProperty, node.Collate)
+	r.sink.RecordLostProperty(renderdiag.SchemaKind, node.Name, renderdiag.DatabaseEngineProperty, node.Engine)
 	// Every SQL Server database holds dbo, and a description opens with it, so it
 	// takes a statement only to carry a comment.
 	if node.Name == defaultSchema && node.Comment == "" {
@@ -753,9 +755,10 @@ func (r *Renderer) renderCreateSequence(node *ast.CreateSequenceNode) error {
 }
 
 // omitSequenceOwner names the OWNED BY association of the sequence name, which
-// T-SQL has no clause for. It writes nothing for a sequence that declares none.
+// T-SQL has no clause for. It writes nothing for a sequence that has no owner,
+// which an ALTER that takes the owner away says with NONE.
 func (r *Renderer) omitSequenceOwner(name, owner string) {
-	if owner == "" {
+	if owner == "" || strings.EqualFold(owner, "NONE") {
 		return
 	}
 	r.omitf(renderdiag.Omission{Kind: "sequence", Name: name, Property: "OWNED BY", Detail: owner},
@@ -1998,57 +2001,10 @@ func unquoteIdentifier(identifier string) string {
 	return identifier
 }
 
-// splitQualifiedIdentifier splits on the dots that separate name parts while
-// leaving dots inside a bracketed, double-quoted or backtick-quoted part alone.
-// A doubled closing bracket is SQL Server's escape for a literal bracket and
-// does not end the bracketed part.
-//
-// Each part is a SLICE of the input, never a character-by-character copy. The
-// delimiters this scan recognizes are ASCII, and UTF-8 is self synchronizing --
-// no byte of a multi-byte sequence is ever below 0x80 -- so a byte scan can
-// find them without decoding, and slicing hands every other byte back exactly
-// as it arrived. The previous form accumulated `string(character)` from a byte,
-// which re-encodes each byte as its own code point: `Ä` (C3 84) came back out
-// as `Ã` plus U+0084, renaming every non-ASCII object. See stokaro/ptah#1352.
-//
-// Decoding to runes would fix that case and introduce another: text that is not
-// valid UTF-8 -- a Latin-1 schema file, say -- decodes to U+FFFD per bad byte
-// and would be rewritten just as silently. A splitter owes its caller the bytes
-// it was given.
+// splitQualifiedIdentifier splits a name at the dots outside its bracketed,
+// double-quoted and backtick-quoted parts.
 func splitQualifiedIdentifier(identifier string) []string {
-	var parts []string
-	start := 0
-	inBrackets := false
-	inQuotes := false
-	inBackticks := false
-	for i := 0; i < len(identifier); i++ {
-		switch identifier[i] {
-		case '[':
-			if !inQuotes && !inBackticks {
-				inBrackets = true
-			}
-		case ']':
-			if inBrackets && i+1 < len(identifier) && identifier[i+1] == ']' {
-				i++
-				continue
-			}
-			inBrackets = false
-		case '"':
-			if !inBrackets && !inBackticks {
-				inQuotes = !inQuotes
-			}
-		case '`':
-			if !inBrackets && !inQuotes {
-				inBackticks = !inBackticks
-			}
-		case '.':
-			if !inBrackets && !inQuotes && !inBackticks {
-				parts = append(parts, identifier[start:i])
-				start = i + 1
-			}
-		}
-	}
-	return append(parts, identifier[start:])
+	return sqlident.SplitQuoted(identifier, "\"`[")
 }
 
 func unsupportedFeaturef(format string, args ...any) error {

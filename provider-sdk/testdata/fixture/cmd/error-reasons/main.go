@@ -6,7 +6,9 @@
 // message carries text no host may print. A unit that names the table
 // "refused" applies nothing, and a transaction that ran a unit naming the
 // table "uncommitted" rolls back when asked to commit; each result has a
-// reason, and a message that carries text no host may print.
+// reason, and a message that carries text no host may print. It refuses to
+// prepare each store PTAH_FIXTURE_REFUSED_STORES names, history, log and tags,
+// with a result that confirms the refusal and gives a reason.
 package main
 
 import (
@@ -31,6 +33,14 @@ import (
 // omitted names the variable holding the comma-separated features the
 // fixture leaves out of its description.
 const omitted = "PTAH_FIXTURE_OMITTED"
+
+// refusedStores names the variable holding the comma-separated stores the
+// fixture refuses to prepare: history, log and tags.
+const refusedStores = "PTAH_FIXTURE_REFUSED_STORES"
+
+func refuses(store string) bool {
+	return slices.Contains(strings.Split(os.Getenv(refusedStores), ","), store)
+}
 
 func main() {
 	if path := os.Getenv("PTAH_FIXTURE_PID_FILE"); path != "" {
@@ -130,6 +140,27 @@ func (o *reasonsOwner) FinishTransaction(ctx context.Context, request *protocol.
 	result.Message = "cannot commit on " + fixtureCredential
 	result.Diagnostic = &protocol.ProviderDiagnostic{Reason: "the fixture refuses to commit this transaction"}
 	return result, nil
+}
+
+// PrepareHistory refuses the revision table when the test asks for it. The
+// message and the diagnostic code stand for a driver's text.
+func (o *reasonsOwner) PrepareHistory(ctx context.Context, request *protocol.PrepareHistoryRequest) (*protocol.HistoryResult, error) {
+	if !refuses("history") {
+		return o.TransactionalProvider.PrepareHistory(ctx, request)
+	}
+	return &protocol.HistoryResult{Scope: request.GetScope(), RequestId: request.GetRequestId(), Outcome: protocol.HistoryResult_REFUSED,
+		DiagnosticCode: fixtureCredential, Message: "cannot adopt the table on " + fixtureCredential,
+		Diagnostic: &protocol.ProviderDiagnostic{Reason: "the revision table has another layout"}}, nil
+}
+
+// PrepareMetadata refuses a migration log and a tag store the same way.
+func (o *reasonsOwner) PrepareMetadata(ctx context.Context, request *protocol.PrepareMetadataRequest) (*protocol.MetadataResult, error) {
+	store := map[protocol.MetadataScope_Kind]string{protocol.MetadataScope_LOG: "log", protocol.MetadataScope_TAGS: "tags"}[request.GetScope().GetKind()]
+	if !refuses(store) {
+		return o.TransactionalProvider.PrepareMetadata(ctx, request)
+	}
+	return &protocol.MetadataResult{Scope: request.GetScope(), RequestId: request.GetRequestId(), Outcome: protocol.MetadataResult_REJECTED,
+		Diagnostic: &protocol.ProviderDiagnostic{Reason: "the store has another layout"}}, nil
 }
 
 // names reports a SQL unit that quotes table.

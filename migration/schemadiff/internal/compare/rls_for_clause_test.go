@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
 	"ptah.run/migration/schemadiff/internal/compare"
 )
@@ -36,7 +37,7 @@ func TestRLSPolicyDefinitions_AnUnspecifiedForClauseEqualsALL(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.RLSPolicyDefinitions(
+			diff := compare.RLSPolicyDefinitionsWithDialect(
 				schemamodel.RLSPolicy{
 					Name: "p", Table: "t",
 					PolicyFor:       test.declared,
@@ -46,8 +47,7 @@ func TestRLSPolicyDefinitions_AnUnspecifiedForClauseEqualsALL(t *testing.T) {
 					Name: "p", Table: "t",
 					PolicyFor:       test.observed,
 					UsingExpression: "tenant = 1",
-				},
-			)
+				}, platform.Postgres)
 
 			_, changed := diff.Changes["policy_for"]
 			c.Assert(changed, qt.Equals, test.wantChange,

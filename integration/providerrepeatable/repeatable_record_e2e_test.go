@@ -305,6 +305,17 @@ func TestProviderRepeatableRecordE2E_FailurePath(t *testing.T) {
 		})
 	}
 
+	t.Run("a record the provider refuses to prepare names its reason", func(t *testing.T) {
+		c := qt.New(t)
+		r := newRecordTarget(c, "repeatable-record", "FIXTURE_REPEATABLE_REFUSED=on")
+
+		result, document := r.up(c)
+
+		c.Assert(result.ExitCode, qt.Not(qt.Equals), 0)
+		c.Assert(document.Error.Message, qt.Contains, "provider repeatable migration record outcome is REFUSED: another owner holds the record")
+		c.Assert(r.tables(c), qt.Not(qt.Contains), "run_v1")
+	})
+
 	t.Run("a body that fails in its transaction leaves no trace and blocks the next run", func(t *testing.T) {
 		c := qt.New(t)
 		r := newRecordTarget(c, "repeatable-record")

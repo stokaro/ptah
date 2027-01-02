@@ -5,6 +5,7 @@ package integration_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"net/url"
 	"os"
@@ -44,13 +45,15 @@ func buildContract25Fixture(c *qt.C, program string) string {
 // buildReleasedFixture builds a fixture program against an SDK release, from
 // a copy of the fixture module, with no workspace. release is a module query,
 // such as [contract25SDK]. Only a program whose packages use nothing of a later
-// minor builds this way: provider, lint and contract-host.
+// minor builds this way: provider, lint and contract-host, and of the SDK's own
+// proof programs under integration/testdata sdk-engine-promises.
 //
-// The releases these tests reach declare another module path than the in-tree
-// SDK, so the copy's imports are rewritten to the release's path before the
-// build. A replace directive cannot stand in for the rewrite: the release
-// imports its own packages by the path it declares, so the build would link
-// two copies of the SDK whose types do not meet.
+// A release of contract 25 declares another module path than the in-tree SDK, so
+// the copy's imports are rewritten to the release's path before the build. A
+// replace directive cannot stand in for the rewrite: the release imports its own
+// packages by the path it declares, so the build would link two copies of the
+// SDK whose types do not meet. A release that declares the in-tree path needs no
+// rewrite: the copy takes it in place of the version the fixture requires.
 func buildReleasedFixture(c *qt.C, release, program string) string {
 	c.Helper()
 	module, version, ok := strings.Cut(release, "@")
@@ -59,9 +62,10 @@ func buildReleasedFixture(c *qt.C, release, program string) string {
 	c.Assert(ok, qt.IsTrue)
 	dir := c.TempDir()
 	c.Assert(os.CopyFS(dir, os.DirFS(filepath.Join(filepath.Dir(source), "..", "testdata", "fixture"))), qt.IsNil)
-	changed, err := rewriteSDKImports(dir, module)
+	c.Assert(copyProofProgram(filepath.Join(filepath.Dir(source), "testdata", program), filepath.Join(dir, "cmd", program)), qt.IsNil)
+	imports, err := rewriteSDKImports(dir, module)
 	c.Assert(err, qt.IsNil)
-	c.Assert(changed > 0, qt.IsTrue)
+	c.Assert(imports > 0, qt.IsTrue)
 	runGo(c, dir, "mod", "edit", "-droprequire="+sdkModule)
 	runGo(c, dir, "get", release)
 	binary := filepath.Join(c.TempDir(), program+"-"+version+".exe")
@@ -70,15 +74,25 @@ func buildReleasedFixture(c *qt.C, release, program string) string {
 	return binary
 }
 
+// copyProofProgram copies one of the SDK's own proof programs to target. A
+// program the fixture module holds has no directory there, and needs no copy.
+func copyProofProgram(source, target string) error {
+	if _, err := os.Stat(source); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return os.CopyFS(target, os.DirFS(source))
+}
+
 // rewriteSDKImports rewrites the in-tree SDK's import paths in the Go files
-// below dir to module, and reports how many files it changed.
+// below dir to module, which may be the in-tree path itself, and reports how
+// many files import the SDK.
 func rewriteSDKImports(dir, module string) (int, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return 0, err
 	}
 	defer root.Close()
-	changed := 0
+	imports := 0
 	err = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || path.Ext(name) != ".go" {
 			return err
@@ -87,14 +101,13 @@ func rewriteSDKImports(dir, module string) (int, error) {
 		if err != nil {
 			return err
 		}
-		rewritten := strings.ReplaceAll(string(data), `"`+sdkModule+`/`, `"`+module+`/`)
-		if rewritten == string(data) {
+		if !strings.Contains(string(data), `"`+sdkModule+`/`) {
 			return nil
 		}
-		changed++
-		return root.WriteFile(name, []byte(rewritten), 0o600)
+		imports++
+		return root.WriteFile(name, []byte(strings.ReplaceAll(string(data), `"`+sdkModule+`/`, `"`+module+`/`)), 0o600)
 	})
-	return changed, err
+	return imports, err
 }
 
 // assertLinkedSDK asserts the SDK release a binary linked. The build records
@@ -147,7 +160,7 @@ func TestNewHostRefusesAProviderOfContract25(t *testing.T) {
 	_, err := startProvider(c.Context(), newHostOptions(c, buildContract25Fixture(c, "provider")))
 
 	c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
-	c.Assert(err, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.9; rebuild the provider with an SDK of revision 26.*`)
+	c.Assert(err, qt.ErrorMatches, `.*another contract revision than this host, which speaks contract 26\.10; rebuild the provider with an SDK of revision 26.*`)
 }
 
 // A host built from the SDK of contract 25 announces revision 25, and a

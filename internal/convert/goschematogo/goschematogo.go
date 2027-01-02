@@ -304,6 +304,14 @@ func newRenderContext(db *schemamodel.Database, opts Options) *renderContext {
 	for _, constraint := range db.Constraints {
 		ctx.constraintsByTable[constraintOwner(constraint)] = append(ctx.constraintsByTable[constraintOwner(constraint)], constraint)
 	}
+	// An annotation lists an ASSUME constraint among the table's constraints.
+	for _, table := range db.Tables {
+		for _, assumption := range table.Assumptions {
+			ctx.constraintsByTable[table.StructName] = append(ctx.constraintsByTable[table.StructName], schemamodel.Constraint{
+				StructName: table.StructName, Name: assumption.Name, Type: schemaext.AssumptionConstraint, CheckExpression: assumption.Expression,
+			})
+		}
+	}
 	for _, policy := range db.RLSPolicies {
 		ctx.rlsByTable[policy.StructName] = append(ctx.rlsByTable[policy.StructName], policy)
 	}
@@ -632,6 +640,7 @@ func (ctx *renderContext) writeGlobalObjects(w *sourceWriter) {
 		w.writeComment(annotation("ptah:schema:schema",
 			attr{name: "name", value: schema.Name, set: true},
 			attr{name: "comment", value: schema.Comment, set: schema.Comment != ""},
+			attr{name: "engine", value: schema.Engine, set: schema.Engine != ""},
 		))
 	}
 	ctx.writeOwnerDirectives(w, ownerPlace{placement: annotationext.AfterSchemas})

@@ -1,0 +1,177 @@
+// Package constraintplan holds what the planners decide alike about the
+// constraints of a plan: which removal an addition replaces, that a constraint
+// is dropped once, that an addition no step planned is refused, and the
+// statements that add foreign keys.
+//
+// A comparison reports a changed constraint as a removal and an addition of one
+// identity. A planner drops the old constraint right before it adds the new
+// one, or the addition collides with the constraint that is still there, and
+// the later step that drops what the schema no longer has leaves the pair
+// alone. [State] is what the two steps share.
+//
+// Steps an engine needs for itself stay in its planner, such as PostgreSQL's
+// primary key that replaces one of another name, and the MySQL family's indexes
+// that take over from a key.
+package constraintplan
+
+import (
+	"fmt"
+	"strings"
+
+	"ptah.run/core/ast"
+	"ptah.run/core/difftypes"
+	"ptah.run/core/platform/capability"
+	"ptah.run/core/platform/identifier"
+	"ptah.run/core/ptaherr"
+	"ptah.run/core/schemavalidation"
+)
+
+// Drops is the constraints a plan has dropped.
+type Drops map[difftypes.ConstraintIdentity]struct{}
+
+// Claim records that the plan drops the constraint, and reports whether it had
+// not dropped it before. Several steps can have a reason to drop one
+// constraint. The server refuses a second drop, or takes it for the constraint
+// the plan has added since.
+func (d Drops) Claim(constraint difftypes.ConstraintIdentity) bool {
+	if d.Has(constraint) {
+		return false
+	}
+	d[constraint] = struct{}{}
+	return true
+}
+
+// Has reports whether the plan has dropped the constraint.
+func (d Drops) Has(constraint difftypes.ConstraintIdentity) bool {
+	_, dropped := d[constraint]
+	return dropped
+}
+
+// State is what the steps that add a plan's constraints tell one another.
+//
+// Which constraint replaces which is a question about the table and the name
+// together, folded by the rule the comparison resolved the diff's names under.
+// A name alone does not answer it: the foreign key of an embedded mixin has one
+// name on every table that embeds it, and can be changed on one of them and new
+// on the next.
+type State struct {
+	// Semantics is the rule the diff's names were resolved under. A step that
+	// folds a name itself takes it from here.
+	Semantics identifier.Semantics
+	// Dropped is the constraints the plan has dropped so far.
+	Dropped Drops
+
+	removed map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo
+	planned map[plannedName]struct{}
+}
+
+// plannedName is a constraint name folded for the target, apart for foreign
+// keys, which a plan adds after every other kind. An addition is looked up by
+// it, not by its identity: a diff can carry a record of the name alone beside
+// the one that describes the constraint.
+type plannedName struct {
+	name       string
+	foreignKey bool
+}
+
+// New returns the state of a plan for diff on dialect that has added no
+// constraint yet. The constraint records of diff carry their identities; see
+// [ptah.run/internal/constraintscope.Normalize].
+func New(diff *difftypes.SchemaDiff, dialect string) State {
+	state := State{
+		Semantics: diff.EffectiveIdentifierSemantics(dialect),
+		Dropped:   make(Drops),
+		removed:   make(map[difftypes.ConstraintIdentity]difftypes.ConstraintRemovalInfo, len(diff.ConstraintsRemoved)),
+		planned:   make(map[plannedName]struct{}, len(diff.ConstraintsAdded)),
+	}
+	for _, removal := range diff.ConstraintsRemoved {
+		state.removed[removal.Identity] = removal
+	}
+	return state
+}
+
+// Replaced returns the constraint addition replaces under its own name, and
+// reports whether there is one. An addition that replaces nothing has nothing
+// to drop.
+func (s State) Replaced(addition difftypes.ConstraintAdditionInfo) (difftypes.ConstraintRemovalInfo, bool) {
+	removal, found := s.removed[addition.Identity]
+	return removal, found
+}
+
+// MarkPlanned records that a step has planned addition, or has said in the plan
+// why the target cannot hold it.
+func (s State) MarkPlanned(addition difftypes.ConstraintAdditionInfo) {
+	s.planned[s.plannedName(addition)] = struct{}{}
+}
+
+func (s State) plannedName(addition difftypes.ConstraintAdditionInfo) plannedName {
+	return plannedName{
+		name:       s.Semantics.IndexIdentityKey(addition.Name),
+		foreignKey: strings.EqualFold(addition.Type, "FOREIGN KEY"),
+	}
+}
+
+// RefuseUnplanned refuses the first of additions whose name no step has planned
+// a constraint under.
+//
+// A comparison describes every constraint it adds, one a field's check= or
+// foreign= declares included, so an addition is left over only where its record
+// does not say what the constraint is. The caller that built the diff has to
+// say it: a planner holds no declaration to look the name up in
+// (stokaro/ptah#2315).
+func (s State) RefuseUnplanned(additions difftypes.ConstraintAdditions, dialect string) error {
+	for _, addition := range additions {
+		if _, planned := s.planned[s.plannedName(addition)]; planned {
+			continue
+		}
+		message := fmt.Sprintf(
+			"%s: constraint %q is added without a definition the planner can render; "+
+				"a diff has to describe the constraints it names",
+			ptaherr.ErrInvalidSchemaDiff, addition.Name,
+		)
+		return (schemavalidation.Result{Complete: true, Diagnostics: []schemavalidation.Diagnostic{{
+			Code: schemavalidation.InvalidSchema, Kind: "constraint", Object: addition.Name, Message: message,
+		}}}).Err(dialect)
+	}
+	return nil
+}
+
+// RebuiltIndexDrop returns the statement that drops the index a UNIQUE addition
+// is about to build again, and nil where rebuilt does not hold one of its name.
+//
+// A UNIQUE constraint builds an index named after itself, so an index of that
+// name on the table has to be gone first: PostgreSQL 17.10 answers `relation
+// "uq_users_email" already exists (SQLSTATE 42P07)` otherwise, and MySQL 9.7.1
+// `Error 1061 (42000): Duplicate key name 'uq_users_email'`. A plan drops its
+// indexes after it adds its constraints, so this drop goes with the addition
+// and the step that drops indexes leaves it alone. rebuilt is what
+// [difftypes.SchemaDiff.IndexRemovalsRebuiltAsUniqueConstraints] answers, less
+// what the planner dropped before. caps is what the target takes, which says
+// whether the statement has an IF EXISTS.
+func RebuiltIndexDrop(
+	addition difftypes.ConstraintAdditionInfo,
+	rebuilt map[difftypes.IndexRef]struct{},
+	caps capability.Capabilities,
+) ast.Node {
+	index := difftypes.IndexRef{Name: addition.Name, TableName: addition.TableName}
+	if _, found := rebuilt[index]; !found {
+		return nil
+	}
+	drop := ast.NewDropIndex(index.Name).SetTable(index.TableName)
+	if caps.Has(capability.DropIndexIfExists) {
+		drop.SetIfExists()
+	}
+	return drop
+}
+
+// WrittenName is the name an added constraint is written with: none for one
+// whose name the server chose, which a down migration restores. That name
+// belongs to the database it was read from. Written out, it fails where
+// another constraint already holds it, with ORA-02264 on Oracle, and keeps a
+// server-chosen name on a constraint a later migration then finds by it.
+func WrittenName(addition difftypes.ConstraintAdditionInfo) string {
+	if addition.GeneratedName {
+		return ""
+	}
+	return addition.Name
+}

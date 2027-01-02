@@ -169,9 +169,9 @@ func (s *serverAdapter) negotiatesReasons() bool {
 // transport: none when the description does not list
 // provider.ErrorReasonsFeature, malformedReason in place of one
 // provider.ValidateDiagnostic refuses, and diagnostic itself otherwise. Unlike
-// a lock receipt, an execution or transaction result with a malformed
-// diagnostic is not refused: refusing it would turn a confirmed outcome into
-// an unknown one, and only the text is at fault.
+// a lock receipt, the result of an execution, a transaction or a stored write
+// with a malformed diagnostic is not refused: refusing it would turn a
+// confirmed outcome into an unknown one, and only the text is at fault.
 func negotiatedDiagnostic(description *protocol.Description, diagnostic *protocol.ProviderDiagnostic) *protocol.ProviderDiagnostic {
 	if diagnostic == nil || !slices.Contains(description.GetFeatures(), provider.ErrorReasonsFeature) {
 		return nil
@@ -182,39 +182,77 @@ func negotiatedDiagnostic(description *protocol.Description, diagnostic *protoco
 	return diagnostic
 }
 
-// negotiatedExecution returns result with the diagnostic it may carry: the
-// negotiated one, and none beside APPLIED, which no reason accompanies. Both
-// ends of Execute apply it, so either one alone keeps an unnegotiated or a
-// malformed reason out of the host's error. result itself is never changed.
-func negotiatedExecution(description *protocol.Description, result *protocol.Execution) *protocol.Execution {
+// reasonedResult is the result of a write that may carry the provider's
+// reason for its outcome.
+type reasonedResult interface {
+	proto.Message
+	GetDiagnostic() *protocol.ProviderDiagnostic
+}
+
+// negotiatedResult returns result with the diagnostic it may carry: the
+// negotiated one, and none where its outcome is success, which no reason
+// accompanies. Both ends of a write apply it, so either one alone keeps an
+// unnegotiated or a malformed reason out of the host's error. result itself is
+// never changed: set writes the diagnostic into a copy.
+func negotiatedResult[R reasonedResult, O comparable](description *protocol.Description, result R, outcome, success O,
+	set func(R, *protocol.ProviderDiagnostic),
+) R {
 	diagnostic := negotiatedDiagnostic(description, result.GetDiagnostic())
-	if result.GetOutcome() == protocol.Execution_APPLIED {
+	if outcome == success {
 		diagnostic = nil
 	}
 	if diagnostic == result.GetDiagnostic() {
 		return result
 	}
 	result = proto.CloneOf(result)
-	result.Diagnostic = diagnostic
+	set(result, diagnostic)
 	return result
 }
 
-// negotiatedTransaction is negotiatedExecution for the result of a finish
+// negotiatedExecution is negotiatedResult for an execution.
+func negotiatedExecution(description *protocol.Description, result *protocol.Execution) *protocol.Execution {
+	return negotiatedResult(description, result, result.GetOutcome(), protocol.Execution_APPLIED,
+		func(copied *protocol.Execution, diagnostic *protocol.ProviderDiagnostic) {
+			copied.Diagnostic = diagnostic
+		})
+}
+
+// negotiatedTransaction is negotiatedResult for the result of a finish
 // request with action. It reads success from provider.CheckTransactionResult,
 // so the outcomes a reason may not accompany are the ones the check accepts.
 func negotiatedTransaction(description *protocol.Description, action protocol.FinishTransactionRequest_Action,
 	result *protocol.TransactionResult,
 ) *protocol.TransactionResult {
-	diagnostic := negotiatedDiagnostic(description, result.GetDiagnostic())
-	if provider.CheckTransactionResult(action, result) == nil {
-		diagnostic = nil
-	}
-	if diagnostic == result.GetDiagnostic() {
-		return result
-	}
-	result = proto.CloneOf(result)
-	result.Diagnostic = diagnostic
-	return result
+	return negotiatedResult(description, result, provider.CheckTransactionResult(action, result), nil,
+		func(copied *protocol.TransactionResult, diagnostic *protocol.ProviderDiagnostic) {
+			copied.Diagnostic = diagnostic
+		})
+}
+
+// negotiatedHistory is negotiatedResult for a write to the revision table.
+func negotiatedHistory(description *protocol.Description, result *protocol.HistoryResult) *protocol.HistoryResult {
+	return negotiatedResult(description, result, result.GetOutcome(), protocol.HistoryResult_APPLIED,
+		func(copied *protocol.HistoryResult, diagnostic *protocol.ProviderDiagnostic) {
+			copied.Diagnostic = diagnostic
+		})
+}
+
+// negotiatedMetadata is negotiatedResult for a write to a migration log or a
+// tag store.
+func negotiatedMetadata(description *protocol.Description, result *protocol.MetadataResult) *protocol.MetadataResult {
+	return negotiatedResult(description, result, result.GetOutcome(), protocol.MetadataResult_APPLIED,
+		func(copied *protocol.MetadataResult, diagnostic *protocol.ProviderDiagnostic) {
+			copied.Diagnostic = diagnostic
+		})
+}
+
+// negotiatedRepeatable is negotiatedResult for a write to the record of
+// repeatable migrations.
+func negotiatedRepeatable(description *protocol.Description, result *protocol.RepeatableResult) *protocol.RepeatableResult {
+	return negotiatedResult(description, result, result.GetOutcome(), protocol.RepeatableResult_APPLIED,
+		func(copied *protocol.RepeatableResult, diagnostic *protocol.ProviderDiagnostic) {
+			copied.Diagnostic = diagnostic
+		})
 }
 
 // negotiatedReceipt returns a lock receipt without its diagnostic when the

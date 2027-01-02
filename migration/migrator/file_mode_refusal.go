@@ -29,7 +29,7 @@ func FileModeRefusal(ctx context.Context, conn *dbschema.DatabaseConnection, bod
 	if conn == nil {
 		return errors.New("file mode refusal requires a database connection")
 	}
-	if !usesTransactionalProgressWitness(conn.Info().Dialect, MigrationTxModeFile) {
+	if servicesFor(conn).Witness == nil {
 		return nil
 	}
 	migration := CreateMigrationFromSQL(1, "file mode refusal", body, "")
@@ -46,5 +46,5 @@ func (m *Migrator) fileModeWitnessRefusal(ctx context.Context, migration *Migrat
 	if err := m.validateTransactionalProgressSQL(migration, MigrationDirectionUp); err != nil {
 		return err
 	}
-	return m.requireTransactionalTarget(ctx, migration)
+	return m.requireTransactionalTarget(ctx, migration, MigrationDirectionUp)
 }

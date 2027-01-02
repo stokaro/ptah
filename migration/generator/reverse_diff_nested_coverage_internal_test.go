@@ -40,6 +40,9 @@ var nestedCoverageExempt = map[string]string{
 	// TestForeignKeyIndexOrderE2E_AKeyThePlanAddsTakesOverABuiltIndex reads that
 	// rollback back.
 	"ConstraintAdditionInfo.Replaces": "a rollback adds the removed index ahead of this removal, so no statement has to carry both",
+	// A change that drops a routine such an object calls is refused forward, so
+	// it has no rollback, and a change in place needs no refusal either way.
+	"FunctionDiff.CalledBy": "the planner refuses the forward change the caller matters to",
 	// Set only on the read's partial revokes, which a rollback carries as the
 	// forward diff holds them: it runs against the same database.
 	"GrantRef.DatabasePattern": "reversal swaps whole grant references, including the exact database pattern (TestReverseSchemaDiff_GrantDatabasePatterns)",

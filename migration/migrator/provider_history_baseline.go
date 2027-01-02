@@ -30,16 +30,29 @@ func (m *Migrator) writeProviderBaseline(ctx context.Context, store dbschema.His
 	if err := validateBaselineRevisions(revisions, opts, m.versionText(opts.Version)); err != nil {
 		return err
 	}
+	before := make(map[string]*dbschema.HistoryRecord, len(snapshot.Records))
+	for _, record := range snapshot.Records {
+		if !m.providerHistoryMetadata(record) {
+			before[record.Version] = &record
+		}
+	}
 	for _, migration := range migrations {
-		err := m.mutateStoredProviderRevision(ctx, store, migration, func(_ *dbschema.HistoryRecord) (*dbschema.HistoryRecord, error) {
-			record := m.providerBaselineRecord(migration)
-			return &record, nil
-		})
-		if err != nil {
+		if err := m.writeProviderBaselineRecord(ctx, store, before, migration); err != nil {
 			return fmt.Errorf("failed to record baseline revision %d: %w", m.versionText(migration.Version), err)
 		}
 	}
 	return nil
+}
+
+// writeProviderBaselineRecord replaces migration's row of the snapshot in
+// before, or adds one where the snapshot has none. The store refuses a row that
+// changed after the snapshot, so one read serves every migration.
+func (m *Migrator) writeProviderBaselineRecord(ctx context.Context, store dbschema.HistoryStore, before map[string]*dbschema.HistoryRecord, migration *Migration) error {
+	record := m.providerBaselineRecord(migration)
+	if _, err := m.providerHistoryRevision(record); err != nil {
+		return err
+	}
+	return store.CompareAndSwap(ctx, m.providerHistoryTable(), before[record.Version], &record)
 }
 
 func (m *Migrator) providerBaselineRecord(migration *Migration) dbschema.HistoryRecord {

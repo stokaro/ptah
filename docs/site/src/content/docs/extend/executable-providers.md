@@ -482,9 +482,17 @@ are told the engine's switches, as a PostgreSQL-family engine's is. The
 engine's `query_dialect` states them in `lexical`, with the names of a dialect
 descriptor's lexical section: escape strings, continued and Unicode strings,
 nested block comments, backslash escapes, a `--` that needs a space,
-executable comments, bracketed names and names that begin with `#`. The
-message has no line comment markers, so the text of such an engine has no `#`
-comments: a `#` is an operator character.
+executable comments, bracketed names and names that begin with `#`.
+
+`query.lexical-text` adds the rest of that section: the comment markers beside
+`--`, a line comment that a line feed alone ends, Oracle's `q'[...]'`, curly
+quotes, ClickHouse's string escapes, white space outside ASCII, and names that
+hold a dollar sign, begin with a digit or hold any character outside ASCII. An
+engine that is compatible with MySQL states a `#` comment this way. A `#` it does
+not state is an operator character. The feature needs provider contract 26.10. An
+older Ptah can misread a file that depends on one of these rules, and plan to
+drop a table whose `CREATE TABLE` it lost. So such a provider sets its minimum
+contract to 26.10, and an older Ptah refuses to start it.
 
 While the
 provider is selected, every reader above reads the engine's text by them, and
@@ -1777,6 +1785,20 @@ provider execution: NOT_APPLIED (0 units confirmed applied): <reason>
 provider transaction outcome is ROLLED_BACK: <reason>
 ```
 
+A refused revision table, migration log, tag or record of repeatable migrations
+names the store, and the reason follows when the provider speaks contract 26.10
+or later:
+
+```text
+provider history outcome is REFUSED: <reason>
+provider migration log outcome is REJECTED: <reason>
+provider migration tag store outcome is REJECTED: <reason>
+provider repeatable migration record outcome is REFUSED: <reason>
+```
+
+Each of these outcomes confirms that the store did not change. Correct what the
+reason names and run the command again.
+
 A request or a reply larger than one message holds fails with
 `ResourceExhausted`. A message holds 4 MiB, or 64 MiB with a provider that lists
 `transport.large-messages`. With `models.references` the host and the provider
@@ -1787,7 +1809,7 @@ the list of coverage kinds that every table of a request repeats travels once
 per message.
 
 Ptah never prints the rest of a provider's error, or the message of an
-execution or transaction result: a driver's error can quote a connection
+execution, transaction or history result: a driver's error can quote a connection
 address, a credential or a statement with its values, so only text the
 provider wrote as a reason reaches the output. The JSON documents carry the
 same sentence in their error message, and the revision of a migration whose

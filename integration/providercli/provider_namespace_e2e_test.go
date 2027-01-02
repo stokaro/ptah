@@ -43,13 +43,18 @@ func TestProviderYAMLNativeObjectNamespaces(t *testing.T) {
 func TestProviderYAMLRefusesUnrepresentableNamespacePlacement(t *testing.T) {
 	c := qt.New(t)
 	_, runtime := yamlProviderCommand(c, "namespaced-yaml")
-	for _, name := range []string{"facet", "reshape", "overload-reshape", "overload-facet"} {
-		t.Run(name, func(t *testing.T) {
+	const qualified = ".*native YAML table facet with database, catalog, path, or overload qualification"
+	for _, test := range []struct{ name, wantErr string }{
+		{"facet", qualified},
+		{"reshape", ".*normalization changing path component count in native YAML placement"},
+		{"overload-reshape", ".*normalization changing overload component count in native YAML placement"},
+		{"overload-facet", qualified},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			source := []byte("tables:\n  " + name + ":\n    columns:\n      id: {type: INTEGER}\n    retention: {seconds: 60}\n")
+			source := []byte("tables:\n  " + test.name + ":\n    columns:\n      id: {type: INTEGER}\n    retention: {seconds: 60}\n")
 			db, err := yamlschema.Parse(c.Context(), runtime.YAML(), source)
-			c.Assert(err, qt.IsNotNil)
-			c.Assert(err.Error(), qt.Contains, "native YAML")
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(db, qt.IsNil)
 		})
 	}

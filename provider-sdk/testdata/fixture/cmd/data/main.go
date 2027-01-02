@@ -26,6 +26,11 @@ func main() {
 	// and lists text units, so a host that asks for text receives SQL.
 	writes := os.Getenv("FIXTURE_ROW_WRITES")
 	owner := &data.Provider{NativeWrites: writes == "native" || writes == "native-text"}
+	// FIXTURE_EMPTY_PAGES is the number of pages without a row that a read of
+	// rows answers first.
+	if pages, err := strconv.ParseUint(os.Getenv("FIXTURE_EMPTY_PAGES"), 10, 32); err == nil {
+		owner.EmptyPages = pages
+	}
 	description := data.Description()
 	// FIXTURE_SEED_LEDGER=reserved reports the seed ledger as reserved
 	// storage, which the engine and the provider declare.

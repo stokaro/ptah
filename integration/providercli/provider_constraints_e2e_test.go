@@ -27,14 +27,20 @@ func constraintsFixture(c *qt.C, mode string, statements ...string) providerCLI 
 	spec := fixtureReleaseSpec(c, "constraints", testutils.FixtureRelease{})
 	spec.Environment = append(spec.Environment, "FIXTURE_CONSTRAINT_MODE="+mode)
 	f := newProviderCLI(c, spec)
-	db, err := sql.Open("sqlite", f.databasePath)
+	writeSQLite(c, f.databasePath, statements...)
+	return f
+}
+
+// writeSQLite runs statements on the database file at path.
+func writeSQLite(c *qt.C, path string, statements ...string) {
+	c.Helper()
+	db, err := sql.Open("sqlite", path)
 	c.Assert(err, qt.IsNil)
 	defer func() { c.Assert(db.Close(), qt.IsNil) }()
 	for _, statement := range statements {
 		_, err := db.ExecContext(c.Context(), statement)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
-	return f
 }
 
 // declare writes the desired schema the next command reads.
@@ -435,4 +441,88 @@ func TestProviderConstraintAndIndexChange_FailurePath(t *testing.T) {
 	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
 	c.Assert(code, qt.Not(qt.Equals), 0, qt.Commentf("%s", diagnostics))
 	c.Assert(diagnostics, qt.Contains, "constraint posts_owner_fk")
+}
+
+// keyedFixture is the CLI over heldRegions, served by the constraints fixture
+// that reads primary keys in key order, and plans their change where mode is
+// planned.
+func keyedFixture(c *qt.C, mode string) providerCLI {
+	c.Helper()
+	f := newProviderCLI(c, fixtureSpec(c, "constraints", "FIXTURE_PRIMARY_KEYS="+mode))
+	writeSQLite(c, f.databasePath, heldRegions, `INSERT INTO "regions" ("id", "code", "name") VALUES (1, 'CZ', 'Czechia'), (2, 'NO', 'Norway')`)
+	return f
+}
+
+// heldRegions is a table whose key is its first column.
+const heldRegions = `CREATE TABLE "regions" ("id" INTEGER NOT NULL PRIMARY KEY, "code" TEXT NOT NULL, "name" TEXT NOT NULL)`
+
+// declaredRegions declares regions with key as its primary key.
+func declaredRegions(key string) string {
+	return "tables:\n  regions:\n    primary_key: " + key + "\n    columns:\n      id: {type: INTEGER, not_null: true}\n" +
+		"      code: {type: TEXT, not_null: true}\n      name: {type: TEXT, not_null: true}\n"
+}
+
+// primaryKey reads the members of a table's key from the database file, in key
+// order.
+func (f providerCLI) primaryKey(c *qt.C, table string) []string {
+	c.Helper()
+	return sqliteStrings(c, f.databasePath, `SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk`, table)
+}
+
+// A declared key that differs from the held one, in its members and then in
+// their order alone, is planned and applied by the provider, and read back
+// from the database. The rows stay, and a second plan finds nothing to change.
+func TestProviderPrimaryKeyChange_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	f := keyedFixture(c, "planned")
+	c.Assert(f.primaryKey(c, "regions"), qt.DeepEquals, []string{"id"})
+
+	for _, key := range [][]string{{"id", "code"}, {"code", "id"}} {
+		f.declare(c, declaredRegions("["+strings.Join(key, ", ")+"]"))
+		c.Assert(f.plan(c), qt.Contains, `"outcome": "changes"`)
+		f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve")
+
+		c.Assert(f.primaryKey(c, "regions"), qt.DeepEquals, key)
+		c.Assert(sqliteStrings(c, f.databasePath, `SELECT name FROM regions WHERE ? = '' ORDER BY id`, ""), qt.DeepEquals, []string{"Czechia", "Norway"})
+		c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+	}
+}
+
+// A provider that reads keys and does not plan their change has the change
+// refused by the table, and the database keeps the key it held.
+func TestProviderPrimaryKeyChange_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	f := keyedFixture(c, "observed")
+	f.declare(c, declaredRegions("[code, id]"))
+
+	_, diagnostics, code := f.run(c, c.Context(), "plan", "--schema-file", f.schemaPath, "--output", f.planPath, "--format=json")
+
+	c.Assert(code, qt.Equals, 2)
+	c.Assert(diagnostics, qt.Matches, `(?s).*changing the primary key of table (main\.)?regions on the fixture engine, whose provider does not plan it.*`)
+	c.Assert(f.primaryKey(c, "regions"), qt.DeepEquals, []string{"id"})
+}
+
+// declaredScoreStorage declares items with an index on score whose storage
+// parameter pages_per_range has value.
+func declaredScoreStorage(value string) string {
+	return strings.Replace(declaredScoreIndex(""), "  }\n}\n", "    page_per_range = \""+value+"\"\n  }\n}\n", 1)
+}
+
+// The provider spells the storage parameters of a declared index as its read
+// spells the held ones, so another spelling of one setting plans nothing, and
+// another value rebuilds the index.
+func TestProviderIndexStorageParameters_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	f := newProviderCLI(c, fixtureSpec(c, "constraints", "FIXTURE_INDEX_STORAGE=true"))
+	writeSQLite(c, f.databasePath, heldScoreIndex[0], `CREATE INDEX "items_by_score" ON "items" ("score") /* storage pages_per_range=70 */`)
+	f.schemaPath = filepath.Join(filepath.Dir(f.schemaPath), "schema.hcl")
+	f.declare(c, declaredScoreStorage("070"))
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
+
+	f.declare(c, declaredScoreStorage("80"))
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "changes"`)
+	f.success(c, "apply", "--plan", f.planPath, "--tx-mode", "none", "--auto-approve")
+
+	c.Assert(f.storedTable(c, "items_by_score"), qt.Equals, `CREATE INDEX "items_by_score" ON "items" ("score") /* storage pages_per_range=80 */`)
+	c.Assert(f.plan(c), qt.Contains, `"outcome": "no-changes"`)
 }

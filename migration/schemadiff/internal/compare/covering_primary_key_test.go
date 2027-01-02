@@ -7,9 +7,7 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // coveringDeclaration is a description whose table declares a primary key with
@@ -53,7 +51,7 @@ func coveringCatalog(include []string) *catalog.Database {
 func constraintDiff(c *qt.C, desired *schemamodel.Database, current *catalog.Database) *difftypes.SchemaDiff {
 	c.Helper()
 	diff := &difftypes.SchemaDiff{}
-	compare.ConstraintsWithSemantics(desired, current, diff, nil, identifier.ForDialect("postgres"))
+	on(c, "postgres").constraints(desired, current, diff)
 	return diff
 }
 

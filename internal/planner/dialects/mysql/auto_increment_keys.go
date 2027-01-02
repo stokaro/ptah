@@ -124,7 +124,7 @@ func (p *Planner) autoIncrementKeysOf(diff *difftypes.SchemaDiff) autoIncrementK
 	return keys
 }
 
-func (k autoIncrementKeys) primaryKeysDroppedByStopping(diff *difftypes.SchemaDiff, dialect string) map[constraintHostKey]struct{} {
+func (k autoIncrementKeys) primaryKeysDroppedByStopping(diff *difftypes.SchemaDiff, dialect string) map[difftypes.ConstraintIdentity]struct{} {
 	released := keyrelease.PrimaryKeysBehindAutoIncrement(diff, dialect)
 	released.Constraints = slices.DeleteFunc(released.Constraints, func(drop difftypes.ConstraintRemovalInfo) bool {
 		return k.stopsWithPrimary[k.tableKey(drop.TableName)]
@@ -663,8 +663,8 @@ func (k autoIncrementKeys) dropsConstraint(info difftypes.ConstraintRemovalInfo)
 
 // droppedConstraints keys the UNIQUE constraints of diff these statements drop, which the
 // constraint removals leave out.
-func (k autoIncrementKeys) droppedConstraints(diff *difftypes.SchemaDiff) map[constraintHostKey]struct{} {
-	dropped := make(map[constraintHostKey]struct{})
+func (k autoIncrementKeys) droppedConstraints(diff *difftypes.SchemaDiff) map[difftypes.ConstraintIdentity]struct{} {
+	dropped := make(map[difftypes.ConstraintIdentity]struct{})
 	for _, info := range diff.ConstraintsRemoved {
 		if k.dropsConstraint(info) {
 			dropped[constraintscope.Identity(k.semantics, info.TableName, info.Name)] = struct{}{}
@@ -679,7 +679,7 @@ func (k autoIncrementKeys) withoutAutoIncrementKeys(diff *difftypes.SchemaDiff, 
 	return slices.DeleteFunc(slices.Clone(diff.ConstraintsAdded), func(add difftypes.ConstraintAdditionInfo) bool {
 		written := strings.EqualFold(add.Type, "UNIQUE") && k.adds(difftypes.IndexRef{Name: add.Name, TableName: add.TableName})
 		if written {
-			state.handled[state.semantics.IndexIdentityKey(add.Name)] = struct{}{}
+			state.MarkPlanned(add)
 		}
 		return written
 	})

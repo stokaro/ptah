@@ -36,6 +36,14 @@
 // namespace path rather than as a schema, as such a provider names an index
 // by its collection.
 //
+// With FIXTURE_UNREAD_SCHEMAS set, the engine's schemas nest under "/", and a
+// read leaves out the schemas the variable names, comma-separated, with every
+// schema below them, as a provider leaves out the directories its engine keeps
+// for itself. To a host that lists schema.subtree-coverage the read claims
+// every other schema, one that does not exist included; any other host learns
+// only of the schemas that hold a collection. A collection of a schema the read
+// says nothing about is undecided.
+//
 // The store is a JSON file. Its address is a seed list net/url refuses,
 // docfix://[user[:password]@]host:port[,host:port...]/?path=<escaped absolute
 // path>, so a host reaches the provider only by the address's scheme. The
@@ -98,6 +106,10 @@ const (
 	// createFirstVariable, set to any value, the empty one included, starts
 	// the provider ordering a replacement's creation ahead of its drop.
 	createFirstVariable = "FIXTURE_CREATE_FIRST"
+	// unreadSchemasVariable names the schemas a read leaves out with all that
+	// is below them, under schemaSeparator.
+	unreadSchemasVariable = "FIXTURE_UNREAD_SCHEMAS"
+	schemaSeparator       = "/"
 	// pinnedName is a collection whose change the engine writes only against
 	// the instance it was planned for: a FILE render of it refuses with
 	// NO_FILE_FORM, so a test can watch a generation stopped.
@@ -158,10 +170,11 @@ func modelOf(kind string, representation protocol.ValueInput_Representation) *pr
 }
 
 // identifierRules are how the host compares the names of the engine's
-// objects. A collection stands where a table would.
-func identifierRules() *protocol.IdentifierRules {
+// objects. A collection stands where a table would. separator is the character
+// that separates nested schemas, or empty where schemas do not nest.
+func identifierRules(separator string) *protocol.IdentifierRules {
 	return &protocol.IdentifierRules{TableNames: protocol.IdentifierRules_EXACT, ColumnNames: protocol.IdentifierRules_EXACT,
-		IndexNames: protocol.IdentifierRules_EXACT, IndexNamespace: protocol.IdentifierRules_TABLE}
+		IndexNames: protocol.IdentifierRules_EXACT, IndexNamespace: protocol.IdentifierRules_TABLE, SchemaSeparator: separator}
 }
 
 // engineFeatures are the features the engine lists, with scope selections
@@ -177,6 +190,9 @@ func (o *documentOwner) engineFeatures() []string {
 	if o.fileUnits {
 		features = append(features, provider.RenderFileUnitsFeature)
 	}
+	if len(o.unread) != 0 {
+		features = append(features, provider.SchemaSubtreeCoverageFeature)
+	}
 	return features
 }
 
@@ -187,7 +203,7 @@ func (o *documentOwner) description() *protocol.Description {
 		provider.ErrorReasonsFeature}, o.engineFeatures()...)
 	result := &protocol.Description{Revision: provider.Revision, ProviderId: providerID, Version: "1.0.0", SemanticIdentity: "docfix-1", Features: features,
 		Engines: []*protocol.Engine{{
-			Id: engineID, Features: o.engineFeatures(), Identifiers: identifierRules(), ValueModels: valueModels(),
+			Id: engineID, Features: o.engineFeatures(), Identifiers: identifierRules(o.separator()), ValueModels: valueModels(),
 			HclSource: &protocol.HCLSourceDeclaration{Blocks: []*protocol.HCLSourceBlock{{
 				Site: protocol.HCLSourceBlock_TOP_LEVEL, Type: "collection", Naming: protocol.HCLSourceBlock_SCHEMA_AND_NAME, Selector: "collection",
 				Models: []string{collectionKind}, Attributes: []*protocol.HCLSourceAttribute{{Name: "capacity", Kind: protocol.HCLSourceAttribute_NUMBER},

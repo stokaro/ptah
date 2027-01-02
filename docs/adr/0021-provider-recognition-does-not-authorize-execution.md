@@ -106,7 +106,10 @@ of YDB, DuckDB, and Spanner.
   to the rule that no environment discovery authorizes a binary.
 - "v1" in this record means the Ptah 1.0 release. "Stable protocol version 1"
   in Consequences and "pre-v1" in the alternatives refer to that release, not to
-  a contract numbered 1. The provider contract is versioned MAJOR.MINOR, 25.1
-  today (ADR 0031), and its major version is stable from Ptah 1.0 on. Before
-  that release an incompatible change may still raise it. Manifest versions 1
-  and 2 are versions of the manifest file format and keep that meaning.
+  a contract numbered 1. The provider contract is versioned MAJOR.MINOR
+  (ADR 0031; [`provider-sdk/README.md`](../../provider-sdk/README.md#contract-versions)
+  names the current version), and its major version is stable from Ptah 1.0 on.
+  Before that release an incompatible change raises it
+  ([ADR 0127](0127-ptah-1-0-freezes-the-contract-major-that-is-current-at-its-release.md)).
+  Manifest versions 1 and 2 are versions of the manifest file format and keep
+  that meaning.

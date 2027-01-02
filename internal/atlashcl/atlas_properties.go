@@ -37,6 +37,20 @@ var propertyTargets = descriptortable.NewIndex(func(dialects []descriptor.Dialec
 	return targets
 })
 
+// The attributes of MySQL alone: a table's secondary engine, and whether a
+// column belongs to it. Another target's document does not read them, MariaDB's
+// included.
+const (
+	secondaryEngineAttribute = "secondary_engine"
+	secondaryAttribute       = "secondary"
+)
+
+// readsProperty reports whether the document's target reads the attribute
+// name of block, as every document that names no target does.
+func (p *parser) readsProperty(block propertyBlock, name string) bool {
+	return p.dialect == "" || slices.Contains(propertyTargets.Get()[block][name], p.dialect)
+}
+
 // atlasProperties states options of a block, such as a table's
 // auto_increment and charset, which only the MySQL family has, or its strict
 // and without_rowid, which only SQLite has, as the platform properties of

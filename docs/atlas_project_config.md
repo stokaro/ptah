@@ -268,7 +268,7 @@ value to an Atlas-style resource exclusion of the kinds it covers:
 | `tables` | `*[type=table]` |
 | `views` | `*[type=view\|materialized_view\|continuous_aggregate]` |
 | `triggers` | `*[type=trigger]` |
-| `funcs` | `*[type=function]`, which names procedures too |
+| `funcs` | `*[type=function\|aggregate]`; `function` names procedures too |
 | `types` | `*[type=enum\|domain\|composite_type\|range\|type]` |
 | `roles` | `*[type=role]` |
 | `permissions` | `*[type=grant\|default_privilege]` |

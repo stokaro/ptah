@@ -11,7 +11,7 @@ import (
 // negotiated them.
 var readFeatures = []string{provider.ObservedColumnsFeature, provider.ObservedConstraintsFeature, provider.ObservedUniqueConstraintsFeature,
 	provider.ObservedIndexesFeature, provider.IndexNullsOrderFeature, provider.IndexPredicatesFeature, provider.RemovalBlockersFeature,
-	provider.NotDescribedFeature}
+	provider.NotDescribedFeature, provider.ObservedPrimaryKeysFeature, provider.IndexStorageParametersFeature}
 
 // Open opens a backend session that states the schema changes as
 // nontransactional, as the rebuild runs them, unless the mode serves

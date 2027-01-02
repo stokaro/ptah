@@ -214,8 +214,12 @@ func validateEngineAdditions(description *protocol.Description, engine *protocol
 		}
 	}
 	for _, feature := range []string{TextUnitsFeature, PlanningPolicyFeature, PlanningStatementStyleFeature, EntryKeysFeature, StatementsFeature, SensitiveInputsFeature,
-		ComparisonCountsFeature, UnreadTablesFeature, SchemaSubtreeCoverageFeature, PasswordInputsFeature, LintTransactionOwnerFeature,
-		SequenceStartIsNextValueFeature, VulnerabilityScanFeature, VulnerabilityScanNotApplicableFeature} {
+		ComparisonCountsFeature, UnreadTablesFeature, SchemaSubtreeCoverageFeature, PasswordInputsFeature, LintTransactionOwnerFeature} {
+		if slices.Contains(engine.GetFeatures(), feature) && !slices.Contains(description.GetFeatures(), feature) {
+			return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, feature)
+		}
+	}
+	for _, feature := range enginePromises() {
 		if slices.Contains(engine.GetFeatures(), feature) && !slices.Contains(description.GetFeatures(), feature) {
 			return fmt.Errorf("%w: engine %s requires the provider's", ErrProtocol, feature)
 		}
@@ -507,10 +511,7 @@ func (e *ExecutionError) Error() string {
 	if e.TimedOut {
 		summary = fmt.Sprintf("provider execution: %s at the statement timeout (%d units confirmed applied)", e.Outcome, e.Applied)
 	}
-	if e.Reason != "" {
-		return summary + ": " + e.Reason
-	}
-	return summary
+	return withReason(summary, e.Reason)
 }
 
 // Is reports a stop at the statement timeout as ErrStatementTimeout.
@@ -569,6 +570,15 @@ func resultReason(diagnostic *protocol.ProviderDiagnostic) string {
 		return ""
 	}
 	return diagnostic.GetReason()
+}
+
+// withReason is the text of an error about an outcome: summary, followed by
+// the provider's reason when there is one.
+func withReason(summary, reason string) string {
+	if reason == "" {
+		return summary
+	}
+	return summary + ": " + reason
 }
 
 // ValidateExecuteRequest refuses a request without a session, a request ID or

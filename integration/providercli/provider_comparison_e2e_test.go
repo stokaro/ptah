@@ -129,7 +129,7 @@ func TestProviderComparesNativeModelsAndCapturesChangeFacts(t *testing.T) {
 	_, err = runtime.Codecs().EncodeChanges(c.Context(), result.Changes)
 	c.Assert(err, qt.IsNil)
 	_, err = runtime.Codecs().DecodeChanges(c.Context(), encoded)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
 }
 
 func TestProviderFacetComparisonPreservesParentsAndExclusions(t *testing.T) {

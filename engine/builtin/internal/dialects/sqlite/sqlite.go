@@ -955,24 +955,10 @@ func unquoteIdentifier(identifier string) string {
 	return identifier
 }
 
-// splitQualifiedIdentifier splits on the dots that separate name parts while
-// leaving dots inside a double-quoted or backtick-quoted part alone.
-//
-// Each part is a SLICE of the input, never a character-by-character copy. The
-// three delimiters this scan recognizes are ASCII, and UTF-8 is self
-// synchronizing -- no byte of a multi-byte sequence is ever below 0x80 -- so a
-// byte scan can find them without decoding, and slicing hands every other byte
-// back exactly as it arrived. The previous form accumulated `string(character)`
-// from a byte, which re-encodes each byte as its own code point: `Ä` (C3 84)
-// came back out as `Ã` plus U+0084, renaming every non-ASCII object. See
-// stokaro/ptah#1352.
-//
-// Decoding to runes would fix that case and introduce another: text that is not
-// valid UTF-8 -- a Latin-1 schema file, say -- decodes to U+FFFD per bad byte
-// and would be rewritten just as silently. A splitter owes its caller the bytes
-// it was given.
+// splitQualifiedIdentifier splits a name at the dots outside its
+// double-quoted and backtick-quoted parts.
 func splitQualifiedIdentifier(identifier string) []string {
-	return ddlparts.SplitQualified(identifier)
+	return sqlident.SplitQuoted(identifier, "\"`")
 }
 
 func unsupportedFeaturef(format string, args ...any) error {

@@ -238,14 +238,9 @@ func FromField(field schemamodel.Field, enums []schemamodel.Enum, targetPlatform
 	}
 
 	// Set foreign key reference
-	if fkRef := foreignKeyReference(field.Foreign); fkRef != nil {
+	if fkRef := ForeignKeyReference(field.Foreign); fkRef != nil {
 		column.SetForeignKey(fkRef.Table, fkRef.Column, field.ForeignKeyName)
-		column.ForeignKey.OnDelete = field.OnDelete
-		column.ForeignKey.OnUpdate = field.OnUpdate
-		column.ForeignKey.Deferrable = field.Deferrable
-		column.ForeignKey.Initially = field.Initially
-		column.ForeignKey.Match = field.ForeignKeyMatch
-		column.ForeignKey.NotEnforced = field.ForeignKeyNotEnforced
+		WithFieldReferenceClauses(column.ForeignKey, field)
 	}
 
 	return column
@@ -477,6 +472,9 @@ func fromTableWithFieldConverter(
 	createTable.Facets = newTable.Facets
 	createTable.Mode = newTable.Mode
 	createTable.Projections = newTable.Projections
+	for _, assumption := range newTable.Assumptions {
+		createTable.AddConstraint(FromAssumption(assumption))
+	}
 	// Raw SQL the author asked to be appended to CREATE TABLE. It is carried
 	// verbatim; see [ptah.run/core/ast.CreateTableNode.CustomSQL] for why
 	// it is not an Options entry (stokaro/ptah#2590).
@@ -611,6 +609,13 @@ func FromConstraint(constraint schemamodel.Constraint) *ast.ConstraintNode {
 	// writes the clause only where a constraint is added to a table.
 	node.NotValid = constraint.NotValid && (node.Type == ast.CheckConstraint || node.Type == ast.ForeignKeyConstraint)
 	return node
+}
+
+// FromAssumption converts a declared ASSUME constraint to an AST table
+// constraint. Only a target whose renderer has the kind writes it; every other
+// one refuses it by name.
+func FromAssumption(assumption schemaext.TableAssumption) *ast.ConstraintNode {
+	return &ast.ConstraintNode{Type: ast.AssumeConstraint, Name: assumption.Name, Expression: assumption.Expression}
 }
 
 // fromConstraintByType builds the node one constraint type needs.
@@ -1190,17 +1195,12 @@ func appendFieldForeignKeyConstraintStatements(
 				continue
 			}
 			field = schemaprep.WithDefaultFieldForeignKeyName(table.Name, field, targetPlatform)
-			fkRef := foreignKeyReference(field.Foreign)
+			fkRef := ForeignKeyReference(field.Foreign)
 			if fkRef == nil {
 				continue
 			}
 			fkRef.Table = tablelookup.WrittenReference(tables, table, fkRef.Table, tablelookup.ScopeOf(targetPlatform, ""))
-			fkRef.OnDelete = field.OnDelete
-			fkRef.OnUpdate = field.OnUpdate
-			fkRef.Deferrable = field.Deferrable
-			fkRef.Initially = field.Initially
-			fkRef.Match = field.ForeignKeyMatch
-			fkRef.NotEnforced = field.ForeignKeyNotEnforced
+			WithFieldReferenceClauses(fkRef, field)
 			fkRef.Name = field.ForeignKeyName
 			if err := visit(&ast.AlterTableNode{
 				Name: table.QualifiedName(),
@@ -1933,6 +1933,7 @@ func appendTableStatements(
 			Expressions: deporder.TableExpressions(table.Checks, entry.fields, entry.constraints),
 		})
 	}
+	creations = append(creations, deporder.OwnedRoutineCreations(schemaext.DefinedRoutines(database.FeatureObjects))...)
 	steps := deporder.TablesWithRoutinesForCreate(creations, routines, database.FunctionDependencies, targetPlatform, resolves)
 
 	created := make(map[string]bool)
@@ -2363,6 +2364,11 @@ func declaredRoutinePlacements(
 	for _, view := range database.MaterializedViews {
 		created.Relations = append(created.Relations, view.Name)
 	}
+	// A routine an owner defines, such as an aggregate, is created after the
+	// tables, so a body that calls it waits as one that reads a table does.
+	for _, defined := range schemaext.DefinedRoutines(database.FeatureObjects) {
+		created.Relations = append(created.Relations, schemamodel.QualifyTableName(defined.ID.Schema.Authored(), defined.ID.Name.Source))
+	}
 	return deporder.PlaceRoutines(database.Functions, database.FunctionDependencies, created, targetPlatform, resolves)
 }
 
@@ -2374,6 +2380,7 @@ func appendSchemaStatements(visit func(ast.Node) error, schemas []schemamodel.Sc
 			Comment:     schema.Comment,
 			Charset:     schema.Charset,
 			Collate:     schema.Collate,
+			Engine:      schema.Engine,
 		}); err != nil {
 			return err
 		}
@@ -2494,7 +2501,9 @@ func IndexParts(parts []schemamodel.IndexPart) []ast.IndexPart {
 	return astParts
 }
 
-func foreignKeyReference(foreign string) *ast.ForeignKeyRef {
+// ForeignKeyReference reads the reference of a foreign= attribute,
+// `table(column)`, and answers nil for one it cannot read.
+func ForeignKeyReference(foreign string) *ast.ForeignKeyRef {
 	reference := schemaprep.ParseForeignKeyReference(foreign)
 	if reference == nil {
 		return nil

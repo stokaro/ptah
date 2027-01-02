@@ -56,7 +56,7 @@ func openWideGrantCatalog(c *qt.C, columns, users dbtest.QueryResult) (*Reader, 
 		index := slices.IndexFunc(wideGrantMarkers, func(marker string) bool { return strings.Contains(query, marker) })
 		return answers[index], nil
 	})
-	return NewMySQLReader(db.SQL, "app"), &queries
+	return NewMySQLReader(db.SQL), &queries
 }
 
 // TestReadWideGrants_ReadsEachPrivilegeHeldOnEveryDatabase reads one row per
@@ -194,7 +194,7 @@ func openDatabaseRowCatalog(c *qt.C, partialRevokes string, rows [][]driver.Valu
 			return dbtest.QueryResult{Columns: []string{"role_name", "TABLE_SCHEMA", "PRIVILEGE_TYPE"}, Rows: rows}, nil
 		}
 	})
-	return NewMySQLReader(db.SQL, "app"), &queries
+	return NewMySQLReader(db.SQL), &queries
 }
 
 // TestReadDatabaseRows_ReadsEachDatabase reports the pattern grants of each

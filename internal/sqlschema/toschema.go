@@ -1489,6 +1489,17 @@ func constraintDefinition(constraint *ast.ConstraintNode, structName, tableName,
 			NotEnforced:     constraint.NotEnforced,
 			NotValid:        constraint.NotValid,
 		}, true
+	case ast.AssumeConstraint:
+		// Listed beside the table's constraints while the script runs, so an
+		// ALTER TABLE finds it there, and moved onto the table once the
+		// document is finalized.
+		return schemamodel.Constraint{
+			StructName:      structName,
+			Name:            normalizeSQLIdentifier(sourcePlatform, constraint.Name),
+			Type:            schemaext.AssumptionConstraint,
+			Table:           ownerTable,
+			CheckExpression: constraint.Expression,
+		}, true
 	case ast.PrimaryKeyConstraint:
 		// The only kind this deliberately declines. A table-level PRIMARY KEY
 		// is carried on [schemamodel.Table.PrimaryKey] and, when it names one

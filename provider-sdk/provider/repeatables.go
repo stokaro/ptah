@@ -323,7 +323,8 @@ func validateRepeatableCompletion(completion *protocol.RepeatableCompletion) err
 // ValidateRepeatableResult checks that a receipt answers its exact request and
 // that its outcome has a valid shape: a holder only with CONFLICT, always with
 // the CONFLICT of an inserting claim, whose row exists, and removed only from
-// a removal that APPLIED.
+// a removal that APPLIED. It accepts a diagnostic of any shape, for the reason
+// [ValidateHistoryResult] does.
 func ValidateRepeatableResult(request *protocol.MutateRepeatableRequest, result *protocol.RepeatableResult) error {
 	if result == nil || request.GetRequestId() == "" || result.GetRequestId() != request.GetRequestId() ||
 		!proto.Equal(request.GetScope(), result.GetScope()) {
@@ -368,20 +369,25 @@ func validateRepeatableOutcome(result *protocol.RepeatableResult, mutation any) 
 
 // RepeatableError records a write to the record that did not apply. An
 // UNKNOWN outcome wraps ErrOutcomeUnknown; a confirmed conflict or refusal
-// wraps ErrExecution. Holder is the run a conflicting row names, empty when
-// the record holds no row for the identity. Provider diagnostics are not part
-// of its text.
+// wraps ErrExecution. Its zero value records an unknown outcome. Holder is the
+// run a conflicting row names, empty when the record holds no row for the
+// identity. Reason is the provider's reason for the outcome, from the result's
+// diagnostic, and is empty when the result gave none, ErrorReasonsFeature was
+// not negotiated, or the result was malformed.
 type RepeatableError struct {
 	Outcome protocol.RepeatableResult_Outcome
 	Holder  string
+	Reason  string
 }
 
-// Error describes the outcome without exposing provider diagnostics.
+// Error describes the outcome and the run that holds a conflicting row,
+// followed by the provider's reason when there is one.
 func (e *RepeatableError) Error() string {
+	summary := fmt.Sprintf("provider repeatable migration record outcome is %s", e.Outcome)
 	if e.Outcome == protocol.RepeatableResult_CONFLICT && e.Holder != "" {
-		return fmt.Sprintf("provider repeatable migration record outcome is CONFLICT: run %q holds the row", e.Holder)
+		summary = fmt.Sprintf("provider repeatable migration record outcome is CONFLICT: run %q holds the row", e.Holder)
 	}
-	return fmt.Sprintf("provider repeatable migration record outcome is %s", e.Outcome)
+	return withReason(summary, e.Reason)
 }
 
 // Unwrap distinguishes an uncertain write from a confirmed one that did not
@@ -396,11 +402,14 @@ func (e *RepeatableError) Unwrap() error {
 // CheckRepeatableResult accepts only a confirmed application. Any other
 // outcome returns a [*RepeatableError] that carries it. It expects a receipt
 // [ValidateRepeatableResult] or [ValidatePrepareRepeatablesResult] accepted.
+// The error carries the result's diagnostic in RepeatableError.Reason when
+// ValidateDiagnostic accepts it; as with CheckExecution, the negotiation is
+// the transport's to enforce.
 func CheckRepeatableResult(result *protocol.RepeatableResult) error {
 	if result.GetOutcome() == protocol.RepeatableResult_APPLIED {
 		return nil
 	}
-	return &RepeatableError{Outcome: result.GetOutcome(), Holder: result.GetHolderRunId()}
+	return &RepeatableError{Outcome: result.GetOutcome(), Holder: result.GetHolderRunId(), Reason: resultReason(result.GetDiagnostic())}
 }
 
 // ValidateMigrationLogNegotiation refuses a log record that names a repeatable

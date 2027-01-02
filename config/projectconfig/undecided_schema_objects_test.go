@@ -74,7 +74,7 @@ func TestSchemaModeConfig_AnUndecidedSettingNamesWhatItsFalseLeavesOut(t *testin
 		{Name: "tables", Types: []string{"table"}},
 		{Name: "views", Types: []string{"view", "materialized_view", "continuous_aggregate"}},
 		{Name: "triggers", Types: []string{"trigger"}},
-		{Name: "funcs", Types: []string{"function"}},
+		{Name: "funcs", Types: []string{"function", "aggregate"}},
 		{Name: "types", Types: []string{"enum", "domain", "composite_type", "range", "type"}},
 	})
 	c.Assert(projectconfig.SchemaModeConfig{
@@ -85,11 +85,11 @@ func TestSchemaModeConfig_AnUndecidedSettingNamesWhatItsFalseLeavesOut(t *testin
 		"*[type=table]",
 		"*[type=view|materialized_view|continuous_aggregate]",
 		"*[type=trigger]",
-		"*[type=function]",
+		"*[type=function|aggregate]",
 		"*[type=enum|domain|composite_type|range|type]",
 	})
 	c.Assert(projectconfig.SchemaObjectTypes(), qt.DeepEquals, []string{
-		"table", "view", "materialized_view", "continuous_aggregate", "trigger", "function",
+		"table", "view", "materialized_view", "continuous_aggregate", "trigger", "function", "aggregate",
 		"enum", "domain", "composite_type", "range", "type",
 	})
 }

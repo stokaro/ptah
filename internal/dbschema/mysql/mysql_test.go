@@ -20,37 +20,6 @@ import (
 	"ptah.run/internal/dbschema/dbtest"
 )
 
-func TestNewMySQLReader(t *testing.T) {
-	t.Run("happy path", func(t *testing.T) {
-		tests := []struct {
-			name           string
-			schema         string
-			expectedSchema string
-		}{
-			{
-				name:           "with custom schema",
-				schema:         "test_schema",
-				expectedSchema: "test_schema",
-			},
-			{
-				name:           "with empty schema defaults to information_schema",
-				schema:         "",
-				expectedSchema: "information_schema",
-			},
-		}
-
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				c := qt.New(t)
-				reader := NewMySQLReader(nil, test.schema)
-				c.Assert(reader, qt.IsNotNil)
-				c.Assert(reader.schema, qt.Equals, test.expectedSchema)
-				c.Assert(reader.db, qt.IsNil) // We passed nil for testing
-			})
-		}
-	})
-}
-
 func TestMySQLReader_CheckConstraintIntrospectionErrorClassification(t *testing.T) {
 	c := qt.New(t)
 
@@ -79,19 +48,6 @@ func TestMySQLReader_CheckConstraintIntrospectionErrorClassification(t *testing.
 		Number:  1142,
 		Message: "SELECT command denied to user",
 	}), qt.IsFalse)
-}
-
-func TestMySQLReader_ReadSchema_NoConnection(t *testing.T) {
-	c := qt.New(t)
-
-	// Test that reader can be created with nil database
-	reader := NewMySQLReader(nil, "test")
-	c.Assert(reader, qt.IsNotNil)
-	c.Assert(reader.schema, qt.Equals, "test")
-	c.Assert(reader.db, qt.IsNil)
-
-	// Note: We don't test ReadSchema() with nil db as it would panic
-	// This is expected behavior - the reader requires a valid database connection
 }
 
 func TestMySQLReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
@@ -126,7 +82,7 @@ func TestMySQLReaderReadTablesUsesBulkColumnQuery(t *testing.T) {
 			return dbtest.QueryResult{}, fmt.Errorf("unexpected query: %s", query)
 		}
 	})
-	reader := NewMySQLReader(db.SQL, "app")
+	reader := NewMySQLReader(db.SQL)
 
 	result, err := reader.readTables(t.Context(), "app", "app", sessionAccount{version: "8.0.46"})
 
@@ -634,8 +590,6 @@ func TestMySQLWriterConcurrentTransactions(t *testing.T) {
 }
 
 func TestMySQLWriter_UtilityMethods(t *testing.T) {
-	writer := NewMySQLWriter(nil, "test", platform.MySQL)
-
 	t.Run("splitSQLStatements", func(t *testing.T) {
 		tests := []struct {
 			name     string
@@ -669,144 +623,6 @@ func TestMySQLWriter_UtilityMethods(t *testing.T) {
 				c := qt.New(t)
 				result := sqlutil.SplitSQLStatements(test.input)
 				c.Assert(result, qt.DeepEquals, test.expected)
-			})
-		}
-	})
-
-	t.Run("isCreateTableStatement", func(t *testing.T) {
-		tests := []struct {
-			name     string
-			sql      string
-			expected bool
-		}{
-			{
-				name:     "CREATE TABLE statement",
-				sql:      "CREATE TABLE test (id INT)",
-				expected: true,
-			},
-			{
-				name:     "CREATE TABLE with whitespace",
-				sql:      "  CREATE TABLE test (id INT)",
-				expected: true,
-			},
-			{
-				name:     "CREATE INDEX statement",
-				sql:      "CREATE INDEX idx_test ON test (id)",
-				expected: false,
-			},
-			{
-				name:     "SELECT statement",
-				sql:      "SELECT * FROM test",
-				expected: false,
-			},
-		}
-
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				c := qt.New(t)
-				result := writer.isCreateTableStatement(test.sql)
-				c.Assert(result, qt.Equals, test.expected)
-			})
-		}
-	})
-
-	t.Run("isCreateIndexStatement", func(t *testing.T) {
-		tests := []struct {
-			name     string
-			sql      string
-			expected bool
-		}{
-			{
-				name:     "CREATE INDEX statement",
-				sql:      "CREATE INDEX idx_test ON test (id)",
-				expected: true,
-			},
-			{
-				name:     "CREATE UNIQUE INDEX statement",
-				sql:      "CREATE UNIQUE INDEX idx_test ON test (id)",
-				expected: true,
-			},
-			{
-				name:     "CREATE TABLE statement",
-				sql:      "CREATE TABLE test (id INT)",
-				expected: false,
-			},
-			{
-				name:     "SELECT statement",
-				sql:      "SELECT * FROM test",
-				expected: false,
-			},
-		}
-
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				c := qt.New(t)
-				result := writer.isCreateIndexStatement(test.sql)
-				c.Assert(result, qt.Equals, test.expected)
-			})
-		}
-	})
-
-	t.Run("extractTableNameFromCreateTable", func(t *testing.T) {
-		tests := []struct {
-			name     string
-			sql      string
-			expected string
-		}{
-			{
-				name:     "simple CREATE TABLE",
-				sql:      "CREATE TABLE test (id INT)",
-				expected: "test",
-			},
-			{
-				name:     "CREATE TABLE with parenthesis",
-				sql:      "CREATE TABLE users(",
-				expected: "users",
-			},
-			{
-				name:     "invalid statement",
-				sql:      "SELECT * FROM test",
-				expected: "",
-			},
-		}
-
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				c := qt.New(t)
-				result := writer.extractTableNameFromCreateTable(test.sql)
-				c.Assert(result, qt.Equals, test.expected)
-			})
-		}
-	})
-
-	t.Run("extractTableNameFromCreateIndex", func(t *testing.T) {
-		tests := []struct {
-			name     string
-			sql      string
-			expected string
-		}{
-			{
-				name:     "simple CREATE INDEX",
-				sql:      "CREATE INDEX idx_test ON test (id)",
-				expected: "test",
-			},
-			{
-				name:     "CREATE INDEX with parenthesis",
-				sql:      "CREATE UNIQUE INDEX idx_users ON users(",
-				expected: "users",
-			},
-			{
-				name:     "invalid statement",
-				sql:      "CREATE TABLE test (id INT)",
-				expected: "",
-			},
-		}
-
-		for _, test := range tests {
-			t.Run(test.name, func(t *testing.T) {
-				c := qt.New(t)
-				result := writer.extractTableNameFromCreateIndex(test.sql)
-				c.Assert(result, qt.Equals, test.expected)
 			})
 		}
 	})

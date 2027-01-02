@@ -38,13 +38,14 @@ imports of a copy of the fixture to it before the build. A `replace` directive
 cannot stand in, because the release imports its own packages by the path it
 declares.
 
-The conformance tests across releases install the suite's command from
-`provider-sdk/v0.26.0`, the oldest release that ships it, and run it against
-the fixture provider built with the in-tree SDK. The in-tree suite checks the
-fixture provider built against that release in turn. Both runs end at
-`bootstrap.start`, because the two sides speak different contract revisions;
-a release of contract 26 takes the place of v0.26.0 once the next minor needs
-a measurement across minors.
+The conformance tests across releases measure that two minors of contract 26
+work together. They install the suite's command from `provider-sdk/v0.45.1`, a
+release of contract 26.0, and run it against the fixture provider built with the
+in-tree SDK. The in-tree suite checks the fixture provider built against that
+release in turn. Both runs pass the offline calls, the live open, the read and
+the change. The same two runs with `provider-sdk/v0.26.0`, the oldest release
+that ships the suite, end at `bootstrap.start`, because the two sides speak
+different contract revisions.
 
 SDK-only proof programs under `integration/testdata` build in
 an isolated temporary module using the same workspace. They can exercise an
@@ -83,10 +84,11 @@ uncommitted `go.work` file, and build with `GOWORK=off` before you push.
 The contract between a host and a provider has a version, major.minor.
 `provider.Revision` is the major, sent as `revision` in both directions of
 `Describe`. `provider.ContractMinor` is the minor this SDK speaks. This SDK
-speaks contract 26.9. Each released SDK speaks one contract:
+speaks contract 26.10. Each released SDK speaks one contract:
 
 | SDK release | Contract |
 | --- | --- |
+| `provider-sdk/v0.54.0` | 26.10 |
 | `provider-sdk/v0.53.0` | 26.9 |
 | `provider-sdk/v0.52.0` | 26.8 |
 | `provider-sdk/v0.51.0` | 26.7 |
@@ -244,12 +246,19 @@ returns to 0.
   Contract 26.8 adds [HCL numbers](#hcl-numbers) and
   [migration formats](#migration-formats).
   Contract 26.9 adds [file units](#file-units).
+  Contract 26.10 adds [the reasons of stored writes](#error-reasons) and
+  [text rules](#query-builder-spelling).
 - An incompatible change alters what an existing peer relies on: a field
   removed, renumbered, retyped or given another meaning, a field a request
   must now carry, a validator that refuses what an older peer sends, or
   another outcome for the same reply. It raises the major. Making
   `Execution.applied_count` count something else would be one; so would
-  refusing a reply that contract 25.0 accepts.
+  refusing a reply that the README of an earlier release allows.
+- A check keeps the version when it starts to refuse what that README already
+  excluded, such as a grant on an object without a name, or a read that cannot
+  be told from an endless one, such as an unfinished page that repeats the token
+  of its request. The release notes name each such check, because a provider
+  that sends such a reply stops working with a newer host.
 - A release that changes only Go API keeps the contract version.
 
 **Additions are negotiated in both directions.** A minor adds vocabulary; it
@@ -301,7 +310,7 @@ does not oblige a peer to use it.
   `schema.index-storage-parameters`, `query.lexical-identifier-escapes`,
   `engine.rounding`, `engine.rounding-readings`,
   `database.address-base-directory`, `source.hcl-numbers`,
-  `units.migration-format` and `render.file-units`. The
+  `units.migration-format`, `render.file-units` and `query.lexical-text`. The
   embedding store's calls, `PrepareCommonObjects`, `ReverseChanges` and
   `ReportValues` are new, and each
   comes with an addition to `Engine`, so a host lists the feature to receive
@@ -343,10 +352,10 @@ so a host can choose a compatible release before it downloads or starts one.
 switch them on; a feature decides whether a given host and provider use them.
 A provider built from a newer SDK keeps working with an older host of the same
 major when the host meets its minimum. An older provider can also work
-with a newer host of that major. The process tests check that different
-majors refuse each other during the handshake. They pair a contract 25
-host with a contract 26 provider and a contract 26 host with a contract 25
-provider.
+with a newer host of that major. The process tests pair the in-tree SDK with a
+release of contract 26.0 in both directions. They also check that different
+majors refuse each other during the handshake, with a contract 25 host and a
+contract 26 provider, and the reverse.
 
 **A provider of another major.** The SDK server refuses the host's `Describe`
 with `FailedPrecondition` and its own version as a `ContractVersion` in the
@@ -541,6 +550,10 @@ expected record before replacing or deleting it. An absent expected record
 means insert only if absent. A conflict changes nothing. Changing a record's
 identity is refused.
 
+A store the provider does not accept is a `REFUSED` result, and a row that
+changed is a `CONFLICT`. Either can say why in `HistoryResult.diagnostic`; see
+[Error reasons](#error-reasons).
+
 `APPLIED` within a transaction confirms execution, not commit. A lost or
 malformed acknowledgment leaves the outcome unknown. Neither the transport
 nor a request ID permits automatic replay. The host must stop and reconcile
@@ -640,6 +653,21 @@ to a rollback. `provider.ExecutionError` and `provider.TransactionError` gain
 `provider transaction outcome is ROLLED_BACK: <reason>`. The `message` of
 either result keeps its meaning and is never shown.
 
+From contract 26.10, a write to a store of the migration run that is not
+`APPLIED` carries one in the `diagnostic` of its result:
+
+| Store | Result | Error the host prints |
+| --- | --- | --- |
+| The [revision table](#revision-storage) | `HistoryResult` | `provider.HistoryError`: `provider history outcome is REFUSED: <reason>` |
+| The [migration log and the tags](#migration-logs-and-tags) | `MetadataResult` | `provider.MetadataError`: `provider migration log outcome is REJECTED: <reason>`, or `provider migration tag store outcome is ...` |
+| The [repeatable migration record](#repeatable-migration-record) | `RepeatableResult` | `provider.RepeatableError`: `provider repeatable migration record outcome is REFUSED: <reason>` |
+
+Answer a refusal with that result and its reason, not with a failed call. The
+host reads every failed call of a write as an `UNKNOWN` outcome, so it cannot
+say that nothing changed. `HistoryResult.message` and
+`HistoryResult.diagnostic_code` are never shown, as the `message` of an
+execution is not.
+
 Listing the feature is the provider's promise about the text. The provider
 writes each reason itself. It names what failed and why, and never quotes
 statement text, a value, an address or a credential, so a reason is never the
@@ -657,10 +685,10 @@ Both transport boundaries enforce the negotiation and the shape, each alone:
   in place of a reason the check refuses or of more than one.
 - It removes a lock receipt's diagnostic the same way, and refuses a receipt
   whose diagnostic is malformed or accompanies a success.
-- It removes an execution or transaction result's diagnostic the same way,
-  and one that accompanies a success. It puts the same sentence in place of a
-  malformed one and keeps the result: a refused result would turn a confirmed
-  outcome into an unknown one.
+- It removes the diagnostic of an execution, a transaction or a stored write
+  the same way, and one that accompanies a success. It puts the same sentence in
+  place of a malformed one and keeps the result: a refused result would turn a
+  confirmed outcome into an unknown one.
 - The client shows a reason only under the negotiated feature, and writes the
   same sentence for a malformed one. A result it finds malformed in another
   way is an unknown outcome and has no reason.
@@ -1383,9 +1411,10 @@ native object, a duplicate object under the engine's identifier rules,
 missing coverage, a missing or repeated trace, and an incomplete reply without
 an error diagnostic. Views, sequences, roles and grants follow the rules of a
 declaration in [Common objects](#common-objects), and sequence and enum names
-the rule for table names. So a reading with a membership that is empty,
-repeated or the role itself is refused, and so is a grant whose target has no
-name, other than a grant on the database.
+the rule for table names. So a reading with a membership that is empty or the
+role itself is refused, and so is a grant whose target has no name, other than a
+grant on the database. A role may list one group twice, as a document with two
+GRANT statements states it. Both ends of the transport keep the group once.
 
 Every field of the host's common database model has a home in the reply or is
 refused by name:
@@ -1471,9 +1500,13 @@ column list, up to the next top-level comma or the end of the statement.
 `provider.SQLTableClauseClaim` matches a clause's text to a claim the same way.
 
 White space and comments may stand between the words, so the text a provider
-receives can be `ROW /* 30 days */ TTL 2 MINUTES`. The SDK reads a block
-comment there by the engine's `nested_comments` rule, and accepts either
-reading for an engine that states no lexical rules. A SQL statement claim is
+receives can be `ROW /* 30 days */ TTL 2 MINUTES`. The SDK finds the words by the
+engine's [lexical rules](#query-builder-spelling): what opens and ends a
+comment, which characters are white space and which ones continue a word. It does
+not apply `dash_comment_needs_space` and `executable_comments`: it skips every
+`--` and every `/* ... */` in front of a word. The host's lexer applies both
+before it sends a clause. For an engine that states no lexical rules, the SDK
+accepts either reading of a nested block comment. A SQL statement claim is
 matched in the same way.
 
 The host sends the clause to `DecodeSource` as a fragment of a `SQL` document:
@@ -2072,7 +2105,9 @@ A log scope uses the session's durable store and cannot name an execution
 transaction. A tag scope selects the active handle. Preparation inside a
 transaction validates an existing store; it cannot create one. A missing tag
 differs from a tag selecting version zero. Delete reports actual atomic removal.
-Unknown mutation outcomes do not permit automatic replay.
+Unknown mutation outcomes do not permit automatic replay. A store or a write the
+provider refuses is a `REJECTED` result, which can say why in
+`MetadataResult.diagnostic`; see [Error reasons](#error-reasons).
 
 Snapshot readers use caller-selected, single-use handles. Pages carry an exact
 request receipt, a page number, existence, and explicit completion. The record
@@ -2136,7 +2171,8 @@ read the record. `holder_run_id` names the run the row holds, and is empty
 when the record holds no row, which an inserting claim never meets.
 `REFUSED` is every other confirmed refusal: a record another owner holds or
 another layout keeps, a completion of another digest, or a write the store
-cannot hold.
+cannot hold. Either outcome can say why in `RepeatableResult.diagnostic`; see
+[Error reasons](#error-reasons).
 
 Runs that read the same record race for its rows, and the provider settles
 the race by these rules:
@@ -2282,11 +2318,16 @@ columns, at most 10,000 rows a page and within the message limit. A page token
 resumes the read; the caller never repeats a request whose reply it did not
 get. A missing table is a complete page with `exists=false`; an empty table is a
 complete page with `exists=true` and no rows. A read that cannot finish is an
-error and no page. The SDK refuses a page of another table, more rows than the
+error and no page.
+
+The SDK refuses a page of another table, more rows than the
 bound, an unset value, a value of the wrong kind, and a completion that
-disagrees with the next page token. Every unfinished page must return rows
-and a fresh token. Ptah rejects a token that appeared on any earlier
-page of the same read.
+disagrees with the next page token. Every unfinished page returns a fresh token:
+the SDK refuses one that repeats the token of its request, and Ptah refuses a
+token that appeared on any earlier page of the same read. An unfinished page may
+hold no row, such as the page of a range whose rows are deleted. Ptah reads past
+1,000 such pages in a row and then refuses the read, because fresh tokens alone
+never end one.
 
 `RenderRowWrites` is offline. The host sends `RowWrite` operations with a mode
 (`INSERT`, `UPSERT`, `UPDATE_BY_KEY`, `DELETE_BY_KEY`), the table, the columns
@@ -2493,6 +2534,44 @@ each engine that states the rule list the feature beside `query.lexical`. A
 host that does not list it receives the other lexical rules without this one
 and writes a backslash in a quoted name as itself, so an engine whose names may
 hold one requires contract 26.4 as its minimum.
+
+The fields under `query.lexical-text` (contract 26.10) state how the engine
+spells comments, names, quotes, white space and escapes:
+
+| Field of `QueryLexical` | What the host's lexer reads |
+| --- | --- |
+| `line_comments` | The markers, beside `--`, that open a comment to the end of the line, such as `#` and `//`. A `#` that is not listed is an operator character |
+| `line_comments_end_at_line_feed` | A carriage return is part of a line comment; only a line feed ends it |
+| `alternative_quoting` | `q'[...]'` and `nq'[...]'` are string literals |
+| `unicode_quotes` | U+2018 to U+2019 is a string literal and U+201C to U+201D a quoted name, with no escape inside |
+| `control_and_hex_escapes` | A backslash escape in a string reads as on ClickHouse, such as `\x5f` and `\a`. Needs `backslash_escapes` |
+| `whitespace` | The characters outside ASCII that separate tokens, each once. Empty, the Unicode `White_Space` set |
+| `dollar_names` | A dollar sign is a name character and opens no dollar-quoted string |
+| `digit_leading_names` | A run of digits followed by a name character is one name, such as `1other` |
+| `non_ascii_names` | Every character outside ASCII is a name character, U+00A0 included |
+
+- The provider and each engine that states one of the rules list the feature
+  beside `query.lexical`. A host that does not list it receives the other
+  lexical rules without these.
+- An engine whose files depend on one of these rules sets its minimum contract to
+  26.10. An older host can refuse such a file, and it can also misread one
+  without an error. It ends a `--` comment at a carriage return, so it can lose
+  the `CREATE TABLE` after the comment and plan to drop the table.
+- The SDK refuses a comment marker that is empty, holds a space, is repeated or
+  is `--`, and a `whitespace` character that is ASCII or repeated.
+- The SDK refuses two rules that read the same characters in different ways:
+  `dollar_names` beside a rule of `query.lexical-dollars`, `non_ascii_names`
+  beside `whitespace` or `unicode_quotes`, and `hash_names` beside a comment
+  marker that begins with `#`.
+- An engine that states `dollar_names` has no dollar-quoted string anywhere. The
+  host then does not read
+  `CREATE FUNCTION ... LANGUAGE JAVASCRIPT AS $$ ... $$`, which the built-in
+  MySQL dialect reads by a rule of its routine grammar. No field of
+  `QueryLexical` states that rule.
+- A MySQL-compatible engine states `line_comments` with `#`,
+  `line_comments_end_at_line_feed`, `dollar_names`, `digit_leading_names` and
+  `non_ascii_names`, beside `backslash_escapes`, `dash_comment_needs_space` and
+  `executable_comments`.
 
 The SDK conformance tests in `runtime` read pages and resume them, separate an
 empty table from a missing one, type two spellings into one form, render each
@@ -2787,8 +2866,9 @@ has the shape a generation creates. `DropEmbeddingGeneration` checks ownership
 before it drops anything, so a refusal drops nothing.
 
 **Reads.** `ScanEmbeddingSource` and `ReadEmbeddingVerification` page at most
-10,000 rows. An unfinished verification page must return rows and a token
-that no earlier page of the read returned. A verification page keeps a key's rows together and never splits
+10,000 rows. An unfinished verification page returns a token that no earlier page
+of the read returned, and it may hold no row, within the same limit on empty
+pages in a row. A verification page keeps a key's rows together and never splits
 them across pages. A host must check each key against the page size it
 will request before embedding. Ptah requests 1,000 rows and refuses a
 larger set during input preparation. The stored side carries the width of a vector, never the
@@ -3914,10 +3994,19 @@ CHECK comparison's held table.
 
 ## Provider-owned server advisories
 
-For an engine without a server to assess, list
-`security.vulnerability-scan-not-applicable` on both the provider and the
-engine. Ptah then reports `not_applicable`. Without a declaration it reports
-`unassessed`.
+For an engine without a server to assess, such as a library that runs inside the
+provider's process, list `security.vulnerability-scan-not-applicable`
+(`provider.VulnerabilityScanNotApplicableFeature`) on both the provider and the
+engine. Ptah then reports the scan as `not_applicable`. Without either feature on
+both, it reports `unassessed`, as it does for a server nobody assessed. Do not
+list it beside `security.vulnerability-scan`: an engine that lists both is read
+as one that has a server.
+
+A provider built with this SDK does not start when its engine lists one of the
+two features, or `schema.sequence-start-is-next-value`, and the provider does
+not. An SDK of contract 26.9 accepts such a description, so a host still works
+with that provider: it drops the feature, and the advisory snapshot of a scan it
+drops.
 
 For a server that supports assessment, list `security.vulnerability-scan`
 on both the provider and the engine. You can also list
@@ -4093,12 +4182,15 @@ engine both declare this two-way feature, which requires
 
 The list is the whole set: with the feature negotiated, an index the list does
 not name is absent, so a host compares declared indexes with the held ones
-instead of finding every declared index missing. Each index has a name unique
+instead of finding every declared index missing.
+
+Each index has a name unique
 within its table and binds the table's exact name and schema. It names a key,
-as columns, parts or both, and every key and covered column is a known column
-named once, in the columns and in the parts alike. A part with neither a column
-nor an expression refuses. A primary key is
-not an index here: `Table.primary_key` records it. An index the common model
+as columns, parts or both, and every key column, covered column and part names a
+column of the table. The key columns and the covered columns name each one once.
+Parts may name a column again, as `(label, label text_pattern_ops)` does in
+PostgreSQL. A part with neither a column nor an expression refuses. A primary
+key is not an index here: `Table.primary_key` records it. An index the common model
 cannot describe stays in the provider's native facets and is left out of the
 list rather than approximated. The list is inspection evidence, never a table
 creation operand.

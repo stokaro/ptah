@@ -141,26 +141,29 @@ func TestProviderColumnsIncludesRemovedDefaultsAndSequenceSettings(t *testing.T)
 func TestProviderColumnsRefusesIncompleteFactsAndCancellation(t *testing.T) {
 	c := qt.New(t)
 	_, runtime := yamlProviderCommand(c, "column-semantics")
-	for _, name := range []string{"incomplete", "missing_default"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, wantErr string }{
+		{"incomplete", `provider compare columns failed \(Internal\)`},
+		{"missing_default", `provider read column defaults failed \(Internal\)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 			desired, current := columnDeclarations(), columnObservation()
-			desired.Fields[1].Name = name
-			current.Tables[0].Columns[1].Name = name
+			desired.Fields[1].Name = test.name
+			current.Tables[0].Columns[1].Name = test.name
 			diff, err := schemadiff.CompareWithDialect(c.Context(), desired, current, "fixture", runtime)
-			c.Assert(err, qt.IsNotNil)
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(diff, qt.IsNil)
 		})
 	}
 	source := columnDeclarations()
 	source.Tables[0].Name = "incomplete"
 	projected, err := goschematodb.ToDBSchema(c.Context(), source, "fixture", runtime)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider project table creations failed \(Internal\)`)
 	c.Assert(projected, qt.IsNil)
 	current := columnObservation()
 	current.Tables[0].Columns[1].Name = "missing_default"
 	read, err := dbschematogo.ConvertDBSchemaToGoSchema(c.Context(), current, "fixture", runtime)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorMatches, `provider read column defaults failed \(Internal\)`)
 	c.Assert(read, qt.IsNil)
 	ctx, cancel := context.WithCancel(c.Context())
 	cancel()

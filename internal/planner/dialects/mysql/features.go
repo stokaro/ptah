@@ -17,6 +17,7 @@ import (
 	"ptah.run/core/schemaext"
 	"ptah.run/internal/deporder"
 	"ptah.run/internal/pgeffects"
+	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/schemaprep"
@@ -591,7 +592,7 @@ func sequenceName(schema, name string) string {
 // that a new view reads is created ahead of the view, before the table goes.
 // A constraint ahead lists is left out: it goes ahead of the views
 // ([Planner.constraintsDroppedAhead]), so nothing has to wait for it.
-func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead map[constraintHostKey]struct{}) schemaNames {
+func constraintNamesFreed(builder objectidentity.Builder, diff *difftypes.SchemaDiff, dialect string, ahead map[difftypes.ConstraintIdentity]struct{}) schemaNames {
 	freed := newSchemaNames(builder)
 	for _, removal := range diff.ConstraintsRemoved {
 		if _, early := ahead[removal.Identity]; !early {
@@ -637,7 +638,7 @@ func listedPrimaryKey(constraint catalog.Constraint) bool {
 // read-ahead span then contradict, and the plan is refused with "no order
 // creates synonym dbo.s before its reader", for a CHECK and for a foreign key
 // alike (stokaro/ptah#7462).
-func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[constraintHostKey]struct{} {
+func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[difftypes.ConstraintIdentity]struct{} {
 	if !p.sharesConstraintNamespace() || diff == nil {
 		return nil
 	}
@@ -650,7 +651,7 @@ func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[constr
 	for _, name := range diff.TablesRemoved.Names() {
 		dropped[builder.Table(name).Key()] = true
 	}
-	ahead := make(map[constraintHostKey]struct{})
+	ahead := make(map[difftypes.ConstraintIdentity]struct{})
 	for _, removal := range diff.ConstraintsRemoved {
 		kind := strings.TrimSpace(removal.Type)
 		if !strings.EqualFold(kind, "CHECK") && !strings.EqualFold(kind, "FOREIGN KEY") || removal.TableName == "" ||
@@ -679,20 +680,19 @@ func (p *Planner) constraintsDroppedAhead(diff *difftypes.SchemaDiff) map[constr
 func (p *Planner) dropConstraintsAhead(
 	result []ast.Node,
 	diff *difftypes.SchemaDiff,
-	ahead map[constraintHostKey]struct{},
-	already ...map[constraintHostKey]struct{},
+	ahead map[difftypes.ConstraintIdentity]struct{},
+	already ...map[difftypes.ConstraintIdentity]struct{},
 ) []ast.Node {
 	if len(ahead) == 0 {
 		return result
 	}
-	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
-	dropped := make(map[constraintHostKey]struct{}, len(ahead))
+	dropped := make(constraintplan.Drops, len(ahead))
 	for _, set := range already {
 		maps.Copy(dropped, set)
 	}
 	for _, removal := range diff.ConstraintsRemoved {
 		if _, early := ahead[removal.Identity]; early {
-			result = p.appendScopedDrop(result, removal, dropped, semantics)
+			result = p.appendConstraintDrop(result, removal, dropped)
 		}
 	}
 	return result

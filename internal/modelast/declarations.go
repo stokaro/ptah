@@ -88,6 +88,7 @@ func walkDeclarations(database schemamodel.Database, target string, lowering Low
 	if err != nil {
 		return err
 	}
+	sequence.readRoutines(schemaext.DefinedRoutines(database.FeatureObjects), lowering.ResolvesBodyAtCreate)
 	nodes, typeStart, typeEnd := sequence.nodes, sequence.typeStart, sequence.typeEnd
 	common, metadata := declarationCommonGraph(nodes, sequence.metadata)
 	semantics := identifier.ForDialect(target)
@@ -187,6 +188,28 @@ func captureCommonSequence(tables schemamodel.Database, target string, lowering 
 	}
 	sequence.metadata = metadata
 	return sequence.withoutDeclaredObjectPermissions(objects), nil
+}
+
+// readRoutines adds to the metadata of each CREATE FUNCTION whose body the
+// server resolves when it runs the statement a read of each routine an owner
+// defines that the body names, such as an aggregate, which orders the statement
+// after the owner's. A view needs none: an owner orders its routine before the
+// views.
+func (s commonSequence) readRoutines(defined []schemaext.DefinedRoutine, resolves deporder.BodyResolution) {
+	if resolves == nil || len(defined) == 0 {
+		return
+	}
+	for i, node := range s.nodes {
+		function, ok := node.(*ast.CreateFunctionNode)
+		if !ok || len(s.metadata[i].Effects) == 0 || !resolves(schemamodel.Function{Language: function.Language}) {
+			continue
+		}
+		for _, routine := range defined {
+			if deporder.ReferencesIdentifier(function.Body, routine.ID.Name.Source) {
+				s.metadata[i].Effects = append(s.metadata[i].Effects, plangraph.Effect{Subject: routine.ID, Action: plangraph.Read})
+			}
+		}
+	}
 }
 
 // withoutDeclaredObjectPermissions takes out of the sequence each GRANT and

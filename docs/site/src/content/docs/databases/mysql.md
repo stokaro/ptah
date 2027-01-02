@@ -948,6 +948,64 @@ table with an `INVISIBLE` or `SRID` column is refused, because a later
 `MODIFY COLUMN` would remove the attribute. Exclude that table to read the
 rest of the database.
 
+## A secondary engine (MySQL HeatWave)
+
+A MySQL HeatWave table names its analytics engine with `SECONDARY_ENGINE`, and
+`NOT SECONDARY` keeps a column out of it. Ptah declares, reads, compares and
+plans both on MySQL 8.0.17 and later. A community server stores them too,
+without the engine they name. In a SQL schema file:
+
+```sql
+CREATE TABLE orders (
+  id BIGINT NOT NULL PRIMARY KEY,
+  note TEXT NOT SECONDARY
+) SECONDARY_ENGINE = RAPID;
+```
+
+An HCL document writes the spellings Atlas documents:
+
+```hcl
+table "orders" {
+  secondary_engine = RAPID
+  column "id" {
+    type = bigint
+  }
+  column "note" {
+    type      = text
+    secondary = false
+  }
+}
+```
+
+Go annotations and YAML state them as platform properties of the `mysql`
+target: `platform.mysql.secondary_engine="RAPID"` on a table and
+`platform.mysql.secondary="false"` on a field, and the same keys in a YAML
+`platform: {mysql: {...}}` group.
+
+A plan adds and changes what the declaration states. What the declaration
+leaves out stays as the database has it:
+
+| The declaration | The plan |
+| --- | --- |
+| names an engine the table does not name | `ALTER TABLE ... SECONDARY_ENGINE = name`, after the table's other changes |
+| names another engine than the table | `SECONDARY_ENGINE = NULL` first, then the new name, because the server refuses a second engine (`ERROR 3889`) |
+| leaves the engine out | nothing; the table keeps its engine |
+| states `SECONDARY_ENGINE = NULL`, or `"NULL"` in HCL, YAML and Go | `ALTER TABLE ... SECONDARY_ENGINE = NULL` |
+| adds `NOT SECONDARY` to a column | `MODIFY COLUMN` with the whole definition |
+| leaves `NOT SECONDARY` out | nothing, and a `MODIFY COLUMN` for another reason keeps the attribute |
+| states `secondary = true`, which SQL has no spelling for | `MODIFY COLUMN` without the attribute |
+
+Ptah never loads a table into the engine and never unloads one. Run
+`ALTER TABLE ... SECONDARY_LOAD` yourself, for example in a migration of its
+own.
+
+MariaDB has neither clause. A MariaDB SQL or HCL schema that states one is
+refused, and so is a table or a column that carries one on MySQL before 8.0.17:
+
+```text
+SECONDARY_ENGINE needs MySQL 8.0.17 or later, and the target lacks capability secondary_engine
+```
+
 ## A database's character set
 
 An HCL `schema` block takes `charset` and `collate`, the defaults a table

@@ -207,6 +207,7 @@ const (
 	uniqueElement     = "UNIQUE"
 	foreignKeyElement = "FOREIGN KEY"
 	checkElement      = "CHECK"
+	assumeElement     = "ASSUME"
 )
 
 // tableElementKind names a table constraint by its keyword.
@@ -220,6 +221,8 @@ func tableElementKind(constraint *ast.ConstraintNode) string {
 		return foreignKeyElement
 	case ast.CheckConstraint:
 		return checkElement
+	case ast.AssumeConstraint:
+		return assumeElement
 	default:
 		return ""
 	}

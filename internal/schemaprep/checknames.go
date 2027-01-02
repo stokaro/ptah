@@ -8,6 +8,7 @@ import (
 
 	"ptah.run/core/platform/descriptor"
 	"ptah.run/core/platform/identifier"
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/descriptortable"
 	"ptah.run/internal/sqlident"
@@ -20,7 +21,8 @@ import (
 // ([descriptor.CheckNames]). The server refuses the second CHECK, so a model
 // holding both describes a database no server builds. Two CHECKs of one name
 // in one table are refused on every dialect, since Ptah tells the constraints
-// of a table apart by name.
+// of a table apart by name. A ClickHouse ASSUME constraint shares the names of
+// the CHECKs of its table, and the server refuses the second with code 44.
 var ErrDuplicateCheckName = errors.New("two CHECK constraints claim the same name")
 
 // ValidateCheckNames refuses a database that declares two CHECK constraints
@@ -120,10 +122,12 @@ type checkNameKey struct {
 	name  string
 }
 
-// declaredCheck is a CHECK a declaration names, with its table.
+// declaredCheck is a CHECK or an ASSUME constraint a declaration names, with its
+// table and the keyword it is declared with.
 type declaredCheck struct {
-	name  string
-	table schemamodel.Table
+	name    string
+	keyword string
+	table   schemamodel.Table
 }
 
 // key answers where dc's name is held and the name as that scope compares
@@ -150,7 +154,8 @@ func (dc declaredCheck) key(rules descriptor.CheckNames, semantics identifier.Se
 }
 
 // declaredChecks lists the named CHECKs of database, table by table in
-// declaration order, each table's column CHECKs before its table CHECKs.
+// declaration order, each table's column CHECKs before its table CHECKs and
+// both before its ASSUME constraints.
 func declaredChecks(database *schemamodel.Database) []declaredCheck {
 	byStruct := make(map[string]int, len(database.Tables))
 	byName := make(map[string]int, len(database.Tables))
@@ -182,7 +187,10 @@ func declaredChecks(database *schemamodel.Database) []declaredCheck {
 	var checks []declaredCheck
 	for i, names := range perTable {
 		for _, name := range names {
-			checks = append(checks, declaredCheck{name: name, table: database.Tables[i]})
+			checks = append(checks, declaredCheck{name: name, keyword: "CHECK", table: database.Tables[i]})
+		}
+		for _, assumption := range database.Tables[i].Assumptions {
+			checks = append(checks, declaredCheck{name: assumption.Name, keyword: schemaext.AssumptionConstraint, table: database.Tables[i]})
 		}
 	}
 	return checks
@@ -198,7 +206,10 @@ func duplicateCheckName(rules descriptor.CheckNames, first, second declaredCheck
 		if rules.TableRefusal != "" {
 			refusal = rules.TableRefusal
 		}
-		where = fmt.Sprintf("table %q declares CHECK %q and CHECK %q", second.table.QualifiedName(), firstName, secondName)
+		where = fmt.Sprintf("table %q declares %s %q and %s %q", second.table.QualifiedName(), first.keyword, firstName, second.keyword, secondName)
+	}
+	if second.keyword != "CHECK" {
+		return fmt.Errorf("%w: %s, and a table has one name for its CHECK and ASSUME constraints together", ErrDuplicateCheckName, where)
 	}
 	if rules.Scope == "" {
 		return fmt.Errorf("%w: %s, and Ptah keeps one CHECK of a name per table", ErrDuplicateCheckName, where)

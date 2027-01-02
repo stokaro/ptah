@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // A string default and an expression default are different defaults on a text
@@ -126,7 +125,7 @@ func TestColumns_AStringDefaultIsNoExpression(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultExpr: row.expression}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, row.want)
 		})
@@ -192,7 +191,7 @@ func TestColumns_AStringDefaultMatchesItsOwnSpellings(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultSet: row.set, DefaultExpr: row.expression}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, make(map[string]string))
 		})
@@ -225,7 +224,7 @@ func TestColumns_ABackslashIsNotTheEscapeItStarts(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultSet: true}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, row.want)
 		})
@@ -296,7 +295,7 @@ func TestColumns_AnEmptyStringIsNotNoDefault(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultSet: row.set}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: row.reported}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, row.want)
 		})
@@ -345,7 +344,7 @@ func TestColumns_ABinaryDefaultIsItsBytes(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultExpr: row.expression}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, row.want)
 		})
@@ -375,7 +374,7 @@ func TestColumns_AByteLiteralOnATextColumnIsItsString(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultExpr: row.expression}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, make(map[string]string))
 		})
@@ -413,7 +412,7 @@ func TestColumns_AByteLiteralStaysApartFromAnotherString(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultSet: row.literal != "", DefaultExpr: row.expression}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, row.want)
 		})
@@ -461,7 +460,7 @@ func TestColumns_AFunctionAliasIsTheFunction(t *testing.T) {
 			genCol := schemamodel.Field{Name: "c", Type: row.columnType, Nullable: true, Default: row.literal, DefaultSet: row.literal != "", DefaultExpr: row.expression}
 			dbCol := catalog.Column{Name: "c", DataType: row.columnType, ColumnType: row.columnType, IsNullable: "YES", ColumnDefault: new(row.reported)}
 
-			result := compare.ColumnsWithDialect(genCol, dbCol, row.dialect)
+			result := on(c, row.dialect).column(c, genCol, dbCol)
 
 			c.Assert(result.Changes, qt.DeepEquals, row.want)
 		})
@@ -479,7 +478,7 @@ func TestColumns_QuoteCharacters(t *testing.T) {
 				c := qt.New(t)
 				field := schemamodel.Field{Name: "c", Type: "varchar(20)", Nullable: true, Default: test.desired}
 				column := catalog.Column{Name: "c", ColumnType: field.Type, DataType: field.Type, IsNullable: "YES", ColumnDefault: new(test.held)}
-				c.Assert(compare.ColumnsWithDialect(field, column, dialect).Changes, qt.HasLen, 1)
+				c.Assert(on(c, dialect).column(c, field, column).Changes, qt.HasLen, 1)
 			})
 		}
 	}

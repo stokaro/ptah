@@ -159,6 +159,7 @@ func TestMeasureEmissions_TheGuardsBlindSpotsAreWrittenDown(t *testing.T) {
 		"ALTER TABLE `T`",
 		"ALTER VIEW \"OWNED\"",
 		// Documentation and privileges, which create no object.
+		"COMMENT ON AGGREGATE",
 		"COMMENT ON COLUMN",
 		"COMMENT ON CONSTRAINT",
 		"COMMENT ON DOMAIN",

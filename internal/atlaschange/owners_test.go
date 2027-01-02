@@ -7,6 +7,7 @@ import (
 
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
+	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
 	"ptah.run/feature/pgtype"
@@ -46,6 +47,18 @@ func TestOwnerOperations_AreNamedAfterTheirObject_HappyPath(t *testing.T) {
 		wantOf     string
 		wantUndone string
 	}{
+		{
+			name:       "a new aggregate",
+			payload:    &pgaggregate.Operation{Name: "total", Action: pgaggregate.Create},
+			wantOf:     `create "total" aggregate`,
+			wantUndone: `drop "total" aggregate`,
+		},
+		{
+			name:       "an aggregate created again",
+			payload:    &pgaggregate.Operation{Name: "total", Action: pgaggregate.Recreate},
+			wantOf:     `modify "total" aggregate`,
+			wantUndone: `modify "total" aggregate`,
+		},
 		{
 			name:       "a new extension",
 			payload:    &pgextension.Operation{Name: "hstore", Action: pgextension.Create},

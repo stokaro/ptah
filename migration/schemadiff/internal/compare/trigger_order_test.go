@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // orderedDeclaration declares three BEFORE INSERT triggers on t that run
@@ -50,12 +49,12 @@ func triggerChanges(diff *difftypes.SchemaDiff) map[string]map[string]string {
 	return changes
 }
 
-// TestTriggersWithDialect_ComparesTheTriggerOrder pins that a MySQL-family
+// TestTriggers_ComparesTheTriggerOrder pins that a MySQL-family
 // trigger that runs after another trigger than the declared one is a change,
 // and that every trigger after one the plan creates again is created again
 // too, since a created trigger runs after all of its group. PostgreSQL has no
 // order and is the control.
-func TestTriggersWithDialect_ComparesTheTriggerOrder(t *testing.T) {
+func TestTriggers_ComparesTheTriggerOrder(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -92,7 +91,7 @@ func TestTriggersWithDialect_ComparesTheTriggerOrder(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.TriggersWithDialect(orderedDeclaration(test.body), test.database, diff, test.dialect)
+			on(c, test.dialect).triggers(orderedDeclaration(test.body), test.database, diff)
 
 			c.Assert(triggerChanges(diff), qt.DeepEquals, test.want)
 			c.Assert(diff.TriggersAdded, qt.HasLen, 0)
@@ -101,14 +100,14 @@ func TestTriggersWithDialect_ComparesTheTriggerOrder(t *testing.T) {
 	}
 }
 
-// TestTriggersWithDialect_FollowsOnlyADeclaredTrigger pins that a declared
+// TestTriggers_FollowsOnlyADeclaredTrigger pins that a declared
 // Follows naming a trigger the schema does not declare is neither compared nor
 // written. A plan that writes it drops the trigger and then fails to create it
 // again, with Error 3011 on MySQL 26.10 and Error 4031 on MariaDB 12.3. The
 // group then states no order, so it keeps the target's, and tr_c, which the
 // target does not hold, follows the last trigger the target holds that the
 // schema declares.
-func TestTriggersWithDialect_FollowsOnlyADeclaredTrigger(t *testing.T) {
+func TestTriggers_FollowsOnlyADeclaredTrigger(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{
 		{Name: "tr_a", Table: "t", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.n = 1"},
@@ -122,7 +121,7 @@ func TestTriggersWithDialect_FollowsOnlyADeclaredTrigger(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, database, diff, "mysql")
+	on(c, "mysql").triggers(desired, database, diff)
 
 	c.Assert(triggerChanges(diff), qt.DeepEquals, make(map[string]map[string]string))
 	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
@@ -130,7 +129,7 @@ func TestTriggersWithDialect_FollowsOnlyADeclaredTrigger(t *testing.T) {
 	c.Assert(desired.Triggers[2].Follows, qt.Equals, "tr_gone")
 }
 
-// TestTriggersWithDialect_KeepsTheHeldOrderOfAnUnorderedGroup pins that a
+// TestTriggers_KeepsTheHeldOrderOfAnUnorderedGroup pins that a
 // group whose declaration states no order keeps the order the target runs it
 // in. A trigger the plan creates again runs after every trigger of its group,
 // so the triggers after it are created again, each after the one before it.
@@ -138,7 +137,7 @@ func TestTriggersWithDialect_FollowsOnlyADeclaredTrigger(t *testing.T) {
 // and MariaDB 12.3, and the next plan reported nothing. A trigger that the
 // target holds after the one it follows, and that does not change, is
 // compared as in place.
-func TestTriggersWithDialect_KeepsTheHeldOrderOfAnUnorderedGroup(t *testing.T) {
+func TestTriggers_KeepsTheHeldOrderOfAnUnorderedGroup(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -175,7 +174,7 @@ func TestTriggersWithDialect_KeepsTheHeldOrderOfAnUnorderedGroup(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.TriggersWithDialect(unorderedDeclaration(test.body), test.database, diff, test.dialect)
+			on(c, test.dialect).triggers(unorderedDeclaration(test.body), test.database, diff)
 
 			c.Assert(triggerChanges(diff), qt.DeepEquals, test.want)
 			c.Assert(diff.TriggersAdded, qt.HasLen, 0)
@@ -184,13 +183,13 @@ func TestTriggersWithDialect_KeepsTheHeldOrderOfAnUnorderedGroup(t *testing.T) {
 	}
 }
 
-// TestTriggersWithDialect_PlacesAnAddedTriggerAfterTheHeldOnes pins where a
+// TestTriggers_PlacesAnAddedTriggerAfterTheHeldOnes pins where a
 // trigger the target does not hold goes in a group that states no order:
 // after the triggers the target holds, wherever the schema declares it, as
 // the server places a trigger created without FOLLOWS. Left without an order
 // and declared first, it led the group's order, so the plan created every
 // held trigger again after it.
-func TestTriggersWithDialect_PlacesAnAddedTriggerAfterTheHeldOnes(t *testing.T) {
+func TestTriggers_PlacesAnAddedTriggerAfterTheHeldOnes(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{
 		{Name: "tr_new", Table: "t", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.n = 9"},
@@ -200,7 +199,7 @@ func TestTriggersWithDialect_PlacesAnAddedTriggerAfterTheHeldOnes(t *testing.T) 
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, readTriggers("tr_b", "tr_c", "tr_a"), diff, "mysql")
+	on(c, "mysql").triggers(desired, readTriggers("tr_b", "tr_c", "tr_a"), diff)
 
 	c.Assert(triggerChanges(diff), qt.DeepEquals, make(map[string]map[string]string))
 	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
@@ -208,12 +207,12 @@ func TestTriggersWithDialect_PlacesAnAddedTriggerAfterTheHeldOnes(t *testing.T) 
 	c.Assert(desired.Triggers[0].Follows, qt.Equals, "")
 }
 
-// TestTriggersWithDialect_TheHeldOrderIsNoChange pins that a trigger of a
+// TestTriggers_TheHeldOrderIsNoChange pins that a trigger of a
 // group that states no order is not created again because the trigger the
 // target runs it after is one the plan drops. The target runs tr_a, tr_x,
 // tr_b, and the schema declares tr_a and tr_b: once tr_x is dropped, tr_b runs
 // after tr_a, which is the order the target holds.
-func TestTriggersWithDialect_TheHeldOrderIsNoChange(t *testing.T) {
+func TestTriggers_TheHeldOrderIsNoChange(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{Triggers: []schemamodel.Trigger{
 		{Name: "tr_a", Table: "t", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.n = 1"},
@@ -226,7 +225,7 @@ func TestTriggersWithDialect_TheHeldOrderIsNoChange(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, database, diff, "mysql")
+	on(c, "mysql").triggers(desired, database, diff)
 
 	c.Assert(triggerChanges(diff), qt.DeepEquals, make(map[string]map[string]string))
 	c.Assert(diff.TriggersAdded, qt.HasLen, 0)

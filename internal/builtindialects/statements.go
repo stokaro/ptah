@@ -40,6 +40,7 @@ func postgresStatementForms() descriptor.StatementForms {
 			descriptor.OwnerKindTable, descriptor.OwnerKindSchema, descriptor.OwnerKindType, descriptor.OwnerKindDomain,
 			descriptor.OwnerKindFunction, descriptor.OwnerKindProcedure, descriptor.OwnerKindSequence,
 			descriptor.OwnerKindView, descriptor.OwnerKindMaterializedView, descriptor.OwnerKindPublication,
+			descriptor.OwnerKindAggregate,
 		},
 		// A publication's owner is managed on PostgreSQL alone, the one target
 		// whose publications Ptah models.
@@ -70,8 +71,9 @@ func viewOwnerKinds() []string {
 
 // yugabyteStatementForms is PostgreSQL's, without a list of views, materialized views
 // or sequences: YugabyteDB 2026.1 answers `DROP multiple objects not supported yet`.
-// Of the OWNER TO forms it reads the ones Ptah writes: of the kinds whose owner it
-// manages and of a routine, which a plan gives back to its owner.
+// Of the OWNER TO forms it reads the ones Ptah writes, of the kinds whose owner it
+// manages and of a routine, which a plan gives back to its owner, and the one a dump
+// writes after an aggregate.
 func yugabyteStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
 		Drops: []descriptor.Drop{
@@ -85,7 +87,7 @@ func yugabyteStatementForms() descriptor.StatementForms {
 		},
 		Operations:    []string{postgresTruncate, savepointForm, releaseForm, postgresLock},
 		Carriers:      postgresCarriers(),
-		OwnerTo:       plannedOwnerKinds(),
+		OwnerTo:       append(plannedOwnerKinds(), descriptor.OwnerKindAggregate),
 		ManagedOwners: viewOwnerKinds(),
 	}
 }
@@ -93,7 +95,8 @@ func yugabyteStatementForms() descriptor.StatementForms {
 // cockroachStatementForms is PostgreSQL's less what CockroachDB 26.3 refuses:
 // CASCADE on a routine or a type answers `unimplemented`, TRUNCATE takes no IDENTITY
 // clause, and LOCK TABLE answers `is not supported`. Of the OWNER TO forms it reads
-// the ones YugabyteDB's reads; CockroachDB 26.4 takes them too.
+// the ones YugabyteDB's reads, other than an aggregate's, which CockroachDB does not
+// have; CockroachDB 26.4 takes them too.
 func cockroachStatementForms() descriptor.StatementForms {
 	return descriptor.StatementForms{
 		Drops: []descriptor.Drop{

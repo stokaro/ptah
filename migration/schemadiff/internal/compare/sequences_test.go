@@ -7,9 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
-	"ptah.run/core/platform/identifier"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 func TestSequences_AddRemove(t *testing.T) {
@@ -58,7 +57,7 @@ func TestSequences_AddRemove(t *testing.T) {
 			database := &catalog.Database{Sequences: tt.database}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.Sequences(desired, database, diff, compare.CoverageOf(desired, database))
+			on(c, platform.Postgres).sequences(desired, database, diff)
 
 			c.Assert(diff.SequencesAdded.Names(), qt.DeepEquals, tt.expectedAdded)
 			c.Assert(diff.SequencesRemoved.Names(), qt.DeepEquals, tt.expectedRemoved)
@@ -81,7 +80,7 @@ func TestSequences_ModifiedOnlyComparesDeclaredOptions(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Sequences(desired, database, diff, compare.CoverageOf(desired, database))
+	on(c, platform.Postgres).sequences(desired, database, diff)
 
 	c.Assert(diff.SequencesAdded.Names(), qt.IsNil)
 	c.Assert(diff.SequencesRemoved.Names(), qt.IsNil)
@@ -111,7 +110,7 @@ func TestGrants_OnSequenceRoundTrip(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Grants(desired, database, diff)
+	on(c, platform.Postgres).grants(desired, database, diff)
 
 	c.Assert(diff.GrantsAdded, qt.HasLen, 0, qt.Commentf("declared sequence grant must match DB, not re-add"))
 	c.Assert(diff.GrantsRemoved, qt.HasLen, 0, qt.Commentf("introspected sequence grant must not be revoked"))
@@ -131,7 +130,7 @@ func TestGrants_OnSequenceAddedWhenMissing(t *testing.T) {
 	database := &catalog.Database{}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Grants(desired, database, diff)
+	on(c, platform.Postgres).grants(desired, database, diff)
 
 	c.Assert(diff.GrantsAdded, qt.HasLen, 1)
 	c.Assert(diff.GrantsAdded[0].ObjectType, qt.Equals, "SEQUENCE")
@@ -149,20 +148,20 @@ func TestSequences_UnchangedProducesNoDiff(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Sequences(desired, database, diff, compare.CoverageOf(desired, database))
+	on(c, platform.Postgres).sequences(desired, database, diff)
 
 	c.Assert(diff.SequencesAdded.Names(), qt.IsNil)
 	c.Assert(diff.SequencesRemoved.Names(), qt.IsNil)
 	c.Assert(diff.SequencesModified, qt.IsNil)
 }
 
-// TestSequencesWithSemantics_StartAsTheNextValue compares a declared START
+// TestSequences_StartAsTheNextValue compares a declared START
 // WITH with the start a read reports. Oracle keeps no START WITH and reports
 // LAST_NUMBER, the next value the sequence issues, so a counter at or past the
 // declared start in the direction the sequence counts compares equal there,
 // and one short of it is a change. PostgreSQL reports the start the sequence
 // was created with, so every difference is a change there.
-func TestSequencesWithSemantics_StartAsTheNextValue(t *testing.T) {
+func TestSequences_StartAsTheNextValue(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -231,8 +230,7 @@ func TestSequencesWithSemantics_StartAsTheNextValue(t *testing.T) {
 			database := &catalog.Database{Sequences: []catalog.Sequence{test.reported}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.SequencesWithSemantics(desired, database, diff, compare.CoverageOf(desired, database),
-				test.dialect, identifier.ForDialect(test.dialect))
+			on(c, test.dialect).sequences(desired, database, diff)
 
 			var changes []map[string]string
 			for _, modified := range diff.SequencesModified {

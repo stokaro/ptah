@@ -10,6 +10,7 @@ import (
 
 	"ptah.run/core/platform"
 	"ptah.run/internal/builtindialects"
+	"ptah.run/internal/ddltx"
 	"ptah.run/internal/migratorext"
 	"ptah.run/internal/migratorext/builtin"
 	"ptah.run/migration/migrationfile"
@@ -51,6 +52,20 @@ func TestDialects_AreCanonicalNames(t *testing.T) {
 	}
 	slices.Sort(want)
 	c.Assert(names, qt.DeepEquals, want)
+}
+
+// An engine whose server commits the open transaction on its own gives the
+// migrator a witness, and no other engine does. The migrator keeps a body's
+// progress by the witness alone, so a descriptor that states the class without
+// one would get the plain record, which a rollback takes back after the server
+// committed half of the body.
+func TestServices_WitnessForEveryImplicitCommit(t *testing.T) {
+	for _, dialect := range builtin.Dialects() {
+		t.Run(dialect, func(t *testing.T) {
+			c := qt.New(t)
+			c.Assert(builtin.Lookup(dialect).Witness != nil, qt.Equals, ddltx.ClassOf(dialect) == ddltx.ImplicitCommit)
+		})
+	}
 }
 
 func TestTimeouts_Statements(t *testing.T) {

@@ -18,8 +18,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // domainColumn is the reader's report of `qty positive` where
@@ -127,7 +127,7 @@ func TestColumns_DomainColumnHappyPath(t *testing.T) {
 			c := qt.New(t)
 			genCol := schemamodel.Field{Name: "qty", Type: test.genType, Nullable: true}
 
-			result := compare.Columns(genCol, test.dbCol)
+			result := on(c, platform.Postgres).column(c, genCol, test.dbCol)
 
 			c.Assert(result.Changes, qt.HasLen, 0)
 		})
@@ -187,7 +187,7 @@ func TestColumns_DomainColumnFailurePath(t *testing.T) {
 			c := qt.New(t)
 			genCol := schemamodel.Field{Name: "qty", Type: test.genType, Nullable: true}
 
-			result := compare.Columns(genCol, test.dbCol)
+			result := on(c, platform.Postgres).column(c, genCol, test.dbCol)
 
 			c.Assert(result.Changes["type"], qt.Equals, test.wantChange)
 		})
@@ -240,7 +240,7 @@ func TestColumns_NonDomainColumnKeepsCategoryComparison(t *testing.T) {
 			c := qt.New(t)
 			genCol := schemamodel.Field{Name: "qty", Type: test.genType, Nullable: true}
 
-			result := compare.Columns(genCol, test.dbCol)
+			result := on(c, platform.Postgres).column(c, genCol, test.dbCol)
 
 			c.Assert(result.Changes["type"], qt.Equals, test.wantChange)
 		})

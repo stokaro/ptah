@@ -9,7 +9,6 @@ import (
 	"ptah.run/core/difftypes"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestTriggers_AQualifiedReadbackIsTheSameTriggerAsAnUnqualifiedDeclaration is
@@ -54,10 +53,10 @@ func TestTriggers_AQualifiedReadbackIsTheSameTriggerAsAnUnqualifiedDeclaration(t
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.TriggersWithDialect(
+			on(c, test.dialect).triggers(
 				declaringTrigger(test.declaredTable),
 				holdingTrigger(test.readBackSchema, test.readBackTable),
-				diff, test.dialect)
+				diff)
 
 			c.Assert(diff.TriggersAdded, qt.HasLen, 0)
 			c.Assert(diff.TriggersRemoved, qt.HasLen, 0)
@@ -79,10 +78,10 @@ func TestTriggers_TwoTablesInTwoSchemasAreStillTwoTriggers(t *testing.T) {
 	c := qt.New(t)
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(
+	on(c, platform.Postgres).triggers(
 		declaringTrigger("reporting.orders"),
 		holdingTrigger("app", "orders"),
-		diff, platform.Postgres)
+		diff)
 
 	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
 	c.Assert(diff.TriggersAdded[0].TableName, qt.Equals, "reporting.orders")
@@ -105,7 +104,7 @@ func TestTriggers_ADifferentTriggerOnTheSameTableIsStillTwoTriggers(t *testing.T
 	database.Triggers[0].Name = "audit"
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, database, diff, platform.MySQL)
+	on(c, platform.MySQL).triggers(desired, database, diff)
 
 	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
 	c.Assert(diff.TriggersAdded[0].TriggerName, qt.Equals, "touch")
@@ -126,7 +125,7 @@ func TestTriggers_APairedTriggerStillReportsWhatChanged(t *testing.T) {
 	desired.Triggers[0].Timing = "BEFORE"
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, holdingTrigger("app", "orders"), diff, platform.MySQL)
+	on(c, platform.MySQL).triggers(desired, holdingTrigger("app", "orders"), diff)
 
 	c.Assert(diff.TriggersAdded, qt.HasLen, 0)
 	c.Assert(diff.TriggersRemoved, qt.HasLen, 0)
@@ -174,7 +173,7 @@ func TestTriggers_TwoDeclarationsForOneTriggerDoNotBothClaimIt(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, holdingTrigger("app", "orders"), diff, platform.MySQL)
+	on(c, platform.MySQL).triggers(desired, holdingTrigger("app", "orders"), diff)
 
 	// The qualified declaration took it, because it is spelled as the reader
 	// spells it. The bare one is the addition.
@@ -201,7 +200,7 @@ func TestTriggers_TheAnswerDoesNotDependOnDeclarationOrder(t *testing.T) {
 	}}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TriggersWithDialect(desired, holdingTrigger("app", "orders"), diff, platform.MySQL)
+	on(c, platform.MySQL).triggers(desired, holdingTrigger("app", "orders"), diff)
 
 	c.Assert(diff.TriggersAdded, qt.HasLen, 1)
 	c.Assert(diff.TriggersAdded[0].TableName, qt.Equals, "orders")

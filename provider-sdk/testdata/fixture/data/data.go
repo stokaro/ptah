@@ -34,6 +34,10 @@ type Provider struct {
 	// SEEDS to a host that negotiated it, rather than leaving it out of the
 	// read unsaid.
 	ReservedSeeds bool
+	// EmptyPages is how many pages without a row a read answers before its
+	// first rows, each with a fresh token, as an engine does that pages over a
+	// range whose rows are deleted.
+	EmptyPages uint64
 }
 
 // Features are the services this package adds, which the provider and its

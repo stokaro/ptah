@@ -107,6 +107,8 @@ type documentOwner struct {
 	// createFirst is whether a replacement's creation is planned ahead of its
 	// drop.
 	createFirst bool
+	// unread are the schemas a read leaves out, each with all below it.
+	unread []string
 }
 
 // newDocumentOwner serves the engine in the shape the environment selects;
@@ -115,7 +117,8 @@ func newDocumentOwner() *documentOwner {
 	_, unselected := os.LookupEnv(unselectedVariable)
 	_, noFileUnits := os.LookupEnv(noFileUnitsVariable)
 	_, createFirst := os.LookupEnv(createFirstVariable)
-	return &documentOwner{sessions: make(map[string]*session), selected: !unselected, fileUnits: !noFileUnits, createFirst: createFirst}
+	return &documentOwner{sessions: make(map[string]*session), selected: !unselected, fileUnits: !noFileUnits, createFirst: createFirst,
+		unread: strings.FieldsFunc(os.Getenv(unreadSchemasVariable), func(r rune) bool { return r == ',' })}
 }
 
 // errAddress is the refusal of an address of another shape.
@@ -194,7 +197,7 @@ func write(path string, stored *state) error {
 	return nil
 }
 
-func (o *documentOwner) Open(_ context.Context, request *protocol.OpenRequest) (*protocol.Session, error) {
+func (o *documentOwner) Open(ctx context.Context, request *protocol.OpenRequest) (*protocol.Session, error) {
 	if request.GetEngine() != engineID {
 		return nil, errors.New("the provider serves the docfix engine only")
 	}
@@ -214,8 +217,8 @@ func (o *documentOwner) Open(_ context.Context, request *protocol.OpenRequest) (
 	// apply runs with --tx-mode none, and a migration commits each unit on its
 	// own. Every store serves every feature of the engine, so a read and a
 	// source decode capture their values under one profile.
-	return &protocol.Session{Id: id, Engine: engineID, Database: path, ServerVersion: "docfix-1", Identifiers: identifierRules(),
-		Features: o.engineFeatures()}, nil
+	return &protocol.Session{Id: id, Engine: engineID, Database: path, ServerVersion: "docfix-1", Identifiers: o.sessionRules(ctx),
+		Features: o.readFeatures(ctx)}, nil
 }
 
 func (o *documentOwner) Close(_ context.Context, request *protocol.CloseRequest) error {

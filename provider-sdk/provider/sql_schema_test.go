@@ -7,6 +7,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"google.golang.org/protobuf/proto"
 
+	"ptah.run/provider-sdk/internal/sqlreading"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -352,6 +353,31 @@ func TestSQLSchemaFoldsNamesByTheEngineRules(t *testing.T) {
 	c.Assert(provider.ValidateSQLSchema(description, request, result), qt.ErrorIs, provider.ErrProtocol)
 }
 
+// A document that grants one group to a role twice states one membership. A
+// reading may hold both, and WithoutRepeatedMemberships returns the
+// declaration a host can send back, which refuses a repeated group.
+func TestSQLSchemaKeepsARepeatedMembershipOnce(t *testing.T) {
+	c := qt.New(t)
+	description, request, result := sqlSchemaExchange()
+	description = withCommonObjects(description)
+	result.Roles = []*protocol.SQLRole{{Name: "r", MemberOf: []string{"g", "h", "g"}}, {Name: "s", MemberOf: []string{"g"}}}
+	result.Traces = append(result.Traces, sqlTrace("one", protocol.SQLObjectTrace_ROLES, 1))
+	c.Assert(provider.ValidateSQLSchema(description, request, result), qt.IsNil)
+
+	merged := sqlreading.WithoutRepeatedMemberships(result)
+
+	c.Assert(merged.Roles[0].MemberOf, qt.DeepEquals, []string{"g", "h"})
+	c.Assert(merged.Roles[1].MemberOf, qt.DeepEquals, []string{"g"})
+	c.Assert(result.Roles[0].MemberOf, qt.DeepEquals, []string{"g", "h", "g"})
+	c.Assert(sqlreading.WithoutRepeatedMemberships(merged), qt.Equals, merged)
+	declaration := prepareRequest()
+	declaration.Identifiers = request.Identifiers
+	declaration.Declared = &protocol.DeclaredCommonObjects{Roles: merged.Roles}
+	c.Assert(provider.ValidatePrepareCommonObjectsRequest(commonDescription(), declaration), qt.IsNil)
+	declaration.Declared.Roles = result.Roles
+	c.Assert(provider.ValidatePrepareCommonObjectsRequest(commonDescription(), declaration), qt.ErrorMatches, ".*a role is a member of an empty, repeated or its own group")
+}
+
 // A reading and the declaration a host sends back hold the same objects, and
 // both transport boundaries refuse the same ones.
 func TestSQLSchemaChecksObjectsAsADeclaration_FailurePath(t *testing.T) {
@@ -369,8 +395,6 @@ func TestSQLSchemaChecksObjectsAsADeclaration_FailurePath(t *testing.T) {
 			"a view needs a unique name and a body"},
 		{"a role repeated", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r"}, {Name: "r"}}}, "a repeated role"},
 		{"a member of itself", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r", MemberOf: []string{"r"}}}},
-			"a role is a member of an empty, repeated or its own group"},
-		{"a group listed twice", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r", MemberOf: []string{"g", "g"}}}},
 			"a role is a member of an empty, repeated or its own group"},
 		{"an empty group", &protocol.DeclaredCommonObjects{Roles: []*protocol.SQLRole{{Name: "r", MemberOf: []string{""}}}},
 			"a role is a member of an empty, repeated or its own group"},

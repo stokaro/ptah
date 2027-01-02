@@ -47,6 +47,9 @@ type Provider struct {
 	// at the storage's name that no value of the model can be there, as the
 	// contract asks of a reservation of a native kind.
 	ReservedModels []*protocol.ValueModel
+	// ServerVersion is the version each session reports in place of the
+	// fixture's own, when it is set.
+	ServerVersion string
 
 	mu     sync.Mutex
 	next   int
@@ -197,8 +200,14 @@ func (p *Provider) Open(ctx context.Context, request *protocol.OpenRequest) (*pr
 		request = &protocol.OpenRequest{Engine: request.GetEngine(), Address: address.String(), TrustedSql: request.GetTrustedSql()}
 	}
 	session, err := p.TransactionalProvider.Open(ctx, request)
-	if err != nil || !p.sendsNotDescribed(ctx) {
-		return session, err
+	if err != nil {
+		return nil, err
+	}
+	if p.ServerVersion != "" {
+		session.ServerVersion = p.ServerVersion
+	}
+	if !p.sendsNotDescribed(ctx) {
+		return session, nil
 	}
 	session.Features = append(session.Features, provider.NotDescribedFeature)
 	return session, nil

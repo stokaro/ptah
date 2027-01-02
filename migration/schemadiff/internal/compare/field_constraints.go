@@ -135,7 +135,7 @@ func (f fieldLevelConstraints) has(dbConstraint catalog.Constraint) bool {
 		// synthesizeFieldLevelCheckConstraints in Constraints). Letting the
 		// DB constraint participate here means it gets matched against the
 		// synthesized entry by name, so add/remove/expression-change cases
-		// all flow through the standard Constraints() comparison path.
+		// all flow through the standard [ConstraintsWithRules] comparison path.
 	}
 
 	return false

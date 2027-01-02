@@ -9,10 +9,10 @@ import (
 	"ptah.run/internal/deporder"
 )
 
-// TestGeneratedTableDependencies_OrdersASequenceCreatorFirst derives the edge
+// TestTableGraph_OrdersASequenceCreatorFirst derives the edge
 // from a nextval default, for a schema nothing finalized, as a read state is:
 // t_borrow draws from the sequence t_owner's serial id creates.
-func TestGeneratedTableDependencies_OrdersASequenceCreatorFirst(t *testing.T) {
+func TestTableGraph_OrdersASequenceCreatorFirst(t *testing.T) {
 	c := qt.New(t)
 	schema := &schemamodel.Database{
 		Tables: []schemamodel.Table{
@@ -25,7 +25,7 @@ func TestGeneratedTableDependencies_OrdersASequenceCreatorFirst(t *testing.T) {
 		},
 	}
 
-	got := deporder.GeneratedTableDependencies(schema)
+	got := deporder.TableGraph(schema).Dependencies
 
 	c.Assert(got["t_borrow"], qt.DeepEquals, []string{"app.t_owner"})
 	c.Assert(got["app.t_owner"], qt.HasLen, 0)

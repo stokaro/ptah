@@ -55,6 +55,9 @@ func appendGuardedCreateTable(database *schemamodel.Database, document *Document
 	if node.SelectBody != "" {
 		return queryTableRefusal("CREATE TABLE "+node.Name, node.Name)
 	}
+	if node.StructureFrom != "" {
+		return appendTableCopy(database, document, node, sourcePlatform)
+	}
 	return appendCreateTable(database, document, node, sourcePlatform)
 }
 

@@ -7,9 +7,9 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 func TestIndexes_TableQualifiedAdditions(t *testing.T) {
@@ -60,7 +60,7 @@ func TestIndexes_TableQualifiedAdditions(t *testing.T) {
 			}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.Indexes(desired, test.database, diff)
+			on(c, platform.Postgres).indexes(desired, test.database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.DeepEquals, test.want)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -82,7 +82,7 @@ func TestIndexes_AddedTableIndexCarriesOwner(t *testing.T) {
 		TablesAdded: difftypes.TableCreationsFor(desired, identifier.ForDialect("postgres"), "users"),
 	}
 
-	compare.Indexes(desired, &catalog.Database{}, diff)
+	on(c, platform.Postgres).indexes(desired, &catalog.Database{}, diff)
 
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "idx_users_email", TableName: "users"},
@@ -100,7 +100,7 @@ func TestIndexes_TableQualifiedRemovals(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Indexes(desired, database, diff)
+	on(c, platform.Postgres).indexes(desired, database, diff)
 
 	c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 	c.Assert(diff.IndexRemovals(), qt.DeepEquals, []difftypes.IndexRef{
@@ -152,7 +152,7 @@ func TestIndexes_TableQualifiedReplacement(t *testing.T) {
 			c := qt.New(t)
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(test.desired, test.database, diff, "postgres", builtinRules(c, "postgres"))
+			on(c, "postgres").indexes(test.desired, test.database, diff)
 
 			want := []difftypes.IndexRef{
 				{Name: "idx_shared_lookup", TableName: "accounts"},
@@ -181,7 +181,7 @@ func TestIndexes_TableQualifiedRefsHaveDeterministicOrdering(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.Indexes(desired, database, diff)
+	on(c, platform.Postgres).indexes(desired, database, diff)
 
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "a_idx", TableName: "alpha"},
@@ -195,7 +195,7 @@ func TestIndexes_TableQualifiedRefsHaveDeterministicOrdering(t *testing.T) {
 	})
 }
 
-func TestIndexesWithDialect_CaseInsensitiveIdentityHasNoDiff(t *testing.T) {
+func TestIndexes_CaseInsensitiveIdentityHasNoDiff(t *testing.T) {
 	tests := []struct {
 		name     string
 		dialect  string
@@ -233,7 +233,7 @@ func TestIndexesWithDialect_CaseInsensitiveIdentityHasNoDiff(t *testing.T) {
 			database := &catalog.Database{Indexes: []catalog.Index{test.database}}
 			diff := &difftypes.SchemaDiff{}
 
-			compare.IndexesWithDialect(desired, database, diff, test.dialect, builtinRules(c, test.dialect))
+			on(c, test.dialect).indexes(desired, database, diff)
 
 			c.Assert(diff.IndexAdditions(), qt.HasLen, 0)
 			c.Assert(diff.IndexRemovals(), qt.HasLen, 0)
@@ -241,7 +241,7 @@ func TestIndexesWithDialect_CaseInsensitiveIdentityHasNoDiff(t *testing.T) {
 	}
 }
 
-func TestIndexesWithDialect_CaseInsensitiveReplacementPreservesRawSpelling(t *testing.T) {
+func TestIndexes_CaseInsensitiveReplacementPreservesRawSpelling(t *testing.T) {
 	c := qt.New(t)
 	desired := &schemamodel.Database{
 		Indexes: []schemamodel.Index{
@@ -264,7 +264,7 @@ func TestIndexesWithDialect_CaseInsensitiveReplacementPreservesRawSpelling(t *te
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.IndexesWithDialect(desired, database, diff, "sqlite", builtinRules(c, "sqlite"))
+	on(c, "sqlite").indexes(desired, database, diff)
 
 	c.Assert(diff.IndexAdditions(), qt.DeepEquals, []difftypes.IndexRef{
 		{Name: "IDX_Users_Active", TableName: "Tenant.Users"},

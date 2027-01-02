@@ -140,6 +140,11 @@ func HiddenIn(read *catalog.Database) []HiddenObject {
 			objects = append(objects, object)
 		}
 	}
+	for _, database := range slices.Concat(read.Schemas, connected(read)) {
+		object := HiddenObject{Name: "database " + database.Name}
+		object.add("the engine: ", database.Engine)
+		keep(object)
+	}
 	for _, view := range read.Views {
 		object := HiddenObject{Name: "view " + catalog.QualifyTableName(view.Schema, view.Name)}
 		object.addQuery(view.Body, view.LoginDigests)
@@ -161,6 +166,14 @@ func HiddenIn(read *catalog.Database) []HiddenObject {
 		}
 	}
 	return objects
+}
+
+// connected is the database a read of one database is of, or nil.
+func connected(read *catalog.Database) []catalog.Schema {
+	if read.ConnectedSchema == nil {
+		return nil
+	}
+	return []catalog.Schema{*read.ConnectedSchema}
 }
 
 // AnyHidden reports whether read, a read of a database of dialect, holds a

@@ -8,6 +8,8 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/readscope"
 )
@@ -94,7 +96,7 @@ func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 	var parts []unreadPart
 	for _, record := range schema.FeatureCoverage.KindRecords() {
 		knowledge := record.Knowledge.Unscoped()
-		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind {
+		if knowledge.State != schemaext.Uninspected || record.Model.Kind == chschema.TableKind || serverObject(record.Model.Kind) {
 			continue
 		}
 		if record.Model.Kind == chschema.RowPolicyKind && knowledge.Reason == rowPoliciesRefusedReason &&
@@ -107,7 +109,7 @@ func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 	refreshReason := ""
 	for _, record := range schema.FeatureCoverage.SubjectRecords() {
 		state := record.Knowledge.State
-		if state != schemaext.Uninspected && state != schemaext.Unrepresentable {
+		if state != schemaext.Uninspected && state != schemaext.Unrepresentable || serverObject(record.Kind) {
 			continue
 		}
 		if record.Kind == chschema.RefreshKind && state == schemaext.Uninspected {
@@ -131,6 +133,15 @@ func snapshotGaps(ctx context.Context, schema *catalog.Database) []unreadPart {
 		})
 	}
 	return parts
+}
+
+// serverObject reports a kind of object that belongs to the server and that a
+// replay creates only where its statements may leave the dev database. A
+// snapshot then holds the ones the account can list. An account that cannot list
+// them leaves the not-described record of the kind, which the file carries, and
+// one a configuration file defines is no part of what the replay built.
+func serverObject(kind schemaext.Kind) bool {
+	return kind == chprofile.Kind || kind == chcollection.Kind
 }
 
 // subjectPart names the subject record describes.

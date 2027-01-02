@@ -69,7 +69,7 @@ func TestProviderConversionPreservesObjectsFacetsAndBoundedKnowledge(t *testing.
 	c.Assert(err, qt.IsNil)
 	c.Assert(offline, qt.DeepEquals, serialized)
 	refused, _, err := features.Convert(c.Context(), runtime, "fixture", schemaext.Observed, schemaext.Desired, observed.FeatureObjects, observed.FeatureCoverage, nil)
-	c.Assert(err, qt.IsNotNil)
+	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(refused.Len(), qt.Equals, 0)
 }
 

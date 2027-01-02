@@ -68,6 +68,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `dbschema/azuresql` | Register Microsoft Entra authentication for SQL Server with `Register()` before connecting. |
 | `dialect/mysql/mysqllint` | The MySQL owner's migration lint rules for MySQL and MariaDB, published as data and checked once per run. |
 | `dialect/mysql/mysqlroutine` | The MySQL owner's routine body reader for MySQL and MariaDB compound and `RETURN` bodies. |
+| `dialect/mysql/mysqlsecondary` | Model, codecs and every stage's service for the `SECONDARY_ENGINE` of a MySQL HeatWave table and its `NOT SECONDARY` columns. |
 | `dialect/postgres/pglint` | The PostgreSQL owner's migration lint rules, published as data and checked once per run. |
 | `dialect/postgres/pgroutine` | The PostgreSQL owner's routine body reader and typed function evaluation properties. |
 | `dialect/postgres/pgtable` | Typed PostgreSQL table persistence, comparison, planning, and reversal. |
@@ -76,6 +77,8 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `dialect/postgres/pgproject` | PostgreSQL constraint backing-index and column effects. |
 | `dialect/postgres/pgrole` | PostgreSQL role configuration settings: the declared and observed facets, their comparison and the `ALTER ROLE ... SET` and `RESET` operation. |
 | `dialect/postgres/pgrolerender` | The renderer of role settings, and the statements that give a new role its declared values. |
+| `dialect/clickhouse/chcollection` | Model, codecs and every stage's service for ClickHouse named collections, whose values no model or statement holds. |
+| `dialect/clickhouse/chprofile` | Model, codecs and every stage's service for ClickHouse settings profiles. |
 | `dialect/clickhouse/chlint` | ClickHouse migration lint rules for table swaps, column mutations and materialization over existing parts. |
 | `dialect/clickhouse/chprepare` | ClickHouse key membership, retained settings, and CREATE defaults. |
 | `dialect/clickhouse/chprobe` | Server-normalized row policy filters. |
@@ -149,6 +152,7 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `feature/pgextension/extensionrender` | Rendering of the PostgreSQL extension operations. |
 | `feature/pgextension/extensionreport` | Inventory counts of PostgreSQL extensions. |
 | `feature/pgextension/extensionreverse` | Reversal of PostgreSQL extension changes. |
+| `feature/pgaggregate` | Model, codecs and every stage's service for PostgreSQL user-defined aggregates. |
 | `feature/pgdefaultprivilege` | Desired and observed default ACLs, identities, changes, operations, and codecs. |
 | `feature/pgdefaultprivilege/privilegecompare` | Default ACL comparison with global built-in rights and knowledge limits. |
 | `feature/pgdefaultprivilege/privilegeconvert` | Default ACL conversion with coverage preservation. |

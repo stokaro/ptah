@@ -4,14 +4,11 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"database/sql/driver"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,7 +17,7 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/dbreset"
-	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/dbschema/schematx"
 	"ptah.run/internal/pgdefaultacl"
 	"ptah.run/internal/pgschemastate"
 	"ptah.run/internal/pgsystemschema"
@@ -103,14 +100,13 @@ type PostgreSQLWriter struct {
 	caps capability.Capabilities
 }
 
-type postgresTransactionWriter struct {
-	beginContext     context.Context
-	canceledRollback bool
-	mu               sync.Mutex
-	tx               *sql.Tx
-	schema           string
-	dryRun           bool
+// executer runs a statement on the writer's own connection or in a transaction.
+type executer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
+
+// transaction is a transaction of a PostgreSQL-family writer.
+type transaction struct{ schematx.RowTransaction }
 
 // NewPostgreSQLWriter creates a new PostgreSQL schema writer
 func NewPostgreSQLWriter(db *sql.DB, schema string) *PostgreSQLWriter {
@@ -180,21 +176,28 @@ func NewPostgreSQLWriterForRunnerWithCapabilities(
 // unquoted spelling folded to lower case says how to keep its case.
 func (w *PostgreSQLWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
+		schematx.LogStatement(ctx, sqlExpr, args)
 		return nil
 	}
 	if w.db == nil {
 		return fmt.Errorf("no database connection")
 	}
+	_, err := execute(ctx, w.db, sqlExpr, args)
+	return err
+}
 
+// execute runs one statement on target, with the role passwords its variables
+// name written in, and explains a failure; see [PostgreSQLWriter.ExecuteSQL].
+func execute(ctx context.Context, target executer, sqlExpr string, args []any) (sql.Result, error) {
 	expanded, err := expandPasswords(sqlExpr, rolepassword.Lookup(ctx))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := w.db.ExecContext(ctx, expanded.text, args...); err != nil {
-		return fmt.Errorf("SQL execution failed: %w\nSQL: %s%s%s", expanded.redact(err), sqlExpr, collationFoldHint(err), grantOptionHint(err, sqlExpr))
+	result, err := target.ExecContext(ctx, expanded.text, args...)
+	if err != nil {
+		return nil, fmt.Errorf("SQL execution failed: %w\nSQL: %s%s%s", expanded.redact(err), sqlExpr, collationFoldHint(err), grantOptionHint(err, sqlExpr))
 	}
-	return nil
+	return result, nil
 }
 
 // CheckStatement returns the error ExecuteSQL gives a statement before sending
@@ -212,123 +215,28 @@ func (w *PostgreSQLWriter) CheckStatement(ctx context.Context, sqlExpr string) e
 // writer. The parent writer keeps no active transaction state.
 func (w *PostgreSQLWriter) BeginTransaction(ctx context.Context) (catalog.SchemaTransaction, error) {
 	if w.dryRun {
-		slog.Info("[DRY RUN] Would begin transaction")
-		return &postgresTransactionWriter{schema: w.schema, dryRun: true}, nil
+		return transaction{schematx.RowTransaction{Transaction: schematx.DryRun("transaction")}}, nil
 	}
-	if w.db == nil {
-		return nil, fmt.Errorf("no database connection")
-	}
-
-	tx, err := w.db.BeginTx(ctx, nil)
+	tx, err := schematx.Begin(ctx, schematx.On(w.db), schematx.Steps{
+		Execute: func(ctx context.Context, open *schematx.Open, sqlExpr string, args []any) (sql.Result, error) {
+			return execute(ctx, open.Tx, sqlExpr, args)
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &postgresTransactionWriter{beginContext: ctx, tx: tx, schema: w.schema}, nil
-}
-
-// ExecuteSQL executes SQL against the transaction, and says how to keep the
-// case of a collation name the way [PostgreSQLWriter.ExecuteSQL] does.
-func (w *postgresTransactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
-	_, err := w.ExecContext(ctx, sqlExpr, args...)
-	return err
-}
-
-// ExecContext is ExecuteSQL that also returns the driver's result, so a caller
-// that writes inside the transaction can count the rows its statement matched.
-// A dry run counts zero.
-func (w *postgresTransactionWriter) ExecContext(ctx context.Context, sqlExpr string, args ...any) (sql.Result, error) {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would execute SQL", "sql", dburldisplay.PlannedStatement(ctx, sqlExpr), "args", args)
-		return driver.RowsAffected(0), nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil, fmt.Errorf("transaction is closed")
-	}
-	expanded, err := expandPasswords(sqlExpr, rolepassword.Lookup(ctx))
-	if err != nil {
-		return nil, err
-	}
-	result, err := w.tx.ExecContext(ctx, expanded.text, args...)
-	if err != nil {
-		return nil, fmt.Errorf("SQL execution failed: %w\nSQL: %s%s%s", expanded.redact(err), sqlExpr, collationFoldHint(err), grantOptionHint(err, sqlExpr))
-	}
-	return result, nil
+	return transaction{schematx.RowTransaction{Transaction: tx}}, nil
 }
 
 // CheckStatement is [PostgreSQLWriter.CheckStatement] for a statement of this
 // transaction.
-func (w *postgresTransactionWriter) CheckStatement(ctx context.Context, sqlExpr string) error {
-	if w.dryRun {
+func (t transaction) CheckStatement(ctx context.Context, sqlExpr string) error {
+	if t.IsDryRun() {
 		return nil
 	}
 	_, err := expandPasswords(sqlExpr, rolepassword.Lookup(ctx))
 	return err
 }
-
-// SchemaQueryRunner exposes the live transaction to readers and session-state
-// statements that must observe the same locked catalog snapshot. Dry-run and
-// closed transactions deliberately expose no runner.
-func (w *postgresTransactionWriter) SchemaQueryRunner() sqlrunner.Runner {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.dryRun || w.tx == nil {
-		return nil
-	}
-	return sqlrunner.NewTx(w.tx)
-}
-
-// ScanRow reads one row in the transaction into dest, so a caller that writes
-// there can read back what it wrote. A query that finds no row returns
-// [sql.ErrNoRows], and so does a dry run, which opened no transaction.
-func (w *postgresTransactionWriter) ScanRow(ctx context.Context, dest []any, query string, args ...any) error {
-	if w.dryRun {
-		return sql.ErrNoRows
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	return w.tx.QueryRowContext(ctx, query, args...).Scan(dest...)
-}
-
-// Commit commits the transaction.
-func (w *postgresTransactionWriter) Commit() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would commit transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return fmt.Errorf("transaction is closed")
-	}
-	err := w.tx.Commit()
-	w.tx = nil
-	return err
-}
-
-// Rollback rolls back the transaction.
-func (w *postgresTransactionWriter) Rollback() error {
-	if w.dryRun {
-		slog.Info("[DRY RUN] Would rollback transaction")
-		return nil
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.tx == nil {
-		return nil
-	}
-	err := w.tx.Rollback()
-	w.canceledRollback = w.beginContext != nil && w.beginContext.Err() != nil
-	w.tx = nil
-	return err
-}
-
-// IsDryRun returns whether dry-run mode is enabled.
-func (w *postgresTransactionWriter) IsDryRun() bool { return w.dryRun }
 
 type postgresCleanupObject struct {
 	Kind   string
@@ -3794,14 +3702,6 @@ func (w *PostgreSQLWriter) SetDryRun(dryRun bool) {
 // IsDryRun returns whether dry run mode is enabled
 func (w *PostgreSQLWriter) IsDryRun() bool {
 	return w.dryRun
-}
-
-// RolledBackByCancellation reports cancellation of the database/sql transaction
-// context observed after Rollback. A canceled statement context is insufficient.
-func (w *postgresTransactionWriter) RolledBackByCancellation() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.canceledRollback
 }
 
 // A routine can read the same table whose default or CHECK calls it.

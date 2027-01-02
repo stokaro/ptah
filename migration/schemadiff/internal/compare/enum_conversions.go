@@ -2,7 +2,6 @@ package compare
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -122,6 +121,6 @@ func enumConversion(field schemamodel.Field, column catalog.Column) difftypes.Co
 	held := column.RawType()
 	return difftypes.ColumnDiff{
 		ColumnName: field.Name, Desired: field.Clone(), PreviousType: held,
-		Changes: map[string]string{"type": fmt.Sprintf("%s -> %s", held, field.Type)},
+		Changes: map[string]string{"type": difftypes.ChangeText(held, field.Type)},
 	}
 }

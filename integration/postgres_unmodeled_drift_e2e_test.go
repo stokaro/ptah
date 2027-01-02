@@ -19,7 +19,7 @@ func TestPostgreSQLDriftNamesUnmodeledObjectsE2E(t *testing.T) {
 	const table = "CREATE TABLE kept (id integer PRIMARY KEY);"
 	database := historyDatabase(c,
 		table,
-		"CREATE AGGREGATE keep_a(integer) (SFUNC = int4pl, STYPE = integer)",
+		"CREATE RULE keep_r AS ON DELETE TO kept DO ALSO NOTHING",
 		"CREATE COLLATION keep_c (provider = libc, locale = 'C')",
 		"CREATE EXTENSION postgres_fdw",
 		"CREATE SERVER keep_s FOREIGN DATA WRAPPER postgres_fdw",
@@ -37,10 +37,10 @@ func TestPostgreSQLDriftNamesUnmodeledObjectsE2E(t *testing.T) {
 		qt.Commentf("exit %d\nstdout:\n%s\nstderr:\n%s", got.ExitCode, got.Stdout, got.Stderr))
 	namesByKind := make(map[string]string, len(report.NotCompared))
 	for _, object := range report.NotCompared {
-		namesByKind[object.Kind] = object.Name
+		namesByKind[object.Kind] = strings.TrimPrefix(object.Name, "kept.")
 	}
 	c.Assert(namesByKind, qt.HasLen, 2)
-	for _, kind := range []string{"aggregate", "publication"} {
+	for _, kind := range []string{"rewrite rule", "publication"} {
 		c.Assert(strings.HasPrefix(namesByKind[kind], "keep_"), qt.IsTrue,
 			qt.Commentf("missing %s from %+v", kind, report.NotCompared))
 	}
@@ -50,7 +50,7 @@ func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 	c := qt.New(t)
 	// historyDatabase supplies the subscriptions table for introspection.
 	database := historyDatabase(c,
-		"CREATE AGGREGATE ag1(integer) (SFUNC = int4pl, STYPE = integer)",
+		"CREATE RULE r1 AS ON DELETE TO subscriptions DO ALSO NOTHING",
 		"CREATE COLLATION c1 (provider = libc, locale = 'C')",
 	)
 	read := runPtahIn(c, "db", "read", "--db-url", database)
@@ -62,7 +62,7 @@ func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 	c.Assert(read.Stderr, qt.Not(qt.Contains), `collation "c1"`)
 	c.Assert(read.Stdout, qt.Contains, "CREATE COLLATION")
 	for _, message := range []string{read.Stderr, generated.Stderr} {
-		c.Assert(message, qt.Contains, `aggregate "ag1(integer)"`)
+		c.Assert(message, qt.Contains, `rule "subscriptions.r1"`)
 	}
 }
 

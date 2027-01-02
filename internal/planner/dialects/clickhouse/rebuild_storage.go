@@ -18,9 +18,9 @@ import (
 )
 
 // carriedStorage is what a rebuild carries from the table onto the new one
-// because no declaration states it: the table's projections and its ASSUME
+// because its declaration states none: the table's projections and its ASSUME
 // constraints. Without it the new table has neither, and the next plan reports
-// nothing, since no comparison reads them.
+// nothing, since a comparison leaves an undeclared set alone.
 //
 // The declaration states the rest of what the table keeps, each column's CODEC
 // and TTL included, and the new table takes it from there: the ALTER path
@@ -80,6 +80,13 @@ func carryStorage(table *difftypes.TableDiff, create *ast.CreateTableNode, colum
 		carried.projections = append(carried.projections, projection)
 	}
 	for _, assumption := range table.Current.Table.Assumptions {
+		if len(table.Desired.Table.Assumptions) > 0 || table.Desired.Table.AssumptionsStated {
+			// The new table takes the declared set from its CREATE TABLE.
+			break
+		}
+		if slices.ContainsFunc(table.AssumptionsRemoved, func(removed schemaext.TableAssumption) bool { return removed.Name == assumption.Name }) {
+			continue
+		}
 		if column, uses := expressionUses(assumption.Expression, dropped); uses {
 			return carriedStorage{}, unsupportedRebuild(table.TableName, fmt.Sprintf(
 				"its ASSUME constraint %s uses column %s, which the declaration drops, so the new table cannot have the constraint. "+

@@ -56,8 +56,9 @@ var switchHCLProperties = map[string]map[string][]string{
 	"table": {
 		"auto_increment": {"mysql", "mariadb"}, "charset": {"mysql", "mariadb"},
 		"strict": {"sqlite"}, "without_rowid": {"sqlite"},
+		"secondary_engine": {"mysql"},
 	},
-	"column": {"charset": {"mysql", "mariadb"}, "on_update": {"mysql", "mariadb"}},
+	"column": {"charset": {"mysql", "mariadb"}, "on_update": {"mysql", "mariadb"}, "secondary": {"mysql"}},
 	"index":  {"parser": {"mysql", "mariadb"}},
 }
 

@@ -155,7 +155,8 @@ func TestSource_CurrentAsksForEachKeyOnce(t *testing.T) {
 }
 
 // TestBackend_VerificationCorpus reads each page of the walk into the pairs
-// verification folds over: the source side's input hash computed by the host,
+// verification folds over, past a page without rows: the source side's input
+// hash computed by the host,
 // a skip and a tombstone told apart, and a stored row without a source.
 func TestBackend_VerificationCorpus(t *testing.T) {
 	c := qt.New(t)
@@ -167,6 +168,7 @@ func TestBackend_VerificationCorpus(t *testing.T) {
 				Stored: &protocol.EmbeddingStoredRow{Generation: "g", InputHash: "h", Kind: protocol.EmbeddingWriteKind_EMBEDDING_WRITE_KIND_UPSERT, Dimension: 2}},
 			{Key: keyed("2"), Stored: &protocol.EmbeddingStoredRow{Generation: "g", Kind: protocol.EmbeddingWriteKind_EMBEDDING_WRITE_KIND_SKIP}},
 		}, NextPageToken: "2"},
+		{NextPageToken: "3"},
 		{Rows: []*protocol.EmbeddingVerificationRow{
 			{Key: keyed("3"), Stored: &protocol.EmbeddingStoredRow{Generation: "g", Kind: protocol.EmbeddingWriteKind_EMBEDDING_WRITE_KIND_TOMBSTONE, Ordinal: 0}},
 		}, Complete: true},

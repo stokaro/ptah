@@ -65,11 +65,14 @@ func TestProviderUnchangedObjectContextReachesThePublicPlanner(t *testing.T) {
 func TestProviderObjectContextRefusalDiscardsCommonOperations(t *testing.T) {
 	c := qt.New(t)
 	_, runtime := yamlProviderEnvironment(c, "operation-models", []string{"FIXTURE_RENDER_MODE=object-context"})
-	for _, name := range []string{"refused", "omitted"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, wantErr string }{
+		{"refused", "Dependency assessment refused"},
+		{"omitted", `provider plan features failed \(Internal\)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			result, err := planner.GenerateSchemaDiffRenderedPlan(c.Context(), runtime, dependentDiff(c, runtime, name), "fixture", planext.Options{Capabilities: unwrappedOperationTarget()})
-			c.Assert(err, qt.IsNotNil)
+			result, err := planner.GenerateSchemaDiffRenderedPlan(c.Context(), runtime, dependentDiff(c, runtime, test.name), "fixture", planext.Options{Capabilities: unwrappedOperationTarget()})
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(result, qt.DeepEquals, planner.RenderedPlan{})
 		})
 	}

@@ -2013,6 +2013,7 @@ warning and left out.
 `OWNED BY` has no T-SQL form. `schema render` writes a comment and a warning for
 it, and `ptah schema validate --no-skipped` reports it, as it reports a
 `GRANT USAGE`, which T-SQL has no permission for.
+`OWNED BY NONE` declares no owner, so nothing is reported for it.
 
 ## Temporal tables
 

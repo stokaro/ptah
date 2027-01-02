@@ -90,6 +90,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dbschema`
 - `ptah.run/dbschema/azuresql`
 - `ptah.run/dialect/clickhouse/chast`
+- `ptah.run/dialect/clickhouse/chcollection`
 - `ptah.run/dialect/clickhouse/chcompare`
 - `ptah.run/dialect/clickhouse/chconvert`
 - `ptah.run/dialect/clickhouse/chdiff`
@@ -97,6 +98,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/clickhouse/chplan`
 - `ptah.run/dialect/clickhouse/chprepare`
 - `ptah.run/dialect/clickhouse/chprobe`
+- `ptah.run/dialect/clickhouse/chprofile`
 - `ptah.run/dialect/clickhouse/chresolve`
 - `ptah.run/dialect/clickhouse/chschema`
 - `ptah.run/dialect/clickhouse/chsource`
@@ -139,6 +141,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/mysql/mysqlreport`
 - `ptah.run/dialect/mysql/mysqlroutine`
 - `ptah.run/dialect/mysql/mysqlschema`
+- `ptah.run/dialect/mysql/mysqlsecondary`
 - `ptah.run/dialect/mysql/mysqlsource`
 - `ptah.run/dialect/postgres/pglint`
 - `ptah.run/dialect/postgres/pgproject`
@@ -164,6 +167,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/catalog`
 - `ptah.run/docs`
 - `ptah.run/feature/oratype`
+- `ptah.run/feature/pgaggregate`
 - `ptah.run/feature/pgdefaultprivilege`
 - `ptah.run/feature/pgdefaultprivilege/privilegecompare`
 - `ptah.run/feature/pgdefaultprivilege/privilegeconvert`
@@ -541,6 +545,17 @@ table the old one's grants.
 of removed tables hold between them, so a planner drops a referenced table after
 the tables that reference it, which a declaration that no longer names them
 cannot order.
+
+`schemamodel.TableGraphOf` derives from the declarations which tables each table
+is created after and which foreign keys reference their own table. It changes
+nothing and needs no `Finalize`. `BuildDependencyGraph` stores its result, and
+`SelfReferencingFK.SameConstraint` says when two such keys are one.
+
+The `Changes` maps of a `difftypes` modification hold each change as one text,
+`old -> new`. `difftypes.ChangeText` writes it and `difftypes.CutChange` reads
+the two values back. A value can contain an arrow of its own, such as a default
+that reads a JSON field. Where that makes the text ambiguous, the separator is
+an arrow with more dashes than any other in the text.
 
 `schemacapture.PrimaryKeyFacets` and `DatabasePrimaryKeyFacets` address the
 settings of a table's primary key: those of the first PRIMARY KEY constraint
@@ -935,6 +950,17 @@ whose value answers under another kind or without a name, and `CreatedTypes`
 refuses such a change, each with `ErrInvalidValue`. A migration plan and a whole-schema
 render create a routine whose signature names such a type after the type, as
 they do for an enum.
+
+`schemaext.RoutineDefiner` is a value whose object defines a routine a query
+calls by name, such as a PostgreSQL aggregate, and `schemaext.RoutineCreator` is
+a change that creates one. Each answers with a `schemaext.DefinedRoutine`: the
+routine's identity under `objectidentity.KindFunction`, a label, and the
+functions its definition calls. `schemaext.DefinedRoutines` and
+`schemaext.CreatedRoutines` collect the answers. A plan and a whole-schema render
+create the routine after those functions and before the functions that call it.
+`catalog.Database.RoutineUses` holds the calls a read found, one
+`catalog.RoutineUse` for each. A comparison keeps a function that such a routine
+calls, and `difftypes.FunctionDiff.CalledBy` names the caller of a changed one.
 
 `schemaext.TypeObserver` supplies the current definition
 for drop ordering. `schemaext.TypeRebuilder` identifies a surviving change
@@ -2221,6 +2247,24 @@ owners, also when there is nothing to decode or export, and leave other schema
 data shared and read-only. Errors and cancellation return no schema. They
 establish no inspection coverage and do not resolve omitted settings.
 
+`dialect/mysql/mysqlsecondary` owns a MySQL table's secondary engine,
+`SECONDARY_ENGINE = RAPID` on MySQL HeatWave, as the table facet `EngineKind`,
+and a column kept out of it, `NOT SECONDARY`, as the column facet `ColumnKind`.
+Both are bound to the mysql target. `Engine` and `Column` read either
+representation of a facet collection, and `WithDesiredEngine`,
+`WithObservedEngine`, `WithDesiredColumn` and `WithObservedExclusion` build one.
+An empty desired engine and a column that is not excluded state an absence; a
+table or a column that states nothing holds no facet, and the comparison keeps
+what the server holds for it.
+
+The package holds the SQL, HCL, YAML, Go
+annotation and platform property sources, the comparison, conversion, planning,
+reversal and reporting services, the change `EngineChange` and the operation
+`SetEngine`. `mysqlrender.SecondaryEngineOption` and
+`mysqlrender.NotSecondaryClause` write the clauses, and refuse them with
+`ptaherr.ErrUnsupportedFeature` on a target without
+`capability.SecondaryEngine`.
+
 `dialect/mysql/mysqlschema` owns the options a MySQL or MariaDB table is
 created with as a table facet under `TableKind`. `DesiredTable` holds the
 engine, the first auto-increment value and the default character set a
@@ -2529,6 +2573,29 @@ compare by value, strings by content, and a number differs from a string.
 `chplan.WorkloadEntityService` creates parents and resources before the
 workloads that reference them. `chreverse.WorkloadEntityService` reverses
 the changes and `chreport.WorkloadEntityService` describes them.
+
+`dialect/clickhouse/chprofile` owns the settings profiles of a ClickHouse server. A
+profile is one feature object of `Kind`, identified by its name alone, which `Ref`
+builds. `Desired` and `Observed` share a `Definition`: the inherited profiles in
+order, the settings with their constraints, and a `chschema.RoleSelection`. The
+comparison manages the profiles a declaration names and reports every other as
+unmanaged. `FormatSettings`, `FormatTargets` and `FormatNames` write the lists of
+the statements.
+
+`dialect/clickhouse/chcollection` owns the named collections of a ClickHouse server
+in the same way. No model, change, operation or statement holds a value. `Item`
+names the environment variable its value is read from, and `VariableOf` answers the
+derived one. `NewItem` reads a value the way a schema source does, and a value the
+declaration states itself stays in a `Secret`, which only `Reveal` returns. `Held` is
+a key a read found, with a `Matcher` that compares a declared value with the one the
+server holds and says when the server hides it.
+
+`schemaext.SecretDeclarer` is a declared value that states secrets. Its
+`DeclaredSecrets` answers them by the environment variables the statements name, for
+the run that executes a plan of the same schema. `schemaext.ServerObject` is a
+declared value of an object that belongs to the whole server, which a dev database
+cannot hold a copy of. `Registry.ServerObjectKinds` lists those kinds, each with the
+words its statements use, which tell whether a saved plan writes the kind.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and
@@ -3634,6 +3701,21 @@ drops, and the safety report names the statement by it. A retarget uses
 `CREATE OR REPLACE SYNONYM` on Oracle. SQL Server drops the synonym and
 creates it again.
 
+`feature/pgaggregate` owns the user-defined aggregates of PostgreSQL and
+YugabyteDB, its `Targets`. An aggregate is one feature object of `Kind`,
+identified by its schema, name and argument types, which `Ref` builds under
+PostgreSQL's identifier rules and `RefWith` under a connection's. `Desired` and
+`Observed` share a `Definition`, whose fields are the options of `CREATE
+AGGREGATE`. `Arguments` is the argument list as SQL writes it, and
+`ParseArguments` reads it as an `ArgumentList`.
+
+Both values implement `schemaext.RoutineDefiner`, and `Change` implements
+`schemaext.RoutineCreator`, so a host orders the aggregate after the functions it
+calls and before its callers. `Change.Recreate` marks a change that `CREATE OR
+REPLACE AGGREGATE` cannot make. The package holds every stage's service and the
+render handlers. `Operation` is the one payload, and its `Action` says whether it
+creates, replaces, recreates, comments on or drops the aggregate.
+
 `feature/oratype` owns Oracle's user-defined types: domains (`DomainKind`),
 which Oracle 23 creates with CREATE DOMAIN, and object types
 (`ObjectTypeKind`), created with CREATE TYPE ... AS OBJECT. An object type is
@@ -4303,7 +4385,8 @@ kind and records no limit claims there are none.
   that lists one is refused.
 - A `TopLevel` or `InTable` shape may list `Children`, nested one level deep.
   Each child takes one name label unless `Child.Unlabeled` is true. Unlabeled
-  children take no labels and may repeat. The owner receives `Claim.Children`
+  children take no labels and may repeat. `Child.OptionalLabel` lets each block
+  of the type take a label or none, as an aggregate's arguments do. The owner receives `Claim.Children`
   in document order. Named children of one type have distinct names. Unknown
   attributes and blocks are refused at their source positions. Children may
   declare references to local columns; other reference kinds are refused.

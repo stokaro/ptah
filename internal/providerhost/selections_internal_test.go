@@ -73,6 +73,40 @@ func TestScopeSelectionsRefuseIdentitiesWhoseQualifiersWouldBeLost(t *testing.T)
 	}
 }
 
+// A scope reads a kind one way whichever engine holds it. A provider that is
+// not written with the SDK can describe two engines that differ, so the host
+// refuses them itself.
+func TestScopeSelectionsOfTwoEngines_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		change func(second *protocol.Engine)
+		want   string
+	}{
+		{name: "another selector type", change: func(second *protocol.Engine) { second.ScopeSelections[0].SelectorType = "line" },
+			want: `.*engines declare the scope selection of example.org/queue differently`},
+		{name: "other rules of names", change: func(second *protocol.Engine) { second.Identifiers.TableNames = protocol.IdentifierRules_EXACT },
+			want: `.*engines declare the scope selection of example.org/queue differently`},
+		{name: "one grant object type of two kinds", change: func(second *protocol.Engine) { second.ScopeSelections[0].Kind = "example.org/stream" },
+			want: `.*grant object type TOPIC names example.org/queue and example.org/stream`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			description := scopeDescription()
+			second := proto.CloneOf(description.Engines[0])
+			second.Id = "second"
+			description.Engines = append(description.Engines, second)
+			_, err := newScopeSelections(description)
+			c.Assert(err, qt.IsNil)
+
+			test.change(second)
+			_, err = newScopeSelections(description)
+
+			c.Assert(err, qt.ErrorIs, provider.ErrProtocol)
+			c.Assert(err, qt.ErrorMatches, test.want)
+		})
+	}
+}
+
 func TestScopeSelectionsKeepDistinctObjectNames(t *testing.T) {
 	c := qt.New(t)
 	selection, err := newScopeSelections(scopeDescription())

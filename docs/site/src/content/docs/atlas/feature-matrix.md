@@ -107,19 +107,19 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 241 capabilities below:
+Across the 245 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 221 |
+| Ptah supports it fully | 225 |
 | Ptah supports it with a stated limitation | 9 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 76 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 79 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 3 |
-| An Atlas column is ❔ — not established by this page's evidence | 24 |
+| An Atlas column is ❔ — not established by this page's evidence | 25 |
 
 Every 🟡 and every ❌ in the Ptah column names its specific limitation and the
 issue that owns it, reproduced against a binary built from this repository;
@@ -164,6 +164,7 @@ seven of them as open capabilities regardless.
 | Live database to Go annotation source | ✅ | ❌ | ❌ | `ptah introspect` writes annotated Go models from a live DB; repo docs record Go annotations as a first-party Ptah workflow. |
 | Migration directory as a source | ✅ | ✅ | ✅ | Atlas-format directory with `atlas.sum`, replayed on a required `--dev-url`. Works on `ptah schema inspect` and compat apply/diff/migrate diff. |
 | MySQL and MariaDB `PARTITION BY` in a desired schema | ✅ | ❌ | ❔ | SQL, Go, YAML and HCL support partition comments. Ptah plans ADD, DROP and REORGANIZE PARTITION. Subpartitions and SYSTEM_TIME are refused. Community Atlas writes an invalid option. |
+| MySQL HeatWave `SECONDARY_ENGINE` and `NOT SECONDARY` | ✅ | ❔ | ✅ | SQL, HCL, YAML and Go declare both; a plan adds and replaces an engine and keeps one the schema leaves out. Ptah never loads a table. MySQL 8.0.17 and later; MariaDB has neither clause. |
 | PostgreSQL `CREATE TABLE ... PARTITION OF` in a SQL schema | ✅ | ❌ | ❔ | Read, compared and planned on PostgreSQL and YugabyteDB; other targets refuse it by name. The community binary accepts the file and creates no partition. |
 | PostgreSQL 18 temporal keys (`without_overlaps`, `period`) | ✅ | ❌ | ✅ | WITHOUT OVERLAPS keys and PERIOD foreign keys from HCL, SQL, Go annotations and YAML, read back and planned on PostgreSQL 18+. Other targets refuse them by name. |
 | Ptah-only HCL schema extensions | ✅ | ➖ | ➖ | platform/override per dialect, including ClickHouse index settings, EXCLUDE constraint block, column enum, table checks/custom, index ops. |
@@ -362,7 +363,9 @@ seven of them as open capabilities regardless.
 | Capability | Ptah | CE | Pro | Difference |
 | --- | :-: | :-: | :-: | --- |
 | Capability profile of a live target (`ptah db capabilities`) | ✅ | ❔ | ❌ | Reports the dialect, resolved preset and how it was reached, the support level and every capability key for a connected server, as text or stable JSON. No source here names an Atlas equivalent. |
-| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
+| ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, ASSUME constraints, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
+| ClickHouse named collections | ✅ | ❌ | ✅ | SQL, the HCL named_collection block, a Go annotation and YAML. A plan, a log and a file name a variable in place of each value. A value the server hides is never overwritten. |
+| ClickHouse settings profiles | ✅ | ❌ | ✅ | SQL, the HCL settings_profile block, a Go annotation and YAML. Ptah manages the profiles the schema names, keeps every other and never changes one of users.xml. |
 | ClickHouse table re-creation (`allow_recreate`) | ✅ | ❌ | ❔ | A change ClickHouse has no ALTER TABLE for is refused unless asked: `--allow-table-rebuild`, or `diff "clickhouse" { allow_recreate }` in `atlas.hcl`. Rows are kept; not atomic. |
 | Client certificates for MySQL and MariaDB (`ssl-cert`, `ssl-key`) | ✅ | ❌ | ❔ | The pair supplies a client identity for accounts that require X509. Ptah verifies the server against the system authorities or `ssl-ca`, unless `ssl-mode` asks for less. Strict mode refuses the pair. |
 | CockroachDB (cockroachdb, crdb) | ✅ | ❌ | ✅ | `CONCURRENTLY`, XML, advisory locks and DEFERRABLE are engine limits; 25.4 also refuses generic DROP CONSTRAINT, and 26.2 accepts it. Row-level TTL is fully managed. |
@@ -386,6 +389,7 @@ seven of them as open capabilities regardless.
 | PostgreSQL logical replication publications | ✅ | ❌ | ❔ | SQL CREATE PUBLICATION or an HCL publication block, compared by name from the first one declared. Members change in place; row filters and column lists are read and never written. |
 | PostgreSQL role configuration settings | ✅ | ❌ | ❔ | `ALTER ROLE ... SET` defaults a declaration names, from Go, YAML or SQL; unnamed settings stay. IN DATABASE, ALL and FROM CURRENT are refused. HCL has no spelling. |
 | PostgreSQL table storage, replica identity and access method | ✅ | ❔ | ❔ | Set them in SQL or HCL. A declared storage parameter set resets omitted keys. Changing an existing access method requires PostgreSQL 15 or later. |
+| PostgreSQL user-defined aggregates | ✅ | ❌ | ✅ | SQL CREATE AGGREGATE, the HCL aggregate block, a Go annotation and YAML. A function an aggregate calls is never dropped. CockroachDB has no such aggregates and refuses them. |
 | PostgreSQL view and materialized view owners | ✅ | ❌ | ❔ | A declared owner, from Go, YAML or SQL `ALTER VIEW ... OWNER TO`, is applied in place and kept through a rebuild; an undeclared one is unmanaged. HCL has no spelling. |
 | Role membership and its ADMIN, INHERIT and SET options | ✅ | ❌ | ❔ | PostgreSQL 16+ plans admin, inherit and set in place. Earlier versions, MySQL 8, ClickHouse and Oracle support ADMIN only. SQL Server manages membership without options. |
 | Roles, grants, and row-level security | ✅ | ❌ | ✅ | Roles and grants wherever the `role_management` key is true, which the preset matrix names. Row-level security on the PostgreSQL family, SQL Server and ClickHouse; the rest have no such object. |

@@ -5,6 +5,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 
+	"ptah.run/core/platform"
 	"ptah.run/core/platform/identifier"
 	"ptah.run/internal/deporder"
 )
@@ -239,4 +240,26 @@ func TestViewLikeCycleIn_FindsNoRingThroughNamesThatReadNoView(t *testing.T) {
 			c.Assert(got, qt.IsNil)
 		})
 	}
+}
+
+// A SQL Server routine is ordered by its signature alone, so the edge from a
+// schema-bound function to the view it reads is not known. Where the function
+// seems to be on a cycle, as one does whose parameter has the name of a view
+// that reads it, a view free of the cycle still comes first: the server refuses
+// the function while that view does not exist.
+func TestViewLikesForCreate_AFreeViewComesBeforeACycle(t *testing.T) {
+	c := qt.New(t)
+	objects := []deporder.ViewLike{
+		{Name: "dbo.f", Body: "(@a int)", Routine: true},
+		{Name: "dbo.z", Body: "SELECT id, n FROM dbo.t"},
+		{Name: "dbo.a", Body: "SELECT id, n FROM dbo.f(1)"},
+	}
+
+	ordered := deporder.ViewLikesForCreateForDialect(objects, platform.SQLServer)
+
+	names := make([]string, 0, len(ordered))
+	for _, object := range ordered {
+		names = append(names, object.Name)
+	}
+	c.Assert(names, qt.DeepEquals, []string{"dbo.z", "dbo.f", "dbo.a"})
 }

@@ -397,7 +397,7 @@ func foreignKeyAdditionFromDBConstraint(
 		GeneratedName: dbFK.GeneratedName,
 	}
 	if columns := dbFK.ColumnNamesOrDefault(); len(columns) > 0 {
-		info.Columns = uniqueStringsPreserveOrder(columns)
+		info.Columns = schemaprep.WithoutRepeats(columns)
 	}
 	// Qualified, because the reader keeps the referenced table's schema apart
 	// from its name. A bare name resolves through the connection's
@@ -406,7 +406,7 @@ func foreignKeyAdditionFromDBConstraint(
 	// of the same name (stokaro/ptah#3688).
 	info.ForeignTable = dbFK.QualifiedForeignTableName()
 	if foreignColumns := dbFK.ForeignColumnsOrDefault(); len(foreignColumns) > 0 {
-		foreignColumns = uniqueStringsPreserveOrder(foreignColumns)
+		foreignColumns = schemaprep.WithoutRepeats(foreignColumns)
 		info.ForeignColumn = foreignColumns[0]
 		info.ForeignColumns = foreignColumns
 	}

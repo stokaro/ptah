@@ -8,7 +8,6 @@ import (
 	"ptah.run/catalog"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // A PostgreSQL type has aliases and the two sides do not use the same ones, so
@@ -41,11 +40,8 @@ func TestFunctionDefinitions_AReturnAliasIsTheSameType(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Returns: test.declared},
-				catalog.Function{Name: "f", Returns: test.observed},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Returns: test.declared},
+				catalog.Function{Name: "f", Returns: test.observed})
 
 			c.Assert(diff.Changes["returns"], qt.Equals, "")
 		})
@@ -74,11 +70,8 @@ func TestFunctionDefinitions_ARealReturnDifferenceSurvivesTheFold(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.FunctionDefinitionsWithDialect(
-				schemamodel.Function{Name: "f", Returns: test.declared},
-				catalog.Function{Name: "f", Returns: test.observed},
-				platform.Postgres,
-			)
+			diff := on(c, platform.Postgres).function(c, schemamodel.Function{Name: "f", Returns: test.declared},
+				catalog.Function{Name: "f", Returns: test.observed})
 
 			c.Assert(diff.Changes["returns"], qt.Not(qt.Equals), "")
 		})

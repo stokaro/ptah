@@ -649,8 +649,13 @@ func (p *parser) parseSchema(block *hclsyntax.Block) error {
 	if err != nil {
 		return err
 	}
+	engine := ""
+	if p.readsMergeTree() {
+		engine = p.optionalString(block.Body.Attributes["engine"])
+	}
 	p.db.Schemas = append(p.db.Schemas, schemamodel.Schema{
 		Name:    name,
+		Engine:  engine,
 		Comment: p.optionalString(block.Body.Attributes["comment"]),
 		Charset: p.optionalString(block.Body.Attributes["charset"]),
 		Collate: firstNonEmpty(p.optionalString(block.Body.Attributes["collate"]), p.optionalString(block.Body.Attributes["collation"])),
@@ -791,6 +796,8 @@ func (p *parser) parseTable(block *hclsyntax.Block) error {
 			"charset":        p.optionalString(block.Body.Attributes["charset"]),
 			"strict":         strict,
 			"without_rowid":  withoutRowID,
+			// Atlas writes the engine as a bare word, secondary_engine = RAPID.
+			secondaryEngineAttribute: rawIdentifierOrString(p.optionalRawExpr(block.Body.Attributes[secondaryEngineAttribute])),
 		}),
 		DependsOn: dependsOn,
 	}
@@ -1089,14 +1096,25 @@ func (p *parser) parseColumn(structName string, block *hclsyntax.Block) (schemam
 	if err := p.applyColumnDefault(&field, block); err != nil {
 		return schemamodel.Field{}, err
 	}
-	// A column's charset and on_update are the MySQL family's: Atlas reads
-	// them from its MySQL driver only. They become the platform properties of
-	// the targets that read them, where their owner does.
+	err = p.applyMySQLProperties(&field, block)
+	return field, err
+}
+
+// applyMySQLProperties reads a column's charset and on_update, which are the
+// MySQL family's, and its secondary, which is MySQL's: Atlas reads them from its
+// MySQL driver only. They become the platform properties of the targets that
+// read them, where their owner does.
+func (p *parser) applyMySQLProperties(field *schemamodel.Field, block *hclsyntax.Block) error {
+	secondary, err := p.boolProperty(block, secondaryAttribute, "column")
+	if err != nil {
+		return err
+	}
 	field.Overrides = ColumnOverrides(field.Overrides, map[string]string{
-		"charset":   p.optionalString(block.Body.Attributes["charset"]),
-		"on_update": p.optionalSQLExpression(block.Body.Attributes["on_update"]),
+		"charset":          p.optionalString(block.Body.Attributes["charset"]),
+		"on_update":        p.optionalSQLExpression(block.Body.Attributes["on_update"]),
+		secondaryAttribute: secondary,
 	})
-	return field, nil
+	return nil
 }
 
 type generatedColumnSpec struct {
@@ -2157,6 +2175,9 @@ func (p *parser) parseCheck(
 	if expr == "" {
 		return schemamodel.Constraint{}, p.blockError(block, "check requires expr")
 	}
+	if assumed, err := p.assumedCheck(block); err != nil || assumed {
+		return schemamodel.Constraint{StructName: structName, Name: blockLabel(block), Type: schemaext.AssumptionConstraint, Table: tableName, CheckExpression: expr}, err
+	}
 	disabled, err := p.optionalBool(block, "disabled", "check", false)
 	if err != nil {
 		return schemamodel.Constraint{}, err
@@ -2324,6 +2345,7 @@ func (p *parser) rejectUnsupportedSchemaBody(block *hclsyntax.Block) error {
 		"charset":   true,
 		"collate":   true,
 		"collation": true,
+		"engine":    p.readsMergeTree(),
 	}, "schema")
 }
 
@@ -2367,10 +2389,14 @@ func (p *parser) rejectUnsupportedTableAttrs(block *hclsyntax.Block) error {
 			allowed[attribute.Name] = true
 		}
 	}
+	if p.readsProperty(tableProperties, secondaryEngineAttribute) {
+		allowed[secondaryEngineAttribute] = true
+	}
 	if p.mergeTreeStorage() {
 		allowed["ttl"] = true
 		allowed["settings"] = true
 		allowed["projections"] = true
+		allowed[assumptionsAttribute] = true
 	}
 	if p.transactSQL() {
 		allowed["graph"] = true
@@ -2415,6 +2441,9 @@ func (p *parser) rejectUnsupportedColumnAttrs(block *hclsyntax.Block) error {
 	}
 	if p.mergeTreeStorage() {
 		supported["default_kind"] = true
+	}
+	if p.readsProperty(columnProperties, secondaryAttribute) {
+		supported[secondaryAttribute] = true
 	}
 	return p.rejectUnsupportedAttrs(block, supported, "column")
 }
@@ -2578,13 +2607,17 @@ func (p *parser) rejectUnsupportedForeignKeyAttrs(block *hclsyntax.Block) error 
 }
 
 func (p *parser) rejectUnsupportedCheckAttrs(block *hclsyntax.Block) error {
-	return p.rejectUnsupportedAttrs(block, map[string]bool{
+	supported := map[string]bool{
 		"expr": true,
 		// A CHECK SQL Server keeps and does not check; see the same
 		// attribute on foreign_key.
 		"disabled": true,
 		"enforced": true,
-	}, "check")
+	}
+	if p.readsMergeTree() {
+		supported[assumeAttribute] = true
+	}
+	return p.rejectUnsupportedAttrs(block, supported, "check")
 }
 
 // rejectUnsupportedAttrs is the single gate every attribute allow-list in this
@@ -2847,6 +2880,16 @@ func (p *parser) optionalBoolPtr(block *hclsyntax.Block, name, label string) (*b
 	}
 	written := value.True()
 	return &written, nil
+}
+
+// boolProperty reads a boolean attribute as the platform property value its
+// owner decodes, "true" or "false", and empty where the block leaves it out.
+func (p *parser) boolProperty(block *hclsyntax.Block, name, label string) (string, error) {
+	written, err := p.optionalBoolPtr(block, name, label)
+	if err != nil || written == nil {
+		return "", err
+	}
+	return strconv.FormatBool(*written), nil
 }
 
 // tableOptionProperty reads a boolean table attribute as the platform property

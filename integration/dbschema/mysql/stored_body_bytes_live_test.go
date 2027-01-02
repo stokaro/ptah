@@ -261,7 +261,7 @@ func TestStoredBodies_LiveReadsOnlyTheBodiesTheRunKeeps(t *testing.T) {
 				runner := &recordingRunner{DB: db}
 				ctx := atlasfilter.ReadScope(c.Context(), selectext.None(), test.exclude, test.include)
 
-				_, err = mysql.NewMySQLReader(runner, "").ReadSchemaContext(ctx)
+				_, err = mysql.NewMySQLReader(runner).ReadSchemaContext(ctx)
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(showCreateNames(runner.queries, source), qt.DeepEquals, test.want)
@@ -295,7 +295,7 @@ func TestStoredBodies_LiveReadsOnlyTheBodiesAServerReadKeeps(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 			runner := &recordingRunner{DB: db}
-			reader := mysql.NewMySQLReader(runner, "")
+			reader := mysql.NewMySQLReader(runner)
 			reader.SetSchemas([]string{kept, narrowed})
 			exclude := []string{narrowed + ".t_tr_skip", narrowed + ".f_skip[type=function]"}
 			ctx := atlasfilter.ReadScope(c.Context(), selectext.None(), exclude, nil)
@@ -379,7 +379,7 @@ func TestStoredBodies_LiveRefusesAnObjectDroppedDuringTheRead(t *testing.T) {
 				c.Assert(err, qt.IsNil)
 				c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 
-				schema, err := mysql.NewMySQLReader(droppingRunner{DB: db}, "").ReadSchemaContext(c.Context())
+				schema, err := mysql.NewMySQLReader(droppingRunner{DB: db}).ReadSchemaContext(c.Context())
 
 				c.Assert(err, qt.ErrorMatches, test.wantErr)
 				var serverErr *mysqldriver.MySQLError
@@ -415,7 +415,7 @@ func TestStoredBodies_LiveRefusesATriggerDroppedBesideASiblingOfAnotherCase(t *t
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 
-	schema, err := mysql.NewMySQLReader(droppingRunner{DB: db, only: "tr_\u00e9"}, "").ReadSchemaContext(c.Context())
+	schema, err := mysql.NewMySQLReader(droppingRunner{DB: db, only: "tr_\u00e9"}).ReadSchemaContext(c.Context())
 
 	c.Assert(err, qt.ErrorMatches, `failed to read the body of trigger tr_\x{e9}: it no longer exists: it was dropped after the `+
 		`catalog listed it, so read the schema again: Error 1360 .*`)
@@ -443,7 +443,7 @@ func TestStoredBodies_LiveRefusesATriggerDroppedBesideADatabaseOfAnotherCase(t *
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 
-	schema, err := mysql.NewMySQLReader(droppingRunner{DB: db, only: "tr_x"}, "").ReadSchemaContext(c.Context())
+	schema, err := mysql.NewMySQLReader(droppingRunner{DB: db, only: "tr_x"}).ReadSchemaContext(c.Context())
 
 	c.Assert(err, qt.ErrorMatches, `failed to read the body of trigger tr_x: it no longer exists: it was dropped after the `+
 		`catalog listed it, so read the schema again: Error 1360 .*`)
@@ -501,7 +501,7 @@ func TestStoredBodies_LiveSaysATriggerCreatedAgainIsStillListed(t *testing.T) {
 				create: "CREATE TRIGGER `tr_\xe9` BEFORE INSERT ON `t_tr_\xe9` FOR EACH ROW SET NEW.code = 2",
 			}
 
-			schema, err := mysql.NewMySQLReader(runner, "").ReadSchemaContext(c.Context())
+			schema, err := mysql.NewMySQLReader(runner).ReadSchemaContext(c.Context())
 
 			c.Assert(err, qt.ErrorMatches, `failed to read the body of trigger tr_.: the server did not find it under the `+
 				`session's character set, latin1, though information_schema on that session still lists it: Error 1360 .*`)
@@ -559,7 +559,7 @@ func TestStoredBodies_LiveRefusesAnObjectCreatedAgainUnderARefusedMode(t *testin
 				c.Cleanup(func() { c.Check(db.Close(), qt.IsNil) })
 				runner := recreatingRunner{DB: db, session: storedBodySession(c, admin, source), object: test.object}
 
-				schema, err := mysql.NewMySQLReader(runner, "").ReadSchemaContext(c.Context())
+				schema, err := mysql.NewMySQLReader(runner).ReadSchemaContext(c.Context())
 
 				c.Assert(err, qt.ErrorMatches, `failed to read the body of `+test.kind+` `+test.object.name+`: cannot read `+
 					test.kind+` "`+source+`.`+test.object.name+`": stored sql_mode includes PIPES_AS_CONCAT, .*`)
@@ -620,7 +620,7 @@ func TestStoredBodies_LiveReadsEveryBodyOnAConnectionLimitedAccount(t *testing.T
 				c.Assert(db.PingContext(c.Context()), qt.IsNil)
 				open := db.Stats().OpenConnections
 
-				schema, err := mysql.NewMySQLReader(db, "").ReadSchemaContext(c.Context())
+				schema, err := mysql.NewMySQLReader(db).ReadSchemaContext(c.Context())
 
 				c.Assert(err, qt.IsNil)
 				c.Assert(bodiesOf(schema), qt.DeepEquals, want)
@@ -696,7 +696,7 @@ func TestStoredBodies_LiveSaysASessionReadsNamesInAnotherCharacterSet(t *testing
 			_, err = db.ExecContext(c.Context(), "SET NAMES latin1")
 			c.Assert(err, qt.IsNil)
 
-			schema, err := mysql.NewMySQLReader(db, "").ReadSchemaContext(c.Context())
+			schema, err := mysql.NewMySQLReader(db).ReadSchemaContext(c.Context())
 
 			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			var serverErr *mysqldriver.MySQLError
@@ -724,7 +724,7 @@ func TestStoredBodies_LiveReadsManyBodiesOverOneSession(t *testing.T) {
 			c.Assert(err, qt.IsNil)
 			c.Cleanup(func() { c.Check(session.Close(), qt.IsNil) })
 
-			schema, err := mysql.NewMySQLReader(sqlrunner.NewConn(c.Context(), session), "").ReadSchemaContext(c.Context())
+			schema, err := mysql.NewMySQLReader(sqlrunner.NewConn(c.Context(), session)).ReadSchemaContext(c.Context())
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(bodiesOf(schema), qt.DeepEquals, want)

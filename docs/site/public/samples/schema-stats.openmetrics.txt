@@ -43,6 +43,12 @@ ptah_schema_roles{dialect="sqlite"} 0
 # HELP ptah_schema_grants Privilege grants.
 # TYPE ptah_schema_grants gauge
 ptah_schema_grants{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_named_collections ClickHouse named collections SQL statements created.
+# TYPE ptah_schema_clickhouse_named_collections gauge
+ptah_schema_clickhouse_named_collections{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_settings_profiles ClickHouse settings profiles SQL statements created.
+# TYPE ptah_schema_clickhouse_settings_profiles gauge
+ptah_schema_clickhouse_settings_profiles{dialect="sqlite"} 0
 # HELP ptah_schema_clickhouse_column_storage Columns with a captured ClickHouse CODEC or TTL clause.
 # TYPE ptah_schema_clickhouse_column_storage gauge
 ptah_schema_clickhouse_column_storage{dialect="sqlite"} 0
@@ -112,6 +118,12 @@ ptah_schema_mysql_index_options{dialect="sqlite"} 0
 # HELP ptah_schema_mysql_index_block_sizes Indexes with a MySQL-family KEY_BLOCK_SIZE hint.
 # TYPE ptah_schema_mysql_index_block_sizes gauge
 ptah_schema_mysql_index_block_sizes{dialect="sqlite"} 0
+# HELP ptah_schema_mysql_not_secondary_columns MySQL columns kept out of a secondary engine.
+# TYPE ptah_schema_mysql_not_secondary_columns gauge
+ptah_schema_mysql_not_secondary_columns{dialect="sqlite"} 0
+# HELP ptah_schema_mysql_secondary_engine_tables MySQL tables that name a secondary engine.
+# TYPE ptah_schema_mysql_secondary_engine_tables gauge
+ptah_schema_mysql_secondary_engine_tables{dialect="sqlite"} 0
 # HELP ptah_schema_mysql_table_options MySQL and MariaDB table options a table states.
 # TYPE ptah_schema_mysql_table_options gauge
 ptah_schema_mysql_table_options{dialect="sqlite"} 0
@@ -121,6 +133,9 @@ ptah_schema_mysql_table_partitions{dialect="sqlite"} 0
 # HELP ptah_schema_oracle_physical_attributes Oracle tables and indexes with PCTFREE or INITRANS other than the defaults.
 # TYPE ptah_schema_oracle_physical_attributes gauge
 ptah_schema_oracle_physical_attributes{dialect="sqlite"} 0
+# HELP ptah_schema_aggregates User-defined aggregates.
+# TYPE ptah_schema_aggregates gauge
+ptah_schema_aggregates{dialect="sqlite"} 0
 # HELP ptah_schema_default_privileges Default privileges.
 # TYPE ptah_schema_default_privileges gauge
 ptah_schema_default_privileges{dialect="sqlite"} 0

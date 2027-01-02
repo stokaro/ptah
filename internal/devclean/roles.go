@@ -38,22 +38,51 @@ var ErrUnconfinedRoles = errors.New("a role belongs to the server, not to the de
 // A role the server already holds is not passed here: it is left as the
 // server has it, and creating nothing changes nothing.
 func RefuseUnconfinedRoles(ctx context.Context, info catalog.ServerInfo, roles []string) error {
-	if len(roles) == 0 || DevReplayRealm(info).ownsServer() || replaytrust.Trusted(info.URL) {
+	if len(roles) == 0 || mayCreateOnServer(info) {
 		return nil
 	}
 	quoted := make([]string, 0, len(roles))
 	for _, role := range roles {
 		quoted = append(quoted, fmt.Sprintf("%q", role))
 	}
-	noun, pronoun := "role", "it"
+	noun := "role"
 	if len(roles) > 1 {
-		noun, pronoun = "roles", "them"
+		noun = "roles"
+	}
+	return unconfined(ctx, noun+" "+strings.Join(quoted, ", "), len(roles), ErrUnconfinedRoles)
+}
+
+// ErrUnconfinedObjects is the refusal [RefuseUnconfinedObjects] returns,
+// wrapped with the objects it names and the remedies.
+var ErrUnconfinedObjects = errors.New("an object of the server is no part of the dev database and outlives the run's cleanup")
+
+// RefuseUnconfinedObjects is [RefuseUnconfinedRoles] for the objects of a
+// desired state that belong to the server beside its roles, such as a ClickHouse
+// settings profile ([ptah.run/core/schemaext.ServerObject]). Each is named with
+// its kind, as `settings profile "analyst"`.
+func RefuseUnconfinedObjects(ctx context.Context, info catalog.ServerInfo, objects []string) error {
+	if len(objects) == 0 || mayCreateOnServer(info) {
+		return nil
+	}
+	return unconfined(ctx, strings.Join(objects, ", "), len(objects), ErrUnconfinedObjects)
+}
+
+// mayCreateOnServer reports a dev server the run owns, or one it trusts the SQL
+// on.
+func mayCreateOnServer(info catalog.ServerInfo) bool {
+	return DevReplayRealm(info).ownsServer() || replaytrust.Trusted(info.URL)
+}
+
+// unconfined refuses to create what named lists, count objects.
+func unconfined(ctx context.Context, named string, count int, cause error) error {
+	pronoun := "it"
+	if count > 1 {
+		pronoun = "them"
 	}
 	remedy := devdocker.OwnedServerRemedy + "; " + replaytrust.Remedy
 	if !chreplayprofile.FromContext(ctx).Empty() {
 		remedy = "create " + pronoun + " on the dev server before the run"
 	}
-	return fmt.Errorf("the desired schema declares %s %s, which the dev server does not hold, and creating %s there "+
-		"cannot be confined to the dev database realm: %w; %s",
-		noun, strings.Join(quoted, ", "), pronoun, ErrUnconfinedRoles, remedy)
+	return fmt.Errorf("the desired schema declares %s, which the dev server does not hold, and creating %s there "+
+		"cannot be confined to the dev database realm: %w; %s", named, pronoun, cause, remedy)
 }

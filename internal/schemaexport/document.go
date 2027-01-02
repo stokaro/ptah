@@ -106,6 +106,9 @@ func DocumentConstraints(db *schemamodel.Database, table schemamodel.Table) []st
 		}
 		lines = append(lines, describeConstraint(constraint))
 	}
+	for _, assumption := range table.Assumptions {
+		lines = append(lines, assumption.Name+" ASSUME ("+assumption.Expression+")")
+	}
 	return lines
 }
 

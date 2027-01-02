@@ -189,3 +189,36 @@ func TestEngineFeatureNeedsProvider_FailurePath(t *testing.T) {
 		})
 	}
 }
+
+// A client works with the description an SDK of contract 26.9 accepts. It
+// drops a promise that the engine alone lists, and the advisory snapshot of a
+// scan it drops, and keeps the promises both list.
+func TestNegotiationDropsAPromiseOfTheEngineAlone(t *testing.T) {
+	promises := []string{provider.SequenceStartIsNextValueFeature, provider.VulnerabilityScanFeature, provider.VulnerabilityScanNotApplicableFeature}
+	for _, feature := range promises {
+		t.Run(feature, func(t *testing.T) {
+			c := qt.New(t)
+			d := description()
+			d.Engines[0].Features = append(d.Engines[0].Features, feature)
+			negotiated := provider.NegotiatedDescription(d, provider.TwoWayFeatures())
+			c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), feature)
+			c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+			c.Assert(d.Engines[0].Features, qt.Contains, feature)
+
+			d.Features = append(d.Features, feature)
+			negotiated = provider.NegotiatedDescription(d, provider.TwoWayFeatures())
+			c.Assert(negotiated.Engines[0].Features, qt.Contains, feature)
+			c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+		})
+	}
+	t.Run("a scan with its advisory snapshot", func(t *testing.T) {
+		c := qt.New(t)
+		d := advisoryDescription()
+		d.Features = withoutFeature(d.Features, provider.VulnerabilityScanFeature)
+		negotiated := provider.NegotiatedDescription(d, provider.TwoWayFeatures())
+		c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.VulnerabilityScanFeature)
+		c.Assert(negotiated.Engines[0].Features, qt.Not(qt.Contains), provider.SecurityAdvisorySnapshotFeature)
+		c.Assert(negotiated.Engines[0].GetAdvisorySnapshotJson(), qt.HasLen, 0)
+		c.Assert(provider.ValidateDescription(negotiated, nil), qt.IsNil)
+	})
+}

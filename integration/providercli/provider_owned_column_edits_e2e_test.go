@@ -56,11 +56,14 @@ func TestProviderOwnedColumnEditsReachParentAssessment(t *testing.T) {
 func TestProviderOwnedColumnEditRefusalsDiscardPlan(t *testing.T) {
 	c := qt.New(t)
 	_, runtime := yamlProviderEnvironment(c, "operation-models", []string{"FIXTURE_RENDER_MODE=owned-edit"})
-	for _, name := range []string{"refused", "omitted"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, wantErr string }{
+		{"refused", "fixture refuses this owned column edit"},
+		{"omitted", `provider plan features failed \(Internal\)`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
-			nodes, err := planner.GenerateSchemaDiffASTWithOptions(c.Context(), runtime, ownedColumnEdit(name), "fixture", planext.Options{Capabilities: unwrappedOperationTarget()})
-			c.Assert(err, qt.IsNotNil)
+			nodes, err := planner.GenerateSchemaDiffASTWithOptions(c.Context(), runtime, ownedColumnEdit(test.name), "fixture", planext.Options{Capabilities: unwrappedOperationTarget()})
+			c.Assert(err, qt.ErrorMatches, test.wantErr)
 			c.Assert(nodes, qt.IsNil)
 		})
 	}

@@ -6,8 +6,8 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/catalog"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestViewDefinitions_PlansAChangeOfAttributes pins that a view which gains or
@@ -77,10 +77,8 @@ func TestViewDefinitions_PlansAChangeOfAttributes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			c := qt.New(t)
 
-			diff := compare.ViewDefinitions(
-				schemamodel.View{Name: "dbo.v", Body: "SELECT id FROM dbo.t", Attributes: test.declared},
-				catalog.View{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.t", Attributes: test.actual},
-			)
+			diff := on(c, platform.Postgres).view(c, schemamodel.View{Name: "dbo.v", Body: "SELECT id FROM dbo.t", Attributes: test.declared},
+				catalog.View{Name: "v", Schema: "dbo", Body: "SELECT id FROM dbo.t", Attributes: test.actual})
 
 			_, changed := diff.Changes["attributes"]
 			c.Assert(changed, qt.Equals, test.want)

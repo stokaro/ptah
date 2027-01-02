@@ -1473,7 +1473,7 @@ func (p *Parser) parseAlterStatement() (ast.Node, error) {
 		return nil, ptaherr.At(p.current.Start, fmt.Errorf("unsupported ALTER target: %s", target))
 	case "SEQUENCE":
 		return p.parseAlterSequence()
-	case "SCHEMA", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED", "PUBLICATION":
+	case "SCHEMA", "TYPE", "DOMAIN", "FUNCTION", "PROCEDURE", "VIEW", "MATERIALIZED", "PUBLICATION", "AGGREGATE":
 		return p.parseAlterOwnerTo(target)
 	case "TRIGGER":
 		if p.readsPLSQLTriggers() {

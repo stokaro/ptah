@@ -201,6 +201,7 @@ type StatusEnumMarker struct{}
 | [`ptah:schema:sequence`](#ptahschemasequence) | A standalone PostgreSQL sequence | struct |
 | [`ptah:schema:function`](#ptahschemafunction) | A database function | struct |
 | [`ptah:schema:procedure`](#ptahschemaprocedure) | A stored procedure | struct |
+| [`ptah:schema:aggregate`](#ptahschemaaggregate) | A PostgreSQL user-defined aggregate | struct |
 | [`ptah:schema:trigger`](#ptahschematrigger) | A database trigger | struct |
 | [`ptah:schema:view`](#ptahschemaview) | A database view | struct |
 | [`ptah:schema:matview`](#ptahschemamatview) | A materialized view | struct |
@@ -211,6 +212,8 @@ type StatusEnumMarker struct{}
 | [`ptah:schema:rls:enable`](#ptahschemarlsenable) | Row-level security enablement | file or struct |
 | [`ptah:schema:rls:policy`](#ptahschemarlspolicy) | A row-level security policy | file or struct |
 | [`ptah:schema:rowpolicy`](#ptahschemarowpolicy) | A ClickHouse row policy | struct |
+| [`ptah:schema:settingsprofile`](#ptahschemasettingsprofile) | A ClickHouse settings profile | struct |
+| [`ptah:schema:namedcollection`](#ptahschemanamedcollection) | A ClickHouse named collection | struct |
 | [`ptah:schema:data`](#ptahschemadata) | Reference/seed row data for a table | struct |
 | [`ptah:schema:notdescribed`](#ptahschemanotdescribed) | What this schema does not describe | struct |
 
@@ -441,6 +444,9 @@ properties of the field: `platform.mysql.charset="latin1"` and
 `platform.mariadb` for MariaDB. The bare `on_update` attribute is the foreign
 key action. See
 [column character set and ON UPDATE](../../databases/mysql/#column-character-set-and-on-update).
+`platform.mysql.secondary="false"` keeps a column out of the table's
+[secondary engine](../../databases/mysql/#a-secondary-engine-mysql-heatwave),
+which the table states with `platform.mysql.secondary_engine`.
 
 ### `//ptah:embedded`
 
@@ -569,7 +575,7 @@ Declares a table constraint.
 
 | Attribute | Required | Description |
 | --- | --- | --- |
-| `check` | No | CHECK expression. |
+| `check` | No | Condition of a CHECK or ASSUME constraint. |
 | `columns` | No | Comma-separated local columns. An empty item is refused. |
 | `comment` | No | Constraint comment. |
 | `foreign_column` | No | Single referenced column for FOREIGN KEY constraints. |
@@ -584,7 +590,7 @@ Declares a table constraint.
 | `on_update` | No | Foreign key ON UPDATE action. |
 | `period` | No | `true` applies `PERIOD` to the last column on each side of a FOREIGN KEY. Exactly `true` or `false`; bare form allowed. Needs two or more columns on each side, no action but `NO ACTION`, and a target with `temporal_keys`; see [Temporal keys](../../databases/postgresql/#temporal-keys). |
 | `table` | No | Explicit target table. |
-| `type` | No | Constraint type: CHECK, UNIQUE, PRIMARY KEY, or FOREIGN KEY. |
+| `type` | No | Constraint type: CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY, or [ASSUME](../../databases/clickhouse/#assume-constraints) on ClickHouse. |
 | `using` | No | PRIMARY KEY access method on MySQL and MariaDB (`BTREE` or `HASH`). Refused on UNIQUE, CHECK and FOREIGN KEY. |
 | `without_overlaps` | No | `true` applies `WITHOUT OVERLAPS` to the last column of a UNIQUE or PRIMARY KEY constraint, a range or multirange. Exactly `true` or `false`; bare form allowed. Needs two or more columns and a target with `temporal_keys`; see [Temporal keys](../../databases/postgresql/#temporal-keys). |
 
@@ -761,6 +767,7 @@ anything is in it.
 | Attribute | Required | Description |
 | --- | --- | --- |
 | `comment` | No | Schema comment. |
+| `engine` | No | Engine of a [ClickHouse database](../../databases/clickhouse/#choosing-databases), with its arguments and settings. |
 | `name` | Yes | Schema name. |
 
 ### `//ptah:schema:extension`
@@ -960,6 +967,46 @@ type ArchiveTenant struct{}
 | `settings` | No | Routine configuration settings, written as `name=value` pairs separated by semicolons. |
 | `sql_mode` | No | The sql_mode the procedure runs with on MySQL and MariaDB, which create it under that mode. Omitted leaves the mode the server holds; an empty value is the mode that names no mode. |
 | `volatility` | No | Volatility class. |
+
+### `//ptah:schema:aggregate`
+
+Declares a user-defined aggregate on PostgreSQL and YugabyteDB. Leaving out an
+option asks for its default. See
+[user-defined aggregates](../../databases/postgresql/#user-defined-aggregates).
+
+```go
+//ptah:schema:aggregate name="sum_of_squares" params="x double precision" state_func="add_square" state_type="double precision" initial_value="0"
+type SumOfSquares struct{}
+```
+
+| Attribute | Required | Description |
+| --- | --- | --- |
+| `combine_func` | No | Function that joins two states. |
+| `comment` | No | Aggregate comment. |
+| `deserial_func` | No | Function that reads a state back from bytea. |
+| `dialects` | No | Comma-separated target dialects this object belongs to; omitted means PostgreSQL and YugabyteDB. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `final_func` | No | Function that computes the result from the state. |
+| `final_func_extra` | No | Passes the final function the arguments as NULLs. Exactly `true` or `false`; bare form allowed. |
+| `final_func_modify` | No | What the final function does to the state: READ_ONLY, SHAREABLE or READ_WRITE. |
+| `hypothetical` | No | Makes an ordered-set aggregate a hypothetical-set one. Exactly `true` or `false`; bare form allowed. |
+| `initial_value` | No | Text of the first state; omitted for NULL. |
+| `moving_final_func` | No | Final function of the moving-aggregate mode. |
+| `moving_final_func_extra` | No | Passes the moving final function the arguments as NULLs. Exactly `true` or `false`; bare form allowed. |
+| `moving_final_func_modify` | No | What the moving final function does to the state: READ_ONLY, SHAREABLE or READ_WRITE. |
+| `moving_initial_value` | No | Text of the first moving state; omitted for NULL. |
+| `moving_inverse_func` | No | Function that takes a row out of the moving state. |
+| `moving_state_func` | No | State transition function of the moving-aggregate mode. |
+| `moving_state_size` | No | Approximate size of the moving state in bytes. |
+| `moving_state_type` | No | Type of the moving state. |
+| `name` | Yes | Aggregate name. |
+| `parallel` | No | Parallel safety: SAFE, RESTRICTED or UNSAFE, the default. |
+| `params` | No | Argument list, such as `x double precision`; omitted for an aggregate over no argument. An ordered-set aggregate writes ORDER BY in it. |
+| `schema` | No | Schema of the aggregate. |
+| `serial_func` | No | Function that writes a state of the type internal as bytea. |
+| `sort_operator` | No | Operator whose first row in its order the aggregate returns, such as `>`. |
+| `state_func` | Yes | State transition function. |
+| `state_size` | No | Approximate size of the state in bytes. |
+| `state_type` | Yes | Type of the state. |
 
 ### `//ptah:schema:trigger`
 
@@ -1378,6 +1425,42 @@ A user reads the rows that pass at least one permissive policy and every
 restrictive one. A `with_check` attribute is refused: ClickHouse parses
 `WITH CHECK` and discards it, so the policy would filter reads and leave
 writes open.
+
+### `//ptah:schema:settingsprofile`
+
+Declares a ClickHouse settings profile. `settings` takes the list as SQL writes it
+after `SETTINGS`. See [settings profiles](../../databases/clickhouse/#settings-profiles).
+
+```go
+//ptah:schema:settingsprofile name="analyst_limits" settings="max_memory_usage = 10000000000 CONST, max_threads = 8" inherit="base" to="analyst"
+type Access struct{}
+```
+
+| Attribute | Required | Description |
+| --- | --- | --- |
+| `dialects` | No | Comma-separated target dialects this object belongs to; omitted means ClickHouse. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `inherit` | No | Comma-separated settings profiles to inherit, a later one winning over an earlier one. |
+| `name` | Yes | Settings profile name. |
+| `settings` | No | Settings with their constraints, as SQL writes them: `max_memory_usage = 10000000000 MAX 20000000000 CONST, readonly = 2`. |
+| `to` | No | Users and roles the profile applies to: names, ALL, ALL EXCEPT names, or NONE. Omitted, it applies to nobody. |
+
+### `//ptah:schema:namedcollection`
+
+Declares a ClickHouse named collection. `items` takes the list as SQL writes it after
+`AS`. Keep a value out of the source code with `$PTAH_SECRET_NAME`, which reads it
+from the environment variable of that name. See
+[named collections](../../databases/clickhouse/#named-collections).
+
+```go
+//ptah:schema:namedcollection name="orders_db" items="host = 'orders.internal', password = $PTAH_SECRET_ORDERS_PASSWORD NOT OVERRIDABLE"
+type Integrations struct{}
+```
+
+| Attribute | Required | Description |
+| --- | --- | --- |
+| `dialects` | No | Comma-separated target dialects this object belongs to; omitted means ClickHouse. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `items` | Yes | Keys and values as SQL writes them: `host = 'db', password = $PTAH_SECRET_DB_PASSWORD NOT OVERRIDABLE`. `$PTAH_SECRET_NAME` reads the value from the environment variable of that name. |
+| `name` | Yes | Named collection name. |
 
 ## Reference data
 

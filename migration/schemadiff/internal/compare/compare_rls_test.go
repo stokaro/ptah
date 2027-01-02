@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 func TestRLSEnabledTables_MatchesSchemaQualifiedTables(t *testing.T) {
@@ -25,7 +25,7 @@ func TestRLSEnabledTables_MatchesSchemaQualifiedTables(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.RLSEnabledTables(desired, database, diff)
+	on(c, platform.Postgres).rowSecurity(desired, database, diff)
 
 	c.Assert(diff.RLSEnabledTablesAdded, qt.HasLen, 0)
 	c.Assert(diff.RLSEnabledTablesRemoved, qt.HasLen, 0)

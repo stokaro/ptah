@@ -144,7 +144,7 @@ func TestProviderTransactionsRefuseCommitAfterFailureAndPreserveUnknownCommit(t 
 		c := qt.New(t)
 		connection, _ := transactionConnection(c, host, "")
 		err := atlasschema.ApplyStatements(c.Context(), connection, migrator.MigrationTxModeAll, []string{`CREATE TABLE "prefix" ("id" INTEGER);`, `CREATE TABLE "prefix" ("id" INTEGER);`})
-		c.Assert(err, qt.IsNotNil)
+		c.Assert(err, qt.ErrorMatches, `(?s)provider execution failed \(1 of 2 units confirmed\): .*`)
 		c.Assert(providerTablePresent(c, connection, "prefix"), qt.IsFalse)
 	})
 }

@@ -275,6 +275,15 @@ names the table; `using`, `to`, and `as` declare the filter, recipients, and
 composition. HCL export preserves these values. See the
 [ClickHouse example](../../databases/clickhouse/#row-policies) for a complete schema.
 
+## Declare a ClickHouse settings profile or named collection
+
+Use a `settings_profile` block for settings with their limits, and a
+`named_collection` block for the connection parameters of an integration. Take a
+secret of a collection from an input variable, or write `$PTAH_SECRET_NAME` as the
+value to read it from the environment when a statement runs. See
+[settings profiles](../../databases/clickhouse/#settings-profiles) and
+[named collections](../../databases/clickhouse/#named-collections).
+
 ## Next steps
 
 - Need the supported blocks and types? [HCL schema reference](../../reference/hcl-schema/).

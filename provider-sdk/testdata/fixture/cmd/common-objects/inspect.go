@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"example.com/ptah-fixture-provider/backend"
@@ -27,13 +28,7 @@ func (p *commonObjects) Inspect(ctx context.Context, request *protocol.InspectRe
 		return snapshot, err
 	}
 	observed := &protocol.ObservedCommonObjects{}
-	if schema := os.Getenv("FIXTURE_SEQUENCE_OWNER"); schema != "" {
-		observed.Sequences = []*protocol.ObservedSequence{{
-			Identity: &protocol.Reference{Engine: servedEngine(), Kind: "sequence", Name: "items_seq"},
-			DataType: "bigint",
-			OwnedBy:  &protocol.Reference{Engine: servedEngine(), Kind: "column", Schema: schema, Path: []string{"items"}, Name: "id"},
-		}}
-	}
+	observed.Sequences = heldSequences()
 	owners := viewOwner() != "" && slices.Contains(provider.HostFeatures(ctx), provider.CommonAccessFeature)
 	for _, kind := range commonKinds() {
 		if kind == protocol.CommonObjectSupport_OBJECT_OWNER && !owners {
@@ -49,6 +44,9 @@ func (p *commonObjects) Inspect(ctx context.Context, request *protocol.InspectRe
 		held, err := loadState(access.Path)
 		if err != nil {
 			return err
+		}
+		for _, view := range views {
+			view.CheckOption = held.CheckOptions[view.GetIdentity().GetName()]
 		}
 		observed.Views = views
 		if owners {
@@ -66,13 +64,9 @@ func (p *commonObjects) Inspect(ctx context.Context, request *protocol.InspectRe
 			observed.Roles = append(observed.Roles, &protocol.ObservedRole{Name: role.Name, Login: role.Login, Group: role.Group,
 				MemberOf: slices.Clone(role.MemberOf), Password: protocol.ObservedRole_PASSWORD_NONE})
 		}
-		// FIXTURE_ROLES_OUT_OF_SCOPE names roles the server holds outside
-		// the read's scope, as a YDB realm holds the database's users: the
-		// wire names them and carries none of their attributes.
-		for name := range strings.SplitSeq(os.Getenv("FIXTURE_ROLES_OUT_OF_SCOPE"), ",") {
-			if name != "" {
-				observed.RolesOutOfScope = append(observed.RolesOutOfScope, name)
-			}
+		observed.RolesOutOfScope = rolesOutOfScope()
+		if len(observed.RolesOutOfScope) != 0 && slices.Contains(provider.HostFeatures(ctx), provider.RoleScopeReasonsFeature) {
+			observed.RolesOutOfScopeReason = roleScopeReason()
 		}
 		for _, grant := range held.Grants {
 			observed.Grants = append(observed.Grants, &protocol.ObservedGrant{Role: grant.Role, Privilege: grant.Privilege,
@@ -90,6 +84,31 @@ func (p *commonObjects) Inspect(ctx context.Context, request *protocol.InspectRe
 	}
 	snapshot.CommonObjects = observed
 	return snapshot, nil
+}
+
+// heldSequences is the one sequence FIXTURE_SEQUENCE_OWNER asks for, owned by a
+// column of the schema it names, with the start FIXTURE_SEQUENCE_START gives.
+func heldSequences() []*protocol.ObservedSequence {
+	schema := os.Getenv("FIXTURE_SEQUENCE_OWNER")
+	if schema == "" {
+		return nil
+	}
+	sequence := &protocol.ObservedSequence{
+		Identity: &protocol.Reference{Engine: servedEngine(), Kind: "sequence", Name: "items_seq"},
+		DataType: "bigint",
+		OwnedBy:  &protocol.Reference{Engine: servedEngine(), Kind: "column", Schema: schema, Path: []string{"items"}, Name: "id"},
+	}
+	if start, err := strconv.ParseInt(os.Getenv("FIXTURE_SEQUENCE_START"), 10, 64); err == nil {
+		sequence.Start = &start
+	}
+	return []*protocol.ObservedSequence{sequence}
+}
+
+// rolesOutOfScope are the roles FIXTURE_ROLES_OUT_OF_SCOPE names, which the
+// server holds outside the read's scope, as a YDB realm holds the database's
+// users: the wire names them and carries none of their attributes.
+func rolesOutOfScope() []string {
+	return strings.FieldsFunc(os.Getenv("FIXTURE_ROLES_OUT_OF_SCOPE"), func(r rune) bool { return r == ',' })
 }
 
 // readViews reads each view and the query SQLite keeps for it, its spaces

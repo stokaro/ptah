@@ -73,6 +73,9 @@ func (p *hclClaims) Inspect(ctx context.Context, request *protocol.InspectReques
 		snapshot.Coverage.Subjects = append(snapshot.Coverage.Subjects, &protocol.ModelSubjectCoverage{Kind: retentionKind, Subject: proto.CloneOf(table.GetIdentity()),
 			NormalizedSubject: proto.CloneOf(table.GetIdentity()), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}})
 	}
+	if objectsRead() {
+		readRetentionObjects(snapshot, model, snapshot.GetTables()[0].GetIdentity().GetDatabase())
+	}
 	kind := &protocol.ModelKindCoverage{Model: proto.CloneOf(model), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE}}
 	if len(snapshot.GetScopeBindings()) != 0 {
 		kind.Knowledge = &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED, Reason: narrowedReason}

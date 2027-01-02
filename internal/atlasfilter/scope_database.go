@@ -237,7 +237,7 @@ func (s *scopeSelection) databaseGrantSelected(
 		// name, every overload together.
 		return s.grantedRelationSchemaSelected(grant.Schema) || slices.ContainsFunc(out.Functions, func(function catalog.Function) bool {
 			return function.Schema == grant.Schema && function.Name == grant.ObjectName
-		})
+		}) || ownedRoutines(out.FeatureObjects, s.def)[newOwnedRoutine(grant.Schema, grant.ObjectName, grant.Arguments, s.def)]
 	case s.vocabulary.selections.OwnsGrantType(grant.ObjectType):
 		return s.grantedRelationSchemaSelected(grant.Schema) || s.vocabulary.objectGrantKept(out.FeatureObjects, grant.ObjectType, grant.QualifiedTarget())
 	default:

@@ -27,7 +27,7 @@ func TestReader_MatchesGrantsToTheCompleteAccount(t *testing.T) {
 		return answer(query, args)
 	})
 
-	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, "", capability.MySQL84()).ReadSchemaContext(t.Context())
+	got, err := mysql.NewMySQLReaderWithCapabilities(db.SQL, capability.MySQL84()).ReadSchemaContext(t.Context())
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(got.Grants, qt.HasLen, 3)

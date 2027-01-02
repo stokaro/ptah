@@ -602,6 +602,11 @@ type IgnoredAtlasConstruct struct {
 	// attribute different values where one of them is a boolean or a number,
 	// so no one Value stands for the env.
 	Disagrees bool
+	// UnmanagedObjects reports an attribute of a `mode "<engine>"` block that
+	// turns on a kind of object Ptah does not manage on that engine, such as
+	// `wasm_modules = true` for ClickHouse. A name that turns on what Ptah does
+	// anyway, and one of another block, report false.
+	UnmanagedObjects bool `json:",omitempty"`
 	// Filename and Line locate it. The position matters because the same name
 	// is tolerated in one place and fatal in another.
 	Filename string
@@ -1613,8 +1618,10 @@ func engineModeAttributes() []string {
 // when false: Ptah cannot leave tables out on one engine alone, and dropping
 // the setting would manage what the author asked to leave alone. Its true
 // value, and every other attribute, is tolerated and reported as ignored, as
-// an unknown name in the unlabeled block is. A label that names no engine Ptah
-// knows is refused.
+// an unknown name in the unlabeled block is. The report names the kinds of
+// objects the block turns on that Ptah does not manage on the engine, which are
+// the names the descriptor lists neither in Atlas.ModeExclusions nor in
+// Atlas.ModeManaged. A label that names no engine Ptah knows is refused.
 func (p atlasParser) parseEngineSchemaMode(block *hclsyntax.Block, cfg *Config) error {
 	if len(block.Labels) != 1 {
 		return unsupportedBlock(block)
@@ -1660,11 +1667,27 @@ func (p atlasParser) parseEngineSchemaMode(block *hclsyntax.Block, cfg *Config) 
 		if err := p.tolerateUnknownAttr("env.schema.mode", attrName, attr); err != nil {
 			return err
 		}
+		if !slices.Contains(engineModeAttributes(), attrName) && !slices.Contains(described.Atlas.ModeManaged, attrName) {
+			p.noteUnmanagedObjects(attr.NameRange)
+		}
 	}
 	if len(block.Body.Blocks) > 0 {
 		return unsupportedBlock(block.Body.Blocks[0])
 	}
 	return nil
+}
+
+// noteUnmanagedObjects marks the construct recorded at rng as one that asks for
+// objects Ptah does not manage, where its value is true.
+func (p atlasParser) noteUnmanagedObjects(rng hcl.Range) {
+	if p.ignored == nil {
+		return
+	}
+	for i, construct := range *p.ignored {
+		if (*p.ignoredAt)[i] == rng.Start && construct.Filename == rng.Filename {
+			(*p.ignored)[i].UnmanagedObjects = construct.Value == "true"
+		}
+	}
 }
 
 // parseEnvInclude reads `env.include`, the default of --include. The pinned

@@ -7,8 +7,8 @@ import (
 
 	"ptah.run/catalog"
 	"ptah.run/core/difftypes"
+	"ptah.run/core/platform"
 	"ptah.run/core/schemamodel"
-	"ptah.run/migration/schemadiff/internal/compare"
 )
 
 // TestTablesAndColumns_ACreationCarriesWhatCreateTableRenders pins the bundle a
@@ -49,7 +49,7 @@ func TestTablesAndColumns_ACreationCarriesWhatCreateTableRenders(t *testing.T) {
 	}
 	diff := &difftypes.SchemaDiff{}
 
-	compare.TablesAndColumns(desired, &catalog.Database{}, diff)
+	on(c, platform.Postgres).tables(c, desired, &catalog.Database{}, diff)
 
 	c.Assert(diff.TablesAdded.Names(), qt.DeepEquals, []string{"posts", "users"})
 

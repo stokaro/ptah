@@ -1218,8 +1218,8 @@ accepts:
   constant,
   `BACKUP`, `RESTORE`, `BULK INSERT`, the functions that read a file on the
   server or a remote source, and `ADD SIGNATURE` and `ADD COUNTER SIGNATURE`;
-- on ClickHouse, SQL functions, databases, users, roles, row policies, named
-  collections, `GRANT`, `REVOKE`, `ON CLUSTER`, a statement the replay does not
+- on ClickHouse, SQL functions, databases, users, roles, row policies, settings
+  profiles, named collections, `GRANT`, `REVOKE`, `ON CLUSTER`, a statement the replay does not
   know, writes to another database or through a table function, any table
   engine, dictionary sources, a table
   setting that defines a disk or names a Keeper path, a query setting whose

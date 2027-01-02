@@ -1,7 +1,6 @@
 package compare
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -91,14 +90,14 @@ func setMariaDBColumnCheckChange(tableDiff *difftypes.TableDiff, field schemamod
 		column := &tableDiff.ColumnsModified[i]
 		if semantics.ColumnIdentityKey(column.ColumnName) == semantics.ColumnIdentityKey(current.ColumnName) {
 			field = column.Desired
-			column.Changes["check"] = fmt.Sprintf("%s -> %s", checkClauseText(current), schemaprep.WithJSONCheck(field, dialect).Check)
+			column.Changes["check"] = difftypes.ChangeText(checkClauseText(current), schemaprep.WithJSONCheck(field, dialect).Check)
 			return field
 		}
 	}
 	tableDiff.ColumnsModified = append(tableDiff.ColumnsModified, difftypes.ColumnDiff{
 		ColumnName: field.Name,
 		Changes: map[string]string{
-			"check": fmt.Sprintf("%s -> %s", checkClauseText(current), schemaprep.WithJSONCheck(field, dialect).Check),
+			"check": difftypes.ChangeText(checkClauseText(current), schemaprep.WithJSONCheck(field, dialect).Check),
 		},
 		Desired: field,
 	})

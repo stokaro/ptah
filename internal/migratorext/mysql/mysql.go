@@ -3,8 +3,10 @@
 // the migrator's own tables, which resolve an unconfigured schema to the
 // connected database, the widening of an older revision table's version
 // column, the session variables that bound a migration's waits, which the
-// two engines name differently, and the statements a refusal leaves without
-// an effect.
+// two engines name differently, the statements a refusal leaves without an
+// effect, and the witness of an implicit commit: what a body and a database
+// must be for the progress row in the migration's transaction to tell what the
+// server committed.
 package mysql
 
 import (
@@ -38,7 +40,8 @@ func MySQL() migratorext.Services {
 		AlterRunsNoUserCode: true,
 		// MySQL shows a table's triggers in information_schema only to an
 		// account holding TRIGGER on it.
-		TriggerGrant: true,
+		Witness:      witness{dialect: platform.MySQL, triggerGrant: true},
+		SessionReads: sessionReads{dialect: platform.MySQL},
 		// Measured on MySQL 8.4 with DML grants on the table: CREATE TABLE IF
 		// NOT EXISTS of the existing table answers 1142 "CREATE command
 		// denied", and CREATE SCHEMA IF NOT EXISTS of the existing database
@@ -51,6 +54,8 @@ func MySQL() migratorext.Services {
 func MariaDB() migratorext.Services {
 	return migratorext.Services{
 		Dialects:        []string{platform.MariaDB},
+		Witness:         witness{dialect: platform.MariaDB},
+		SessionReads:    sessionReads{dialect: platform.MariaDB},
 		WholeStatements: wholeStatements{},
 		Catalog:         catalog{},
 		VersionColumn:   catalog{},
