@@ -173,7 +173,7 @@ func refuseUnservedWorkload(ctx context.Context, dbURL string, cases []Case) err
 	}
 	if sessions.Serves(dialect) {
 		var pool *sessions.Pool
-		if pool, err = sessions.Connect(ctx, dbURL); err == nil {
+		if pool, err = sessions.Connect(ctx, dbURL, stepStatements); err == nil {
 			return pool.Close()
 		}
 		unserved, isUnserved := errors.AsType[*sessions.UnservedError](err)
@@ -212,7 +212,7 @@ func (r *runner) runWorkload(
 	spec *Workload,
 	perform func(started, ended func()) (bool, string),
 ) (passed bool, detail string, measured *WorkloadResult) {
-	pool, err := sessions.Connect(ctx, r.url, spec.Statements...)
+	pool, err := sessions.Connect(ctx, r.url, stepStatements, spec.Statements...)
 	if err != nil {
 		return false, fmt.Sprintf("workload failed, and the step did not run: %v", err), nil
 	}

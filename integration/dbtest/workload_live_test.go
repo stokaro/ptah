@@ -5,6 +5,7 @@ package dbtest_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -175,6 +176,40 @@ func TestWorkload_ALostConnectionIsOneError(t *testing.T) {
 			c.Assert(measured.After.Statements > 20, qt.IsTrue, qt.Commentf("%s", report.Text()))
 		})
 	}
+}
+
+// busyQuery keeps the server at work for hours over the 900 rows that busySteps
+// writes, and holds a lock on their table. Unlike a sleep it does not look at the
+// connection, so a server goes on with it after the client closed its side.
+const busyQuery = "SELECT SUM(a.n * b.n * c.n) AS %s FROM workload_busy a, workload_busy b, workload_busy c, workload_busy d"
+
+// busySteps are the rows of busyQuery and the steps after them.
+func busySteps(steps ...dbtest.Step) []dbtest.Step {
+	return append([]dbtest.Step{
+		{Name: "table", Exec: "CREATE TABLE workload_busy (id integer PRIMARY KEY, n integer NOT NULL)"},
+		{Name: "rows", Exec: "INSERT INTO workload_busy WITH RECURSIVE s(i) AS " +
+			"(SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 900) SELECT i, i FROM s"},
+	}, steps...)
+}
+
+// The server reads some comments, and they arrive: the hint ends the statement
+// after 300 milliseconds. A part of an entry that holds only comments is none of
+// its statements.
+func TestWorkload_KeepsAnOptimizerHint(t *testing.T) {
+	c := qt.New(t)
+	entry := "-- the slowest report\n" +
+		strings.Replace(fmt.Sprintf(busyQuery, "total"), "SELECT ", "SELECT /*+ MAX_EXECUTION_TIME(300) */ ", 1) + "; -- done"
+
+	report := runWorkloadCase(c, dbtarget.MySQLAdmin, busySteps(dbtest.Step{
+		Name: "change", Exec: "SELECT 1", Workload: &dbtest.Workload{
+			Connections: 1, Rate: 10, Before: new(200 * time.Millisecond), After: new(time.Duration(0)), Statements: []string{entry},
+		},
+	}))
+
+	measured := report.Cases[0].Steps[2].Workload
+	c.Assert(measured.Total.Errors, qt.Equals, 1, qt.Commentf("%s", report.Text()))
+	c.Assert(measured.Failures[0].Error, qt.Matches, ".*maximum statement execution time exceeded.*")
+	c.Assert(measured.Total.LongestWaitNS < int64(5*time.Second), qt.IsTrue, qt.Commentf("%s", report.Text()))
 }
 
 // sessionsRunning counts the sessions whose statement holds marker, until there

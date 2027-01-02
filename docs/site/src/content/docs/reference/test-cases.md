@@ -174,8 +174,9 @@ total and for the time before, during and after it. In JSON they are in the
 step blocked counts as `during`, also when it was sent before the step.
 
 An entry can hold several SQL statements, such as a transaction, and counts as one.
-Ptah sends each without a prepared statement, and rolls back a transaction the
-entry leaves open. A connection the server closes is one error, and another
+Ptah sends each with its comments, so an optimizer hint reaches the server, and
+without a prepared statement. It rolls back a transaction the entry leaves open.
+A connection the server closes is one error, and another
 connection takes its place. After the workload Ptah waits up to 10 seconds for the
 last answers, and counts a statement without one as an error.
 

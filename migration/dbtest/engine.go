@@ -1772,9 +1772,7 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 	if step.Assert != nil {
 		text = step.Assert.Query
 	}
-	dialect := r.conn.Info().Dialect
-	parts := sqlutil.SplitStatementsWithCommentsForDialect(text, dialect)
-	parts = slices.DeleteFunc(parts, func(s string) bool { return strings.TrimSpace(sqlutil.StripCommentsForDialect(s, dialect)) == "" })
+	parts := stepStatements(text, r.conn.Info().Dialect)
 	if len(parts) == 0 {
 		return false, "the step has no SQL statement"
 	}
@@ -1789,6 +1787,16 @@ func (r *runner) runSQLStep(ctx context.Context, step Step) (passed bool, detail
 	assertion := *step.Assert
 	assertion.Query = last
 	return r.runAssert(ctx, &assertion)
+}
+
+// stepStatements splits the SQL of a step, or of one entry of its workload, into
+// the statements to send. Their comments stay, because the server reads some of
+// them, such as an optimizer hint. A part that holds only comments is left out.
+func stepStatements(text, dialect string) []string {
+	parts := sqlutil.SplitStatementsWithCommentsForDialect(text, dialect)
+	return slices.DeleteFunc(parts, func(part string) bool {
+		return strings.TrimSpace(sqlutil.StripCommentsForDialect(part, dialect)) == ""
+	})
 }
 
 // stepSession reports prefix errors through the same assertion as the

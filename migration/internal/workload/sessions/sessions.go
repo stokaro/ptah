@@ -10,7 +10,6 @@ import (
 	"fmt"
 
 	"ptah.run/core/platform"
-	"ptah.run/core/sqlutil"
 	"ptah.run/dbschema"
 	"ptah.run/internal/sqlrunner"
 	"ptah.run/migration/internal/workload"
@@ -69,11 +68,11 @@ type Pool struct {
 	entries map[string][]string
 }
 
-// Connect connects to the database url names, to send the given entries. An
-// entry holds one SQL statement or several, and one that holds none is an
-// error. So is a server of an engine a workload does not run on, as an
-// [UnservedError].
-func Connect(ctx context.Context, url string, entries ...string) (*Pool, error) {
+// Connect connects to the database url names, to send the given entries. split
+// returns the SQL statements of an entry in the dialect of the server, because a
+// driver can refuse a text of several. An entry without one is an error. So is a
+// server of an engine a workload does not run on, as an [UnservedError].
+func Connect(ctx context.Context, url string, split func(entry, dialect string) []string, entries ...string) (*Pool, error) {
 	conn, err := dbschema.ConnectToDatabase(ctx, url)
 	if err != nil {
 		return nil, err
@@ -84,9 +83,7 @@ func Connect(ctx context.Context, url string, entries ...string) (*Pool, error) 
 	}
 	pool := &Pool{conn: conn, settle: settle, entries: make(map[string][]string, len(entries))}
 	for i, entry := range entries {
-		// Split as an exec step is, because a driver can refuse a text of
-		// several statements.
-		statements := sqlutil.SplitStatementsWithoutCommentsForDialect(entry, conn.Info().Dialect)
+		statements := split(entry, conn.Info().Dialect)
 		if len(statements) == 0 {
 			return nil, errors.Join(fmt.Errorf("statement %d holds no SQL", i+1), conn.Close())
 		}
