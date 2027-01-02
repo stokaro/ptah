@@ -530,6 +530,10 @@ type Identifiers struct {
 	// ConstraintNamesPerType permits a name to identify different kinds
 	// of constraints on the same table.
 	ConstraintNamesPerType bool `json:"constraint_names_per_type,omitempty"`
+	// CheckNamesShared reports that a CHECK is left out of that permission: a
+	// table that holds one cannot hold a foreign key or a unique constraint of
+	// its name. It says nothing where ConstraintNamesPerType is false.
+	CheckNamesShared bool `json:"check_names_shared,omitempty"`
 	// TableNamespace names the kinds of object that take their names from the
 	// namespace the tables of a schema take theirs from, so the server refuses
 	// an object under a name another of them holds. A SQL schema file that

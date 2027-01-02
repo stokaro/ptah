@@ -23,6 +23,7 @@ import (
 func projectConstraints(diff *difftypes.SchemaDiff, table schemacapture.TableObservation, columns []catalog.Constraint, semantics identifier.Semantics, dialect string) ([]catalog.Constraint, error) {
 	p := constraintProjection{
 		table: table.Table, semantics: semantics, constraintsChangeByRebuild: constraintsChangeByRebuild(dialect),
+		names: constraintNamesOf(semantics, dialect),
 	}
 	for _, constraint := range table.Constraints {
 		if !p.owns(constraint.QualifiedTableName()) {
@@ -81,6 +82,7 @@ type constraintProjection struct {
 	table                      catalog.Table
 	semantics                  identifier.Semantics
 	constraintsChangeByRebuild bool
+	names                      constraintNames
 	constraints                []catalog.Constraint
 }
 
@@ -96,20 +98,38 @@ const anyKind = ""
 func (p *constraintProjection) position(name, kind string) int {
 	key := p.semantics.IndexIdentityKey(name)
 	return slices.IndexFunc(p.constraints, func(constraint catalog.Constraint) bool {
-		return p.sharesNames(constraint.Type, kind) && p.semantics.IndexIdentityKey(constraint.Name) == key
+		return p.names.same(constraint.Type, kind) && p.semantics.IndexIdentityKey(constraint.Name) == key
 	})
 }
 
-// sharesNames reports whether one table cannot hold a constraint of held and one
-// of kind under one name. MySQL and MariaDB keep the names of each kind apart.
-func (p *constraintProjection) sharesNames(held, kind string) bool {
-	return kind == anyKind || !p.semantics.ConstraintNamesPerType || strings.EqualFold(held, kind)
+// constraintNames is which kinds of constraint of one table take their names
+// from one namespace.
+type constraintNames struct {
+	perType     bool
+	checkShares bool
+}
+
+func constraintNamesOf(semantics identifier.Semantics, dialect string) constraintNames {
+	described, _ := platform.Lookup(dialect)
+	return constraintNames{perType: semantics.ConstraintNamesPerType, checkShares: described.Identifiers.CheckNamesShared}
+}
+
+// same reports whether a constraint of held and one of kind, both of one name,
+// are one constraint. MySQL and MariaDB keep the names of each kind apart.
+func (n constraintNames) same(held, kind string) bool {
+	return kind == anyKind || !n.perType || strings.EqualFold(held, kind)
+}
+
+// collide reports whether the server refuses a constraint of kind beside one of
+// held that has its name. MariaDB refuses a CHECK beside any other kind.
+func (n constraintNames) collide(held, kind string) bool {
+	return n.same(held, kind) || n.checkShares && (strings.EqualFold(held, "CHECK") || strings.EqualFold(kind, "CHECK"))
 }
 
 func (p *constraintProjection) conflicts(name, kind string) bool {
 	key := p.semantics.IndexConflictKey(name)
 	return slices.ContainsFunc(p.constraints, func(constraint catalog.Constraint) bool {
-		if !p.sharesNames(constraint.Type, kind) {
+		if !p.names.collide(constraint.Type, kind) {
 			return false
 		}
 		return p.semantics.IndexConflictUnresolved(name) || p.semantics.IndexConflictUnresolved(constraint.Name) ||
