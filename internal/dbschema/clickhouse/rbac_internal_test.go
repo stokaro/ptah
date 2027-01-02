@@ -31,10 +31,14 @@ import (
 
 	clickhousedriver "github.com/ClickHouse/clickhouse-go/v2"
 	qt "github.com/frankban/quicktest"
+	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/platform/capability"
+	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chprofile"
+	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/internal/dbschema/dbtest"
 )
 
@@ -620,6 +624,7 @@ func TestReadRolesPartitionsTheCatalog(t *testing.T) {
 	tests := []struct {
 		name           string
 		server         rbacServer
+		objects        schemaext.Objects
 		wantDescribed  []string
 		wantOutOfScope []string
 	}{
@@ -628,6 +633,18 @@ func TestReadRolesPartitionsTheCatalog(t *testing.T) {
 			server:         mixedServer(),
 			wantDescribed:  []string{"analyst", "reader"},
 			wantOutOfScope: []string{"configured", "elsewhere", "ungranted"},
+		},
+		{
+			name:   "roles that a row policy or a settings profile names",
+			server: rbacServer{roles: []roleRow{{name: "alone"}, {name: "excepted"}, {name: "profiled"}, {name: "restricted"}}},
+			objects: must.Must(schemaext.NewObjects(
+				must.Must(chschema.ObservedRowPolicyObject(chschema.RowPolicyRef(rbacDatabase, "orders", "tenant"),
+					chschema.ObservedRowPolicy{Composition: chschema.Permissive, Roles: chschema.RoleSelection{Names: []string{"restricted"}}})),
+				must.Must(chprofile.ObservedObject("limits", &chprofile.Observed{Definition: chprofile.Definition{To: chschema.RoleSelection{All: true, Except: []string{"excepted"}}}})),
+				must.Must(chprofile.ObservedObject("analyst", &chprofile.Observed{Definition: chprofile.Definition{To: chschema.RoleSelection{Names: []string{"profiled", "a_user"}}}})),
+			)),
+			wantDescribed:  []string{"excepted", "profiled", "restricted"},
+			wantOutOfScope: []string{"alone"},
 		},
 		{
 			name: "a server whose roles are all defined in configuration",
@@ -662,7 +679,7 @@ func TestReadRolesPartitionsTheCatalog(t *testing.T) {
 
 			grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 			c.Assert(err, qt.IsNil)
-			described, outOfScope, err := reader.readRoles(t.Context(), grants)
+			described, outOfScope, err := reader.readRoles(t.Context(), grants, test.objects)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(roleNames(described), qt.DeepEquals, test.wantDescribed)
@@ -690,7 +707,7 @@ func TestReadRolesReportsTheOnlyAttributeClickHouseHas(t *testing.T) {
 
 	grants, err := reader.readGrants(t.Context(), rbacDatabase, namedGrantScope)
 	c.Assert(err, qt.IsNil)
-	described, _, err := reader.readRoles(t.Context(), grants)
+	described, _, err := reader.readRoles(t.Context(), grants, schemaext.Objects{})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(described, qt.DeepEquals, []catalog.Role{{

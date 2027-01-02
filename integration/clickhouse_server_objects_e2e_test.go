@@ -155,6 +155,33 @@ func TestApplyClickHouseSettingsProfilesE2E(t *testing.T) {
 	}
 }
 
+// TestInspectClickHouseProfileRolesE2E inspects a database whose settings
+// profile applies to one role and leaves out another, where nothing else names
+// either role. The document creates both roles, so it applies to the server once
+// the roles and the profile are gone.
+func TestInspectClickHouseProfileRolesE2E(t *testing.T) {
+	for _, line := range clickHouseLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newServerObjectRun(c, line.engine, "DROP SETTINGS PROFILE IF EXISTS P_analyst", "DROP SETTINGS PROFILE IF EXISTS P_others",
+				"DROP ROLE IF EXISTS P_reader, P_writer, P_unused")
+			conn := connectDevDialect(c, run.url)
+			rebuildExec(c, conn, run.text("CREATE ROLE P_reader, P_writer, P_unused"), run.text("CREATE SETTINGS PROFILE P_analyst SETTINGS max_threads = 4 TO P_reader"),
+				run.text("CREATE SETTINGS PROFILE P_others SETTINGS max_threads = 5 TO ALL EXCEPT P_writer"))
+
+			inspected := run.ptah(c, "schema", "inspect", "--db-url", run.url, "--format", "sql")
+
+			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+			c.Assert(strings.Count(inspected.Stdout, run.text("CREATE ROLE IF NOT EXISTS `P_")), qt.Equals, 2, qt.Commentf("%s", inspected.Stdout))
+			c.Assert(inspected.Stdout, qt.Not(qt.Contains), run.text("CREATE ROLE IF NOT EXISTS `P_unused`"))
+			rebuildExec(c, conn, run.text("DROP SETTINGS PROFILE P_analyst, P_others"), run.text("DROP ROLE P_reader, P_writer"))
+			run.apply(c, run.url, inspected.Stdout)
+			c.Assert(catalogReadBack(c, run.url, run.profileReads()[:1]), qt.DeepEquals,
+				[][]string{{run.text("P_analyst TO ['P_reader'] EXCEPT []"), run.text("P_others TO ALL[] EXCEPT ['P_writer']")}})
+		})
+	}
+}
+
 // pingURL answers Ok. to any client inside the server, and any other path of the
 // same server refuses the request. So a query that reads the URL of a named
 // collection tells which value the server holds, where no catalog shows it.

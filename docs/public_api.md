@@ -2594,6 +2594,9 @@ the run that executes a plan of the same schema. `schemaext.ServerObject` is a
 declared value of an object that belongs to the whole server, which a dev database
 cannot hold a copy of. `Registry.ServerObjectKinds` lists those kinds, each with the
 words its statements use, which tell whether a saved plan writes the kind.
+`schemaext.RoleNamer` is a value that names roles, such as a settings profile or a row
+policy, and a read describes a role that such a value names.
+
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and

@@ -111,6 +111,15 @@ func (*Desired) Kind() schemaext.Kind { return Kind }
 // Kind returns the owned identity.
 func (*Observed) Kind() schemaext.Kind { return Kind }
 
+// NamedRoles returns the users and roles the profile applies to and the ones it
+// leaves out; see [schemaext.RoleNamer].
+func (v *Observed) NamedRoles() []string {
+	if v == nil {
+		return nil
+	}
+	return slices.Concat(v.To.Names, v.To.Except)
+}
+
 // ServerObjectLabel names the kind; see [schemaext.ServerObject].
 func (*Desired) ServerObjectLabel() string { return kind.Label }
 
