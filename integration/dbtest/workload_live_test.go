@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,6 +16,7 @@ import (
 
 	"ptah.run/dbschema"
 	"ptah.run/engine/builtin"
+	"ptah.run/internal/atlasurl"
 	"ptah.run/internal/dbtarget"
 	"ptah.run/migration/dbtest"
 )
@@ -456,8 +456,11 @@ func TestWorkload_AStatementThatCannotBeEndedIsReported_FailurePath(t *testing.T
 	c := qt.New(t)
 	const marker, account = "ptah_workload_unended", "ptah_wl_limited"
 	address, dsn := dbtarget.Scratch(c, dbtarget.MySQLAdmin), dbtarget.DriverDSN(c, dbtarget.MySQLAdmin)
-	limited := must.Must(url.Parse(address))
-	limited.User = url.UserPassword(account, "ptah-Test-1")
+	// CI spells the host as tcp(host:port), which net/url does not read.
+	scheme, rest, _ := strings.Cut(address, "://")
+	_, host, _ := strings.Cut(rest, "@")
+	limited := scheme + "://" + account + ":ptah-Test-1@" + host
+	database := must.Must(atlasurl.ParseMySQLURL(address)).Database()
 	admin, err := sql.Open("mysql", dsn)
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { c.Check(admin.Close(), qt.IsNil) })
@@ -469,10 +472,10 @@ func TestWorkload_AStatementThatCannotBeEndedIsReported_FailurePath(t *testing.T
 	c.Cleanup(dropAccount)
 	_, err = admin.ExecContext(c.Context(), "CREATE USER "+account+" IDENTIFIED BY 'ptah-Test-1' WITH MAX_USER_CONNECTIONS 2")
 	c.Assert(err, qt.IsNil)
-	_, err = admin.ExecContext(c.Context(), "GRANT ALL ON `"+strings.Trim(limited.Path, "/")+"`.* TO "+account)
+	_, err = admin.ExecContext(c.Context(), "GRANT ALL ON `"+database+"`.* TO "+account)
 	c.Assert(err, qt.IsNil)
 
-	run := runUntilRunning(c, workloadEngines[1], limited.String(), marker, 1, dbtest.Case{
+	run := runUntilRunning(c, workloadEngines[1], limited, marker, 1, dbtest.Case{
 		Name: "unended", Steps: busySteps(dbtest.Step{Name: "change", Exec: "SELECT SLEEP(60)", Workload: &dbtest.Workload{
 			Connections: 1, Rate: 10, Statements: []string{fmt.Sprintf(busyQuery, marker)},
 		}}),
