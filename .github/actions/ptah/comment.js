@@ -179,12 +179,16 @@ function lintSummary(report) {
 }
 
 function details(summary, language, content) {
+  const shown = truncate(content);
+  // The fence is longer than any run of backticks in the text, so none ends it.
+  const longest = Math.max(2, ...(shown.match(/`+/g) || []).map((run) => run.length));
+  const fence = "`".repeat(longest + 1);
   return [
     `<details><summary>${summary}</summary>`,
     "",
-    `\`\`\`${language}`,
-    truncate(content),
-    "```",
+    `${fence}${language}`,
+    shown,
+    fence,
     "",
     "</details>",
   ].join("\n");

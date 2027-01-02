@@ -8,6 +8,8 @@ const maxListed = 50;
 const maxListBytes = 16000;
 const maxAnnotations = 200;
 const maxMessage = 600;
+// GitHub refuses the whole check run over a message of more than 64 KB.
+const maxAnnotationBytes = 60000;
 const order = { error: 0, warning: 1, info: 2 };
 const levels = { error: "failure", warning: "warning", info: "notice" };
 
@@ -96,12 +98,24 @@ function annotations(findings) {
       end_line: finding.line,
       annotation_level: levels[finding.severity] || "notice",
       title: String(finding.rule || "ptah migrations lint").slice(0, 255),
-      message: String(finding.message || finding.title || finding.rule || "").slice(0, 60000),
+      message: cutBytes(String(finding.message || finding.title || finding.rule || ""), maxAnnotationBytes),
     }));
 }
 
+// cutBytes returns the start of value that fits into bytes as UTF-8, without a
+// part of a character at its end.
+function cutBytes(value, bytes) {
+  const encoded = Buffer.from(value, "utf8");
+  if (encoded.length <= bytes) {
+    return value;
+  }
+  return encoded.subarray(0, bytes).toString("utf8").replace(/\uFFFD$/, "");
+}
+
 // A message can quote a name from the migration, so nothing in it may end the
-// table cell, start HTML or mention a person.
+// table cell, start HTML or mathematics, mention a person or link an issue or a
+// site. GitHub reads #12, GH-12 and www. behind a backslash too, so a character
+// of no width stands in them.
 function text(value) {
   let shown = String(value ?? "").replace(/\s+/g, " ").trim();
   if (shown.length > maxMessage) {
@@ -112,7 +126,11 @@ function text(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/[\\`*_{}[\]()#+!|~]/g, "\\$&")
+    .replace(/\\#/g, "#\u200b")
     .replace(/@/g, "@\u200b")
+    .replace(/\b(gh)-(?=\d)/gi, "$1-\u200b")
+    .replace(/\bwww\./gi, (found) => `${found.slice(0, -1)}\u200b.`)
+    .replace(/\$/g, "<span>$$</span>")
     .replace(/:\/\//g, ":\u200b//");
 }
 

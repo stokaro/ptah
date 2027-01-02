@@ -32,7 +32,7 @@ const hostile = {
   rule: "naming|</code>",
   severity: "warning",
   file: "migrations/3_c.up.sql",
-  message: "rename `a|b`\n\n</details> <img src=x> @octocat [x](https://evil.example)",
+  message: "rename `a|b`\n\n</details> <img src=x> @octocat [x](https://evil.example) #12 GH-4 www.evil.example $x$",
 };
 
 // verdict is what the check run has to say, and status is what the last step
@@ -74,7 +74,8 @@ const cases = [
       "| Severity | Rule | Location | Message |\n| --- | --- | --- | --- |\n" +
         "| error | <code>destructive/drop-column</code> | <code>services/api/migrations/2&#95;b.up.sql:3</code> | drops a column |\n" +
         "| warning | <code>naming&#124;&lt;/code&gt;</code> | <code>services/api/migrations/3&#95;c.up.sql</code> | " +
-        "rename \\`a\\|b\\` &lt;/details&gt; &lt;img src=x&gt; @\u200boctocat \\[x\\]\\(https:\u200b//evil.example\\) |\n",
+        "rename \\`a\\|b\\` &lt;/details&gt; &lt;img src=x&gt; @\u200boctocat \\[x\\]\\(https:\u200b//evil.example\\) " +
+        "#\u200b12 GH-\u200b4 www\u200b.evil.example <span>$</span>x<span>$</span> |\n",
     ],
     annotations: [
       {

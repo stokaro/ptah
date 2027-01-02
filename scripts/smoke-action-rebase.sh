@@ -67,12 +67,13 @@ start() {
 }
 # run pushes both branches and runs the action on feature.
 run() {
-	git push --quiet origin main feature
+	local base="${1:-main}"
+	git push --quiet origin "main:refs/heads/$base" feature
 	git checkout --quiet feature
 	before="$(git rev-parse HEAD)"
 	: >"$work/output"
 	status=0
-	INPUT_MIGRATION_DIR="./db/" INPUT_BASE_BRANCH=main INPUT_BRANCH=feature GITHUB_OUTPUT="$work/output" \
+	INPUT_MIGRATION_DIR="./db/" INPUT_BASE_BRANCH="$base" INPUT_BRANCH=feature GITHUB_OUTPUT="$work/output" \
 		bash "$script" >"$work/log" 2>&1 || status=$?
 	pushed="$(git --git-dir "$work/origin.git" rev-parse feature)"
 }
@@ -182,4 +183,28 @@ INPUT_MIGRATION_DIR=db INPUT_BASE_BRANCH=main INPUT_BRANCH=feature GITHUB_OUTPUT
 expect "the exit status" 1 "$status"
 grep -q 'fetch-depth: 0' "$work/log" || fail "the error does not name fetch-depth"
 
-echo "smoke-action-rebase: OK (10 cases)"
+start "a base branch with an equals sign in its name"
+git checkout --quiet main && add 0000000003 orders && save base
+git checkout --quiet feature && add 0000000002 items && save ours
+run "release=1"
+rebased
+
+start "a directory outside the checkout"
+git push --quiet origin main feature
+git checkout --quiet feature
+status=0
+INPUT_MIGRATION_DIR="../db" INPUT_BASE_BRANCH=main INPUT_BRANCH=feature GITHUB_OUTPUT="$work/output" \
+	bash "$script" >"$work/log" 2>&1 || status=$?
+expect "the exit status" 1 "$status"
+grep -q 'a directory of the checkout, and ../db is not' "$work/log" || fail "the message does not name the directory"
+
+start "a branch that origin does not have"
+git push --quiet origin main
+git checkout --quiet feature
+status=0
+INPUT_MIGRATION_DIR="db" INPUT_BASE_BRANCH=main INPUT_BRANCH=feature GITHUB_OUTPUT="$work/output" \
+	bash "$script" >"$work/log" 2>&1 || status=$?
+expect "the exit status" 1 "$status"
+grep -q 'A branch of a fork is not in this repository' "$work/log" || fail "the message does not name a fork"
+
+echo "smoke-action-rebase: OK (13 cases)"

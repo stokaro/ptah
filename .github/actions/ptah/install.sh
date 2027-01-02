@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# An unknown value is refused: read as false, it would skip the verification
-# the workflow asked for.
-case "${PTAH_VERIFY_SIGNATURE:-false}" in
+# An unknown value is refused, and so is an empty one, which a workflow gets from
+# a variable nobody set: read as false, it would skip the verification the
+# workflow asked for.
+case "${PTAH_VERIFY_SIGNATURE-false}" in
 	true) verify_signature=true ;;
 	false) verify_signature=false ;;
 	*)
-		printf 'verify-signature is true or false, not %s\n' "$PTAH_VERIFY_SIGNATURE" >&2
+		printf 'verify-signature is true or false, not %s\n' "${PTAH_VERIFY_SIGNATURE:-empty}" >&2
 		exit 1
 		;;
 esac

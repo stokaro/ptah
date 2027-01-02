@@ -24,6 +24,10 @@ nothing() {
 	exit 0
 }
 
+# Git prints a path with other letters than ASCII in quotes unless it is told not
+# to, and the paths are compared below.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.quotePath GIT_CONFIG_VALUE_0=false
+
 work="$(mktemp -d)"
 merging=false
 cleanup() {
@@ -39,9 +43,11 @@ trap cleanup EXIT
 [[ "$(git rev-parse --is-shallow-repository)" == false ]] ||
 	fail "The checkout has no history to merge. Set fetch-depth: 0 for actions/checkout."
 [[ -z "$(git status --porcelain)" ]] || fail "The checkout has uncommitted changes."
+[[ "$dir" != /* && "/$dir/" != */../* ]] || fail "migration-dir has to be a directory of the checkout, and $dir is not."
 
 git fetch --quiet --no-tags origin \
-	"+refs/heads/$base:refs/remotes/origin/$base" "+refs/heads/$branch:refs/remotes/origin/$branch"
+	"+refs/heads/$base:refs/remotes/origin/$base" "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+	fail "Cannot fetch $base and $branch from origin. A branch of a fork is not in this repository, so the action cannot rebase it."
 head="$(git rev-parse HEAD)"
 [[ "$head" == "$(git rev-parse "refs/remotes/origin/$branch")" ]] ||
 	fail "The checkout is not the newest commit of $branch. Set ref: $branch for actions/checkout."
@@ -78,13 +84,16 @@ run_ptah() {
 
 # The integrity file is written again below, which would approve any edit of a
 # migration. So both sides have to agree with their own integrity file first.
-for side in "$branch=$head" "$base=refs/remotes/origin/$base"; do
+check_side() {
+	local name="$1" commit="$2"
 	mkdir -p "$work/side"
-	git archive "${side##*=}" -- "$dir" | tar -x -C "$work/side"
+	git archive "$commit" -- "$dir" | tar -x -C "$work/side"
 	run_ptah validate "$work/side/$dir" >"$work/validate" 2>&1 ||
-		fail "The migrations of ${side%=*} do not match $sum: $(tail -n 1 "$work/validate")"
+		fail "The migrations of $name do not match $sum: $(tail -n 1 "$work/validate")"
 	rm -rf "$work/side"
-done
+}
+check_side "$branch" "$head"
+check_side "$base" "refs/remotes/origin/$base"
 
 # files prints the migration files of a commit, without the directory.
 files() {

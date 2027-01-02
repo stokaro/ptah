@@ -243,6 +243,9 @@ refused "a binary-path" "binary-path downloads none"
 install_env=(PTAH_VERIFY_SIGNATURE=yes)
 run_install
 refused "a value that is not a boolean" "true or false, not yes"
+install_env=(PTAH_VERIFY_SIGNATURE=)
+run_install
+refused "an empty value" "true or false, not empty"
 mkdir "$work/tools"
 for tool in bash env uname tr mktemp rm mkdir sed awk node curl tar cp chmod "${hasher[0]}"; do
 	ln -s "$(command -v "$tool")" "$work/tools/$tool"
