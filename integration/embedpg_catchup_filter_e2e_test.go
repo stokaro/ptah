@@ -66,6 +66,7 @@ func TestEmbedPGCatchUpHonorsTheSourceFilterE2E(t *testing.T) {
 
 	changeTheSourceOutsideTheFilter(c, ctx, db)
 
+	settleChanges(c, ctx, db)
 	_, _, err = engine.CatchUp(ctx, filterRunID, outbox, source)
 	c.Assert(err, qt.IsNil)
 
@@ -438,6 +439,7 @@ func TestEmbedPGCatchUpFilterReentryLive(t *testing.T) {
 			for _, published := range []bool{false, true} {
 				_, err = db.ExecContext(ctx, `UPDATE articles SET published = $1 WHERE id = 1`, published)
 				c.Assert(err, qt.IsNil)
+				settleChanges(c, ctx, db)
 				_, _, err = engine.CatchUp(ctx, filterRunID, outbox, source)
 				c.Assert(err, qt.IsNil)
 				var present bool
@@ -467,6 +469,7 @@ func TestEmbedPGCanonicalKeyTextLive(t *testing.T) {
 
 	_, err = db.ExecContext(ctx, `UPDATE articles SET title = 'updated', updated_at = '8' WHERE id = 2`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	finished, _, err = engine.CatchUp(ctx, filterRunID, outbox, source)
 	c.Assert(err, qt.IsNil)
 	var changed bool

@@ -414,6 +414,7 @@ Read the columns as follows.
 | `--batch-inputs` | `int` | `32` | `PTAH_BATCH_INPUTS` | — |
 | `--batch-rows` | `int` | `200` | `PTAH_BATCH_ROWS` | — |
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
+| `--format` | `string` | `text` | — | — |
 | `--maintain-for` | `duration` | `0s` | `PTAH_MAINTAIN_FOR` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |

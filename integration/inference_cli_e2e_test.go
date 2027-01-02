@@ -262,6 +262,7 @@ func assertMaintainingAGenerationKeepsItAWayBack(
 	c.Assert(drifted, qt.Contains, "no longer maintained")
 
 	// One catch-up, with the window moving alongside it.
+	settleChanges(c, ctx, db)
 	output := runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID,
 		"--batch-rows", "10", "--maintain-for", "1h")
@@ -305,6 +306,7 @@ func assertASkipIsNotAGapAndAGapIsNotASkip(
 	c.Helper()
 	// Bring the generation back up to date after the drift above, so the only
 	// thing either step below changes is coverage.
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 	makeTheGenerationAWayBack(c, ctx, db, generation)
@@ -317,6 +319,7 @@ func assertASkipIsNotAGapAndAGapIsNotASkip(
 	_, err := db.ExecContext(ctx,
 		`INSERT INTO articles (id, title, body, updated_at) VALUES (77, '', '', '30')`)
 	c.Assert(err, qt.IsNil)
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 	makeTheGenerationAWayBack(c, ctx, db, generation)
@@ -754,6 +757,7 @@ func assertACutoverIsRefusedWhenSomebodyElseMovedThePointer(
 ) {
 	c.Helper()
 	// Catch up first, so the only thing left to refuse is the pointer.
+	settleChanges(c, ctx, db)
 	runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 
@@ -1298,6 +1302,7 @@ func assertCatchUpProcessesWhatChanged(
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", statement))
 	}
 
+	settleChanges(c, ctx, db)
 	output := runInference(c, ctx, "catchup",
 		"--spec", specPath, "--db-url", dbURL, "--run-id", cliRunID, "--batch-rows", "10")
 
@@ -1631,6 +1636,27 @@ func assertRollbackIsRefusedWithoutEvidence(
 		`UPDATE ptah_embedding_pointer SET previous_generation = NULL
 		 WHERE target_schema = 'public' AND target_table = 'articles'`)
 	c.Assert(err, qt.IsNil)
+}
+
+// settleChanges waits until every transaction that began before this call has
+// ended, so the next read of an outbox sees every change committed so far.
+//
+// A catch-up stops at the oldest transaction open on the server, and that one
+// can belong to an autovacuum worker or to another database. Without this wait a
+// test that changes a row and catches up fails whenever such a transaction
+// overlaps it.
+func settleChanges(c *qt.C, ctx context.Context, db *sql.DB) {
+	c.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	var own uint64
+	c.Assert(db.QueryRowContext(ctx, `SELECT pg_current_xact_id()::text::bigint`).Scan(&own), qt.IsNil)
+	settled := false
+	for !settled {
+		err := db.QueryRowContext(ctx,
+			`SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint > $1 FROM pg_sleep(0.02)`, own).Scan(&settled)
+		c.Assert(err, qt.IsNil, qt.Commentf("transaction %d or an older one did not end", own))
+	}
 }
 
 // runInference runs one verb and requires it to succeed.

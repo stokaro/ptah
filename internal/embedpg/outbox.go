@@ -633,6 +633,25 @@ func (o *Outbox) Unprocessed(ctx context.Context, from embedcatchup.Cursor) (int
 	return count, nil
 }
 
+// Backlog counts the committed events a cursor still owes, on both sides of the
+// horizon. One statement answers both counts, so they describe one moment.
+//
+// An event of a transaction that has not committed is invisible here and is not
+// counted, because it may still vanish.
+func (o *Outbox) Backlog(ctx context.Context, from embedcatchup.Cursor) (embedcatchup.Backlog, error) {
+	// #nosec G201 -- PostgreSQL takes no bind parameter for a relation name.
+	// quoteIdentifier doubles an embedded quote.
+	query := fmt.Sprintf(`SELECT COUNT(*) FILTER (WHERE xact < horizon), COUNT(*) FILTER (WHERE xact >= horizon)
+		FROM %s, (SELECT pg_snapshot_xmin(pg_current_snapshot())::text::bigint AS horizon) AS boundary
+		WHERE xact > $1 OR (xact = $1 AND sequence >= $2)`, quoteIdentifier(o.TableName()))
+	var backlog embedcatchup.Backlog
+	if err := o.db.QueryRowContext(ctx, query,
+		from.Transaction, from.Sequence).Scan(&backlog.Settled, &backlog.Held); err != nil {
+		return embedcatchup.Backlog{}, fmt.Errorf("count the changes of %s that wait: %w", o.spec.Source.Table, err)
+	}
+	return backlog, nil
+}
+
 // qualifiedSourceTable renders the source table with its schema when it has one.
 func (o *Outbox) qualifiedSourceTable() string {
 	return qualify(o.spec.Source.Schema, o.spec.Source.Table)

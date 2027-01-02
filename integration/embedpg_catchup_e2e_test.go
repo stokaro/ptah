@@ -102,6 +102,7 @@ func TestEmbedPGCatchUpE2E(t *testing.T) {
 
 	changeTheSourceUnderneath(c, ctx, db)
 
+	settleChanges(c, ctx, db)
 	caught, _, err := engine.CatchUp(ctx, "catchup-run", outbox, source)
 
 	c.Assert(err, qt.IsNil)

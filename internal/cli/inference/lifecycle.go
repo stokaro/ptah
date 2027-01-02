@@ -332,7 +332,7 @@ func reportStatus(
 	out io.Writer, format string, status embedreport.Status, readiness embedreport.Readiness,
 ) error {
 	if format == "json" {
-		return writeStatusJSON(out, statusDocument{Run: status, Readiness: readiness})
+		return writeJSON(out, statusDocument{Run: status, Readiness: readiness})
 	}
 	if err := printStatus(out, status); err != nil {
 		return err
@@ -361,13 +361,13 @@ func gateOnReadiness(readiness embedreport.Readiness) error {
 		readiness.Verified, readiness.CutoverReady))
 }
 
-// writeStatusJSON is the form a rollout system consumes.
+// writeJSON prints the document of --format json.
 //
 // Indented, because the reader of a failed gate is a person looking at a log.
-func writeStatusJSON(out io.Writer, document statusDocument) error {
+func writeJSON(out io.Writer, document any) error {
 	body, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
-		return fmt.Errorf("render the status: %w", err)
+		return fmt.Errorf("render the document: %w", err)
 	}
 	_, err = fmt.Fprintf(out, "%s\n", body)
 	return err

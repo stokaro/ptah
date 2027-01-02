@@ -159,6 +159,9 @@ type Outbox interface {
 	Installed(ctx context.Context) (bool, error)
 	// Unprocessed counts the settled events after a cursor.
 	Unprocessed(ctx context.Context, from embedcatchup.Cursor) (int, error)
+	// Backlog counts every committed event after a cursor, and says how many of
+	// them an open transaction keeps a pass from reading.
+	Backlog(ctx context.Context, from embedcatchup.Cursor) (embedcatchup.Backlog, error)
 	// Horizon is the newest position the capture can vouch for.
 	Horizon(ctx context.Context) (uint64, error)
 	// Prune removes the events every live reader has passed.
