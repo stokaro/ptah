@@ -4,8 +4,10 @@ package integration_test
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 
@@ -250,6 +252,26 @@ func TestMigrateAPostgreSQLAggregateInUseE2E(t *testing.T) {
 			c.Assert(aggregateAnswers(c, database, kinds), qt.DeepEquals, test.down)
 		})
 	}
+}
+
+// TestInspectNamesWhatAnAggregateNeedsE2E inspects an aggregate that a role may
+// execute and that sorts by an operator of the user's. The document defines the
+// role it grants to, and the run names the operator the document leaves out.
+func TestInspectNamesWhatAnAggregateNeedsE2E(t *testing.T) {
+	c := qt.New(t)
+	role := fmt.Sprintf("ptah_aggregate_%d", time.Now().UnixNano())
+	database := declaredSchemaTarget(c, dbtarget.PostgreSQL)
+	declaredSchemaExec(c, database, "CREATE ROLE "+role+"; CREATE FUNCTION before(int, int) RETURNS bool LANGUAGE sql IMMUTABLE AS 'SELECT $1 < $2'; "+
+		"CREATE OPERATOR <<< (LEFTARG = int, RIGHTARG = int, FUNCTION = before); "+
+		"CREATE AGGREGATE lowest(int) (SFUNC = int4smaller, STYPE = int, SORTOP = <<<); GRANT EXECUTE ON FUNCTION lowest(int) TO "+role+";")
+	defer declaredSchemaExec(c, database, "REVOKE ALL ON FUNCTION lowest(int) FROM "+role+"; DROP ROLE "+role+";")
+
+	inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "sql")
+
+	c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+	c.Assert(inspected.Stdout, qt.Contains, `CREATE ROLE "`+role+`"`)
+	c.Assert(inspected.Stdout, qt.Contains, `GRANT EXECUTE ON FUNCTION "lowest"(integer) TO "`+role+`"`)
+	c.Assert(inspected.Stderr, qt.Contains, `operator "<<<(integer, integer)" in the database is left out: Ptah does not compare this object kind`)
 }
 
 // TestApplyAggregateOnCockroachDBE2E_FailurePath declares an aggregate for

@@ -3981,6 +3981,16 @@ const grantedRoutinePredicate = `
 		AND (p.prokind = 'a' OR p.prokind IN ('f', 'p') AND l.lanname != 'internal')
 ` + namedRoutinePredicate
 
+// grantedRoutines is the predicate of the routines the target's read reports the
+// privileges of. The role scoping asks it too, so a role that holds a privilege
+// on an aggregate alone is one the description defines.
+func (r *Reader) grantedRoutines() string {
+	if r.caps.Has(capability.UserAggregates) {
+		return grantedRoutinePredicate
+	}
+	return describedRoutinePredicate
+}
+
 // namedRoutinePredicate leaves out the routines no schema declares: Ptah's own
 // trigger functions and what an extension installed.
 const namedRoutinePredicate = `
@@ -4303,6 +4313,7 @@ func (r *Reader) grantRolesInScopeClauses() []string {
 	if !routines {
 		return clauses
 	}
+	described := r.grantedRoutines()
 	return append(clauses,
 		// Holds a privilege on a routine in scope (pg_proc.proacl), for the
 		// routines readRoutineGrantsForSchema reports on. A routine whose ACL
@@ -4312,13 +4323,13 @@ func (r *Reader) grantRolesInScopeClauses() []string {
 			JOIN scope s ON s.oid = p.pronamespace
 			JOIN pg_language l ON l.oid = p.prolang
 			CROSS JOIN LATERAL aclexplode(p.proacl) acl
-			WHERE true`+describedRoutinePredicate,
+			WHERE true`+described,
 		// Granted a privilege on a routine in scope (pg_proc.proacl).
 		`SELECT acl.grantor FROM pg_proc p
 			JOIN scope s ON s.oid = p.pronamespace
 			JOIN pg_language l ON l.oid = p.prolang
 			CROSS JOIN LATERAL aclexplode(p.proacl) acl
-			WHERE true`+describedRoutinePredicate,
+			WHERE true`+described,
 	)
 }
 
@@ -5029,10 +5040,7 @@ func (r *Reader) readGrants(ctx context.Context) ([]catalog.Grant, error) {
 // The argument types come from pg_get_function_identity_arguments, which the
 // routine read already asks for, so the two reads name a routine the same way.
 func (r *Reader) readRoutineGrantsForSchema(ctx context.Context, schemaName string) ([]catalog.Grant, error) {
-	routines := describedRoutinePredicate
-	if r.caps.Has(capability.UserAggregates) {
-		routines = grantedRoutinePredicate
-	}
+	routines := r.grantedRoutines()
 	query := `
 		SELECT
 			p.proname,
