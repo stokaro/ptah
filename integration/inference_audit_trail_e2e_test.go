@@ -95,6 +95,45 @@ func TestInferenceACutoverStandsWhenItsAuditEventIsLostE2E(t *testing.T) {
 	c.Assert(active, qt.Equals, generationFromSpec(c, spec))
 }
 
+// TestInferenceStatusReportsATrailItCannotReadE2E takes the trail's table away
+// from a run that is ready. The state and the readiness are what a rollout waits
+// for, so they are printed and the gate opens.
+func TestInferenceStatusReportsATrailItCannotReadE2E(t *testing.T) {
+	c := qt.New(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	db, dbName := freshSnapshotDatabase(c, ctx, dbtarget.URL(t, dbtarget.TimescaleDB), "ptah_audit_unread")
+	seedCLIArticles(c, ctx, db)
+	endpoint := httptest.NewServer(http.HandlerFunc(embeddingsHandler(c)))
+	defer endpoint.Close()
+	spec := writeCLISpec(c, endpoint.URL)
+	address := []string{"status", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID, "--require-ready"}
+	prepareAndBackfill(c, ctx, spec, dbName, cliRunID)
+	runInference(c, ctx, "catchup", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID)
+	runInference(c, ctx, "verify", "--spec", spec, "--db-url", dbName, "--run-id", cliRunID)
+	_, err := db.ExecContext(ctx, `ALTER TABLE ptah_embedding_event RENAME TO lost_events`)
+	c.Assert(err, qt.IsNil)
+
+	text := runInference(c, ctx, address...)
+	body := runInference(c, ctx, append(address, "--format", "json")...)
+
+	c.Assert(text, qt.Contains, "warning: the audit trail is not shown: ")
+	c.Assert(text, qt.Contains, `relation "ptah_embedding_event" does not exist`)
+	c.Assert(text, qt.Contains, "verified: true, cutover ready: true")
+	var document struct {
+		Readiness struct {
+			CutoverReady bool `json:"cutover_ready"`
+		} `json:"readiness"`
+		Events      []trailEntry `json:"events"`
+		EventsError string       `json:"events_error"`
+	}
+	c.Assert(json.Unmarshal([]byte(body), &document), qt.IsNil, qt.Commentf("%s", body))
+	c.Assert(document.Readiness.CutoverReady, qt.IsTrue)
+	c.Assert(document.Events, qt.IsNotNil)
+	c.Assert(document.Events, qt.HasLen, 0)
+	c.Assert(document.EventsError, qt.Contains, `relation "ptah_embedding_event" does not exist`)
+}
+
 // runToCutover takes one generation from prepare to the active pointer.
 func runToCutover(c *qt.C, ctx context.Context, spec, dbURL, runID string, flags ...string) {
 	c.Helper()

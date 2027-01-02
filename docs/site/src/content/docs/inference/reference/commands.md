@@ -448,7 +448,9 @@ reference empty.
 
 The report ends with the run's [audit
 trail](../run-status-and-findings/#the-audit-trail). JSON has the same entries in
-`events`.
+`events`. A trail that cannot be read changes neither the rest of the report nor
+the exit status: the text form prints a warning on standard error, and JSON gives
+the reason in `events_error`.
 
 `active_pointer` identifies the generation serving the target now.
 `rollback_eligible` checks the previous generation against the maintenance

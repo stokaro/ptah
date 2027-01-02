@@ -173,7 +173,10 @@ A backfill writes an entry for each batch, so `status` shows the newest 20. Use
 
 Ptah writes an entry after the step it describes has committed. If that write
 fails, the step stands. The command then prints `warning: run ... the audit event
-... was not written` on standard error and keeps its exit status.
+... was not written` on standard error and keeps its exit status. `status` keeps its
+exit status as well when it cannot read the history, for example because the
+account may not read `ptah_embedding_event`. It then prints `warning: the audit
+trail is not shown: ...`.
 
 ## Reading `verify`
 
