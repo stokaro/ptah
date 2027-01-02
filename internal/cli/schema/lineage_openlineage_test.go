@@ -140,6 +140,10 @@ func TestSchemaLineageOpenLineage_FailurePath(t *testing.T) {
 			want: "--namespace takes the name of a server",
 		},
 		{
+			name: "a namespace with other settings", args: []string{"--schema-file", "s.sql", "--format", "openlineage", "--namespace", "sqlserver://h:1433;database=app"},
+			want: "--namespace takes the name of a server",
+		},
+		{
 			name: "a namespace that is a connection string", args: []string{"--schema-file", "s.sql", "--format", "openlineage", "--namespace", "host=db password=hunter2"},
 			want: "--namespace takes the name of a server",
 		},
