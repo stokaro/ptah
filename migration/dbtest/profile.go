@@ -53,32 +53,35 @@ type ProfileOptions struct {
 	// by case name. A comparison requires equal prepared data and sampling
 	// settings. A nil baseline leaves comparison disabled.
 	Baseline *Report
-
-	// implied marks the options of a run that nobody asked to profile, and
-	// that measures the steps which carry their own request.
-	implied bool
 }
 
-// withImpliedProfile returns the options a run is profiled under: the caller's,
-// or those a step asks for when the caller gave none.
-func withImpliedProfile(profile *ProfileOptions, cases []Case) *ProfileOptions {
-	implied := &ProfileOptions{implied: true}
-	if profile == nil && slices.ContainsFunc(cases, implied.profilesAStep) {
-		return implied
+// withImpliedProfile returns the options a run is profiled under and the cases
+// it runs: the caller's, or, when the caller asked for no profile, those of the
+// steps that carry limits of their own. A step that is only marked waits for a
+// caller to ask, so the returned cases do not mark it then.
+func withImpliedProfile(profile *ProfileOptions, cases []Case) (*ProfileOptions, []Case) {
+	if profile != nil {
+		return profile, cases
 	}
-	return profile
+	unmarked := slices.Clone(cases)
+	for i := range unmarked {
+		unmarked[i].Steps = slices.Clone(cases[i].Steps)
+		for j := range unmarked[i].Steps {
+			unmarked[i].Steps[j].Profile = false
+		}
+	}
+	if !slices.ContainsFunc(unmarked, Case.measured) {
+		return nil, cases
+	}
+	return &ProfileOptions{}, unmarked
 }
 
-// measures reports whether the run measures a step.
-func (o *ProfileOptions) measures(step Step) bool {
-	return step.ProfileLimits != nil || step.Profile && !o.implied
-}
+// measured reports whether a profiled run measures the step.
+func (s Step) measured() bool { return s.Profile || s.ProfileLimits != nil }
 
-// profilesAStep reports whether the run measures a step of the case. A skipped
+// measured reports whether a profiled run measures a step of the case. A skipped
 // case runs nothing, so it marks nothing.
-func (o *ProfileOptions) profilesAStep(c Case) bool {
-	return !c.Skip && slices.ContainsFunc(c.Steps, o.measures)
-}
+func (c Case) measured() bool { return !c.Skip && slices.ContainsFunc(c.Steps, Step.measured) }
 
 // ProfileLimits are the thresholds a CI job fails on. A nil field sets no
 // limit.
@@ -539,7 +542,7 @@ func (o *ProfileOptions) Check(dbURL string, cases []Case) error {
 		return fmt.Errorf("%w: profiling has no collector for %s",
 			ErrProfileRefused, dialect)
 	}
-	if !slices.ContainsFunc(cases, o.profilesAStep) {
+	if !slices.ContainsFunc(cases, Case.measured) {
 		return fmt.Errorf("%w: no selected case marks a step with profile: true, so nothing would be measured",
 			ErrProfileRefused)
 	}

@@ -529,7 +529,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if place, used := firstStepOfKind(opts.Cases, stepKindMigrateTo); used && strings.TrimSpace(opts.MigrationsDir) == "" {
 		return nil, fmt.Errorf("%s: migrate_to requires a migrations directory", place)
 	}
-	opts.Profile = withImpliedProfile(opts.Profile, opts.Cases)
+	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
@@ -899,7 +899,7 @@ func (r *runner) runMigrationCase(ctx context.Context, profile *ProfileOptions, 
 // non-nil and the case marks one. Every other case runs exactly as
 // [runner.runCase] runs it.
 func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, url string, c Case) (CaseResult, error) {
-	if profile == nil || !profile.profilesAStep(c) {
+	if profile == nil || !c.measured() {
 		return r.runCase(ctx, c)
 	}
 	profiler, err := openCaseProfiler(ctx, profile, url)
@@ -1031,7 +1031,7 @@ func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) er
 // runStep runs one step of the body, beside its workload when it has one, and
 // measures it when the run profiles it.
 func (r *runner) runStep(ctx context.Context, index int, step Step) StepResult {
-	profiled := r.profiler != nil && r.profiler.options.measures(step)
+	profiled := r.profiler != nil && step.measured()
 	perform := func(started, ended func()) (passed bool, detail string) {
 		run := func(ctx context.Context) (bool, string) {
 			started()

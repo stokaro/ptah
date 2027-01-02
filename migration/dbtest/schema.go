@@ -132,7 +132,7 @@ func RunSchemaTest(ctx context.Context, opts SchemaOptions) (*Report, error) {
 			return nil, err
 		}
 	}
-	opts.Profile = withImpliedProfile(opts.Profile, opts.Cases)
+	opts.Profile, opts.Cases = withImpliedProfile(opts.Profile, opts.Cases)
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
