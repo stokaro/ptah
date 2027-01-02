@@ -52,7 +52,7 @@ func TestIntrospectWritesAnEnumValueAsTheServerStoresItE2E(t *testing.T) {
 			created := runPtahIn(c, "schema", "apply", "--db-url", database, "--schema-file", schema, "--auto-approve")
 			out := filepath.Join(c.TempDir(), "models")
 
-			introspected := runPtahIn(c, "introspect", "--db-url", database, "--out", out, "--single-file")
+			introspected := runPtahIn(c, "introspect", "--db-url", database, "--output", out, "--single-file")
 
 			c.Assert(created.ExitCode, qt.Equals, 0, historyComment(created))
 			c.Assert(introspected.ExitCode, qt.Equals, 0, historyComment(introspected))

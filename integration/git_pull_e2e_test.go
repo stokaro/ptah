@@ -62,7 +62,7 @@ func TestGitPullCommandsE2E_HappyPath(t *testing.T) {
 	schemaOut := filepath.Join(dir, "schema.hcl")
 	var schema gitPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "schema", "pull", server.Reference("app.git"),
-		"--branch", "main", "--path", "db/schema.hcl", "--ca-file", server.CAFile, "--out", schemaOut, "--json"), &schema), qt.IsNil)
+		"--branch", "main", "--path", "db/schema.hcl", "--ca-file", server.CAFile, "--output", schemaOut, "--json"), &schema), qt.IsNil)
 
 	c.Assert(schema.Source, qt.Equals, "git")
 	c.Assert(schema.Commit, qt.Equals, commit)
@@ -74,7 +74,7 @@ func TestGitPullCommandsE2E_HappyPath(t *testing.T) {
 	migrationsOut := filepath.Join(dir, "migrations")
 	var migrations gitPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "migrations", "pull", server.Reference("app.git"),
-		"--branch", "main", "--path", "db/migrations", "--ca-file", server.CAFile, "--out", migrationsOut, "--json"), &migrations), qt.IsNil)
+		"--branch", "main", "--path", "db/migrations", "--ca-file", server.CAFile, "--output", migrationsOut, "--json"), &migrations), qt.IsNil)
 
 	c.Assert(migrations.Commit, qt.Equals, commit)
 	c.Assert(migrations.Files, qt.HasLen, 2)
@@ -93,7 +93,7 @@ func TestGitPullCommandsE2E_HappyPath(t *testing.T) {
 	var again gitPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "migrations", "pull", server.Reference("app.git"),
 		"--branch", "main", "--commit", commit, "--expect-digest", digest, "--path", "db/migrations",
-		"--ca-file", server.CAFile, "--out", filepath.Join(dir, "again"), "--json"), &again), qt.IsNil)
+		"--ca-file", server.CAFile, "--output", filepath.Join(dir, "again"), "--json"), &again), qt.IsNil)
 	c.Assert(again.ContentDigest, qt.Equals, digest)
 }
 
@@ -109,7 +109,7 @@ func TestGitPullCommandsE2E_FailurePath(t *testing.T) {
 
 		printed, err := runPtahNativeWithError("schema", "pull", server.Reference("app.git"),
 			"--branch", "main", "--commit", commit, "--expect-digest", schemaDigest(c, schemaV1),
-			"--path", "db/schema.hcl", "--ca-file", server.CAFile, "--out", out)
+			"--path", "db/schema.hcl", "--ca-file", server.CAFile, "--output", out)
 
 		c.Assert(err, qt.ErrorIs, gitsource.ErrDigest)
 		c.Assert(printed, qt.Contains, "content digest differs")
@@ -119,7 +119,7 @@ func TestGitPullCommandsE2E_FailurePath(t *testing.T) {
 	t.Run("a Git flag on an OCI reference", func(t *testing.T) {
 		c := qt.New(t)
 		printed, err := runPtahNativeWithError("schema", "pull", "oci://registry.example.com/schema:1",
-			"--branch", "main", "--out", filepath.Join(c.TempDir(), "schema.hcl"))
+			"--branch", "main", "--output", filepath.Join(c.TempDir(), "schema.hcl"))
 		c.Assert(err, qt.ErrorMatches, `--branch is for a git\+https:// or git\+ssh:// reference`)
 		c.Assert(printed, qt.Contains, "--branch is for a git+https:// or git+ssh:// reference")
 	})

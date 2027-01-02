@@ -31,7 +31,7 @@ func loadExportSchema(cmd *cobra.Command, opts exportOptions) (*schemamodel.Data
 	if err != nil {
 		return nil, err
 	}
-	// Logf stays nil so the resolver narrates nothing: with --out omitted the
+	// Logf stays nil so the resolver narrates nothing: with --output omitted the
 	// openapi-v3 and graphql targets write the schema itself to stdout.
 	owners, err := engineruntime.Resolve(cmd.Context())
 	if err != nil {

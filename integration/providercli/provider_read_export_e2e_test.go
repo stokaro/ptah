@@ -55,7 +55,7 @@ func TestProviderIntrospect_ReadNarrowedBySchemas_HappyPath(t *testing.T) {
 	out := c.TempDir()
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--schemas", "main", "--out", out, "--single-file"})
+		"--db-url", f.address, "--schemas", "main", "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -102,7 +102,7 @@ func TestProviderIntrospect_ReadOfEverySchema_HappyPath(t *testing.T) {
 	out := c.TempDir()
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--out", out, "--single-file"})
+		"--db-url", f.address, "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -120,7 +120,7 @@ func TestProviderIntrospect_ReadWithAnUnreadNamespace_HappyPath(t *testing.T) {
 	out := c.TempDir()
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--schemas", "main", "--out", out, "--single-file"})
+		"--db-url", f.address, "--schemas", "main", "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(filepath.Join(out, "schema.go"))
@@ -139,7 +139,7 @@ func TestProviderIntrospect_ReadWithAnUnreadNamespace_FailurePath(t *testing.T) 
 	out := filepath.Join(c.TempDir(), "models")
 
 	stdout, stderr, code := executeProviderCLI(c.Context(), []string{"introspect", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--db-url", f.address, "--schemas", "main", "--out", out, "--single-file"})
+		"--db-url", f.address, "--schemas", "main", "--output", out, "--single-file"})
 
 	c.Assert(code, qt.Not(qt.Equals), 0)
 	c.Assert(stderr, qt.Matches, `(?s).*provider encode source failed \(Unknown\).*`)

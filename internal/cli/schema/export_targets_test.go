@@ -51,7 +51,7 @@ func TestSchemaExportRefusesAFlagTheTargetDoesNotUse(t *testing.T) {
 			dir := writeDBMLModel(c)
 			outPath := filepath.Join(dir, "out.txt")
 
-			stdout, stderr, err := runSchemaExport(append([]string{"--root-dir", dir, "--out", outPath}, test.args...)...)
+			stdout, stderr, err := runSchemaExport(append([]string{"--root-dir", dir, "--output", outPath}, test.args...)...)
 
 			c.Assert(err, qt.ErrorMatches, regexp.QuoteMeta(test.want))
 			c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
@@ -118,7 +118,7 @@ func TestSchemaExportWarnsAboutAnIgnoredTitleOrOpen(t *testing.T) {
 			dir := writeDBMLModel(c)
 			outPath := filepath.Join(dir, "out.txt")
 
-			_, stderr, err := runSchemaExport("--to", test.target, "--root-dir", dir, "--out", outPath, "--title", "T", "--open")
+			_, stderr, err := runSchemaExport("--to", test.target, "--root-dir", dir, "--output", outPath, "--title", "T", "--open")
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 			c.Assert(stderr, qt.Equals, test.want)

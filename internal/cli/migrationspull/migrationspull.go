@@ -87,7 +87,7 @@ and PTAH_HTTPS_PASSWORD, a Bearer token from PTAH_HTTPS_TOKEN.`,
 	cmdutil.ConfigureCommandArgs(cmd, cmdutil.ExactArgs(1))
 
 	flags := cmd.Flags()
-	flags.StringVar(&opts.output, "out", "", "Output directory to create (required)")
+	flags.StringVar(&opts.output, "output", "", "Output directory to create (required)")
 	flags.BoolVar(&opts.json, "json", false, "Print what was pulled as one JSON document")
 	flags.BoolVar(&opts.skipValidation, skipValidationFlag, false,
 		"OCI: write the artifact without reading it as migrations; the next command that reads the directory reports what it cannot read")

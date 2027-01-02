@@ -50,7 +50,7 @@ const (
 	testRootDirFlag     = "root-dir"
 	testSchemaFileFlag  = "schema-file"
 	testSourceDBURLFlag = "source-db-url"
-	testSeedDirFlag     = "seed-dir"
+	testSeedsDirFlag    = "seeds-dir"
 	testDBURLFlag       = "db-url"
 	testReportFlag      = "report"
 	testRunFlag         = "run"
@@ -207,7 +207,7 @@ steps; each step performs exactly one action:
 
 A case also takes cleanup steps, skip and parallel.
 
-Seed steps may specify their own dir. When omitted, --seed-dir supplies the
+Seed steps may specify their own dir. When omitted, --seeds-dir supplies the
 default directory for the run.
 
 --schema restricts the desired schema to the named schemas before it is applied,
@@ -262,7 +262,7 @@ The command exits non-zero if any case fails.`,
 		"SQL, YAML, HCL, or DBML desired-schema file (repeatable)")
 	flags.StringVar(&opts.sourceDBURL, testSourceDBURLFlag, "",
 		"Database URL whose live schema is the desired schema; must share the dialect of the throwaway database")
-	flags.StringVar(&opts.seedDir, testSeedDirFlag, "", "Default directory for seed steps that omit dir")
+	flags.StringVar(&opts.seedDir, testSeedsDirFlag, "", "Default directory for seed steps that omit dir")
 	flags.StringVar(&opts.dbURL, testDBURLFlag, "", "Throwaway database URL (optional). An ephemeral SQLite database is used when empty.")
 	// Explicit-only. PTAH_DB_URL is the variable `migrations up`, `schema apply`
 	// and `db drop-all` take their PRODUCTION target from, and this flag names a

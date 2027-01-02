@@ -55,7 +55,7 @@ func TestPostgreSQLIntrospectNamesUnmodeledObjectsE2E(t *testing.T) {
 	)
 	read := runPtahIn(c, "db", "read", "--db-url", database)
 	c.Assert(read.ExitCode, qt.Equals, 0, qt.Commentf("%s", read.Stderr))
-	generated := runPtahIn(c, "introspect", "--db-url", database, "--out", c.TempDir())
+	generated := runPtahIn(c, "introspect", "--db-url", database, "--output", c.TempDir())
 	c.Assert(generated.ExitCode, qt.Equals, 0, qt.Commentf("%s", generated.Stderr))
 	c.Assert(generated.Stdout, qt.Contains, "Imported 1 table")
 	c.Assert(generated.Stderr, qt.Contains, `collation "c1"`)

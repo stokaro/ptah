@@ -453,7 +453,7 @@ ptah migrations test \
   --dir ./tests \
   --migrations-dir ./migrations \
   --root-dir ./models \
-  --seed-dir ./seeds \
+  --seeds-dir ./seeds \
   --dir-format ptah \
   --run '^users' \
   --report text
@@ -465,7 +465,7 @@ ptah migrations test \
 | `--migrations-dir` | `./migrations` | Migration directory used by `migrate_to`. |
 | `--migrations-schema` | Empty | Schema of the migration tracking table. |
 | `--root-dir` | `./models` | Go annotation root used by `apply_schema`. |
-| `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
+| `--seeds-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--dir-format` | `ptah` | Migration format: `auto`, `ptah`, or `atlas`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for `.test.hcl` variables. |
@@ -475,7 +475,7 @@ ptah migrations test \
 
 `--migrations-dir` is required only when a case uses `migrate_to`.
 `--root-dir` is required only when a case uses `apply_schema`. A seed step must
-set `dir` unless `--seed-dir` supplies the run-level default.
+set `dir` unless `--seeds-dir` supplies the run-level default.
 
 The migration test command captures `--migrations-dir` once, verifies its
 integrity file when present, and supplies that immutable filesystem to every
@@ -494,7 +494,7 @@ reads it.
 ptah schema test \
   --dir ./tests \
   --root-dir ./models \
-  --seed-dir ./seeds \
+  --seeds-dir ./seeds \
   --run '^users' \
   --report json
 ```
@@ -507,7 +507,7 @@ ptah schema test \
 | `--source-db-url` | Empty | Database whose live schema is applied before test steps. |
 | `--schema` | All schemas | Keep only the objects of these schemas. Repeatable. |
 | `--plain-http` | Off | Allow an unencrypted connection to a trusted local OCI registry. |
-| `--seed-dir` | Empty | Default directory for seed steps that omit `dir`. |
+| `--seeds-dir` | Empty | Default directory for seed steps that omit `dir`. |
 | `--db-url` | Empty | Explicit throwaway database URL. |
 | `--var` | Empty | Repeatable `name=value` override for an HCL desired-schema file. |
 | `--run` | Empty | Run only case names matching a Go regular expression. |
@@ -561,7 +561,7 @@ Import `ptah.run/migration/dbtest` and construct `Case`, `Step`,
 and `Assertion` values directly, or load YAML with `ParseCases` / `LoadCases`.
 Use `FilterCases` for the same regular-expression selection as `--run`. Call
 `RunMigrationTest` or `RunSchemaTest`; `Options.SeedDir` and
-`SchemaOptions.SeedDir` provide the same run-level seed default as `--seed-dir`.
+`SchemaOptions.SeedDir` provide the same run-level seed default as `--seeds-dir`.
 `dbtest.Options.MigrationsFS` lets an embedder pass an immutable, already
 authorized history for every `migrate_to` step; when it is nil, the engine opens
 `Options.MigrationsDir` for compatibility with existing callers.

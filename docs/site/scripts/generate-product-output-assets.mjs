@@ -379,7 +379,7 @@ try {
   mkdirSync(dirname(proto), { recursive: true });
   run([
     'schema', 'export', '--to', 'protobuf', '--schema-file', commonSchema,
-    '--out', proto, '--proto-package', 'library.v1',
+    '--output', proto, '--proto-package', 'library.v1',
   ], workRoot);
   copyFileSync(proto, join(contractSamples, 'shop.proto'));
 

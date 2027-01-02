@@ -97,7 +97,7 @@ DROP TYPE status_type;
 		"--dir", testDir,
 		"--migrations-dir", migrationsDir,
 		"--root-dir", rootDir,
-		"--seed-dir", seedDir,
+		"--seeds-dir", seedDir,
 		"--db-url", databaseURL,
 		"--dir-format", "ptah",
 	)
@@ -139,7 +139,7 @@ func runLiveSchemaTest(c *qt.C, ctx context.Context, databaseURL string) {
 		"schema", "test",
 		"--dir", testDir,
 		"--root-dir", rootDir,
-		"--seed-dir", seedDir,
+		"--seeds-dir", seedDir,
 		"--db-url", databaseURL,
 	)
 	c.Assert(output, qt.Contains, `PASS  case "live desired schema"`)

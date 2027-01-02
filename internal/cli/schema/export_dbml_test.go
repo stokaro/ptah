@@ -115,7 +115,7 @@ func TestSchemaExportDBMLRefusesContractMetadataBeforeWriting(t *testing.T) {
 	c.Assert(os.WriteFile(outPath, before, 0o600), qt.IsNil)
 
 	stdout, stderr, err := runSchemaExport(
-		"--to", "dbml", "--root-dir", dir, "--out", outPath,
+		"--to", "dbml", "--root-dir", dir, "--output", outPath,
 	)
 
 	c.Assert(err, qt.IsNotNil)
@@ -161,7 +161,7 @@ CREATE TRIGGER ta BEFORE INSERT ON a FOR EACH ROW EXECUTE FUNCTION f();
 			outPath := filepath.Join(filepath.Dir(path), "out.dbml")
 
 			_, stderr, err := runSchemaExport(append([]string{
-				"--to", "dbml", "--schema-file", path, "--dialect", "postgres", "--out", outPath,
+				"--to", "dbml", "--schema-file", path, "--dialect", "postgres", "--output", outPath,
 			}, test.filter...)...)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))

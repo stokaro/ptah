@@ -222,7 +222,7 @@ func TestObjectStorageNativePushPullE2E(t *testing.T) {
 
 			out := filepath.Join(work, "pulled")
 			pulled, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
-				"migrations", "pull", reference, "--out", out, "--json")
+				"migrations", "pull", reference, "--output", out, "--json")
 			c.Assert(err, qt.IsNil, qt.Commentf("%s%s", pulled, diagnostics))
 			var receipt struct {
 				Source string `json:"source"`

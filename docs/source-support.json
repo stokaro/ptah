@@ -3662,7 +3662,7 @@
       "command": "ptah introspect",
       "source": "live-database",
       "status": "verified",
-      "invocation": "ptah introspect --db-url sqlite://app.db --out ./models",
+      "invocation": "ptah introspect --db-url sqlite://app.db --output ./models",
       "implementationOwner": "internal/cli/introspect",
       "evidence": [
         "internal/cli/introspect/introspect_internal_test.go"

@@ -113,7 +113,7 @@ func Write(ctx context.Context, db *schemamodel.Database, opts Options) (Result,
 //
 // It is separate from [ReportOpen] because a caller that already named the file
 // owes the operator the second sentence and not the first. `ptah schema export
-// --out doc.html` is that caller: it has printed where the document is, and
+// --output doc.html` is that caller: it has printed where the document is, and
 // printing it again in another vocabulary reads as a second file.
 func ReportArtifact(diagnostics io.Writer, path string) {
 	fmt.Fprintf(diagnostics, "Schema document written to %s\n", path)

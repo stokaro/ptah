@@ -94,7 +94,7 @@ func TestOCISchemaDeclaredRowsReachTheDatabaseE2E(t *testing.T) {
 	pullOutput, err := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"schema", "pull", reference,
-		"--out", pulledSchema,
+		"--output", pulledSchema,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("schema pull output:\n%s", pullOutput))
@@ -174,7 +174,7 @@ func TestOCISchemaMaterializedWithoutItsRowsRefusesE2E(t *testing.T) {
 	pullOutput, err := runPtahInDir(
 		ctx, repoRoot, binaryPath,
 		"schema", "pull", reference,
-		"--out", pulledSchema,
+		"--output", pulledSchema,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("schema pull output:\n%s", pullOutput))

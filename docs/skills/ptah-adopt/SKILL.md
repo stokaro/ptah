@@ -97,7 +97,7 @@ ptah schema inspect --db-url sqlite://app.db | Set-Content -Encoding ascii schem
 ```
 
 For SQL, use `ptah db read`. For Go structs, use
-`ptah introspect --out ./models --package models`.
+`ptah introspect --output ./models --package models`.
 
 Read the warnings on standard error. Each one names an object that the file
 does not describe. Add it to the list for your report.

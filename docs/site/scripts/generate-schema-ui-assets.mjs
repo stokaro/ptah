@@ -135,7 +135,7 @@ mkdirSync(samplesRoot, { recursive: true });
 let browser;
 try {
   const sample = join(samplesRoot, 'schema-document.html');
-  run(['schema', 'export', '--to', 'html', '--schema-file', documentSchema, '--out', sample], workRoot);
+  run(['schema', 'export', '--to', 'html', '--schema-file', documentSchema, '--output', sample], workRoot);
   stabilizeDocument(sample);
 
   browser = await chromium.launch();

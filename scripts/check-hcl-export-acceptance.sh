@@ -23,14 +23,14 @@ cp -R "$fixture_root" "$export_root"
 	--from go \
 	--to hcl \
 	--root-dir "$export_root" \
-	--out "$schema_file"
+	--output "$schema_file"
 
 cp "$schema_file" "$workspace/schema.first.hcl"
 "$ptah_bin" schema export \
 	--from go \
 	--to hcl \
 	--root-dir "$export_root" \
-	--out "$schema_file"
+	--output "$schema_file"
 cmp "$workspace/schema.first.hcl" "$schema_file"
 
 "$ptah_bin" schema render \
@@ -64,7 +64,7 @@ if "$ptah_bin" schema export \
 	--from go \
 	--to hcl \
 	--root-dir "$refusal_root" \
-	--out "$workspace/refusal.hcl" \
+	--output "$workspace/refusal.hcl" \
 	--cleanup-go-annotations \
 	--cleanup-diff \
 	>"$workspace/refusal.diff" \
@@ -90,7 +90,7 @@ if "$ptah_bin" schema export \
 	--from go \
 	--to hcl \
 	--root-dir "$refusal_root" \
-	--out "$workspace/refusal.hcl" \
+	--output "$workspace/refusal.hcl" \
 	--cleanup-go-annotations \
 	>"$workspace/refusal.out" \
 	2>"$workspace/refusal.err"; then
@@ -107,7 +107,7 @@ cp "$cleanup_root/models.go" "$workspace/models.before.go"
 	--from go \
 	--to hcl \
 	--root-dir "$cleanup_root" \
-	--out "$workspace/cleanup.hcl" \
+	--output "$workspace/cleanup.hcl" \
 	--cleanup-go-annotations \
 	--cleanup-diff \
 	>"$workspace/cleanup.diff"
@@ -134,22 +134,22 @@ done
 "$ptah_bin" schema export \
 	--to openapi-v3 \
 	--root-dir "$cleanup_root" \
-	--out "$workspace/metadata.before.openapi.yaml"
+	--output "$workspace/metadata.before.openapi.yaml"
 "$ptah_bin" schema export \
 	--to graphql \
 	--root-dir "$cleanup_root" \
-	--out "$workspace/metadata.before.graphql"
+	--output "$workspace/metadata.before.graphql"
 "$ptah_bin" schema export \
 	--to protobuf \
 	--proto-package ptah.acceptance.v1 \
 	--root-dir "$cleanup_root" \
-	--out "$workspace/metadata.before.proto"
+	--output "$workspace/metadata.before.proto"
 
 "$ptah_bin" schema export \
 	--from go \
 	--to hcl \
 	--root-dir "$cleanup_root" \
-	--out "$workspace/cleanup.hcl" \
+	--output "$workspace/cleanup.hcl" \
 	--cleanup-go-annotations \
 	>"$workspace/cleanup.out"
 
@@ -166,16 +166,16 @@ grep -Fq 'type Audit struct {' "$cleanup_root/models.go"
 "$ptah_bin" schema export \
 	--to openapi-v3 \
 	--schema-file "$workspace/cleanup.hcl" \
-	--out "$workspace/metadata.after.openapi.yaml"
+	--output "$workspace/metadata.after.openapi.yaml"
 "$ptah_bin" schema export \
 	--to graphql \
 	--schema-file "$workspace/cleanup.hcl" \
-	--out "$workspace/metadata.after.graphql"
+	--output "$workspace/metadata.after.graphql"
 "$ptah_bin" schema export \
 	--to protobuf \
 	--proto-package ptah.acceptance.v1 \
 	--schema-file "$workspace/cleanup.hcl" \
-	--out "$workspace/metadata.after.proto"
+	--output "$workspace/metadata.after.proto"
 cmp "$workspace/metadata.before.openapi.yaml" "$workspace/metadata.after.openapi.yaml"
 cmp "$workspace/metadata.before.graphql" "$workspace/metadata.after.graphql"
 cmp "$workspace/metadata.before.proto" "$workspace/metadata.after.proto"
@@ -186,7 +186,7 @@ if "$ptah_bin" schema export \
 	--from go \
 	--to hcl \
 	--root-dir "$cleanup_root" \
-	--out "$workspace/cleanup.hcl" \
+	--output "$workspace/cleanup.hcl" \
 	--cleanup-go-annotations \
 	>"$workspace/repeat.out" \
 	2>"$workspace/repeat.err"; then

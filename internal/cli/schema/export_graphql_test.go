@@ -179,7 +179,7 @@ func TestSchemaExportGraphQLOperationsWritesToFile(t *testing.T) {
 	outPath := filepath.Join(dir, "schema.graphql")
 
 	stdout, stderr, err := runSchemaExport(
-		"--to", "graphql", "--root-dir", dir, "--out", outPath, "--graphql-operations", "list")
+		"--to", "graphql", "--root-dir", dir, "--output", outPath, "--graphql-operations", "list")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(stdout, qt.Contains, "Exported GraphQL schema to ")
@@ -245,10 +245,10 @@ func TestSchemaExportGraphQLOperationsRejectedOnOtherTargets(t *testing.T) {
 			name: "protobuf",
 			args: []string{
 				"--to", "protobuf", "--root-dir", dir,
-				"--out", filepath.Join(dir, "schema.proto"), "--proto-package", "acme.inventory.v1",
+				"--output", filepath.Join(dir, "schema.proto"), "--proto-package", "acme.inventory.v1",
 			},
 		},
-		{name: "hcl", args: []string{"--to", "hcl", "--root-dir", dir, "--out", filepath.Join(dir, "schema.hcl")}},
+		{name: "hcl", args: []string{"--to", "hcl", "--root-dir", dir, "--output", filepath.Join(dir, "schema.hcl")}},
 	}
 
 	for _, test := range tests {
@@ -275,7 +275,7 @@ func TestSchemaExportGraphQLRefusalHappensBeforeWriting(t *testing.T) {
 	outPath := filepath.Join(dir, "schema.proto")
 
 	_, _, err := runSchemaExport(
-		"--to", "protobuf", "--root-dir", dir, "--out", outPath,
+		"--to", "protobuf", "--root-dir", dir, "--output", outPath,
 		"--proto-package", "acme.inventory.v1", "--graphql-operations", "list")
 
 	c.Assert(err, qt.IsNotNil)

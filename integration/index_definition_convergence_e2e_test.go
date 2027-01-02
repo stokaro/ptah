@@ -162,7 +162,7 @@ func TestAGoModelKeepsThePayloadOfAKeyE2E(t *testing.T) {
 	held := databaseBuiltFrom(c, "CREATE TABLE t (id int, u int, v int, PRIMARY KEY (id) INCLUDE (v), UNIQUE (u) INCLUDE (v));\n")
 	models := filepath.Join(c.TempDir(), "models")
 
-	introspected := runPtahIn(c, "introspect", "--db-url", held, "--out", models, "--package", "models")
+	introspected := runPtahIn(c, "introspect", "--db-url", held, "--output", models, "--package", "models")
 	planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--root-dir", models, "--dry-run")
 
 	c.Assert(introspected.ExitCode, qt.Equals, 0, historyComment(introspected))
@@ -284,7 +284,7 @@ func TestIntrospectNamesWhatItLeavesOutOfAnIndexE2E(t *testing.T) {
 		"CREATE INDEX i ON t (a COLLATE \"C\") WITH (fillfactor = 70);\n")
 	models := filepath.Join(c.TempDir(), "models")
 
-	introspected := runPtahIn(c, "introspect", "--db-url", held, "--out", models, "--package", "models")
+	introspected := runPtahIn(c, "introspect", "--db-url", held, "--output", models, "--package", "models")
 	planned := runPtahIn(c, "schema", "apply", "--db-url", held, "--root-dir", models, "--dry-run")
 
 	c.Assert(introspected.ExitCode, qt.Equals, 0, historyComment(introspected))

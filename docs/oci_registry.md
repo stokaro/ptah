@@ -14,14 +14,14 @@ the Atlas Cloud API.
 | Workflow | Native command |
 | --- | --- |
 | Publish a migration artifact | `ptah migrations push <oci-reference>` |
-| Reconstruct a migration directory | `ptah migrations pull <oci-reference> --out <dir>` |
+| Reconstruct a migration directory | `ptah migrations pull <oci-reference> --output <dir>` |
 | Publish to, read from or apply from object storage | `ptah migrations push` / `pull` / `up`, `ptah schema push` / `pull`, and every `--schema-file` with an `s3://`, `gs://` or `azureblob://` reference, and `--backup` on push and pull ([object storage](site/src/content/docs/operate/object-storage.md)) |
 | Apply directly from OCI | `ptah migrations up --migrations-dir <oci-reference>` |
 | Inspect or roll back against OCI migrations | `ptah migrations status` / `down --migrations-dir <oci-reference>` |
 | Lint and optionally attach the report | `ptah migrations lint --migrations-dir <oci-reference> [--attach]` |
 | Verify artifact integrity without a database | `ptah migrations validate --migrations-dir <oci-reference>` |
 | Publish a desired-schema artifact | `ptah schema push <oci-reference>` |
-| Write a canonical schema file | `ptah schema pull <oci-reference> --out schema.hcl` |
+| Write a canonical schema file | `ptah schema pull <oci-reference> --output schema.hcl` |
 | Compare or check drift from OCI | `ptah schema compare` / `drift --schema-file <oci-reference>` |
 | Render, export, or inspect an OCI schema | `ptah schema render` / `export` / `inspect --schema-file <oci-reference>` |
 | Plan or apply a schema from OCI | `ptah schema plan` / `apply --schema-file <oci-reference>` |
@@ -462,7 +462,7 @@ Ptah needs no Docker installation to authenticate:
 ptah oci login ghcr.io
 ptah migrations pull \
   oci://ghcr.io/acme/app-migrations:stable \
-  --out ./migrations
+  --output ./migrations
 ```
 
 The credential is checked against the registry before anything is written, so a
@@ -530,7 +530,7 @@ and `DOCKER_CONFIG` is still honored:
 docker login ghcr.io
 ptah migrations pull \
   oci://ghcr.io/acme/app-migrations:stable \
-  --out ./migrations
+  --output ./migrations
 ```
 
 The client honors:
@@ -669,7 +669,7 @@ To reconstruct the captured directory:
 ```bash
 ptah migrations pull \
   "$MIGRATIONS" \
-  --out ./pulled-migrations
+  --output ./pulled-migrations
 ```
 
 The destination path must be absent. Ptah stages the files and renames them
@@ -961,11 +961,11 @@ layout, and HCL syntax before creating the output:
 ```bash
 ptah schema pull \
   oci://ghcr.io/acme/app-schema:stable \
-  --out ./schema.hcl
+  --output ./schema.hcl
 ```
 
 The output file must not already exist. An artifact that declares reference rows
-is written as two files: the canonical HCL at `--out`, and `managed-data.json`
+is written as two files: the canonical HCL at `--output`, and `managed-data.json`
 beside it, which is where the rows are. Both paths are printed, and
 `--schema-file` reads the pair whether it is given the HCL or the directory
 holding it.
@@ -984,7 +984,7 @@ this build does not know is still refused by the pull. Standard output adds a
 line saying the schema was not parsed, `--json` adds `"unparsed": true`, and a
 Git reference refuses the flag, because a Git pull parses nothing.
 
-`--out` has to end in `.hcl`, because the extension selects the parser that reads
+`--output` has to end in `.hcl`, because the extension selects the parser that reads
 the file next. `managed-data.json` is always written beside it, holding
 `{"sets":[]}` when the artifact carries no rows, and a directory that already
 holds one refuses the pull. That file keeps a published `data` block from opening

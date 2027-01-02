@@ -229,11 +229,11 @@ func writeFiles(root *os.Root, files []sourcecontent.File, write func(*os.Root, 
 // anything.
 func absent(out string) (string, error) {
 	if out == "" {
-		return "", errors.New("--out is required")
+		return "", errors.New("--output is required")
 	}
 	output, err := pathguard.ResolveCLIPath(out)
 	if err != nil {
-		return "", fmt.Errorf("resolve --out: %w", err)
+		return "", fmt.Errorf("resolve --output: %w", err)
 	}
 	if _, err := os.Lstat(output); err == nil {
 		return "", fmt.Errorf("the output already exists: %s", output)

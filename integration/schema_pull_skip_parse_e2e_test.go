@@ -120,7 +120,7 @@ func TestSchemaPullSkipParseMovesAnUnreadableSchemaToTheNextCommandE2E(t *testin
 
 	// The default still parses, and writes nothing.
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"schema", "pull", reference, "--out", "default.hcl", "--plain-http")
+		"schema", "pull", reference, "--output", "default.hcl", "--plain-http")
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, "parse schema artifact: parse HCL schema: schema.hcl:3,31-32: Invalid single-argument block definition")
 	entries, err := os.ReadDir(dir)
@@ -129,7 +129,7 @@ func TestSchemaPullSkipParseMovesAnUnreadableSchemaToTheNextCommandE2E(t *testin
 
 	// The flag writes the published bytes and reports the published digest.
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"schema", "pull", reference, "--out", "schema.hcl", "--plain-http", "--skip-parse", "--json")
+		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http", "--skip-parse", "--json")
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	var report struct {
 		Digest   string   `json:"digest"`
@@ -177,12 +177,12 @@ func TestSchemaPullSkipParseDoesNotOpenAFileADataBlockNamesE2E(t *testing.T) {
 	target := atlasurl.SQLiteURLFromPath(filepath.Join(dir, "target.db"))
 
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"schema", "pull", reference, "--out", "default.hcl", "--plain-http")
+		"schema", "pull", reference, "--output", "default.hcl", "--plain-http")
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, "declares managed data for table main.regions and carries no rows for it")
 
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"schema", "pull", reference, "--out", "schema.hcl", "--plain-http", "--skip-parse")
+		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http", "--skip-parse")
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 
 	for _, verb := range []struct {
@@ -227,10 +227,10 @@ func TestSchemaPullSkipParseWritesAnArtifactWithSeveralLayersE2E(t *testing.T) {
 	defaultDir := c.TempDir()
 
 	unparsed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: unparsedDir},
-		"schema", "pull", reference, "--out", "schema.hcl", "--plain-http", "--skip-parse")
+		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http", "--skip-parse")
 	c.Assert(unparsed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", unparsed.Stdout, unparsed.Stderr))
 	parsed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: defaultDir},
-		"schema", "pull", reference, "--out", "schema.hcl", "--plain-http")
+		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http")
 	c.Assert(parsed.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", parsed.Stdout, parsed.Stderr))
 
 	c.Assert(fileNames(c, unparsedDir), qt.DeepEquals, fileNames(c, defaultDir))
@@ -340,7 +340,7 @@ func TestSchemaPullSkipParseRefusesAWrongArtifactE2E(t *testing.T) {
 			c.Assert(os.Mkdir(dir, 0o700), qt.IsNil)
 
 			run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-				"schema", "pull", reference, "--out", "schema.hcl", "--plain-http", "--skip-parse")
+				"schema", "pull", reference, "--output", "schema.hcl", "--plain-http", "--skip-parse")
 
 			c.Assert(run.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
 			c.Assert(run.Stderr, qt.Contains, tt.wantStderr)
@@ -397,7 +397,7 @@ func TestSchemaPullSkipParseRefusesTamperedBytesE2E(t *testing.T) {
 		dir := c.TempDir()
 		run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
 			"schema", "pull", fmt.Sprintf("oci://%s/%s%s", tamperingRegistry(c, registry, tampered), repository, reference),
-			"--out", "schema.hcl", "--plain-http", "--skip-parse")
+			"--output", "schema.hcl", "--plain-http", "--skip-parse")
 		return run, fileNames(c, dir)
 	}
 
@@ -444,12 +444,12 @@ func TestSchemaPullSkipParseReadsItsVariableE2E(t *testing.T) {
 	dir := c.TempDir()
 
 	malformed := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(os.Environ(), "PTAH_SKIP_PARSE=maybe")},
-		"schema", "pull", reference, "--out", "malformed.hcl", "--plain-http")
+		"schema", "pull", reference, "--output", "malformed.hcl", "--plain-http")
 	c.Assert(malformed.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", malformed.Stdout, malformed.Stderr))
 	c.Assert(malformed.Stderr, qt.Contains, `invalid boolean value "maybe" for PTAH_SKIP_PARSE`)
 
 	run := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir, Env: append(os.Environ(), "PTAH_SKIP_PARSE=1")},
-		"schema", "pull", reference, "--out", "schema.hcl", "--plain-http")
+		"schema", "pull", reference, "--output", "schema.hcl", "--plain-http")
 	c.Assert(run.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", run.Stdout, run.Stderr))
 	c.Assert(readSkipParseFile(c, filepath.Join(dir, "schema.hcl")), qt.Equals, skipParseFutureSchema)
 }

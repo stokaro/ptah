@@ -72,7 +72,7 @@ func TestMigrationsPullSkipValidationMovesAnUnreadableDirectoryToTheNextCommandE
 
 	// The default still reads the directory, and writes nothing.
 	refused := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--out", "default", "--plain-http", "--json")
+		"migrations", "pull", reference, "--output", "default", "--plain-http", "--json")
 	c.Assert(refused.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr))
 	c.Assert(refused.Stderr, qt.Contains, "validate migration artifact: migration file the Ptah format does not read: seed.sql")
 	entries, err := os.ReadDir(dir)
@@ -81,13 +81,13 @@ func TestMigrationsPullSkipValidationMovesAnUnreadableDirectoryToTheNextCommandE
 
 	// The text form says the directory was not validated.
 	text := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--out", "text", "--plain-http", "--skip-validation")
+		"migrations", "pull", reference, "--output", "text", "--plain-http", "--skip-validation")
 	c.Assert(text.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", text.Stdout, text.Stderr))
 	c.Assert(text.Stdout, qt.Contains, "Not validated: the next command that reads the directory reports what it cannot read.\n")
 
 	// The flag writes the published bytes and says it did not read them.
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--out", "migrations", "--plain-http", "--skip-validation", "--json")
+		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--skip-validation", "--json")
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	var report struct {
 		Digest      string `json:"digest"`
@@ -143,7 +143,7 @@ func TestMigrationsPullSkipValidationStillChecksTheArtifactE2E(t *testing.T) {
 			dir := c.TempDir()
 
 			pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-				"migrations", "pull", reference, "--out", "migrations", "--plain-http", "--skip-validation")
+				"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--skip-validation")
 
 			c.Assert(pulled.ExitCode, qt.Equals, 2, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 			c.Assert(pulled.Stderr, qt.Contains, test.want)
@@ -170,7 +170,7 @@ func TestMigrationsPullSkipValidationWritesNativeMigrationsE2E(t *testing.T) {
 	dir := c.TempDir()
 
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--out", "migrations", "--plain-http", "--skip-validation")
+		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--skip-validation")
 
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	c.Assert(readSkipParseFile(c, filepath.Join(dir, "migrations", "0000000001_create_widgets.up.docfix.json")), qt.Equals, `{"units":[]}`+"\n")
@@ -188,7 +188,7 @@ func TestMigrationsPullDefaultReportOmitsUnvalidatedE2E(t *testing.T) {
 	dir := c.TempDir()
 
 	pulled := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: dir},
-		"migrations", "pull", reference, "--out", "migrations", "--plain-http", "--json")
+		"migrations", "pull", reference, "--output", "migrations", "--plain-http", "--json")
 
 	c.Assert(pulled.ExitCode, qt.Equals, 0, qt.Commentf("stdout:\n%s\nstderr:\n%s", pulled.Stdout, pulled.Stderr))
 	var report map[string]any

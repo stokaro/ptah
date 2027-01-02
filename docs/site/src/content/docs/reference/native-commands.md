@@ -204,7 +204,7 @@ flags that select within it, `ptah <command> --help` is authoritative and
 | Verb | Reads | Writes |
 | --- | --- | --- |
 | `ptah schema render` | Go annotations, YAML, HCL, SQL, or an external command | SQL on stdout; progress and dependency diagnostics on stderr, and a `warning:` line for each declaration the target left out |
-| `ptah schema inspect` | a live database, a local schema file, an `oci://` schema artifact, or an Atlas-format migration directory | HCL, SQL, or JSON; `--out-dir` and `--split` write files instead of stdout |
+| `ptah schema inspect` | a live database, a local schema file, an `oci://` schema artifact, or an Atlas-format migration directory | HCL, SQL, or JSON; `--output` and `--split` write files instead of stdout |
 | `ptah schema diff` | two schema states, each a file, a database URL, or a migration directory | migration SQL or JSON |
 | `ptah schema export` | any desired-schema source | HCL, an OpenAPI 3.0 component schema, a GraphQL SDL, a Protobuf Edition 2023 definition, or reference documentation as Markdown or a self-contained HTML page |
 | `ptah schema test` | a desired schema from Go annotations, a SQL or HCL file, or a live database | a throwaway database the declarative seed, SQL and assert cases run against |
@@ -787,7 +787,7 @@ source and connect to no database.
 
 | Target | Output | Diagram |
 | --- | --- | --- |
-| `markdown` | One Markdown document written to stdout, or to `--out`. | none |
+| `markdown` | One Markdown document written to stdout, or to `--output`. | none |
 | `html` | One self-contained HTML file: the styling and the diagram sit inside it, and opening it fetches nothing. The one address it carries is the Ptah link in its footer. | inline SVG, laid out by Ptah |
 
 `--title`, `--include-tables` and `--exclude-tables` apply to both.

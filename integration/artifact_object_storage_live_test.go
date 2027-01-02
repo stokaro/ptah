@@ -273,7 +273,7 @@ func exerciseSchemaReceipt(c *qt.C, ref, store string) {
 	output.Reset()
 	pull := schemapull.NewSchemaPullCommand()
 	pull.SetOut(&output)
-	pull.SetArgs([]string{ref, "--out", filepath.Join(dir, "schema.hcl"), "--json"})
+	pull.SetArgs([]string{ref, "--output", filepath.Join(dir, "schema.hcl"), "--json"})
 	c.Assert(pull.ExecuteContext(c.Context()), qt.IsNil)
 	var receipt struct {
 		Source string `json:"source"`

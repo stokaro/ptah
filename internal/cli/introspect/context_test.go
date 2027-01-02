@@ -25,7 +25,7 @@ func TestCanceledIntrospectionPublishesNoGoFiles(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{"--db-url", atlasurl.SQLiteURLFromPath(filepath.Join(dir, "db.sqlite")), "--out", output})
+	cmd.SetArgs([]string{"--db-url", atlasurl.SQLiteURLFromPath(filepath.Join(dir, "db.sqlite")), "--output", output})
 	err := cmd.ExecuteContext(ctx)
 	c.Assert(err, qt.ErrorIs, context.Canceled)
 	c.Assert(stdout.String(), qt.Equals, "")
@@ -51,7 +51,7 @@ func TestIntrospectionLeavesAVirtualTableOutAndSaysSo(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{"--db-url", atlasurl.SQLiteURLFromPath(database), "--out", output, "--single-file"})
+	cmd.SetArgs([]string{"--db-url", atlasurl.SQLiteURLFromPath(database), "--output", output, "--single-file"})
 
 	err = cmd.ExecuteContext(c.Context())
 

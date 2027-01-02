@@ -36,7 +36,7 @@ INSERT INTO "a.b.c" (id) VALUES (3);
 INSERT INTO foo_a (id) VALUES (4);
 INSERT INTO "foo.a" (id, x) VALUES (5, 1);`)
 	url := atlasurl.SQLiteURLFromPath(dbPath)
-	runNative(c, "introspect", "--db-url", url, "--out", models, "--package", "models")
+	runNative(c, "introspect", "--db-url", url, "--output", models, "--package", "models")
 
 	applied := runNative(c, "schema", "apply", "--db-url", url, "--root-dir", models, "--auto-approve")
 

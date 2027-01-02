@@ -98,7 +98,7 @@ func TestSchemaTestCommand_DefaultSeedDirectory(t *testing.T) {
 	out, err := runSchemaTestCommand(
 		"--dir", testsDir,
 		"--root-dir", modelsDir,
-		"--seed-dir", seedsDir,
+		"--seeds-dir", seedsDir,
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, `PASS  case "default seed directory works"`)

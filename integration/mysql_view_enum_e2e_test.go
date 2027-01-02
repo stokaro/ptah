@@ -24,7 +24,7 @@ func TestIntrospectWritesOneEnumForAColumnAViewSelects_HappyPathE2E(t *testing.T
 CREATE VIEW ev AS SELECT id, st FROM en;`)
 			out := filepath.Join(c.TempDir(), "models")
 
-			runPtahNative(c, "introspect", "--db-url", target, "--out", out)
+			runPtahNative(c, "introspect", "--db-url", target, "--output", out)
 
 			enums, err := os.ReadFile(filepath.Join(out, "enums.go"))
 			c.Assert(err, qt.IsNil)

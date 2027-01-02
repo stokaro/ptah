@@ -32,7 +32,7 @@ import (
 
 const (
 	dbURLFlag           = "db-url"
-	outFlag             = "out"
+	outFlag             = "output"
 	packageFlag         = "package"
 	perTableFlag        = "per-table"
 	singleFileFlag      = "single-file"
@@ -70,7 +70,7 @@ func NewIntrospectCommand() *cobra.Command {
 This command reads the current database schema and writes Ptah's Go annotation
 source-of-truth representation:
 
-  ptah introspect --db-url postgres://localhost/db --out ./models --package models`,
+  ptah introspect --db-url postgres://localhost/db --output ./models --package models`,
 		Args:          cmdutil.NoPositionalArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -273,7 +273,7 @@ func validateOptions(opts options) error {
 		return fmt.Errorf("--db-url is required")
 	}
 	if strings.TrimSpace(opts.outDir) == "" {
-		return fmt.Errorf("--out is required")
+		return fmt.Errorf("--output is required")
 	}
 	if strings.TrimSpace(opts.packageName) == "" {
 		return fmt.Errorf("--package is required")

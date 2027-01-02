@@ -144,7 +144,7 @@ tag keeps the original column name.
 ```bash
 ptah introspect \
   --db-url "sqlite://$PWD/app.db" \
-  --out ./models \
+  --output ./models \
   --package models
 ```
 
@@ -391,12 +391,12 @@ The Atlas-compatible `ptah-compat schema inspect --url` does not accept
 deliberate: the compat surface's contract is to match the pinned community
 binary, which has no `oci://` driver at all.
 
-With `--out-dir` the inspected schema is exported as files instead of one
+With `--output` the inspected schema is exported as files instead of one
 stream — one file per object by default, or grouped with `--split schema` /
 `--split type`:
 
 ```bash
-ptah schema inspect --db-url "sqlite://$PWD/app.db" --format sql --out-dir ./schema
+ptah schema inspect --db-url "sqlite://$PWD/app.db" --format sql --output ./schema
 ```
 
 A command that takes a database URL, such as `schema drift`, reads these files

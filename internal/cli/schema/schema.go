@@ -45,7 +45,7 @@ const (
 	exportRootDirFlag        = "root-dir"
 	exportSchemaFileFlag     = "schema-file"
 	exportDialectFlag        = "dialect"
-	exportOutFlag            = "out"
+	exportOutFlag            = "output"
 	exportOpenFlag           = "open"
 	exportIncludeTablesFlag  = "include-tables"
 	exportFieldPolicyFlag    = "api-field-policy"
@@ -213,7 +213,7 @@ func newSchemaAnnotationsCommand() *cobra.Command {
 The JSON Schema output describes the parsed representation of every supported
 //ptah directive and attribute:
 
-  ptah schema annotations --format json-schema --out docs/site/public/ptah-annotations.schema.json`,
+  ptah schema annotations --format json-schema --output docs/site/public/ptah-annotations.schema.json`,
 		Args:          cmdutil.NoPositionalArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -302,21 +302,21 @@ Convert a desired schema to an HCL schema, an OpenAPI 3.0 component schema, a
 GraphQL SDL, a Protobuf definition, a DBML diagram source, or Markdown or HTML
 reference documentation:
 
-  ptah schema export --to hcl         --root-dir ./models --out schema.hcl
-  ptah schema export --to openapi-v3  --root-dir ./models --out openapi.yaml
-  ptah schema export --to graphql     --root-dir ./models --out schema.graphql
+  ptah schema export --to hcl         --root-dir ./models --output schema.hcl
+  ptah schema export --to openapi-v3  --root-dir ./models --output openapi.yaml
+  ptah schema export --to graphql     --root-dir ./models --output schema.graphql
   ptah schema export --to protobuf    --root-dir ./models \
-    --out ./proto/acme/inventory/v1/schema.proto --proto-package acme.inventory.v1
-  ptah schema export --to markdown    --root-dir ./models --out SCHEMA.md
-  ptah schema export --to html        --root-dir ./models --out schema.html
-  ptah schema export --to dbml        --root-dir ./models --out schema.dbml
+    --output ./proto/acme/inventory/v1/schema.proto --proto-package acme.inventory.v1
+  ptah schema export --to markdown    --root-dir ./models --output SCHEMA.md
+  ptah schema export --to html        --root-dir ./models --output schema.html
+  ptah schema export --to dbml        --root-dir ./models --output schema.dbml
 
 The source is Go annotations under --root-dir by default. Every target except
 hcl also reads a SQL, YAML, HCL, or DBML schema file, which --schema-file names as
 "ptah schema render" does:
 
   ptah schema export --to protobuf --schema-file schema.yaml \
-    --out ./proto/acme/inventory/v1/schema.proto --proto-package acme.inventory.v1
+    --output ./proto/acme/inventory/v1/schema.proto --proto-package acme.inventory.v1
 
 --from declares that file's format and is checked against its extension; leave
 it unset to take the format from the extension. The hcl target reads Go
@@ -335,7 +335,7 @@ laid out left to right by dependency, so reading it that way reads the order the
 tables can be created in. It follows the reader's light or dark preference
 rather than choosing one.
 
-For openapi-v3, graphql, markdown, html and dbml, --out is optional; the schema
+For openapi-v3, graphql, markdown, html and dbml, --output is optional; the schema
 is written to stdout when omitted. Use --include-tables / --exclude-tables to
 select which tables are exported, for every target except hcl.
 
@@ -353,11 +353,11 @@ Ptah generates no resolvers, data access, or authorization, so a generated
 operation shape is a type declaration and nothing more.
 
 The protobuf target is stateful: field numbers are persistent wire identifiers,
-so --out is required and the previously generated file is read back as the
+so --output is required and the previously generated file is read back as the
 source of every number it already pins. Commit that file; deleting it starts a
 new, incompatible numbering history.
 
---proto-split=table writes one file per exported table next to --out, which then
+--proto-split=table writes one file per exported table next to --output, which then
 holds the generated enums and the inventory of the set. Every file of the set is
 part of the compatibility state, so all of them must be committed together.`,
 		Args:          cmdutil.NoPositionalArgs,
@@ -434,7 +434,7 @@ part of the compatibility state, so all of them must be committed together.`,
 	flags.StringVar(&protoOnFieldRemoval, protoOnFieldRemovalFlag, string(protobufrender.FieldRemovalError),
 		"Behavior when a field or enum value disappears from a retained type: error or reserve (protobuf only)")
 	flags.StringVar(&protoSplit, protoSplitFlag, string(protobufrender.SplitNone),
-		"How many files to write: none for a single file at --out, or table for one file per exported table next to it (protobuf only)")
+		"How many files to write: none for a single file at --output, or table for one file per exported table next to it (protobuf only)")
 	flags.StringVar(&protoOnTypeMove, protoOnTypeMoveFlag, string(protobufrender.MoveError),
 		"Behavior when an already-exported type would change files: error or relocate (protobuf only)")
 	flags.StringVar(&protoComments, protoCommentsFlag, string(protobufrender.CommentsNone),
@@ -700,8 +700,8 @@ func runHCLExport(cmd *cobra.Command, opts exportOptions, rootDir string) error 
 	return nil
 }
 
-// emitAPISchema writes an OpenAPI or GraphQL export. With no --out the schema is
-// written verbatim to stdout (for piping to a validator); with --out it is
+// emitAPISchema writes an OpenAPI or GraphQL export. With no --output the schema is
+// written verbatim to stdout (for piping to a validator); with --output it is
 // written to the file and a human-readable summary is printed, which counts what
 // the file holds and not what the source declared. Diagnostics always go to
 // stderr so they never corrupt a piped schema.
@@ -746,7 +746,7 @@ func validateExportOptions(opts exportOptions) error {
 		return err
 	}
 	if opts.to == exportFormatHCL && strings.TrimSpace(opts.outPath) == "" {
-		return fmt.Errorf("--out is required for --%s %s", exportToFlag, exportFormatHCL)
+		return fmt.Errorf("--output is required for --%s %s", exportToFlag, exportFormatHCL)
 	}
 	if opts.to == exportFormatProtobuf {
 		if err := validateProtobufExportOptions(opts); err != nil {
@@ -785,7 +785,7 @@ func resolveOutputPath(path string) (string, error) {
 // can grow a second answer to "what does the diagram look like". See
 // internal/cli/internal/webartifact.
 //
-// With --out the file the operator named is the one that opens; without it the
+// With --output the file the operator named is the one that opens; without it the
 // document went to standard output, which is nothing a browser can be pointed
 // at, so a copy is written where the compatibility surface writes one. Opening
 // never fails the export: the document is already delivered by the time this
@@ -803,7 +803,7 @@ func openExportedDocument(cmd *cobra.Command, opts exportOptions, data []byte) e
 		}
 		path = written
 		// The export wrote the document to standard output, so this copy is a
-		// file nothing has mentioned yet. With --out the export has already
+		// file nothing has mentioned yet. With --output the export has already
 		// printed where the document is, and naming it again in a second
 		// vocabulary reads as a second file.
 		webartifact.ReportArtifact(cmd.ErrOrStderr(), path)

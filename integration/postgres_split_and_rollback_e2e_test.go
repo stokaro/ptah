@@ -36,7 +36,7 @@ func TestPostgresSplitSQLReadsBackE2E(t *testing.T) {
 		t.Run(test.mode, func(t *testing.T) {
 			c := qt.New(t)
 			out := filepath.Join(c.TempDir(), "out")
-			inspection := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql", "--out-dir", out, "--split", test.mode)
+			inspection := runPtahIn(c, "schema", "inspect", "--db-url", url, "--format", "sql", "--output", out, "--split", test.mode)
 			c.Assert(inspection.ExitCode, qt.Equals, 0, historyComment(inspection))
 
 			plan := runPtahIn(c, "schema", "apply", "--db-url", url, "--schema-file", filepath.Join(out, test.entry), "--dry-run")

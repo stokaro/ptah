@@ -700,7 +700,7 @@ Read the columns as follows.
 | `--db-url` | `string` | — | `PTAH_DB_URL` | — |
 | `--exclude` | `stringArray` | `[]` | `PTAH_EXCLUDE` | — |
 | `--lowercase-fields` | `bool` | `false` | `PTAH_LOWERCASE_FIELDS` | — |
-| `--out` | `string` | — | `PTAH_OUT` | — |
+| `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--package` | `string` | `models` | `PTAH_PACKAGE` | — |
 | `--per-table` | `bool` | `false` | `PTAH_PER_TABLE` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -1183,7 +1183,7 @@ Read the columns as follows.
 | `--format` | `string` | — | `PTAH_ARCHIVE_FORMAT` | — |
 | `--json` | `bool` | `false` | `PTAH_JSON` | — |
 | `--known-hosts-file` | `string` | — | `PTAH_KNOWN_HOSTS_FILE` | — |
-| `--out` | `string` | — | `PTAH_OUT` | — |
+| `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--path` | `string` | — | `PTAH_PATH` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--skip-validation` | `bool` | `false` | `PTAH_SKIP_VALIDATION` | — |
@@ -1467,7 +1467,7 @@ Read the columns as follows.
 | `--report` | `string` | `text` | `PTAH_REPORT` | — |
 | `--root-dir` | `string` | `./models` | `PTAH_ROOT_DIR` | — |
 | `--run` | `string` | — | `PTAH_RUN` | — |
-| `--seed-dir` | `string` | — | `PTAH_SEED_DIR` | — |
+| `--seeds-dir` | `string` | — | `PTAH_SEEDS_DIR` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
 </div>
@@ -1760,7 +1760,7 @@ Read the columns as follows.
 | Flag | Type | Default | Environment variable | Notes |
 | --- | --- | --- | --- | --- |
 | `--format` | `string` | `json-schema` | `PTAH_ANNOTATION_FORMAT` | — |
-| `--out` | `string` | — | `PTAH_OUT` | — |
+| `--output` | `string` | — | `PTAH_OUTPUT` | — |
 
 </div>
 
@@ -1936,7 +1936,7 @@ Read the columns as follows.
 | `--graphql-operations` | `stringSlice` | `[]` | `PTAH_GRAPHQL_OPERATIONS` | — |
 | `--include-tables` | `stringSlice` | `[]` | `PTAH_INCLUDE_TABLES` | — |
 | `--open` | `bool` | `false` | `PTAH_OPEN` | — |
-| `--out` | `string` | — | `PTAH_OUT` | — |
+| `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--proto-comments` | `string` | `none` | `PTAH_PROTO_COMMENTS` | — |
 | `--proto-on-field-removal` | `string` | `error` | `PTAH_PROTO_ON_FIELD_REMOVAL` | — |
@@ -1981,7 +1981,7 @@ Read the columns as follows.
 | `--format` | `string` | `hcl` | `PTAH_FORMAT` | — |
 | `--include` | `stringArray` | `[]` | `PTAH_INCLUDE` | — |
 | `--migrations-dir` | `string` | — | `PTAH_MIGRATIONS_DIR` | — |
-| `--out-dir` | `string` | — | `PTAH_OUT_DIR` | — |
+| `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
 | `--provider-engine` | `string` | — | — | — |
@@ -2102,7 +2102,7 @@ Read the columns as follows.
 | `--format` | `string` | — | `PTAH_ARCHIVE_FORMAT` | — |
 | `--json` | `bool` | `false` | `PTAH_JSON` | — |
 | `--known-hosts-file` | `string` | — | `PTAH_KNOWN_HOSTS_FILE` | — |
-| `--out` | `string` | — | `PTAH_OUT` | — |
+| `--output` | `string` | — | `PTAH_OUTPUT` | — |
 | `--path` | `string` | — | `PTAH_PATH` | — |
 | `--plain-http` | `bool` | `false` | `PTAH_PLAIN_HTTP` | — |
 | `--provider-config` | `string` | — | — | — |
@@ -2241,7 +2241,7 @@ Read the columns as follows.
 | `--run` | `string` | — | `PTAH_RUN` | — |
 | `--schema` | `stringArray` | `[]` | `PTAH_SCHEMA` | — |
 | `--schema-file` | `stringArray` | `[]` | `PTAH_SCHEMA_FILE` | — |
-| `--seed-dir` | `string` | — | `PTAH_SEED_DIR` | — |
+| `--seeds-dir` | `string` | — | `PTAH_SEEDS_DIR` | — |
 | `--source-db-url` | `string` | — | `PTAH_SOURCE_DB_URL` | — |
 | `--var` | `stringArray` | `[]` | `PTAH_VAR` | — |
 
@@ -2678,7 +2678,7 @@ Read the columns as follows.
 | `--report` | `string` | — | `PTAH_REPORT` | — |
 | `--revisions-schema` | `string` | — | `PTAH_REVISIONS_SCHEMA` | — |
 | `--run` | `string` | — | `PTAH_RUN` | — |
-| `--seed-dir` | `string` | — | `PTAH_SEED_DIR` | — |
+| `--seeds-dir` | `string` | — | `PTAH_SEEDS_DIR` | — |
 
 </div>
 
@@ -2948,7 +2948,7 @@ Read the columns as follows.
 | `--report` | `string` | — | `PTAH_REPORT` | — |
 | `--run` | `string` | — | `PTAH_RUN` | — |
 | `--schema`, `-s` | `string` | — | `PTAH_SCHEMA` | — |
-| `--seed-dir` | `string` | — | `PTAH_SEED_DIR` | — |
+| `--seeds-dir` | `string` | — | `PTAH_SEEDS_DIR` | — |
 | `--url`, `-u` | `string` | — | `PTAH_URL` | — |
 
 </div>

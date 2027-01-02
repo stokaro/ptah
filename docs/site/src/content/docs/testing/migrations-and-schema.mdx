@@ -82,7 +82,7 @@ named, ordered list of steps, and each step performs exactly one action:
 - `exec` — run raw SQL against the database.
 - `seed` — apply environment-scoped SQL seed files from a directory (the seeder's
   `NNN_description.env.sql` convention: files matching `env` plus `.all.sql`).
-  Set `dir` on the step, or provide a shared default with `--seed-dir`.
+  Set `dir` on the step, or provide a shared default with `--seeds-dir`.
 - `dataset` — load rows from local CSV files or generators, sampled with a
   seed and masked before they are written, in one transaction. Set
   `manifest` to the manifest's path. PostgreSQL only; see
@@ -144,7 +144,7 @@ For other schema sources, use a test directory with cases for that schema.
 ptah schema test --dir ./tests/schema --schema-file ./schema.hcl --var tenant=test
 
 # Go annotations.
-ptah schema test --dir ./tests/schema --root-dir ./models --seed-dir ./seeds
+ptah schema test --dir ./tests/schema --root-dir ./models --seeds-dir ./seeds
 
 # A live database, introspected. --db-url stays the throwaway target.
 ptah schema test --dir ./tests/schema --source-db-url sqlite://source.db \
@@ -179,7 +179,7 @@ refused before connecting.
 Both commands load every `*.yaml`/`*.yml` file under `--dir`, run the cases, print
 a report, and exit non-zero if any case fails — so they slot straight into a CI
 gate. `--run` accepts a Go regular expression and selects matching case names.
-`--seed-dir` is the default directory for seed steps that omit their own `dir`.
+`--seeds-dir` is the default directory for seed steps that omit their own `dir`.
 `--report` selects the output format: `text` (default), `json` (for CI tooling),
 or `html`. A `migrate_to` step is rejected in a schema test (there are no
 migrations), and reported as a failed step rather than silently skipped.

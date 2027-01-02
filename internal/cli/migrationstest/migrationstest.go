@@ -34,7 +34,7 @@ const (
 	dirFlag           = "dir"
 	migrationsDirFlag = "migrations-dir"
 	rootDirFlag       = "root-dir"
-	seedDirFlag       = "seed-dir"
+	seedsDirFlag      = "seeds-dir"
 	dbURLFlag         = "db-url"
 	dirFormatFlag     = "dir-format"
 	reportFlag        = "report"
@@ -98,7 +98,7 @@ steps; each step performs exactly one action:
 
 A case also takes cleanup steps, skip and parallel.
 
-Seed steps may specify their own dir. When omitted, --seed-dir supplies the
+Seed steps may specify their own dir. When omitted, --seeds-dir supplies the
 default directory for the run.
 
 When --db-url is omitted, an ephemeral SQLite database is provisioned in a
@@ -135,7 +135,7 @@ The command exits non-zero if any case fails.`,
 	opts.dir.Register(flags, dirFlag, paths)
 	flags.StringVar(&opts.migrationsDir, migrationsDirFlag, "./migrations", "Directory containing migration files")
 	flags.StringVar(&opts.rootDir, rootDirFlag, "./models", "Root directory to scan for apply_schema Go annotations")
-	flags.StringVar(&opts.seedDir, seedDirFlag, "", "Default directory for seed steps that omit dir")
+	flags.StringVar(&opts.seedDir, seedsDirFlag, "", "Default directory for seed steps that omit dir")
 	flags.StringVar(&opts.dbURL, dbURLFlag, "", "Throwaway database URL (optional). An ephemeral SQLite database is used when empty.")
 	// Explicit-only. PTAH_DB_URL is the variable `migrations up`, `schema apply`
 	// and `db drop-all` take their PRODUCTION target from, and this flag names a

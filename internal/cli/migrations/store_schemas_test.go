@@ -136,7 +136,7 @@ func TestMigrationsPull_LeavesTheStoredSchemasOut(t *testing.T) {
 	c := qt.New(t)
 	run := newStoredRun(c, "--store-schemas", "--shadow-db", shadowFile(c))
 	out := filepath.Join(run.dir, "pulled")
-	code, _, stderr := runMigrations(c, "pull", run.reference, "--plain-http", "--out", out)
+	code, _, stderr := runMigrations(c, "pull", run.reference, "--plain-http", "--output", out)
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	entries, err := os.ReadDir(out)
 	c.Assert(err, qt.IsNil)

@@ -175,7 +175,7 @@ func TestProviderHCLExport_HappyPath(t *testing.T) {
 	out := filepath.Join(c.TempDir(), "schema.hcl")
 
 	_, stderr, code := executeProviderCLI(c.Context(), []string{"schema", "export", "--provider-config", f.manifestPath, "--provider-engine", "fixture",
-		"--to", "hcl", "--root-dir", models, "--out", out})
+		"--to", "hcl", "--root-dir", models, "--output", out})
 
 	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
 	written, err := os.ReadFile(out)

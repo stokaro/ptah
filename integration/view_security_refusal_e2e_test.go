@@ -356,7 +356,7 @@ func TestViewSecurityOptionsSurviveARoundTripE2E(t *testing.T) {
 			held := target.held(c)
 			dir := c.TempDir()
 
-			written := runPtahIn(c, "introspect", "--db-url", target.url, "--out", dir)
+			written := runPtahIn(c, "introspect", "--db-url", target.url, "--output", dir)
 			c.Assert(written.ExitCode, qt.Equals, 0, qt.Commentf("stderr:\n%s", written.Stderr))
 			planned := runPtahIn(c, "schema", "apply", "--db-url", target.url, "--root-dir", dir, "--dry-run")
 

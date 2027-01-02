@@ -109,7 +109,7 @@ type EnumVisibility struct{}
 `
 
 // splitModelClashingWithAnchor has a table whose message name derives the same
-// file name the --out file already uses.
+// file name the --output file already uses.
 const splitModelClashingWithAnchor = `package models
 
 //ptah:schema:table name="schemas"
@@ -126,7 +126,7 @@ type Order struct {
 `
 
 // splitFixture writes source into a fresh directory and returns that directory
-// plus a --out path whose directory matches protoTestPackage, so no buf lint
+// plus a --output path whose directory matches protoTestPackage, so no buf lint
 // advisory fires and the assertions stay about the split itself.
 func splitFixture(c *qt.C, source string) (dir, outPath string) {
 	c.Helper()
@@ -146,7 +146,7 @@ func exportSplit(dir, outPath string, extra ...string) (stdout, stderr string, e
 	args := append([]string{
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 		"--proto-split", "table",
 	}, extra...)
@@ -254,7 +254,7 @@ func TestSchemaExportProtobufSplitDigestProtectsEveryFile(t *testing.T) {
 	_, stderr, err := exportSplit(dir, outPath)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 
-	// A hand edit to a file that is not the one --out names must still be
+	// A hand edit to a file that is not the one --output names must still be
 	// refused, and must name that file: the digest header is per file, so the
 	// whole set is protected rather than only the anchor.
 	siblingPath := filepath.Join(outDir, "product.proto")
@@ -303,7 +303,7 @@ func TestSchemaExportProtobufSplitDigestCoversTheManifest(t *testing.T) {
 	c.Assert(err.Error(), qt.Contains, "output file was modified since it was generated")
 	// Unprefixed, unlike the sibling refusal in
 	// TestSchemaExportProtobufSplitDigestProtectsEveryFile: the anchor is the
-	// file --out already named, so there is nothing to disambiguate.
+	// file --output already named, so there is nothing to disambiguate.
 	c.Assert(refusal, qt.Contains, "error: output file was modified since it was generated")
 	c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 	c.Assert(readProtoSet(c, outDir), qt.DeepEquals, before)
@@ -317,7 +317,7 @@ func TestSchemaExportProtobufSplitRefusesMovingATypeBetweenFiles(t *testing.T) {
 	_, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -351,7 +351,7 @@ func TestSchemaExportProtobufSplitRelocateCarriesPinnedNumbering(t *testing.T) {
 	_, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -364,7 +364,7 @@ func TestSchemaExportProtobufSplitRelocateCarriesPinnedNumbering(t *testing.T) {
 	_, stderr, err = runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 		"--proto-on-field-removal", "reserve",
 	)
@@ -454,7 +454,7 @@ func TestSchemaExportProtobufSplitRefusesAFileNameThatIsAlreadyTheAnchor(t *test
 
 			c.Assert(err, qt.IsNotNil, qt.Commentf("stdout:\n%s", stdout))
 			c.Assert(err.Error(), qt.Contains,
-				`message(s) "Schema" would be written to "schema.proto", which is the file --out already names`)
+				`message(s) "Schema" would be written to "schema.proto", which is the file --output already names`)
 			c.Assert(exitcode.Code(err, 0), qt.Equals, 2)
 			c.Assert(stderr, qt.Contains, "error: message(s) \"Schema\" would be written to")
 			_, statErr := os.Stat(outPath)
@@ -490,7 +490,7 @@ func TestSchemaExportProtobufSplitRejectsInvalidPolicyValues(t *testing.T) {
 			args := append([]string{
 				"--to", "protobuf",
 				"--root-dir", dir,
-				"--out", outPath,
+				"--output", outPath,
 				"--proto-package", protoTestPackage,
 			}, tt.args...)
 

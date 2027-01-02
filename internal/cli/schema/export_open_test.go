@@ -45,7 +45,7 @@ func TestSchemaExportOpenWritesADocumentToShow(t *testing.T) {
 	c.Assert(stderr, qt.Contains, "not opened: CI is set")
 }
 
-// With --out the file the operator named is the one that opens. Writing a
+// With --output the file the operator named is the one that opens. Writing a
 // second copy somewhere else would leave two documents and no way to tell which
 // the browser showed.
 //
@@ -58,7 +58,7 @@ func TestSchemaExportOpenShowsTheFileTheOperatorNamed(t *testing.T) {
 	dir := writeOpenModel(c)
 	out := filepath.Join(c.TempDir(), "schema.html")
 
-	stdout, stderr, err := runSchemaExport("--to", "html", "--root-dir", dir, "--out", out, "--open")
+	stdout, stderr, err := runSchemaExport("--to", "html", "--root-dir", dir, "--output", out, "--open")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	c.Assert(stdout, qt.Contains, filepath.Base(out))

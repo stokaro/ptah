@@ -55,9 +55,9 @@ var clickHouseSchemaExports = []struct {
 	export  []string
 	desired []string
 }{
-	{"sql", []string{"schema", "inspect", "--format", "sql", "--out-dir", "{dir}"}, []string{"--schema-file", "{dir}/main.sql"}},
+	{"sql", []string{"schema", "inspect", "--format", "sql", "--output", "{dir}"}, []string{"--schema-file", "{dir}/main.sql"}},
 	{"hcl", []string{"schema", "inspect", "--format", "hcl"}, []string{"--schema-file", "{dir}/stdout.hcl"}},
-	{"go", []string{"introspect", "--package", "entities", "--out", "{dir}"}, []string{"--root-dir", "{dir}"}},
+	{"go", []string{"introspect", "--package", "entities", "--output", "{dir}"}, []string{"--root-dir", "{dir}"}},
 }
 
 // TestAnExportKeepsClickHouseOwnTypesE2E exports a table whose columns have

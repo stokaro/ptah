@@ -151,7 +151,7 @@ func TestSQLServerDescribesBesideASystemVersionedTableE2E(t *testing.T) {
 		args []string
 		want string
 	}{
-		{args: []string{"introspect", "--db-url", database, "--out", "models"}, want: "Go annotations cannot represent PERIOD FOR SYSTEM_TIME on table"},
+		{args: []string{"introspect", "--db-url", database, "--output", "models"}, want: "Go annotations cannot represent PERIOD FOR SYSTEM_TIME on table"},
 		{args: []string{"migrations", "checkpoint", "--shadow-db", sqlServerTableOf(c), "--migrations-dir", migrations, "--dry-run"}, want: "cannot drop system-versioned table"},
 	} {
 		t.Run(row.args[0], func(t *testing.T) {

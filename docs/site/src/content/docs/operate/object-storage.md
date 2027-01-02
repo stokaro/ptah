@@ -93,7 +93,7 @@ ptah migrations push "s3://acme-migrations/team/app:prod?region=eu-west-1" \
   --migrations-dir ./migrations --version v20261210000000
 
 ptah migrations pull "s3://acme-migrations/team/app:prod?region=eu-west-1" \
-  --out ./pulled
+  --output ./pulled
 ```
 
 `ptah schema push` and `ptah schema pull` take the same references for a

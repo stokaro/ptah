@@ -124,7 +124,7 @@ func TestHTTPSPullCommandsE2E_HappyPath(t *testing.T) {
 	var schema httpsPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "schema", "pull", server.URL+"/app/1.4.0/schema",
 		"--format", "file", "--path", "schema.hcl", "--expect-download-digest", downloadDigest([]byte(schemaV1)),
-		"--ca-file", server.caFile, "--out", schemaOut, "--json"), &schema), qt.IsNil)
+		"--ca-file", server.caFile, "--output", schemaOut, "--json"), &schema), qt.IsNil)
 
 	c.Assert(schema.Source, qt.Equals, "https")
 	c.Assert(schema.Format, qt.Equals, "file")
@@ -141,7 +141,7 @@ func TestHTTPSPullCommandsE2E_HappyPath(t *testing.T) {
 	var zipped httpsPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "schema", "pull", server.URL+"/app/1.4.0/app.zip",
 		"--format", "zip", "--path", "app-1.4.0/db/schema.hcl", "--expect-download-digest", downloadDigest(schemaZip),
-		"--ca-file", server.caFile, "--out", zippedOut, "--json"), &zipped), qt.IsNil)
+		"--ca-file", server.caFile, "--output", zippedOut, "--json"), &zipped), qt.IsNil)
 
 	c.Assert(zipped.DownloadDigest, qt.Equals, downloadDigest(schemaZip))
 	c.Assert(zipped.ContentDigest, qt.Equals, schema.ContentDigest)
@@ -153,7 +153,7 @@ func TestHTTPSPullCommandsE2E_HappyPath(t *testing.T) {
 	var migrations httpsPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "migrations", "pull", server.URL+"/app/1.4.0/app.tar.gz",
 		"--format", "tar.gz", "--path", "app-1.4.0/db/migrations", "--expect-download-digest", downloadDigest(migrationsTarGzip),
-		"--ca-file", server.caFile, "--out", migrationsOut, "--json"), &migrations), qt.IsNil)
+		"--ca-file", server.caFile, "--output", migrationsOut, "--json"), &migrations), qt.IsNil)
 
 	c.Assert(migrations.Format, qt.Equals, "tar.gz")
 	c.Assert(migrations.Path, qt.Equals, "app-1.4.0/db/migrations")
@@ -173,7 +173,7 @@ func TestHTTPSPullCommandsE2E_HappyPath(t *testing.T) {
 	var again httpsPullReport
 	c.Assert(json.Unmarshal(runPtahStdout(c, "migrations", "pull", server.URL+"/app/1.4.0/app.tar.gz",
 		"--format", "tar.gz", "--path", "app-1.4.0/db/migrations", "--expect-download-digest", downloadDigest(migrationsTarGzip),
-		"--expect-digest", digest, "--ca-file", server.caFile, "--out", filepath.Join(dir, "again"), "--json"), &again), qt.IsNil)
+		"--expect-digest", digest, "--ca-file", server.caFile, "--output", filepath.Join(dir, "again"), "--json"), &again), qt.IsNil)
 	c.Assert(again.ContentDigest, qt.Equals, digest)
 }
 
@@ -186,7 +186,7 @@ func TestHTTPSPullCommandsE2E_FailurePath(t *testing.T) {
 
 		printed, err := runPtahNativeWithError("schema", "pull", server.URL+"/schema",
 			"--format", "file", "--path", "schema.hcl", "--expect-download-digest", downloadDigest([]byte(schemaV1)),
-			"--ca-file", server.caFile, "--out", out)
+			"--ca-file", server.caFile, "--output", out)
 
 		c.Assert(err, qt.ErrorIs, httpsource.ErrDownloadDigest)
 		c.Assert(printed, qt.Contains, "download digest differs")
@@ -201,7 +201,7 @@ func TestHTTPSPullCommandsE2E_FailurePath(t *testing.T) {
 
 		printed, err := runPtahNativeWithError("schema", "pull", server.URL+"/schema",
 			"--format", "file", "--path", "schema.hcl", "--expect-download-digest", downloadDigest([]byte(schemaV2)),
-			"--expect-digest", schemaDigest(c, schemaV1), "--ca-file", server.caFile, "--out", out)
+			"--expect-digest", schemaDigest(c, schemaV1), "--ca-file", server.caFile, "--output", out)
 
 		c.Assert(err, qt.ErrorIs, httpsource.ErrDigest)
 		c.Assert(printed, qt.Contains, "content digest differs")
@@ -214,7 +214,7 @@ func TestHTTPSPullCommandsE2E_FailurePath(t *testing.T) {
 
 		printed, err := runPtahNativeWithError("schema", "pull", server.URL+"/schema",
 			"--format", "file", "--path", "schema.hcl", "--expect-download-digest", downloadDigest([]byte(schemaV1)),
-			"--ca-file", server.caFile, "--out", filepath.Join(c.TempDir(), "schema.hcl"))
+			"--ca-file", server.caFile, "--output", filepath.Join(c.TempDir(), "schema.hcl"))
 
 		c.Assert(err, qt.ErrorIs, httpsource.ErrStatus)
 		c.Assert(printed, qt.Contains, "401")
@@ -223,7 +223,7 @@ func TestHTTPSPullCommandsE2E_FailurePath(t *testing.T) {
 	t.Run("a Git flag on an https reference", func(t *testing.T) {
 		c := qt.New(t)
 		printed, err := runPtahNativeWithError("migrations", "pull", "https://artifacts.example.com/app.tar.gz",
-			"--branch", "main", "--out", filepath.Join(c.TempDir(), "migrations"))
+			"--branch", "main", "--output", filepath.Join(c.TempDir(), "migrations"))
 		c.Assert(err, qt.ErrorMatches, `--branch is for a git\+https:// or git\+ssh:// reference`)
 		c.Assert(printed, qt.Contains, "--branch is for a git+https:// or git+ssh:// reference")
 	})

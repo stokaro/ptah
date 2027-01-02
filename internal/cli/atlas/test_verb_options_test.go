@@ -94,7 +94,7 @@ func schemaTestArgs(workspace testVerbWorkspace) []string {
 
 const migrateSeedPreamble = "      - name: migrate\n        migrate_to: latest\n"
 
-// TestCompatCommand_TestVerbsForwardSeedDirectory pins --seed-dir on both
+// TestCompatCommand_TestVerbsForwardSeedDirectory pins --seeds-dir on both
 // Atlas-shaped test verbs.
 //
 // The fixture discriminates because the same case set is run twice against the
@@ -122,7 +122,7 @@ func TestCompatCommand_TestVerbsForwardSeedDirectory(t *testing.T) {
 				`invalid test cases: .*seed requires a dir or a run-level seed directory`,
 				qt.Commentf("%s", withoutOut))
 
-			withOut, withErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--seed-dir", workspace.seedsDir))
+			withOut, withErr := atlastest.RunCompatArgs(append(slices.Clone(base), "--seeds-dir", workspace.seedsDir))
 			c.Assert(withErr, qt.IsNil, qt.Commentf("%s", withOut))
 			c.Assert(withOut, qt.Contains, `PASS  case "seeded"`)
 			c.Assert(withOut, qt.Contains, "seeded 1 file(s)")
@@ -166,7 +166,7 @@ func TestCompatCommand_TestVerbsResolveSeedDirectoryURLForms(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			argv := append(slices.Clone(tt.argv(workspace)), "--seed-dir", tt.seedDir(workspace))
+			argv := append(slices.Clone(tt.argv(workspace)), "--seeds-dir", tt.seedDir(workspace))
 
 			out, err := atlastest.RunCompatArgs(argv)
 
@@ -194,12 +194,12 @@ func TestCompatCommand_TestVerbsRefuseADatabaseSeedDirectory(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			argv := append(slices.Clone(tt.argv(workspace)), "--seed-dir", "sqlite://"+workspace.seedsDir)
+			argv := append(slices.Clone(tt.argv(workspace)), "--seeds-dir", "sqlite://"+workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(argv)
 
 			c.Assert(err, qt.ErrorMatches,
-				`atlas (migrate|schema) test --seed-dir: a seed directory is a local path or a file:// URL`,
+				`atlas (migrate|schema) test --seeds-dir: a seed directory is a local path or a file:// URL`,
 				qt.Commentf("%s", out))
 		})
 	}
@@ -235,7 +235,7 @@ func TestCompatCommand_TestVerbsForwardReportFormat(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := qt.New(t)
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			base := append(slices.Clone(tt.argv(workspace)), "--seed-dir", workspace.seedsDir)
+			base := append(slices.Clone(tt.argv(workspace)), "--seeds-dir", workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(append(slices.Clone(base), "--report", "json"))
 			c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
@@ -370,7 +370,7 @@ func TestCompatCommand_TestVerbsAnswerADevURLFlag(t *testing.T) {
 			// the refusal removed.
 			argv := append(tt.argv(workspace),
 				"--dev-url", tt.devURL,
-				"--seed-dir", workspace.seedsDir)
+				"--seeds-dir", workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(argv)
 
@@ -397,7 +397,7 @@ func TestCompatCommand_TestVerbsReachTheProvisionerFromTheEnvironment(t *testing
 			c := qt.New(t)
 			t.Setenv("PTAH_DEV_URL", "docker://notanengine/16/dev")
 			workspace := writeTestVerbWorkspace(c, tt.preface)
-			argv := append(tt.argv(workspace), "--seed-dir", workspace.seedsDir)
+			argv := append(tt.argv(workspace), "--seeds-dir", workspace.seedsDir)
 
 			out, err := atlastest.RunCompatArgs(argv)
 
@@ -429,7 +429,7 @@ func TestCompatCommand_TestVerbsReachTheProvisionerFromTheProjectFile(t *testing
 			out, err := atlastest.RunCompatArgs([]string{
 				tt.verb, "test", workspace.casesDir,
 				"--env", "local",
-				"--seed-dir", workspace.seedsDir,
+				"--seeds-dir", workspace.seedsDir,
 			})
 
 			c.Assert(err, qt.ErrorMatches, dockerProvisionerVerdict, qt.Commentf("%s", out))
@@ -447,7 +447,7 @@ func TestCompatCommand_TestVerbsAcceptAConnectableDevURL(t *testing.T) {
 
 	out, err := atlastest.RunCompatArgs(append(schemaTestArgs(workspace),
 		"--dev-url", atlastest.FreshDevURL(c),
-		"--seed-dir", workspace.seedsDir))
+		"--seeds-dir", workspace.seedsDir))
 
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed")

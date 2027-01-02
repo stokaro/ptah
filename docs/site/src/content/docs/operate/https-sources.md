@@ -33,19 +33,19 @@ so what a pull reports here is what the operator binds a plan to.
 
 ## Pull a schema file
 
-The downloaded schema appears at `--out` only after Ptah finishes writing
+The downloaded schema appears at `--output` only after Ptah finishes writing
 it. You can retry a failed write without deleting a partial schema. Ptah
 never replaces an existing destination.
 
 ```sh
 ptah schema pull https://artifacts.example.com/inventory/1.4.0/schema \
   --format file --path schema.hcl \
-  --expect-download-digest sha256:5f3c... --out schema.hcl
+  --expect-download-digest sha256:5f3c... --output schema.hcl
 ```
 
 With `--format file` the download is the schema file, and `--path` is the one
 name it is given: the name in the manifest, whose extension tells the schema's
-format. The bytes are written as served, so give `--out` the same extension.
+format. The bytes are written as served, so give `--output` the same extension.
 
 ```text
 Pulled https://artifacts.example.com/inventory/1.4.0/schema to /work/schema.hcl
@@ -61,11 +61,11 @@ with `--path` the member to read, such as `db/schema.hcl`.
 ```sh
 ptah migrations pull https://artifacts.example.com/orders/orders-1.4.0.tar.gz \
   --format tar.gz --path orders-1.4.0/db/migrations \
-  --expect-download-digest sha256:9b71... --out migrations
+  --expect-download-digest sha256:9b71... --output migrations
 ```
 
 A migration directory comes in an archive, `tar.gz` or `zip`. Every file under
-`--path` is written under `--out`, at its path relative to the selected
+`--path` is written under `--output`, at its path relative to the selected
 directory; `--path .` selects the archive's root. A leading `./` on an entry's
 name is ignored, as `tar -C dir -czf orders.tar.gz .` writes it.
 A `tar.gz` from `git archive` can include global PAX metadata. It counts

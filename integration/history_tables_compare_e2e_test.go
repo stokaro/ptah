@@ -299,7 +299,7 @@ func TestSchemaPushLeavesTheHistoryOfItsDatabaseOutE2E(t *testing.T) {
 
 	historyRun(c, clirun.Compat, dir, "schema", "push", name, "--tag", "latest", "--url", source, "--dev-url", sqliteScratchURL(c))
 
-	historyRun(c, clirun.Ptah, dir, "schema", "pull", "oci://"+registry+"/ptah/"+name+":latest", "--out", "pulled.hcl", "--plain-http")
+	historyRun(c, clirun.Ptah, dir, "schema", "pull", "oci://"+registry+"/ptah/"+name+":latest", "--output", "pulled.hcl", "--plain-http")
 	pulled, err := os.ReadFile(filepath.Join(dir, "pulled.hcl"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(string(pulled), qt.Contains, `table "q"`)

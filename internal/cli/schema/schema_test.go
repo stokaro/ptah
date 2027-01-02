@@ -36,7 +36,7 @@ func TestSchemaExportCommandWritesHCL(t *testing.T) {
 		"--from", "go",
 		"--to", "hcl",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 	})
 
 	err := cmd.Execute()
@@ -60,7 +60,7 @@ func TestSchemaExportCommand_FailurePath_NamesTheSupportedTargets(t *testing.T) 
 	writeModel(c, dir)
 	outPath := filepath.Join(dir, "schema.hcl")
 
-	_, err := runSchema("", "export", "--from", "go", "--to", "atlas-hcl", "--root-dir", dir, "--out", outPath)
+	_, err := runSchema("", "export", "--from", "go", "--to", "atlas-hcl", "--root-dir", dir, "--output", outPath)
 
 	c.Assert(err, qt.ErrorMatches, `invalid --to value "atlas-hcl": expected hcl, openapi-v3, graphql, protobuf, markdown, html, or dbml`)
 	_, err = os.Stat(outPath)
@@ -99,7 +99,7 @@ func TestSchemaExportCommandWritesAPISchemas(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
-		// No --out: the schema is written to stdout.
+		// No --output: the schema is written to stdout.
 		cmd.SetArgs([]string{"export", "--to", tc.format, "--root-dir", dir})
 
 		err := cmd.Execute()
@@ -122,7 +122,7 @@ func TestSchemaExportCommandTrimsFormatSelector(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
-	cmd.SetArgs([]string{"export", "--to", "hcl ", "--root-dir", dir, "--out", outPath})
+	cmd.SetArgs([]string{"export", "--to", "hcl ", "--root-dir", dir, "--output", outPath})
 
 	err := cmd.Execute()
 
@@ -156,7 +156,7 @@ func TestSchemaExportCommandPreservesSchemaObjects(t *testing.T) {
 		"--from", "go",
 		"--to", "hcl",
 		"--root-dir", fixtureDir,
-		"--out", outPath,
+		"--output", outPath,
 	})
 
 	err = cmd.Execute()
@@ -234,7 +234,7 @@ func TestSchemaAnnotationsCommandWritesJSONSchema(t *testing.T) {
 	cmd.SetArgs([]string{
 		"annotations",
 		"--format", "json-schema",
-		"--out", outPath,
+		"--output", outPath,
 	})
 
 	err := cmd.Execute()
@@ -277,7 +277,7 @@ func TestSchemaExportCleanupDryRunAndWrite(t *testing.T) {
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 		"--cleanup-diff",
 	})
@@ -296,7 +296,7 @@ func TestSchemaExportCleanupDryRunAndWrite(t *testing.T) {
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	})
 
@@ -330,7 +330,7 @@ type SecurityMarker struct{}
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	})
 
@@ -375,7 +375,7 @@ type User struct {
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	})
 
@@ -425,7 +425,7 @@ type User struct {
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	})
 
@@ -451,7 +451,7 @@ func TestSchemaExportCommand_FailurePath_RepeatCleanupPreservesExistingOutput(t 
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--cleanup-go-annotations",
 	})
 
@@ -480,7 +480,7 @@ func TestSchemaExportCommand_FailurePath_NoAnnotationsPreservesExistingOutput(t 
 	cmd.SetArgs([]string{
 		"export",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 	})
 
 	err := cmd.Execute()

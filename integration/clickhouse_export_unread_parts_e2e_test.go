@@ -155,7 +155,7 @@ func TestIntrospectRefusesGoFilesWithoutTheSkippingIndexesE2E(t *testing.T) {
 			out := filepath.Join(c.TempDir(), "models")
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
+				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--output", out, "--single-file")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
 			c.Assert(got.Stderr, qt.Contains, "ClickHouse skipping indexes were not captured (the account may not read system.data_skipping_indices")
@@ -191,7 +191,7 @@ func TestIntrospectNamesEveryPartItCouldNotEstablishE2E(t *testing.T) {
 			out := filepath.Join(c.TempDir(), "models")
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
+				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--output", out, "--single-file")
 
 			c.Assert(got.ExitCode, qt.Equals, 2, historyComment(got))
 			c.Assert(got.Stderr, qt.Contains, "its refresh schedule was not captured (the account may not read system.view_refreshes")
@@ -222,7 +222,7 @@ func TestIntrospectWritesTheSkippingIndexOfAnAccountThatReadsItE2E(t *testing.T)
 			out := filepath.Join(c.TempDir(), "models")
 
 			got := clirun.Run(c, clirun.Ptah, clirun.Options{Dir: c.TempDir()},
-				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--out", out, "--single-file")
+				"introspect", "--db-url", connectedAs(c, database, names.Replace("{user}")), "--output", out, "--single-file")
 
 			c.Assert(got.ExitCode, qt.Equals, 0, historyComment(got))
 			generated := filesIn(c, out)

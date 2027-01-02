@@ -32,7 +32,7 @@ const (
 	inspectIncludeFlag       = "include"
 	inspectExcludeFlag       = "exclude"
 	inspectFormatFlag        = "format"
-	inspectOutDirFlag        = "out-dir"
+	inspectOutputFlag        = "output"
 	inspectSplitFlag         = "split"
 )
 
@@ -82,7 +82,7 @@ is reset destructively, the source is materialized on it (schema files
 executed, migration directories replayed), and the result is introspected so
 the output is normalized by a real database of the target dialect.
 
-The default output is HCL; --format selects hcl, sql, json, or dbml. With --out-dir
+The default output is HCL; --format selects hcl, sql, json, or dbml. With --output
 the inspected schema is exported as files instead of one stream: one file per
 object by default, or grouped with --split schema|type.
 
@@ -116,8 +116,8 @@ inspected output never references an object it omitted.`,
 	flags.StringArrayVar(&opts.include, inspectIncludeFlag, nil, "Schema objects to include in inspection (Atlas-style selectors)")
 	flags.StringArrayVar(&opts.exclude, inspectExcludeFlag, nil, "Schema objects to exclude from inspection (Atlas-style selectors)")
 	flags.StringVar(&opts.format, inspectFormatFlag, "hcl", "Output format: hcl, sql, json, or dbml")
-	flags.StringVar(&opts.outDir, inspectOutDirFlag, "", "Directory the inspected schema is exported into as files (hcl and sql formats only)")
-	flags.StringVar(&opts.split, inspectSplitFlag, "", "File grouping for --out-dir: object (default), schema, or type")
+	flags.StringVar(&opts.outDir, inspectOutputFlag, "", "Directory the inspected schema is exported into as files (hcl and sql formats only)")
+	flags.StringVar(&opts.split, inspectSplitFlag, "", "File grouping for --output: object (default), schema, or type")
 	dbcli.RegisterPlainHTTPFlag(flags, &opts.plainHTTP)
 	dbcli.RegisterConnectTimeoutFlag(flags, &opts.connectTimeout)
 	dbcli.RegisterConfigFlag(flags, &opts.configPath)
@@ -473,7 +473,7 @@ func resolveInspectSources(opts schemaInspectOptions, projectCfg projectconfig.C
 }
 
 // resolveInspectFormat maps the native format flags onto the shared inspect
-// renderer. Plain hcl/sql/json stream to stdout; --out-dir composes the
+// renderer. Plain hcl/sql/json stream to stdout; --output composes the
 // split/write export the renderer implements.
 func resolveInspectFormat(opts schemaInspectOptions) (string, error) {
 	format, err := flagvalue.Optional(inspectFormatFlag, opts.format, "hcl", "hcl", "sql", "json", "dbml")
@@ -484,12 +484,12 @@ func resolveInspectFormat(opts schemaInspectOptions) (string, error) {
 	outDir := strings.TrimSpace(opts.outDir)
 	if outDir == "" {
 		if strings.TrimSpace(opts.split) != "" {
-			return "", fmt.Errorf("--%s requires --%s", inspectSplitFlag, inspectOutDirFlag)
+			return "", fmt.Errorf("--%s requires --%s", inspectSplitFlag, inspectOutputFlag)
 		}
 		return format, nil
 	}
 	if format == "json" || format == "dbml" {
-		return "", fmt.Errorf("--%s supports the hcl and sql formats only", inspectOutDirFlag)
+		return "", fmt.Errorf("--%s supports the hcl and sql formats only", inspectOutputFlag)
 	}
 	split, err := flagvalue.Optional(inspectSplitFlag, opts.split, "object", "object", "schema", "type")
 	if err != nil {

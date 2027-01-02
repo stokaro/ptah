@@ -28,7 +28,7 @@ func TestNewSchemaPullCommand_Help(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(output.String(), qt.Contains, "pull <oci-reference | object-storage-reference | git-reference | https-url>")
-	c.Assert(output.String(), qt.Contains, "--out")
+	c.Assert(output.String(), qt.Contains, "--output")
 	c.Assert(output.String(), qt.Contains, "--plain-http")
 	c.Assert(output.String(), qt.Contains, "--skip-parse")
 }
@@ -84,7 +84,7 @@ func TestSkipParse_HappyPath_WritesWhatTheDefaultRefuses(t *testing.T) {
 	reference, digest := publishSchema(c, futureSchema)
 	out := filepath.Join(c.TempDir(), "schema.hcl")
 
-	stdout, err := runPull(c, reference, "--out", out, "--plain-http", "--skip-parse")
+	stdout, err := runPull(c, reference, "--output", out, "--plain-http", "--skip-parse")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Contains, "Digest: "+digest+"\n")
@@ -102,7 +102,7 @@ func TestSkipParse_FailurePath_TheDefaultStillParses(t *testing.T) {
 	reference, _ := publishSchema(c, futureSchema)
 	out := filepath.Join(c.TempDir(), "schema.hcl")
 
-	stdout, err := runPull(c, reference, "--out", out, "--plain-http")
+	stdout, err := runPull(c, reference, "--output", out, "--plain-http")
 
 	c.Assert(err, qt.ErrorMatches, `parse schema artifact: parse HCL schema: schema\.hcl:2,.*`)
 	c.Assert(stdout, qt.Equals, "")
@@ -115,7 +115,7 @@ func TestSkipParse_HappyPath_JSONSaysItDidNotParse(t *testing.T) {
 	reference, digest := publishSchema(c, futureSchema)
 	directory := c.TempDir()
 
-	stdout, err := runPull(c, reference, "--out", filepath.Join(directory, "schema.hcl"), "--plain-http", "--skip-parse", "--json")
+	stdout, err := runPull(c, reference, "--output", filepath.Join(directory, "schema.hcl"), "--plain-http", "--skip-parse", "--json")
 
 	c.Assert(err, qt.IsNil)
 	var report struct {
@@ -140,7 +140,7 @@ func TestDefaultPull_JSONDoesNotMentionParsing(t *testing.T) {
 	c := qt.New(t)
 	reference, _ := publishSchema(c, "schema \"public\" {}\n")
 
-	stdout, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
+	stdout, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(stdout, qt.Not(qt.Contains), "unparsed")
@@ -171,7 +171,7 @@ func TestOCIOnlyFlags_RefusedOnAGitOrHTTPSReference(t *testing.T) {
 			c := qt.New(t)
 
 			stdout, err := runPull(c, tt.reference, "--path", "schema.hcl",
-				"--out", filepath.Join(c.TempDir(), "schema.hcl"), tt.flag)
+				"--output", filepath.Join(c.TempDir(), "schema.hcl"), tt.flag)
 
 			c.Assert(err, qt.ErrorMatches, tt.wantErr)
 			c.Assert(stdout, qt.Equals, "")
@@ -218,13 +218,13 @@ func TestPull_SaysThatItLeftTheReleaseChecksOut(t *testing.T) {
 			pinned := "oci://" + registry.Host() + "/acme/schema@" + digest
 
 			text, err := runPull(c, append([]string{registry.Reference("v1"), "--plain-http",
-				"--out", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
+				"--output", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
 			c.Assert(err, qt.IsNil)
 			c.Assert(text, qt.Contains, "Not written: checks.sql, the release checks the artifact carries. "+
 				"Run them with ptah db verify --checks "+pinned+"\n")
 
 			out, err := runPull(c, append([]string{registry.Reference("v1"), "--plain-http", "--json",
-				"--out", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
+				"--output", filepath.Join(c.TempDir(), "schema.hcl")}, test.args...)...)
 			c.Assert(err, qt.IsNil)
 			var report struct {
 				Unwritten []string `json:"unwritten"`
@@ -242,7 +242,7 @@ func TestPull_LayoutChecksNeedARegistry(t *testing.T) {
 	reference := ociartifact.LayoutScheme + filepath.Join(c.TempDir(), "layout") + ":v1"
 	publishWithChecks(c, reference)
 
-	text, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"))
+	text, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"))
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Contains, "Not written: checks.sql, the release checks the artifact carries. "+
@@ -254,11 +254,11 @@ func TestPull_SaysNothingWithoutReleaseChecks(t *testing.T) {
 	c := qt.New(t)
 	reference, _ := publishSchema(c, "schema \"public\" {}\n")
 
-	text, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http")
+	text, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http")
 	c.Assert(err, qt.IsNil)
 	c.Assert(text, qt.Not(qt.Contains), "Not written")
 
-	out, err := runPull(c, reference, "--out", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
+	out, err := runPull(c, reference, "--output", filepath.Join(c.TempDir(), "schema.hcl"), "--plain-http", "--json")
 	c.Assert(err, qt.IsNil)
 	c.Assert(out, qt.Not(qt.Contains), "unwritten")
 }

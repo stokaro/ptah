@@ -69,7 +69,7 @@ func TestIntrospectCommand_PostgresSequenceGrantRoundTrips(t *testing.T) {
 		"introspect",
 		"--db-url", dsn,
 		"--schemas", schemaName,
-		"--out", outDir,
+		"--output", outDir,
 		"--package", "models",
 	})
 	err = cmd.Execute()

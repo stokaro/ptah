@@ -68,9 +68,9 @@ var fixedValueFlags = []struct {
 	{"schema export proto-split", protobufExport, "proto-split", "none"},
 	{"schema export proto-type-removal", protobufExport, "proto-type-removal", "drop"},
 	{"schema inspect format", []string{"schema", "inspect", "--db-url", "sqlite://t.db"}, "format", "json"},
-	{"schema inspect split", []string{"schema", "inspect", "--db-url", "sqlite://t.db", "--out-dir", "out"}, "split", "schema"},
+	{"schema inspect split", []string{"schema", "inspect", "--db-url", "sqlite://t.db", "--output", "out"}, "split", "schema"},
 	{"schema lineage", []string{"schema", "lineage", "--schema-file", "s.sql", "--dialect", "sqlite"}, "format", "json"},
-	{"schema pull", []string{"schema", "pull", "https://127.0.0.1:9/x", "--out", "p.sql", "--path", "p.sql", "--expect-download-digest", "x"}, "format", "file"},
+	{"schema pull", []string{"schema", "pull", "https://127.0.0.1:9/x", "--output", "p.sql", "--path", "p.sql", "--expect-download-digest", "x"}, "format", "file"},
 	{"schema security format", []string{"schema", "security", "--db-url", "sqlite://t.db"}, "format", "json"},
 	{"schema security fail-on", []string{"schema", "security", "--db-url", "sqlite://t.db"}, "fail-on", "any"},
 	{"schema test", []string{"schema", "test", "--dir", "tests", "--schema-file", "s.sql", "--db-url", "sqlite://:memory:"}, "report", "json"},
@@ -86,7 +86,7 @@ var (
 	// The class these runs name is one the flag cannot grant, so no server
 	// starts.
 	agentDatabase  = []string{"mcp", "--database-url", "sqlite://t.db", "--database-name", "main"}
-	protobufExport = []string{"schema", "export", "--to", "protobuf", "--from", "sql", "--schema-file", "s.sql", "--proto-package", "a.v1", "--out", "o.proto"}
+	protobufExport = []string{"schema", "export", "--to", "protobuf", "--from", "sql", "--schema-file", "s.sql", "--proto-package", "a.v1", "--output", "o.proto"}
 )
 
 // inFixtureProject runs the rest of the test in a directory that holds what the

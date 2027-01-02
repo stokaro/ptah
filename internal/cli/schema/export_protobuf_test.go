@@ -132,7 +132,7 @@ func TestSchemaExportProtobufOmitsSourceCommentsUnlessAsked(t *testing.T) {
 		return append([]string{
 			"--to", "protobuf",
 			"--root-dir", dir,
-			"--out", outPath,
+			"--output", outPath,
 			"--proto-package", protoTestPackage,
 		}, extra...)
 	}
@@ -190,7 +190,7 @@ func TestSchemaExportProtobufWritesFileAndBootstrapsHistory(t *testing.T) {
 	stdout, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 
@@ -227,7 +227,7 @@ func TestSchemaExportProtobufWritesFileAndBootstrapsHistory(t *testing.T) {
 	stdout, stderr, err = runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 
@@ -244,7 +244,7 @@ func TestSchemaExportProtobufRegenerationIsByteIdentical(t *testing.T) {
 	_, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -254,7 +254,7 @@ func TestSchemaExportProtobufRegenerationIsByteIdentical(t *testing.T) {
 	_, stderr, err = runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -273,7 +273,7 @@ func TestSchemaExportProtobufEmitsGoPackageOption(t *testing.T) {
 	_, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 		"--go-package", "github.com/acme/inventory/gen/acme/inventory/v1;inventoryv1",
 	)
@@ -297,46 +297,46 @@ func TestSchemaExportProtobufRejectsInvalidConfiguration(t *testing.T) {
 		{
 			name:    "missing out",
 			args:    []string{"--proto-package", protoTestPackage},
-			wantErr: "--out is required for --to protobuf: the previously generated file is the compatibility state",
+			wantErr: "--output is required for --to protobuf: the previously generated file is the compatibility state",
 		},
 		{
 			name:    "missing proto package",
-			args:    []string{"--out", outPath},
+			args:    []string{"--output", outPath},
 			wantErr: "--proto-package is required for --to protobuf",
 		},
 		{
 			name:    "invalid proto package",
-			args:    []string{"--out", outPath, "--proto-package", "Acme.Inventory"},
+			args:    []string{"--output", outPath, "--proto-package", "Acme.Inventory"},
 			wantErr: `invalid --proto-package "Acme.Inventory": expected lower_snake.case segments, such as acme.inventory.v1`,
 		},
 		{
 			name:    "invalid go package",
-			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--go-package", "not a path!"},
+			args:    []string{"--output", outPath, "--proto-package", protoTestPackage, "--go-package", "not a path!"},
 			wantErr: `invalid --go-package "not a path!": expected a Go import path, optionally followed by ;alias`,
 		},
 		{
 			name:    "unknown type removal policy",
-			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-type-removal", "nuke"},
+			args:    []string{"--output", outPath, "--proto-package", protoTestPackage, "--proto-type-removal", "nuke"},
 			wantErr: `invalid --proto-type-removal value "nuke": expected error, tombstone, or drop`,
 		},
 		{
 			name:    "unknown incompatible change policy",
-			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-on-incompatible-change", "shrug"},
+			args:    []string{"--output", outPath, "--proto-package", protoTestPackage, "--proto-on-incompatible-change", "shrug"},
 			wantErr: `invalid --proto-on-incompatible-change value "shrug": expected error or renumber`,
 		},
 		{
 			name:    "unknown name reuse policy",
-			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-on-name-reuse", "keep"},
+			args:    []string{"--output", outPath, "--proto-package", protoTestPackage, "--proto-on-name-reuse", "keep"},
 			wantErr: `invalid --proto-on-name-reuse value "keep": expected error or release`,
 		},
 		{
 			name:    "unknown field removal policy",
-			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-on-field-removal", "maybe"},
+			args:    []string{"--output", outPath, "--proto-package", protoTestPackage, "--proto-on-field-removal", "maybe"},
 			wantErr: `invalid --proto-on-field-removal value "maybe": expected error or reserve`,
 		},
 		{
 			name:    "unknown comment policy",
-			args:    []string{"--out", outPath, "--proto-package", protoTestPackage, "--proto-comments", "some"},
+			args:    []string{"--output", outPath, "--proto-package", protoTestPackage, "--proto-comments", "some"},
 			wantErr: `invalid --proto-comments value "some": expected all or none`,
 		},
 	}
@@ -410,7 +410,7 @@ func TestSchemaExportProtobufWarnsAboutIgnoredTitle(t *testing.T) {
 	stdout, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 		"--title", "Inventory API",
 	)
@@ -468,7 +468,7 @@ func TestSchemaExportProtobufReportsBufLintAdvisories(t *testing.T) {
 			stdout, stderr, err := runSchemaExport(
 				"--to", "protobuf",
 				"--root-dir", dir,
-				"--out", outPath,
+				"--output", outPath,
 				"--proto-package", tt.pkg,
 			)
 
@@ -490,7 +490,7 @@ func TestSchemaExportProtobufRefusalPreservesPreviousFile(t *testing.T) {
 	_, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -503,7 +503,7 @@ func TestSchemaExportProtobufRefusalPreservesPreviousFile(t *testing.T) {
 	stdout, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", "acme.warehouse.v1",
 	)
 
@@ -527,7 +527,7 @@ func TestSchemaExportProtobufPublishesReadableFileAndCleansTempFiles(t *testing.
 	_, stderr, err := runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 
@@ -555,7 +555,7 @@ func TestSchemaExportProtobufPublishesReadableFileAndCleansTempFiles(t *testing.
 	_, stderr, err = runSchemaExport(
 		"--to", "protobuf",
 		"--root-dir", dir,
-		"--out", outPath,
+		"--output", outPath,
 		"--proto-package", protoTestPackage,
 	)
 

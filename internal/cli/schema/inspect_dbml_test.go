@@ -74,7 +74,7 @@ func TestSchemaInspectDBMLRefusesOutDir(t *testing.T) {
 	seedSQLite(c, dbPath, "CREATE TABLE users (id INTEGER PRIMARY KEY);")
 
 	out, err := runSchema("", "inspect",
-		"--db-url", "sqlite://"+dbPath, "--format", "dbml", "--out-dir", filepath.Join(dir, "out"))
+		"--db-url", "sqlite://"+dbPath, "--format", "dbml", "--output", filepath.Join(dir, "out"))
 
 	c.Assert(err, qt.IsNotNil)
 	c.Assert(out+err.Error(), qt.Contains, "hcl and sql formats only")

@@ -114,7 +114,7 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 
 	pull := func(c *qt.C, name string, extra ...string) (string, error) {
 		args := append([]string{
-			"schema", "pull", primary, "--out", filepath.Join(c.TempDir(), name),
+			"schema", "pull", primary, "--output", filepath.Join(c.TempDir(), name),
 			"--plain-http", "--backup", backup,
 		}, extra...)
 		return runInDir(ctx, work, binaries.ptah, nil, args...)
@@ -139,7 +139,7 @@ func TestObjectStorageSchemaBackupE2E(t *testing.T) {
 		c.Assert(out, qt.Contains, "was read from the backup "+served+", because the primary did not serve it: ")
 
 		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
-			"schema", "pull", primary, "--out", filepath.Join(c.TempDir(), "backup-json.hcl"),
+			"schema", "pull", primary, "--output", filepath.Join(c.TempDir(), "backup-json.hcl"),
 			"--plain-http", "--backup", backup, "--json")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt
@@ -199,13 +199,13 @@ func TestObjectStorageExplicitDirBackupE2E(t *testing.T) {
 		c := qt.New(t)
 		served := canonicalObjectReference(c, strings.Replace(backupRepository, "/app?", "/app:prod?", 1))
 		out, err := runInDir(ctx, work, binaries.ptah, nil,
-			"migrations", "pull", namespace+"/app:prod", "--out", filepath.Join(c.TempDir(), "text"),
+			"migrations", "pull", namespace+"/app:prod", "--output", filepath.Join(c.TempDir(), "text"),
 			"--plain-http", "--backup", backupRepository)
 		c.Assert(err, qt.IsNil, qt.Commentf("%s", out))
 		c.Assert(out, qt.Contains, "Served by: backup "+served+" (the primary was unavailable)\n")
 
 		document, diagnostics, err := runInDirStreams(ctx, work, binaries.ptah, nil,
-			"migrations", "pull", namespace+"/app:prod", "--out", filepath.Join(c.TempDir(), "json"),
+			"migrations", "pull", namespace+"/app:prod", "--output", filepath.Join(c.TempDir(), "json"),
 			"--plain-http", "--backup", backupRepository, "--json")
 		c.Assert(err, qt.IsNil, qt.Commentf("%s%s", document, diagnostics))
 		var receipt pullReceipt

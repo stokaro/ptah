@@ -32,9 +32,9 @@ var (
 )
 
 const (
-	remedyForeign  = "delete it to start a new compatibility history, or point --out somewhere else"
+	remedyForeign  = "delete it to start a new compatibility history, or point --output somewhere else"
 	remedyModified = "restore it from version control, or delete it to start a new compatibility history"
-	remedyPackage  = "a package change starts a new compatibility history: point --out at the new package's directory, or delete the file"
+	remedyPackage  = "a package change starts a new compatibility history: point --output at the new package's directory, or delete the file"
 )
 
 // previousField is a field's translated Protobuf shape as the previous export
@@ -117,7 +117,7 @@ func validatePreviousBytes(raw []byte) ([]byte, error) {
 // malformed, and a modified file is never reported as a package mismatch.
 //
 // Only the anchor's own diagnostics are unprefixed. A sibling is named, because
-// --out does not point at it and the message would otherwise be unactionable.
+// --output does not point at it and the message would otherwise be unactionable.
 func loadPrevious(ctx context.Context, pkgDir, anchor string, raw []byte, siblings map[string][]byte, wantPackage string) (*previousSet, error) {
 	order := append([]string{anchor}, sortedKeys(siblings)...)
 

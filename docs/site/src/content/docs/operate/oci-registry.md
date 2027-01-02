@@ -243,7 +243,7 @@ shadow database.
 ```bash
 ptah migrations pull \
   "$MIGRATIONS" \
-  --out ./pulled-migrations
+  --output ./pulled-migrations
 ```
 
 The destination path must be absent. Ptah stages the captured files and
@@ -600,7 +600,7 @@ Pulling validates the artifact and creates a new canonical HCL file:
 ```bash
 ptah schema pull \
   oci://ghcr.io/acme/app-schema:stable \
-  --out ./schema.hcl
+  --output ./schema.hcl
 ```
 
 The output file must not already exist. A second pull to the same path refuses
@@ -609,7 +609,7 @@ registry does not hold refuses with
 `error: pull ...: fetch OCI manifest: ...: not found`.
 
 An artifact that declares reference rows is written as two files: the canonical
-HCL at `--out`, and `managed-data.json` beside it. Both paths are printed. The
+HCL at `--output`, and `managed-data.json` beside it. Both paths are printed. The
 HCL names `managed-data.json` for inline declarations and retains the
 original file name for YAML declarations. Keep the pair together.
 `--schema-file` reads every table's rows from the layer beside the HCL,
@@ -631,7 +631,7 @@ It skips the HCL parse and the check of the row layer against the `data` blocks.
 Every other check still runs, so the pull still refuses a layer media type this
 build does not know.
 
-`--out` has to end in `.hcl`. `managed-data.json` is always written beside it,
+`--output` has to end in `.hcl`. `managed-data.json` is always written beside it,
 as an empty layer for an artifact with no rows, so the next command refuses a
 published `data` block rather than opening the file it names.
 
@@ -639,7 +639,7 @@ published `data` block rather than opening the file it names.
 
 Both verbs exit `0` on success and `2` on every refusal: a usage error, an
 authentication or transport failure, a lossy schema, a write-once tag collision,
-an `--out` path that exists, or a reference that does not resolve. Neither uses
+an `--output` path that exists, or a reference that does not resolve. Neither uses
 `1`. See [Exit codes](../../reference/exit-codes/).
 
 :::caution

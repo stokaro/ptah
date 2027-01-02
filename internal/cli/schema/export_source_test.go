@@ -234,7 +234,7 @@ type exportTarget struct {
 	marker string
 	// args are the target's own flags, beyond --to and the source.
 	args []string
-	// writesFile marks the stateful target: it requires --out, and its schema
+	// writesFile marks the stateful target: it requires --output, and its schema
 	// is read back from that path instead of from stdout.
 	writesFile bool
 }
@@ -260,7 +260,7 @@ func runExportTarget(c *qt.C, target exportTarget, sourceArgs []string) string {
 	args := append([]string{"--to", target.name}, target.args...)
 	if target.writesFile {
 		outPath := filepath.Join(c.TempDir(), "schema.proto")
-		args = append(args, "--out", outPath)
+		args = append(args, "--output", outPath)
 
 		stdout, stderr, err := runSchemaExport(append(args, sourceArgs...)...)
 
@@ -454,14 +454,14 @@ func TestSchemaExportRefusesSourcesItCannotRead(t *testing.T) {
 			// --to defaults to hcl, so a user who names a schema file and forgets
 			// --to lands here. The message has to name the way out.
 			name: "a schema file with no target named",
-			args: []string{"--out", filepath.Join(dir, "out.hcl"), "--schema-file", yamlPath},
+			args: []string{"--output", filepath.Join(dir, "out.hcl"), "--schema-file", yamlPath},
 			wantErr: `--schema-file is not supported with --to hcl: that target rewrites the Go files it reads ` +
 				`(--cleanup-go-annotations removes their annotations), so its source is --root-dir; ` +
 				`use --to openapi-v3, graphql, protobuf, markdown, html, or dbml to export a schema file`,
 		},
 		{
 			name: "a schema file for the target that rewrites its source",
-			args: []string{"--to", "hcl", "--out", filepath.Join(dir, "out.hcl"), "--schema-file", yamlPath},
+			args: []string{"--to", "hcl", "--output", filepath.Join(dir, "out.hcl"), "--schema-file", yamlPath},
 			wantErr: `--schema-file is not supported with --to hcl: that target rewrites the Go files it reads ` +
 				`(--cleanup-go-annotations removes their annotations), so its source is --root-dir; ` +
 				`use --to openapi-v3, graphql, protobuf, markdown, html, or dbml to export a schema file`,

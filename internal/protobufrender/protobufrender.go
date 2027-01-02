@@ -174,7 +174,7 @@ type OutputFile struct {
 	Name string
 	// Data is the complete file, digest already stamped.
 	Data []byte
-	// Anchor marks the file --out names.
+	// Anchor marks the file --output names.
 	Anchor bool
 }
 

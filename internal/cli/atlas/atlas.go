@@ -1003,7 +1003,7 @@ func atlasTestReportFlag() atlasargs.Flag {
 // an inline dir could not run at all under the Atlas-shaped surface: the run
 // was refused as invalid before any database was touched.
 func atlasTestSeedDirFlag() atlasargs.Flag {
-	flag := atlasargs.String("seed-dir", "", "Default directory for seed steps that omit dir")
+	flag := atlasargs.String("seeds-dir", "", "Default directory for seed steps that omit dir")
 	flag.MapValue = atlasTestSeedDirValue
 	return flag
 }

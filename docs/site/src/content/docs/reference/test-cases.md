@@ -37,7 +37,7 @@ return a non-zero status when a case fails.
 | `--schema-file` | No | Repeatable desired-schema file: `.sql`, `.yaml`, `.yml`, `.hcl` or `.dbml` | No default |
 | `--source-db-url` | No | Database whose live schema is the desired schema | No default |
 | `--plain-http` | No | Allows an unencrypted connection to a trusted local OCI registry | Off |
-| `--seed-dir` | Default for seed steps | Default for seed steps | No default |
+| `--seeds-dir` | Default for seed steps | Default for seed steps | No default |
 | `--dir-format` | `auto`, `ptah`, or `atlas` | No | `ptah` |
 | `--db-url` | Optional explicit throwaway database | Optional explicit throwaway database | Ephemeral SQLite |
 | `--schema` | No | Repeatable desired-schema allow-list; an unqualified object belongs to the schema the URL names, as described under [Isolation](#isolation); database-wide extensions remain regardless of installation placement | All schemas |
@@ -84,7 +84,7 @@ Each step may have a `name` and sets exactly one action:
 | --- | --- | --- |
 | `migrate_to` | The version of a migration in the directory, `latest`, or `0` | Migration tests |
 | `apply_schema` | `true` | Additively converge the selected desired schema using the live target |
-| `seed` | Mapping with required `env`; optional `dir` overrides `--seed-dir` | Both |
+| `seed` | Mapping with required `env`; optional `dir` overrides `--seeds-dir` | Both |
 | `exec` | SQL string | Both |
 | `dataset` | Mapping with required `manifest`, a path relative to the working directory; see [Datasets](#datasets) | Both, on PostgreSQL |
 | `assert` | Mapping with `query` and one condition | Both |
@@ -93,7 +93,7 @@ Each step may have a `name` and sets exactly one action:
 | `external` | Mapping with `program`, a list; optional `working_dir`, `output` or `match`. Needs `--allow-config-exec` | Both |
 
 A cleanup step takes the same actions. It uses `--migrations-dir`,
-`--root-dir` and `--seed-dir` as a step of the case does. A step that needs one
+`--root-dir` and `--seeds-dir` as a step of the case does. A step that needs one
 of them is refused before the first case runs when the directory is missing.
 
 An assertion sets exactly one condition:
@@ -113,7 +113,7 @@ Unknown fields and steps with zero or multiple actions are errors.
 
 A step may also set `profile: true`, which marks the change `--profile`
 measures. A `log` step and a cleanup step cannot carry it. Every seed step must either set `dir`
-or receive a run-level `--seed-dir`.
+or receive a run-level `--seeds-dir`.
 
 ## HCL model
 

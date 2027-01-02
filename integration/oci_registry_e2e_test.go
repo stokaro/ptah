@@ -147,7 +147,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", reference,
-		"--out", firstPullDir,
+		"--output", firstPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("pull output:\n%s", pullOutput))
@@ -333,7 +333,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", reference,
-		"--out", conflictPullDir,
+		"--output", conflictPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("post-conflict pull output:\n%s", conflictPullOutput))
@@ -359,7 +359,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", firstDigestReference,
-		"--out", pinnedPullDir,
+		"--output", pinnedPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("digest-pinned pull output:\n%s", pinnedPullOutput))
@@ -371,7 +371,7 @@ func TestOCIRegistryMigrationWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"migrations", "pull", reference,
-		"--out", latestPullDir,
+		"--output", latestPullDir,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("latest pull output:\n%s", latestPullOutput))
@@ -423,7 +423,7 @@ func TestOCIRegistrySchemaWorkflowE2E(t *testing.T) {
 		repoRoot,
 		binaryPath,
 		"schema", "pull", reference,
-		"--out", pulledSchema,
+		"--output", pulledSchema,
 		"--plain-http",
 	)
 	c.Assert(err, qt.IsNil, qt.Commentf("schema pull output:\n%s", pullOutput))

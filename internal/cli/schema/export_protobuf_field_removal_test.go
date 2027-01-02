@@ -68,7 +68,7 @@ func exportFieldRemovalBaseline(c *qt.C) (dir, outPath string) {
 	writeFieldRemovalModel(c, dir, fieldRemovalModelWithEmail)
 
 	_, stderr, err := runSchemaExport(
-		"--to", "protobuf", "--root-dir", dir, "--out", outPath, "--proto-package", protoTestPackage)
+		"--to", "protobuf", "--root-dir", dir, "--output", outPath, "--proto-package", protoTestPackage)
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 	return dir, outPath
 }
@@ -99,7 +99,7 @@ func TestSchemaExportProtobufRefusesARetiredFieldByDefault(t *testing.T) {
 			writeFieldRemovalModel(c, dir, tt.model)
 
 			_, stderr, err := runSchemaExport(
-				"--to", "protobuf", "--root-dir", dir, "--out", outPath, "--proto-package", protoTestPackage)
+				"--to", "protobuf", "--root-dir", dir, "--output", outPath, "--proto-package", protoTestPackage)
 
 			c.Assert(err, qt.IsNotNil, qt.Commentf("stderr:\n%s", stderr))
 			c.Assert(err.Error(), qt.Contains, "fields removed from User: email")
@@ -114,7 +114,7 @@ func TestSchemaExportProtobufRetiresAFieldWhenAsked(t *testing.T) {
 	writeFieldRemovalModel(c, dir, fieldRemovalModelRenamed)
 
 	_, stderr, err := runSchemaExport(
-		"--to", "protobuf", "--root-dir", dir, "--out", outPath, "--proto-package", protoTestPackage,
+		"--to", "protobuf", "--root-dir", dir, "--output", outPath, "--proto-package", protoTestPackage,
 		"--proto-on-field-removal", "reserve")
 
 	c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
@@ -153,7 +153,7 @@ func TestSchemaExportProtobufSaysNothingWhenNoFieldRetires(t *testing.T) {
 			writeFieldRemovalModel(c, dir, tt.model)
 
 			_, stderr, err := runSchemaExport(
-				"--to", "protobuf", "--root-dir", dir, "--out", outPath, "--proto-package", protoTestPackage)
+				"--to", "protobuf", "--root-dir", dir, "--output", outPath, "--proto-package", protoTestPackage)
 
 			c.Assert(err, qt.IsNil, qt.Commentf("stderr:\n%s", stderr))
 			c.Assert(stderr, qt.Not(qt.Contains), "removed from User")

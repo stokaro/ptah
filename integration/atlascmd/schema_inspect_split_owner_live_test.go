@@ -27,7 +27,7 @@ func TestSchemaInspectSplitKeepsPostgresObjectsInTheirSchema(t *testing.T) {
 				"CREATE POLICY pp ON app.users USING (id > 0)",
 			})
 			dir := c.TempDir()
-			runNativeExportCommand(c, "schema", "inspect", "--db-url", url, "--schemas", "other,app", "--format", format, "--out-dir", dir, "--split", "schema")
+			runNativeExportCommand(c, "schema", "inspect", "--db-url", url, "--schemas", "other,app", "--format", format, "--output", dir, "--split", "schema")
 
 			output := runNativeExportCommand(c, "schema", "apply", "--db-url", url, "--schemas", "app", "--schema-file", filepath.Join(dir, "app."+format), "--dry-run")
 
