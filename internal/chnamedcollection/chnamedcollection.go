@@ -16,6 +16,7 @@ package chnamedcollection
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -123,10 +124,16 @@ func Literals(sql string) []lexer.Token {
 	return literals
 }
 
+// number is a number with its sign, which the lexer may read as several tokens.
+var number = regexp.MustCompile(`^[-+]?\s*(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$`)
+
 // WithoutValues is statement with one fixed literal in place of every value of a
 // named collection, a reference to a variable among them. It is for a question
 // about the statement, such as how the server reads it: the server refuses a
 // reference as a syntax error, and keeps the text of a question in its query log.
+// A value of several tokens that is neither a number nor meant as a reference,
+// such as 'a' 'b', stays several literals, which the server refuses as it refuses
+// the value.
 func WithoutValues(statement string) string {
 	if !strings.Contains(strings.ToUpper(statement), "COLLECTION") {
 		return statement
@@ -134,15 +141,22 @@ func WithoutValues(statement string) string {
 	tokens := significant(statement)
 	positions := valuePositions(tokens)
 	var b strings.Builder
-	last := 0
+	last, joined := 0, false
 	for i, token := range tokens {
-		if !positions[i] {
+		switch {
+		case !positions[i]:
 			continue
-		}
-		// An unquoted value can be several tokens, such as a negative number.
-		if !positions[i-1] {
-			b.WriteString(statement[last:token.Start])
-			b.WriteString("'value'")
+		case !positions[i-1]:
+			end := i
+			for positions[end+1] {
+				end++
+			}
+			value := statement[token.Start:tokens[end].End]
+			_, reference := MeantReference(value)
+			joined = reference || number.MatchString(value)
+			b.WriteString(statement[last:token.Start] + "'value'")
+		case !joined:
+			b.WriteString(" 'value'")
 		}
 		last = token.End
 	}

@@ -1120,7 +1120,7 @@ func compareReplayedState(
 		"--to",
 	)
 	definer.WarnUnnamedViews(diagnostics, diff, replayConn.Info().Dialect)
-	if err := undecided.Err(); err != nil {
+	if err := undecidednote.Err(diagnostics, undecided); err != nil {
 		return replayedComparison{}, err
 	}
 	return replayedComparison{current: replayed, desired: desired, diff: diff}, nil

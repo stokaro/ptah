@@ -198,6 +198,7 @@ func reportDriftCheck(cmd *cobra.Command, emit cliobs.Emitter, drift *driftgate.
 	check := drift.Found()
 	if check != nil {
 		driftgate.WriteNotPlanned(cmd.ErrOrStderr(), *check)
+		driftgate.WriteNotCompared(cmd.ErrOrStderr(), *check)
 	}
 	switch {
 	case check == nil:

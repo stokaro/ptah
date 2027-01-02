@@ -21,10 +21,10 @@ import (
 	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/core/schemaext"
-	"ptah.run/core/sqlutil"
 	"ptah.run/internal/dialectlexer"
 	"ptah.run/internal/lexer"
 	"ptah.run/internal/readscope"
+	"ptah.run/internal/sqlident"
 )
 
 // Run is what a run does with the objects of a server: the statements it sends,
@@ -36,13 +36,12 @@ type Run struct {
 	declared   map[objectidentity.Key]bool
 }
 
-// statement is one statement, or the text of several, without its comments.
+// statement is one statement.
 type statement struct {
-	// words are the words in upper case with one space around each.
+	// words are its tokens in upper case with one space around each.
 	words string
-	// names are the names and the strings, without their quotes.
+	// names are what its names and strings stand for.
 	names map[string]bool
-	text  string
 }
 
 // Of returns the run of a dialect that sends statements, each of them one
@@ -55,12 +54,14 @@ func Of(dialect string, statements []string) Run {
 func (r Run) And(dialect string, statements []string) Run {
 	r.statements = slices.Clone(r.statements)
 	for _, source := range statements {
-		// A semicolon inside a literal cuts a statement behind the words that
-		// name its object, which a definition opens with.
-		for text := range strings.SplitSeq(sqlutil.StripCommentsForDialect(source, dialect), ";") {
-			if strings.TrimSpace(text) != "" {
-				r.statements = append(r.statements, read(dialect, text))
+		tokens := lexer.Significant(source, dialectlexer.Options(dialect))
+		for len(tokens) > 0 {
+			end := slices.IndexFunc(tokens, func(token lexer.Token) bool { return token.Type == lexer.TokenSemicolon })
+			if end < 0 {
+				end = len(tokens)
 			}
+			r.statements = append(r.statements, read(dialect, tokens[:end]))
+			tokens = tokens[min(end+1, len(tokens)):]
 		}
 	}
 	r.known = true
@@ -85,15 +86,27 @@ func (r Run) Declaring(objects schemaext.Objects) (Run, error) {
 	return r, nil
 }
 
-func read(dialect, text string) statement {
-	names := make(map[string]bool)
-	scan := lexer.NewLexerWithOptions(text, dialectlexer.Options(dialect))
-	for token := scan.NextToken(); token.Type != lexer.TokenEOF; token = scan.NextToken() {
+func read(dialect string, tokens []lexer.Token) statement {
+	words, names := make([]string, 0, len(tokens)), make(map[string]bool)
+	for _, token := range tokens {
+		words = append(words, strings.ToUpper(token.Value))
 		if token.Type == lexer.TokenIdentifier || token.Type == lexer.TokenString {
-			names[strings.Trim(token.Value, "`\"'")] = true
+			names[denoted(dialect, token.Value)] = true
 		}
 	}
-	return statement{words: " " + strings.ToUpper(strings.Join(strings.Fields(text), " ")) + " ", names: names, text: text}
+	return statement{words: " " + strings.Join(words, " ") + " ", names: names}
+}
+
+// denoted is the name or the text written stands for. One the dialect has no
+// reader for loses its quotes alone.
+func denoted(dialect, written string) string {
+	if name, ok := sqlident.ReadName(dialect, written); ok {
+		return name
+	}
+	if text, ok := lexer.StringValue(written, dialectlexer.Options(dialect)); ok {
+		return text
+	}
+	return strings.Trim(written, "`\"'")
 }
 
 // writes reports whether the statement holds the words that name an object of
@@ -101,16 +114,6 @@ func read(dialect, text string) statement {
 // well, and the run then depends on more than it needs.
 func (s statement) writes(kind schemaext.ServerObjectKind) bool {
 	return slices.ContainsFunc(kind.Statements, func(words string) bool { return strings.Contains(s.words, " "+words+" ") })
-}
-
-// namesObject reports whether the statement holds name, quoted or not. A name
-// with a character a quoted name escapes counts where its parts stand.
-func (s statement) namesObject(name string) bool {
-	if !strings.ContainsAny(name, "`\"'\\") {
-		return s.names[name]
-	}
-	parts := strings.FieldsFunc(name, func(char rune) bool { return strings.ContainsRune("`\"'\\", char) })
-	return !slices.ContainsFunc(parts, func(part string) bool { return !strings.Contains(s.text, part) })
 }
 
 // WritesKind reports whether a statement of the run is about an object of kind.
@@ -122,7 +125,7 @@ func (r Run) WritesKind(kind schemaext.ServerObjectKind) bool {
 // statement about an object of kind names it.
 func (r Run) Writes(kind schemaext.ServerObjectKind, ref objectidentity.ID) bool {
 	return r.declared[ref.Key()] ||
-		slices.ContainsFunc(r.statements, func(s statement) bool { return s.writes(kind) && s.namesObject(ref.Name.Source) })
+		slices.ContainsFunc(r.statements, func(s statement) bool { return s.writes(kind) && s.names[ref.Name.Source] })
 }
 
 // ReadContext returns ctx for a read of the database the run wrote: of the
@@ -178,7 +181,7 @@ func (r Run) WithWrittenObjects(database *catalog.Database, kinds []schemaext.Se
 	}
 	result.Roles = slices.DeleteFunc(slices.Clone(database.Roles), func(role catalog.Role) bool {
 		return unneeded[role.Name] && !needed[role.Name] &&
-			!slices.ContainsFunc(r.statements, func(s statement) bool { return s.namesObject(role.Name) })
+			!slices.ContainsFunc(r.statements, func(s statement) bool { return s.names[role.Name] })
 	})
 	return &result, nil
 }

@@ -93,7 +93,7 @@ func applyAtlasNativePlanFile(
 		return "", fmt.Errorf("apply schema changes: %w", err)
 	}
 	if desired != nil {
-		if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy); err != nil {
+		if err := atlasschema.VerifyAppliedPlanState(cmd.Context(), conn, desired, plan, opts.devURL, opts.runtime, policy, cmd.ErrOrStderr()); err != nil {
 			return "", err
 		}
 	}

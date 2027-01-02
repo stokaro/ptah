@@ -250,6 +250,22 @@ func LeaveOut(ctx context.Context, subject objectidentity.ID) bool {
 	return true
 }
 
+type runCreatedKey struct{}
+
+// RunCreated returns ctx saying that a statement of the run created the objects
+// created reports true for. A server may not say itself where an object of its
+// own comes from, such as a ClickHouse named collection, which a statement or a
+// configuration file can define.
+func RunCreated(ctx context.Context, created func(objectidentity.ID) bool) context.Context {
+	return context.WithValue(ctx, runCreatedKey{}, created)
+}
+
+// CreatedByRun reports whether ctx carries a [RunCreated] that knows subject.
+func CreatedByRun(ctx context.Context, subject objectidentity.ID) bool {
+	created, _ := ctx.Value(runCreatedKey{}).(func(objectidentity.ID) bool)
+	return created != nil && created(subject)
+}
+
 // LeftOut returns the objects a read under [Held] left out, in the order the
 // read met them. A nil record has none.
 func (h *HeldObjects) LeftOut() []objectidentity.ID {

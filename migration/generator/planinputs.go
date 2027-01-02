@@ -71,6 +71,7 @@ func verifyPlannedShadowMigration(
 		Include:          opts.Include,
 		Trust:            opts.ShadowTrust,
 		MigrationsEngine: opts.ShadowMigrationsEngine,
+		Diagnostics:      opts.Diagnostics,
 	})
 }
 

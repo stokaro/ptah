@@ -4484,8 +4484,8 @@ CREATE NAMED COLLECTION orders_db AS host = $PTAH_SECRET_COLLECTION_ORDERS_DB_HO
 ```
 
 Ptah writes the value in place of the reference right before it sends the
-statement. `ptah schema apply` takes a literal and an HCL variable from the schema it
-read. A saved plan and a migration file hold no value, so the run that applies one
+statement. `ptah schema apply` and `ptah schema test` take a literal and an HCL variable
+from the schema they read. A saved plan and a migration file hold no value, so the run that applies one
 reads each from the environment. The variable of a literal is
 `PTAH_SECRET_COLLECTION_`, the name of the collection and the key, in upper case and
 with an underscore for every other character.
@@ -4496,7 +4496,8 @@ file refuses a reference inside quotes, because the server would store that text
 the value.
 
 A run checks the variables before its first statement, and is refused when one is
-not set. ClickHouse itself refuses a statement with a reference, so a migration file
+not set. So is a replay of migrations on a dev database, before it changes the dev
+server. ClickHouse itself refuses a statement with a reference, so a migration file
 run without Ptah stores nothing wrong. A migration written by hand may hold a
 literal. Ptah then shows the statement with `[HIDDEN]` in its log lines, errors and
 revision table.
@@ -4533,6 +4534,18 @@ one copy of the value.
 
 `ptah schema diff` between two schema files compares what the files state. Another
 literal is a change, and so is another variable.
+
+A dev server hides the values too. `ptah migrations generate --shadow-db`,
+`ptah-compat migrate diff` and a plan check on a dev database compare the keys, and a
+warning names the keys whose values they did not compare. `ptah schema drift`,
+`ptah schema compare` and `ptah migrations drift` list a value that the schema or the
+migrations name a variable for as not compared:
+
+```text title="Output of ptah migrations drift"
+No drift: the database matches the schema its 1 applied migration produces.
+
+Not compared: named collection value "orders_db.password": the statements name an environment variable in place of the value, so only the key was compared
+```
 
 A plan does not change the `OVERRIDABLE` flag of a key when the declaration states
 none. ClickHouse 24.10 does not show the flag, so a declared one is reported as not

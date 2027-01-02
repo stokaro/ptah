@@ -92,6 +92,8 @@ func TestPlan_Aggregates(t *testing.T) {
 		createFunction = `CREATE FUNCTION "total"() RETURNS float8 AS $$`
 		createView     = `CREATE VIEW "v" AS`
 		dropState      = `DROP FUNCTION IF EXISTS "sf"(float8, float8)`
+		replaceState   = `CREATE OR REPLACE FUNCTION "sf"(float8, float8) RETURNS float8 AS $$`
+		replaceSum     = `CREATE OR REPLACE AGGREGATE "sumsq"(float8) (`
 		dropSum        = `DROP AGGREGATE IF EXISTS "sumsq"(float8)`
 		recreateSum    = `DROP AGGREGATE "sumsq"(float8)`
 		grantSum       = `GRANT EXECUTE ON FUNCTION "sumsq"(double precision) TO PUBLIC`
@@ -146,16 +148,30 @@ func TestPlan_Aggregates(t *testing.T) {
 			down:     []string{`DROP FUNCTION IF EXISTS "sumsq"(float8)`, createSum},
 		},
 		{
-			name: "an argument that gains a name, which the server gives in place and does not take back", held: aggregateState + aggregateSum,
+			name: "an argument that gains a name, which the rollback leaves", held: aggregateState + aggregateSum,
 			declared: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8, INITCOND = '0');",
 			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
-			down:     []string{`DROP AGGREGATE "sumsq"(float8)`, grantSum},
+			down:     []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
 		},
 		{
 			name: "another option of an aggregate whose argument name the document leaves out", held: aggregateState + "CREATE AGGREGATE sumsq(x float8) (SFUNC = sf, STYPE = float8);",
 			declared: aggregateState + "CREATE AGGREGATE sumsq(IN float8) (SFUNC = sf, STYPE = float8, INITCOND = '1');",
 			up:       []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
 			down:     []string{`CREATE OR REPLACE AGGREGATE "sumsq"(x float8) (`},
+		},
+		{
+			name: "another state function, which reads a table the plan creates", held: aggregateState + aggregateSum,
+			declared: "CREATE TABLE factor (f float8);\nCREATE FUNCTION scaled(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT max(f) FROM factor)';\n" +
+				"CREATE AGGREGATE sumsq(float8) (SFUNC = scaled, STYPE = float8, INITCOND = '0');",
+			up:   []string{`CREATE TABLE "factor" (`, `CREATE FUNCTION "scaled"(float8, float8) RETURNS float8 AS $$`, replaceSum, dropState},
+			down: []string{createState, replaceSum, `DROP TABLE IF EXISTS "factor" CASCADE`, `DROP FUNCTION IF EXISTS "scaled"(float8, float8)`},
+		},
+		{
+			name: "a comment beside a state function that starts to read a table the plan creates", held: aggregateState + aggregateSum,
+			declared: "CREATE TABLE factor (f float8);\nCREATE FUNCTION sf(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT max(f) FROM factor)';\n" +
+				aggregateSum + "COMMENT ON AGGREGATE sumsq(float8) IS 'scaled';",
+			up:   []string{`CREATE TABLE "factor" (`, replaceState, `COMMENT ON AGGREGATE "sumsq"(float8) IS 'scaled'`},
+			down: []string{replaceState, `COMMENT ON AGGREGATE "sumsq"(float8) IS NULL`, `DROP TABLE IF EXISTS "factor" CASCADE`},
 		},
 		{
 			name: "a state function that reads a table the plan creates",

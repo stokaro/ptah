@@ -2617,10 +2617,10 @@ words its statements use, which tell whether a saved plan writes the kind.
 `schemaext.RoleNamer` is a value that names roles, such as a settings profile or a row
 policy, and a read describes a role that such a value names.
 
-`chcollection.Command`, `chprofile.Command` and `pgaggregate.DropCommand` are the
-`ALTER` and `DROP` statements of a migration file. Lint reads the change each makes. They
-hold no state of the object and no value, a schema file refuses them, and no target
-renders them.
+`chcollection.Command`, `chprofile.Command` and `pgaggregate.Command` are the
+`ALTER`, `DROP` and `COMMENT ON AGGREGATE` statements of a migration file. Lint reads the
+change each makes. They hold no state of the object and no value, a schema file refuses
+them, and no target renders them.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and
@@ -4752,6 +4752,18 @@ Callers presenting partial results must also report those limits. Non-reporting
 entry points refuse an incomplete comparison with `ErrIncompleteComparison`
 and return no diff; `errors.As` exposes the diagnostics through
 `IncompleteComparisonError`.
+
+`schemaext.UndecidedChange.Partial` marks a limit on a part of an object whose other
+parts match, such as the values of a named collection the server does not show.
+`Diagnostics.Partial` returns those limits and `Diagnostics.Unknown` the others. A
+caller that checks whether two states agree can report the first and stop on the
+second. `shadow.MigrationVerifyOptions.Diagnostics` receives them from a shadow
+verification, which without it fails on them too.
+
+`schemaext.PartlyStated` is a declared value that may leave out a part of its object, such
+as a value a statement names an environment variable for. `shadow.AppliedResult.NotCompared`
+and `migrator.DriftCheck.NotCompared` carry a line for each part that no comparison
+could read, and the check passes.
 
 `schemadiff.RefusalError` identifies a completed common declaration check and
 preserves its original error. Selected validation diagnostics use

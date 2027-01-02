@@ -1861,7 +1861,9 @@ read and a comparison name each one of the database as left out. Create such an
 operator in a migration.
 
 `CREATE OR REPLACE AGGREGATE` changes an option in place, and the views that
-call the aggregate stay. The server replaces no aggregate whose result type,
+call the aggregate stay. An argument without a name can get one in place, and a
+rollback leaves that name, since the server takes none away. The server replaces no
+aggregate whose result type,
 direct arguments or argument names change. Ptah drops such an aggregate and
 creates it again, with its comment and the privileges it had, and does the same
 for another final function, whose result type only the server knows. The role

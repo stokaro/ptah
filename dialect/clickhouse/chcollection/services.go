@@ -75,7 +75,7 @@ func (CompareService) CompareObjects(ctx context.Context, request schemaext.Obje
 				change.NotCompared = unread
 				result.Changes = append(result.Changes, schemaext.ChangeRecord{Subject: state.Ref, Value: change})
 			case unread != "":
-				result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: Kind, Subject: state.Ref, Reason: unread})
+				result.Undecided = append(result.Undecided, schemaext.UndecidedChange{Kind: Kind, Subject: state.Ref, Reason: unread, Partial: true})
 			}
 		}
 	}
@@ -156,6 +156,23 @@ func compareItems(declared *Desired, held *Observed) (change *Change, unread str
 		change = nil
 	}
 	return change, strings.Join(notes, "; ")
+}
+
+// Unstated returns the keys both sides have whose values v does not state: it names
+// a variable, or was read from a server. See [schemaext.PartlyStated].
+func (v *Desired) Unstated(current schemaext.Value) []schemaext.UnstatedPart {
+	held, ok := current.(*Observed)
+	if v == nil || !ok || held == nil {
+		return nil
+	}
+	var parts []schemaext.UnstatedPart
+	for _, item := range v.Items {
+		if item.declared.IsZero() && slices.ContainsFunc(held.Items, func(other Held) bool { return other.Key == item.Key && other.stated == nil }) {
+			parts = append(parts, schemaext.UnstatedPart{Label: "named collection value", Name: item.Key,
+				Reason: "the statements name an environment variable in place of the value, so only the key was compared"})
+		}
+	}
+	return parts
 }
 
 // PlanService plans collection changes and the collections a whole-schema

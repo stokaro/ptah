@@ -293,7 +293,7 @@ func (c *Check) run(ctx context.Context) (Result, bool, error) {
 		}
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
 	}
-	check.ExpectedSchema, check.NotPlanned = expected, result.NotPlanned
+	check.ExpectedSchema, check.NotPlanned, check.NotCompared = expected, result.NotPlanned, result.NotCompared
 	if err := c.opts.DiffPolicy.RefuseUndecidedDrops(c.opts.Runtime, result.Diff, replayed, info.Dialect); err != nil {
 		check.Outcome, check.Stage, check.Reason, check.Message = migrator.DriftUnable, "scope", "undecided_drops", err.Error()
 		return Result{Check: check}, false, &UnavailableError{Check: check, Err: err}
@@ -382,6 +382,14 @@ func ExpectedSchemaLine(check migrator.DriftCheck) string {
 		return "Expected schema: replayed on the shadow database\n"
 	}
 	return ""
+}
+
+// WriteNotCompared tells a person which parts of the objects the check did not
+// compare, one line each.
+func WriteNotCompared(out io.Writer, check migrator.DriftCheck) {
+	for _, reason := range check.NotCompared {
+		_, _ = fmt.Fprintf(out, "Not compared: %s\n", reason)
+	}
 }
 
 // WriteNotPlanned tells a person which orders of enum values the check left out

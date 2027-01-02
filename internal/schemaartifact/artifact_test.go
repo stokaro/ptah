@@ -265,6 +265,11 @@ func TestCaptureSQL_KeepsWhatOwnersDeclare(t *testing.T) {
 		{"mysql", "CREATE TABLE t (id int PRIMARY KEY) SECONDARY_ENGINE=NULL;", `override "secondary_engine" {` + "\n      value = \"NULL\""},
 		{"mysql", "CREATE TABLE t (id int PRIMARY KEY, a int NOT SECONDARY);", `override "secondary" {` + "\n        value = \"false\""},
 		{"postgres", `CREATE AGGREGATE total("My X" int) (SFUNC = int4pl, STYPE = int);`, `arg "My X" {`},
+		{"postgres", `CREATE AGGREGATE total(int) (SFUNC = "add_square", STYPE = int, FINALFUNC = "fin", COMBINEFUNC = "app"."Join");`, `state_func = "add_square"`},
+		{"postgres", `CREATE AGGREGATE total(int) (SFUNC = ADD_SQUARE, STYPE = int);`, `state_func = "add_square"`},
+		{"postgres", `CREATE AGGREGATE total(int) (SFUNC = "int", STYPE = int);`, `state_func = "\"int\""`},
+		{"postgres", "CREATE FUNCTION f(int, int) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE AGGREGATE total(int) (SFUNC = f, STYPE = int);", `state_func = "f"`},
+		{"postgres", "CREATE SCHEMA app; CREATE FUNCTION app.f(int, int) RETURNS int LANGUAGE sql AS 'SELECT 1'; CREATE AGGREGATE app.total(int) (SFUNC = app.f, STYPE = int);", `state_func = "app.f"`},
 		{"clickhouse", "CREATE ROLE r; CREATE SETTINGS PROFILE p SETTINGS max_threads = 8 CONST TO r;", "to = [role.r]"},
 		{"clickhouse", "CREATE NAMED COLLECTION c AS password = 'hunter2';", `value = "$PTAH_SECRET_COLLECTION_C_PASSWORD"`},
 	} {

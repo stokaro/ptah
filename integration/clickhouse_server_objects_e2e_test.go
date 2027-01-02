@@ -293,6 +293,80 @@ func TestReplayClickHouseNamedCollectionMigrationsE2E(t *testing.T) {
 	c.Assert(checkpoint.Stdout, qt.Contains, run.text("CREATE NAMED COLLECTION P_source AS "))
 }
 
+// TestCheckpointKnowsTheCollectionsOfItsHistoryE2E writes a checkpoint of a
+// migration that creates a collection. ClickHouse 24.10 does not show whether a
+// statement or a configuration file defines a collection, and the migration
+// answers it, so the run warns of nothing.
+func TestCheckpointKnowsTheCollectionsOfItsHistoryE2E(t *testing.T) {
+	for _, line := range clickHouseLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source")
+			run.env = append(run.env, "PTAH_SECRET_URL="+pingURL)
+			history := filepath.Dir(run.file(c, "history/0000000001_first.up.sql", "CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_URL;\n"))
+			run.file(c, "history/0000000001_first.down.sql", "DROP NAMED COLLECTION P_source;\n")
+
+			written := run.ptah(c, "migrations", "checkpoint", "--migrations-dir", history, "--shadow-db", run.url, "--trust-replay-sql", "--dry-run")
+
+			c.Assert(written.ExitCode, qt.Equals, 0, qt.Commentf("%s", written.Stderr))
+			c.Assert(written.Stdout, qt.Contains, run.text("CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_COLLECTION_"))
+			c.Assert(written.Stderr, qt.Not(qt.Contains), "is left out")
+		})
+	}
+}
+
+// TestReplayRefusesAnUnsetCollectionValueFirstE2E replays two migrations of which
+// the second reads a variable that is not set. Every command that replays them is
+// refused before the first one runs, so the dev server never holds the collection
+// of the first, with its value.
+func TestReplayRefusesAnUnsetCollectionValueFirstE2E(t *testing.T) {
+	for _, line := range clickHouseLines {
+		t.Run(line.name, func(t *testing.T) {
+			c := qt.New(t)
+			run := newServerObjectRun(c, line.engine, "DROP NAMED COLLECTION IF EXISTS P_source", "DROP NAMED COLLECTION IF EXISTS P_other")
+			target := createdDevDialectDatabase(c, dbtarget.URL(c, line.engine), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+			run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1", "PTAH_SECRET_SET="+pingURL)
+			for _, dir := range []string{"native/%s.up.sql", "atlas/%s.sql"} {
+				run.file(c, fmt.Sprintf(dir, "20270101000001_first"), "CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_SET;\n")
+				run.file(c, fmt.Sprintf(dir, "20270101000002_second"), "CREATE NAMED COLLECTION P_other AS url = $PTAH_SECRET_UNSET;\n")
+			}
+			run.file(c, "native/20270101000001_first.down.sql", "DROP NAMED COLLECTION P_source;\n")
+			run.file(c, "native/20270101000002_second.down.sql", "DROP NAMED COLLECTION P_other;\n")
+			native, atlas := filepath.Join(run.dir, "native"), "file://"+filepath.ToSlash(filepath.Join(run.dir, "atlas"))
+			schema := run.file(c, "schema.sql", "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id;\n")
+			for _, hashed := range []clirun.Result{
+				clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: run.env}, "migrate", "hash", "--dir", atlas),
+				run.ptah(c, "migrations", "hash", "--migrations-dir", native),
+			} {
+				c.Assert(hashed.ExitCode, qt.Equals, 0, qt.Commentf("%s", hashed.Stderr))
+			}
+			for _, command := range []struct {
+				target clirun.Target
+				args   []string
+			}{
+				{clirun.Ptah, []string{"migrations", "generate", "--replay", "--dev-url", run.url, "--schema-file", schema, "--migrations-dir", native, "--name", "next"}},
+				{clirun.Ptah, []string{"migrations", "validate", "--dev-url", run.url, "--migrations-dir", native}},
+				{clirun.Ptah, []string{"migrations", "lint", "--dev-url", run.url, "--migrations-dir", native}},
+				{clirun.Ptah, []string{"schema", "inspect", "--dev-url", run.url, "--migrations-dir", native}},
+				{clirun.Ptah, []string{"schema", "diff", "--dev-url", run.url, "--from", target, "--to", atlas}},
+				{clirun.Ptah, []string{"schema", "apply", "--dev-url", run.url, "--db-url", target, "--to", atlas, "--auto-approve"}},
+				{clirun.Compat, []string{"migrate", "diff", "next", "--dev-url", run.url, "--dir", atlas, "--to", "file://" + filepath.ToSlash(schema)}},
+				{clirun.Compat, []string{"migrate", "validate", "--dev-url", run.url, "--dir", atlas}},
+				{clirun.Compat, []string{"migrate", "lint", "--dev-url", run.url, "--dir", atlas, "--latest", "1"}},
+			} {
+				refused := clirun.Run(c, command.target, clirun.Options{Dir: run.dir, Env: run.env}, command.args...)
+
+				c.Assert(refused.ExitCode, qt.Not(qt.Equals), 0, qt.Commentf("%v\n%s", command.args, refused.Stdout))
+				c.Assert(refused.Stdout+refused.Stderr, qt.Contains,
+					"a value of a named collection comes from the environment variable PTAH_SECRET_UNSET, which is not set",
+					qt.Commentf("%v", command.args))
+				c.Assert(catalogReadBack(c, run.url, []string{"SELECT name FROM system.named_collections WHERE startsWith(name, '" + run.prefix + "')"}), qt.DeepEquals, [][]string{{}},
+					qt.Commentf("%v", command.args))
+			}
+		})
+	}
+}
+
 // TestInspectNamedCollectionOnTrustedDevServerE2E inspects a file through a dev
 // server the run trusts the SQL on. The dev server gets the value the file
 // states, and the printed document names a variable in its place.

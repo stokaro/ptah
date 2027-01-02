@@ -9,29 +9,31 @@ import (
 	"ptah.run/core/schemaext"
 )
 
-// DropCommandKind identifies an authored DROP AGGREGATE. Unlike an [Operation]
-// it has no definition of the aggregate it drops.
-const DropCommandKind schemaext.Kind = "ptah.run/pgaggregate/drop-command"
+// CommandKind identifies an authored DROP AGGREGATE, or a COMMENT ON AGGREGATE of
+// an aggregate the document does not create. Unlike an [Operation] it has no
+// definition of the aggregate.
+const CommandKind schemaext.Kind = "ptah.run/pgaggregate/command"
 
-// DropCommand is a DROP AGGREGATE a migration holds.
-type DropCommand struct {
+// Command is a DROP AGGREGATE or a COMMENT ON AGGREGATE a migration holds.
+type Command struct {
 	// Schema is empty for the default schema.
 	Schema string `json:"schema,omitempty"`
 	Name   string `json:"name"`
 	// Arguments is the argument list as [Definition.Arguments] has it, empty
 	// for (*).
 	Arguments string `json:"arguments,omitempty"`
+	Drop      bool   `json:"drop,omitempty"`
 }
 
 // Kind returns the stable command identity.
-func (*DropCommand) Kind() schemaext.Kind { return DropCommandKind }
+func (*Command) Kind() schemaext.Kind { return CommandKind }
 
 // CloneExtension returns an independent command; a nil receiver remains typed
 // nil.
-func (v *DropCommand) CloneExtension() ast.ExtensionPayload { return v.Copy() }
+func (v *Command) CloneExtension() ast.ExtensionPayload { return v.Copy() }
 
-// Copy is [DropCommand.CloneExtension] without the interface.
-func (v *DropCommand) Copy() *DropCommand {
+// Copy is [Command.CloneExtension] without the interface.
+func (v *Command) Copy() *Command {
 	if v == nil {
 		return nil
 	}
@@ -40,39 +42,48 @@ func (v *DropCommand) Copy() *DropCommand {
 
 // Subject is the identity of the aggregate the statement names; a nil command
 // has the zero identity.
-func (v *DropCommand) Subject() objectidentity.ID {
+func (v *Command) Subject() objectidentity.ID {
 	if v == nil {
 		return objectidentity.ID{}
 	}
 	return Ref(v.Schema, v.Name, v.Arguments)
 }
 
-// Effect is the effect of a drop; see [Operation.Effect].
-func (*DropCommand) Effect() schemaext.Effect { return (&Operation{Action: Drop}).Effect() }
+// Effect is the effect of the statement; see [Operation.Effect].
+func (v *Command) Effect() schemaext.Effect {
+	if v != nil && v.Drop {
+		return (&Operation{Action: Drop}).Effect()
+	}
+	return (&Operation{Action: SetComment}).Effect()
+}
 
 // SchemaChange reports the logical action for schema-change reports.
-func (v *DropCommand) SchemaChange() ast.ExtensionChange {
-	return ast.ExtensionChange{Action: ast.ExtensionDrop, Name: Name(v.Subject())}
+func (v *Command) SchemaChange() ast.ExtensionChange {
+	change := ast.ExtensionChange{Action: ast.ExtensionModify, Name: Name(v.Subject())}
+	if v.Drop {
+		change.Action = ast.ExtensionDrop
+	}
+	return change
 }
 
 // Validate requires a name.
-func (v *DropCommand) Validate() error {
+func (v *Command) Validate() error {
 	if v == nil {
 		return fmt.Errorf("%w: aggregate command is nil", schemaext.ErrInvalidValue)
 	}
 	return ValidateRef(v.Subject())
 }
 
-func dropCommandCodec() schemaext.Codec {
-	shape := schemaext.ObjectShape{Name: "aggregate command", Allowed: []string{"schema", "name", "arguments"}, Required: []string{"name"},
-		NonEmpty: []string{"schema", "name", "arguments"}}
-	return schemaext.ModelCodec[*DropCommand]{
-		Prototype: &DropCommand{}, Representation: schemaext.Operation, Version: 1,
-		Definition: json.RawMessage(`{"schema":"omitted for the default schema","name":"the aggregate","arguments":"its argument list, omitted for (*)"}`),
+func commandCodec() schemaext.Codec {
+	shape := schemaext.ObjectShape{Name: "aggregate command", Allowed: []string{"schema", "name", "arguments", "drop"}, Required: []string{"name"},
+		NonEmpty: []string{"schema", "name", "arguments", "drop"}}
+	return schemaext.ModelCodec[*Command]{
+		Prototype: &Command{}, Representation: schemaext.Operation, Version: 1,
+		Definition: json.RawMessage(`{"schema":"omitted for the default schema","name":"the aggregate","arguments":"its argument list, omitted for (*)","drop":"true for DROP, omitted for COMMENT ON"}`),
 		Shape: func(data json.RawMessage) error {
 			_, err := schemaext.DecodeObject(data, shape)
 			return err
 		},
-		Validate: (*DropCommand).Validate, Clone: (*DropCommand).Copy,
+		Validate: (*Command).Validate, Clone: (*Command).Copy,
 	}.Codec()
 }

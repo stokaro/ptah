@@ -145,7 +145,7 @@ func authoredCommandFixtures() []extensionFixture {
 	return []extensionFixture{
 		{payload: &chprofile.Command{Name: "analyst", Drop: true}},
 		{payload: &chcollection.Command{Name: "source", Set: []string{"host"}, Delete: []string{"port"}}},
-		{payload: &pgaggregate.DropCommand{Schema: "app", Name: "sumsq", Arguments: "float8"}},
+		{payload: &pgaggregate.Command{Schema: "app", Name: "sumsq", Arguments: "float8", Drop: true}},
 	}
 }
 

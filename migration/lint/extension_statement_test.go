@@ -98,6 +98,7 @@ func TestOwnerCommandsReportTheirChanges(t *testing.T) {
 			changeProjection{Kind: lint.SchemaChangeModify, Object: "analyst"}, none},
 		{"a settings profile without settings and users", "clickhouse", "ALTER SETTINGS PROFILE analyst SETTINGS NONE TO NONE;", changeProjection{Kind: lint.SchemaChangeModify, Object: "analyst"}, none},
 		{"a dropped aggregate", "postgres", `DROP AGGREGATE "app"."sumsq"(double precision);`, changeProjection{Kind: lint.SchemaChangeDrop, Object: "app.sumsq(double precision)"}, dropped},
+		{"a comment on an aggregate", "postgres", `COMMENT ON AGGREGATE "app"."sumsq"(double precision) IS 'sum';`, changeProjection{Kind: lint.SchemaChangeModify, Object: "app.sumsq(double precision)"}, none},
 		{"a guarded drop of an aggregate", "postgres", "DROP AGGREGATE IF EXISTS total(*) CASCADE;", changeProjection{Kind: lint.SchemaChangeDrop, Object: "total(*)"}, dropped},
 	}
 	for _, test := range tests {

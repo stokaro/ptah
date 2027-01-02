@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/serverwide"
 	"ptah.run/internal/tableref"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/urlname"
 	"ptah.run/migration/migrator"
 )
@@ -122,6 +124,10 @@ type PlanRehearsalOptions struct {
 	// way the operator gave them. The zero value names them --url and
 	// --dev-url; see [urlname.Names].
 	Names urlname.Names
+	// Diagnostics receives a line for each object the rehearsal compared in part,
+	// such as a named collection whose values the dev server does not show. Nil
+	// refuses such an object as one nothing compared.
+	Diagnostics io.Writer
 }
 
 // RehearsePlanStatements verifies a pre-planned migration semantically, the
@@ -226,7 +232,8 @@ func RehearsePlanStatements(
 	if err != nil {
 		return fmt.Errorf("compare rehearsed plan state with the desired state: %w", err)
 	}
-	if err := computation.undecided.Err(); err != nil {
+	undecidednote.Report(ctx, opts.Diagnostics, computation.undecided.Partial(), "the rehearsed plan", "the desired schema")
+	if err := undecidednote.Err(opts.Diagnostics, computation.undecided); err != nil {
 		return err
 	}
 	// Convergence includes the declared rows. A rehearsal whose schema matches
@@ -283,7 +290,8 @@ func compareRehearsedState(
 // ([PlanFile.PlacedSchema]). A plan that records no schema, such as an Atlas
 // .plan.hcl document, places it where devURL, the dev database the apply
 // names, resolves it, or where the target does when devURL is empty; see
-// [schemacompare.NamingFor].
+// [schemacompare.NamingFor]. An object compared in part is named on diagnostics,
+// and a nil one refuses it.
 func VerifyAppliedPlanState(
 	ctx context.Context,
 	conn *dbschema.DatabaseConnection,
@@ -292,6 +300,7 @@ func VerifyAppliedPlanState(
 	devURL string,
 	runtime engine.SchemaRuntime,
 	policy DiffPolicy,
+	diagnostics io.Writer,
 ) error {
 	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
 		return err
@@ -325,7 +334,8 @@ func VerifyAppliedPlanState(
 		return fmt.Errorf(
 			"the plan was applied successfully, but the end-state verification could not be completed: %w", err)
 	}
-	if err := computation.undecided.Err(); err != nil {
+	undecidednote.Report(ctx, diagnostics, computation.undecided.Partial(), "the database", "the desired schema")
+	if err := undecidednote.Err(diagnostics, computation.undecided); err != nil {
 		return fmt.Errorf("the plan was applied successfully, but the end-state verification has incomplete evidence: %w", err)
 	}
 	if drift := computation.executionUnits(); len(drift) > 0 {
