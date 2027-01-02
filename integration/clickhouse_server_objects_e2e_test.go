@@ -247,6 +247,52 @@ func TestApplyClickHouseNamedCollectionsE2E(t *testing.T) {
 	}
 }
 
+// TestReplayClickHouseNamedCollectionMigrationsE2E replays migrations that hold a
+// reference to a variable in place of each value of a collection, the form Ptah
+// writes them in: to plan the next migration, and to write a checkpoint. The
+// replay needs the variables, since the dev server stores what they hold.
+func TestReplayClickHouseNamedCollectionMigrationsE2E(t *testing.T) {
+	c := qt.New(t)
+	run := newServerObjectRun(c, dbtarget.ClickHouse, "DROP NAMED COLLECTION IF EXISTS P_source")
+	conn := connectDevDialect(c, run.url)
+	collection := "CREATE NAMED COLLECTION P_source AS url = $PTAH_SECRET_SOURCE_URL, format = $PTAH_SECRET_SOURCE_FORMAT;\n"
+	document := func(name, columns string) string {
+		return "file://" + filepath.ToSlash(run.file(c, name, collection+"CREATE TABLE t ("+columns+") ENGINE = MergeTree ORDER BY id;\n"))
+	}
+	migrations := filepath.Join(run.dir, "migrations")
+	c.Assert(os.Mkdir(migrations, 0o755), qt.IsNil)
+	diff := func(name, to string) clirun.Result {
+		return clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: run.env}, "migrate", "diff", name,
+			"--dir", "file://"+filepath.ToSlash(migrations), "--to", to, "--dev-url", run.url)
+	}
+	first := diff("first", document("first.sql", "id UInt64"))
+	c.Assert(first.ExitCode, qt.Equals, 0, qt.Commentf("%s", first.Stderr))
+	run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1")
+	unset := diff("second", document("second.sql", "id UInt64, b UInt8"))
+	c.Assert(unset.ExitCode, qt.Not(qt.Equals), 0)
+	c.Assert(unset.Stderr, qt.Contains, "a value of a named collection comes from the environment variable PTAH_SECRET_SOURCE_URL, which is not set")
+	run.env = append(run.env, "PTAH_SECRET_SOURCE_URL="+pingURL, "PTAH_SECRET_SOURCE_FORMAT=TSV")
+
+	second := diff("second", document("second.sql", "id UInt64, b UInt8"))
+
+	c.Assert(second.ExitCode, qt.Equals, 0, qt.Commentf("%s", second.Stderr))
+	written, err := filepath.Glob(filepath.Join(migrations, "*_second.sql"))
+	c.Assert(err, qt.IsNil)
+	c.Assert(written, qt.HasLen, 1)
+	text, err := os.ReadFile(written[0])
+	c.Assert(err, qt.IsNil)
+	c.Assert(string(text), qt.Contains, "ALTER TABLE `t` ADD COLUMN `b` UInt8")
+	c.Assert(string(text), qt.Not(qt.Contains), "NAMED COLLECTION")
+	c.Assert(reachesPing(c, run.url, run.text("P_source")), qt.IsNil)
+
+	rebuildExec(c, conn, run.text("DROP NAMED COLLECTION P_source"))
+	native := filepath.Dir(run.file(c, "native/0000000001_first.up.sql", collection))
+	run.file(c, "native/0000000001_first.down.sql", "DROP NAMED COLLECTION P_source;\n")
+	checkpoint := run.ptah(c, "migrations", "checkpoint", "--migrations-dir", native, "--shadow-db", run.url, "--dry-run")
+	c.Assert(checkpoint.ExitCode, qt.Equals, 0, qt.Commentf("%s", checkpoint.Stderr))
+	c.Assert(checkpoint.Stdout, qt.Contains, run.text("CREATE NAMED COLLECTION P_source AS "))
+}
+
 // TestInspectNamedCollectionOnTrustedDevServerE2E inspects a file through a dev
 // server the run trusts the SQL on. The dev server gets the value the file
 // states, and the printed document names a variable in its place.

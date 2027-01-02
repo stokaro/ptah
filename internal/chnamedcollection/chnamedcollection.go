@@ -123,6 +123,32 @@ func Literals(sql string) []lexer.Token {
 	return literals
 }
 
+// WithoutValues is statement with one fixed literal in place of every value of a
+// named collection, a reference to a variable among them. It is for a question
+// about the statement, such as how the server reads it: the server refuses a
+// reference as a syntax error, and keeps the text of a question in its query log.
+func WithoutValues(statement string) string {
+	if !strings.Contains(strings.ToUpper(statement), "COLLECTION") {
+		return statement
+	}
+	tokens := significant(statement)
+	positions := valuePositions(tokens)
+	var b strings.Builder
+	last := 0
+	for i, token := range tokens {
+		if !positions[i] {
+			continue
+		}
+		// An unquoted value can be several tokens, such as a negative number.
+		if !positions[i-1] {
+			b.WriteString(statement[last:token.Start])
+			b.WriteString("'value'")
+		}
+		last = token.End
+	}
+	return b.String() + statement[last:]
+}
+
 func significant(statement string) []lexer.Token {
 	scanner := lexer.NewLexerWithOptions(statement, dialectlexer.Options(platform.ClickHouse))
 	var tokens []lexer.Token
