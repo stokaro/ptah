@@ -4,9 +4,12 @@ import (
 	"context"
 	"strings"
 
+	"ptah.run/core/platform"
+	"ptah.run/internal/chnamedcollection"
 	"ptah.run/internal/chsecret"
 	"ptah.run/internal/dburldisplay"
 	"ptah.run/internal/secretmask"
+	"ptah.run/internal/sensitivesql"
 )
 
 // credentialError is the failure of a statement that holds the credentials of an
@@ -41,4 +44,34 @@ func (e credentialError) Unwrap() error { return e.err }
 func (e credentialError) RedactServerText(text string) string {
 	text = strings.ReplaceAll(text, e.statement, chsecret.Hide(e.statement))
 	return secretmask.Mask(text, chsecret.Values(e.statement), nil, chsecret.Hidden)
+}
+
+// withoutSecrets is [withoutCredentials] for a statement as it was sent, with
+// the values of a named collection written in.
+func withoutSecrets(ctx context.Context, err error, sent chnamedcollection.Expanded) error {
+	if len(chnamedcollection.Literals(sent.Text)) == 0 {
+		return withoutCredentials(ctx, err, sent.Text)
+	}
+	failure := collectionError{err: err, marks: sensitivesql.Of(sent.Text, platform.ClickHouse), values: sent.Values}
+	dburldisplay.RecordErrorRule(ctx, failure.RedactServerText)
+	return failure
+}
+
+// collectionError is the failure of a statement that holds the values of a named
+// collection. Like [credentialError] it takes them out of its message and out
+// of the server's own fields. A syntax error quotes the rest of the statement
+// and cuts it, so a piece of a value goes too.
+type collectionError struct {
+	err    error
+	marks  sensitivesql.Marks
+	values []string
+}
+
+func (e collectionError) Error() string { return e.RedactServerText(e.err.Error()) }
+func (e collectionError) Unwrap() error { return e.err }
+
+// RedactServerText takes the values of the statement out of a text the server
+// answered with.
+func (e collectionError) RedactServerText(text string) string {
+	return secretmask.Mask(e.marks.Text(text), e.values, nil, sensitivesql.Mask)
 }

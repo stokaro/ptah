@@ -1,8 +1,9 @@
-// Package rolepassword keeps a declared role password out of everything Ptah
-// prints or writes. The statement that sets a password names an environment
-// variable where the password would stand, so a plan, a saved plan, a
-// migration file and an error show the variable; only the execution that runs
-// the statement receives the value (ADR 0071).
+// Package rolepassword keeps a declared role password, and a value of a
+// ClickHouse named collection, out of everything Ptah prints or writes. The
+// statement that sets a password names an environment variable where the
+// password would stand, so a plan, a saved plan, a migration file and an error
+// show the variable; only the execution that runs the statement receives the
+// value (ADR 0071).
 //
 // The value comes from one of two places. A plan computed from a declared
 // schema in the same run carries the declared passwords in its context, see
@@ -14,12 +15,14 @@
 package rolepassword
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"os"
 	"strings"
 
+	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
 )
 
@@ -35,9 +38,14 @@ const Prefix = "PTAH_SECRET_PASSWORD_"
 // name holds only lower-case letters and digits, so no two YDB users share a
 // variable; [Values] refuses two roles of another engine that do.
 func Variable(role string) string {
+	return Prefix + NamePart(role)
+}
+
+// NamePart is a name as a variable holds it: in upper case, with an underscore
+// for every character a variable name cannot hold.
+func NamePart(name string) string {
 	var b strings.Builder
-	b.WriteString(Prefix)
-	for _, r := range strings.ToUpper(role) {
+	for _, r := range strings.ToUpper(name) {
 		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
 			b.WriteRune(r)
 			continue
@@ -124,13 +132,38 @@ func Values(roles []schemamodel.Role) (map[string]string, error) {
 	return values, nil
 }
 
-// Declared is [Values] of the roles desired declares, and none for no
-// desired schema.
+// Declared is every secret desired states itself, by its variable: [Values] of
+// its roles, and what each feature object declares as a
+// [schemaext.SecretDeclarer], such as a value of a ClickHouse named collection.
+// It is none for no desired schema. Two objects that state different secrets
+// under one variable are refused, naming both and never a secret.
 func Declared(desired *schemamodel.Database) (map[string]string, error) {
 	if desired == nil {
 		return nil, nil
 	}
-	return Values(desired.Roles)
+	values, err := Values(desired.Roles)
+	if err != nil {
+		return nil, err
+	}
+	objects, err := desired.FeatureObjects.All()
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[string]string)
+	for _, object := range objects {
+		declarer, ok := object.Value.(schemaext.SecretDeclarer)
+		if !ok {
+			continue
+		}
+		for variable, secret := range declarer.DeclaredSecrets(object.Ref) {
+			if held, taken := values[variable]; taken && held != secret {
+				return nil, fmt.Errorf("%s and %s read their secrets from one environment variable, %s; rename one of them, or name another variable",
+					cmp.Or(owners[variable], "a role"), object.Ref.Path(), variable)
+			}
+			values[variable], owners[variable] = secret, object.Ref.Path()
+		}
+	}
+	return values, nil
 }
 
 type contextKey struct{}

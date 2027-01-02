@@ -77,6 +77,8 @@ a program, a directory holding only tests, or behind a Go `internal/` boundary.
 | `dialect/postgres/pgproject` | PostgreSQL constraint backing-index and column effects. |
 | `dialect/postgres/pgrole` | PostgreSQL role configuration settings: the declared and observed facets, their comparison and the `ALTER ROLE ... SET` and `RESET` operation. |
 | `dialect/postgres/pgrolerender` | The renderer of role settings, and the statements that give a new role its declared values. |
+| `dialect/clickhouse/chcollection` | Model, codecs and every stage's service for ClickHouse named collections, whose values no model or statement holds. |
+| `dialect/clickhouse/chprofile` | Model, codecs and every stage's service for ClickHouse settings profiles. |
 | `dialect/clickhouse/chlint` | ClickHouse migration lint rules for table swaps, column mutations and materialization over existing parts. |
 | `dialect/clickhouse/chprepare` | ClickHouse key membership, retained settings, and CREATE defaults. |
 | `dialect/clickhouse/chprobe` | Server-normalized row policy filters. |

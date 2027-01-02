@@ -144,6 +144,8 @@ Top-level objects are maps. Their keys are used as default object names when a
 | `triggers` | Trigger definitions. |
 | `rls_policies` | Row-level security policies, with the attributes of `//ptah:schema:rls:policy`, `as` included. An entry and an `rls_enabled_tables` entry take `dialects`: without it, or scoped to the PostgreSQL family, it is PostgreSQL row-level security and other targets refuse it. An entry scoped to ClickHouse is refused. |
 | `row_policies` | ClickHouse row policies, keyed by name, with the attributes of `//ptah:schema:rowpolicy`; `struct_name` may name the table instead. See [row policies](../../databases/clickhouse/#row-policies). |
+| `settings_profiles` | [ClickHouse settings profiles](#clickhouse-settings-profiles-and-named-collections), keyed by name. |
+| `named_collections` | [ClickHouse named collections](#clickhouse-settings-profiles-and-named-collections), keyed by name. |
 | `roles` | Role declarations. `member_of` lists the groups a role joins, each optionally with membership options, such as `readers(admin;set=false)`; `member_of: []` states that the role belongs to no role, and a role without the key keeps the memberships the server holds. On YDB `group: true` declares a group. |
 | `grants` | Permission grants with one target per entry. Use `on_table: app.t` for a table in a named schema. On YDB, `on_database: true` names the database, and `on_topic`, `on_secret` and the other keys of the Go annotation name a scheme object. A routine is `on_function` or `on_procedure` with its argument types, such as `purge(uuid)`. |
 | `revokes` | Privileges a role must not hold, named like a grant: `role`, `privileges`, one target, and `comment`. A privilege both granted and revoked is refused; a grant beside a revoke of `ALL` on the same object means the role keeps that grant and nothing else. |
@@ -206,6 +208,8 @@ database name. A `struct_name` identifies the model in the Go schema.
 | `rls_enabled_tables` or `rls_enabled` | `struct_name`, `table`, `comment`, `dialects` |
 | `rls_policies` | `struct_name`, `name`, `table`, `for`, `to`, `using`, `with_check`, `as`, `comment`, `dialects` |
 | `row_policies` | `struct_name`, `name`, `table`, `using`, `to`, `as` |
+| `settings_profiles` | `struct_name`, `name`, `settings`, `inherit`, `to`, `dialects` |
+| `named_collections` | `struct_name`, `name`, `items`, `dialects` |
 | `roles` | `struct_name`, `name`, `login`, `password`, `superuser`, `create_db`, `create_role`, `inherit`, `replication`, `comment`, `member_of`, YDB `group`, PostgreSQL `settings` and `reset_settings` |
 | `grants` | `struct_name`, `role`, `privilege` or `privileges`, one target, `with_option`, `comment` |
 | `revokes` | `struct_name`, `role`, `privilege` or `privileges`, one target, `comment` |
@@ -277,6 +281,35 @@ aggregates:
 
 A YAML schema describes every aggregate, so one it leaves out is dropped. See
 [user-defined aggregates](../../databases/postgresql/#user-defined-aggregates).
+
+## ClickHouse settings profiles and named collections
+
+`settings_profiles` declares settings profiles. `settings` maps each setting to its
+value, or to a mapping of `value`, `min`, `max` and `writability`. `inherit` is a
+list of profiles, and `to` takes names, `ALL`, `ALL EXCEPT` names, or `NONE`.
+
+`named_collections` declares named collections. `items` maps each key to its value,
+or to a mapping of `value` and `overridable`. A value that starts with
+`$PTAH_SECRET_` is read from the environment variable of that name.
+
+```yaml
+settings_profiles:
+  analyst_limits:
+    settings:
+      max_memory_usage: {value: 10000000000, writability: CONST}
+      max_threads: 8
+    inherit: [base]
+    to: analyst
+named_collections:
+  orders_db:
+    items:
+      host: orders.internal
+      password: {value: $PTAH_SECRET_ORDERS_PASSWORD, overridable: false}
+```
+
+Both belong to the ClickHouse server, and one the schema leaves out is kept. See
+[settings profiles](../../databases/clickhouse/#settings-profiles) and
+[named collections](../../databases/clickhouse/#named-collections).
 
 ## Default privileges
 

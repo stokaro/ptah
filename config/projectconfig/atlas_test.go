@@ -603,7 +603,7 @@ func TestParseAtlasProjectConfigEnvSchemaFormatAndDiffBlocks(t *testing.T) {
 		"*[type=function|aggregate]",
 		"*[type=enum|domain|composite_type|range|type]",
 		"*[type=grant|default_privilege]",
-		"*[type=extension|sequence|publication|synonym|extended_property|filegroup|partition_function|partition_scheme|workload_entity|" +
+		"*[type=extension|sequence|publication|synonym|extended_property|filegroup|partition_function|partition_scheme|workload_entity|settings_profile|named_collection|" +
 			"collation|dictionary|event|operator|operator_class|operator_family|cast|conversion|text_search_configuration|" +
 			"text_search_dictionary|text_search_parser|text_search_template|database_object]",
 	})

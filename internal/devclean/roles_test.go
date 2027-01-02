@@ -89,3 +89,24 @@ func TestRefuseUnconfinedRoles_HappyPath_TrustedSQL(t *testing.T) {
 	c.Assert(devclean.RefuseUnconfinedRoles(c.Context(), info, []string{"rebase_admin"}), qt.IsNil)
 	c.Assert(devclean.DevReplayRealm(info), qt.Equals, devclean.ReplayRealmDatabase)
 }
+
+// TestRefuseUnconfinedObjects_FailurePath holds the other objects of the server
+// to the rule of its roles, and names each with its kind.
+func TestRefuseUnconfinedObjects_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	info := catalog.ServerInfo{Dialect: platform.ClickHouse, URL: "clickhouse://dev@objects-named:9000/app_dev"}
+
+	err := devclean.RefuseUnconfinedObjects(c.Context(), info, []string{`settings profile "p"`, `named collection "c"`})
+
+	c.Assert(err, qt.ErrorIs, devclean.ErrUnconfinedObjects)
+	c.Assert(err, qt.ErrorMatches, `the desired schema declares settings profile "p", named collection "c", which the dev server does not hold, and creating them there `+
+		`cannot be confined to the dev database realm: an object of the server is no part of the dev database and outlives the run's cleanup`+ownedServerRemedy+trustRemedy)
+}
+
+func TestRefuseUnconfinedObjects_HappyPath(t *testing.T) {
+	c := qt.New(t)
+	trusted := catalog.ServerInfo{Dialect: platform.ClickHouse, URL: "clickhouse://dev@objects-trusted:9000/app_dev"}
+	trustReplaySQL(c, trusted.URL)
+	c.Assert(devclean.RefuseUnconfinedObjects(c.Context(), trusted, []string{`settings profile "p"`}), qt.IsNil)
+	c.Assert(devclean.RefuseUnconfinedObjects(c.Context(), catalog.ServerInfo{Dialect: platform.ClickHouse, URL: "clickhouse://dev@objects-none:9000/app_dev"}, nil), qt.IsNil)
+}

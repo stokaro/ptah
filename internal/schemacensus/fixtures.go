@@ -81,6 +81,8 @@ func (f Fixture) declares(path string) bool {
 func corpus() []Fixture {
 	return withFacetFixtures([]Fixture{
 		{Name: "table-clickhouse-settings", Schema: tableClickHouseSettingsFixture()},
+		{Name: "clickhouse-settings-profile", Schema: settingsProfileFixture()},
+		{Name: "clickhouse-named-collection", Schema: namedCollectionFixture()},
 		{Name: "clickhouse-dictionary", Schema: dictionaryFixture()},
 		{Name: "clickhouse-projection", Schema: projectionFixture()},
 		{Name: "clickhouse-assumption", Schema: assumptionFixture()},

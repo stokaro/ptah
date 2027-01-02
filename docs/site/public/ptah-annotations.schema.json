@@ -2009,6 +2009,42 @@
       ],
       "type": "object"
     },
+    "ptah.schema.namedcollection": {
+      "additionalProperties": false,
+      "description": "Declares a named collection on ClickHouse.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "items": {
+              "description": "Keys and values as SQL writes them: `host = 'db', password = $PTAH_SECRET_DB_PASSWORD NOT OVERRIDABLE`. `$PTAH_SECRET_NAME` reads the value from the environment variable of that name.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Named collection name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:namedcollection"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.notdescribed": {
       "additionalProperties": false,
       "description": "Declares that this description does not describe an object family, or one named object in it, so its absence is not a removal.",
@@ -2892,6 +2928,49 @@
       ],
       "type": "object"
     },
+    "ptah.schema.settingsprofile": {
+      "additionalProperties": false,
+      "description": "Declares a settings profile on ClickHouse.",
+      "properties": {
+        "attributes": {
+          "additionalProperties": false,
+          "properties": {
+            "dialects": {
+              "description": "Comma-separated target dialects for this declaration.",
+              "type": "string"
+            },
+            "inherit": {
+              "description": "Comma-separated settings profiles to inherit, a later one winning over an earlier one.",
+              "type": "string"
+            },
+            "name": {
+              "description": "Settings profile name.",
+              "type": "string"
+            },
+            "settings": {
+              "description": "Settings with their constraints, as SQL writes them: `max_memory_usage = 10000000000 MAX 20000000000 CONST, readonly = 2`.",
+              "type": "string"
+            },
+            "to": {
+              "description": "Users and roles the profile applies to: names, ALL, ALL EXCEPT names, or NONE. Omitted, it applies to nobody.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "directive": {
+          "const": "ptah:schema:settingsprofile"
+        }
+      },
+      "required": [
+        "directive",
+        "attributes"
+      ],
+      "type": "object"
+    },
     "ptah.schema.streamingquery": {
       "additionalProperties": false,
       "description": "Directive owned by provider github.com/stokaro/ptah-ydb-plugin.",
@@ -3616,6 +3695,9 @@
       "$ref": "#/$defs/ptah.schema.hypertable"
     },
     {
+      "$ref": "#/$defs/ptah.schema.namedcollection"
+    },
+    {
       "$ref": "#/$defs/ptah.schema.partition_function"
     },
     {
@@ -3626,6 +3708,9 @@
     },
     {
       "$ref": "#/$defs/ptah.schema.rowpolicy"
+    },
+    {
+      "$ref": "#/$defs/ptah.schema.settingsprofile"
     },
     {
       "$ref": "#/$defs/ptah.schema.synonym"

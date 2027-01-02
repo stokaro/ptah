@@ -3,6 +3,8 @@ package atlaschange
 import (
 	"ptah.run/core/ast"
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/feature/pgaggregate"
 	"ptah.run/feature/pgextension"
 	"ptah.run/feature/pgpolicy"
@@ -18,6 +20,10 @@ import (
 // statement names it, so it reads `modify "t" table`.
 func describeOwner(payload ast.ExtensionPayload) (change, bool) {
 	switch op := payload.(type) {
+	case *chcollection.Operation:
+		return change{verb: reportedVerb(op), kind: "named collection", name: op.Name}, true
+	case *chprofile.Operation:
+		return change{verb: reportedVerb(op), kind: "settings profile", name: op.Name}, true
 	case *pgaggregate.Operation:
 		return change{verb: aggregateVerbs[op.Action], kind: "aggregate", name: op.Name}, true
 	case *pgextension.Operation:

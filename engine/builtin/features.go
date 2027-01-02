@@ -11,6 +11,8 @@ import (
 	"ptah.run/core/ptaherr"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/cockroachdb/crdbrender"
 	"ptah.run/dialect/mssql/mssqlproperty"
@@ -124,8 +126,8 @@ func validateSecurityPolicies(dialect string, objects schemaext.Objects) error {
 
 // validateRowPolicyObjects accepts the row policies a ClickHouse table
 // declares, which the renderer writes after the table's CREATE TABLE, and the
-// workload entities the ClickHouse owner plans, and refuses every other named
-// object.
+// workload entities, the settings profiles and the named collections their
+// owners plan, and refuses every other named object.
 func validateRowPolicyObjects(dialect string, objects schemaext.Objects) error {
 	all, err := objects.All()
 	if err != nil {
@@ -134,6 +136,18 @@ func validateRowPolicyObjects(dialect string, objects schemaext.Objects) error {
 	for _, object := range all {
 		if entity, ok := object.Value.(*chschema.DesiredWorkloadEntity); ok {
 			if _, err := chschema.DesiredWorkloadEntityObject(object.Ref, *entity); err != nil {
+				return err
+			}
+			continue
+		}
+		if profile, ok := object.Value.(*chprofile.Desired); ok {
+			if _, err := chprofile.DesiredObject(object.Ref.Name.Source, profile); err != nil {
+				return err
+			}
+			continue
+		}
+		if collection, ok := object.Value.(*chcollection.Desired); ok {
+			if _, err := chcollection.DesiredObject(object.Ref.Name.Source, collection); err != nil {
 				return err
 			}
 			continue

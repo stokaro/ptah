@@ -102,6 +102,17 @@ func clickHouseViewReaderQuery(
 		return dbtest.QueryResult{Columns: []string{"name", "storage"}}, nil
 	case strings.Contains(query, "FROM system.role_grants"):
 		return dbtest.QueryResult{Columns: []string{"granted_role_name", "role_name", "with_admin_option"}}, nil
+	// The server objects beside the databases answer as an account with every
+	// privilege sees them on a server that holds none; these tests are not about
+	// them.
+	case strings.Contains(query, "FROM system.settings_profiles"), strings.Contains(query, "FROM system.settings_profile_elements"):
+		return dbtest.QueryResult{Columns: []string{"name"}}, nil
+	case strings.Contains(query, "table = 'named_collections'"):
+		return dbtest.QueryResult{Columns: []string{"name"}}, nil
+	case strings.HasPrefix(query, "CHECK GRANT"):
+		return dbtest.QueryResult{Columns: []string{"result"}, Rows: [][]driver.Value{{uint8(1)}}}, nil
+	case strings.Contains(query, "FROM system.named_collections"):
+		return dbtest.QueryResult{Columns: []string{"name", "source", "create_query", "keys", "digests"}}, nil
 	case strings.Contains(query, "FROM system.grants"):
 		return dbtest.QueryResult{Columns: []string{
 			"grantee", "privilege", "database_name", "table_name", "is_partial_revoke", "grant_option",

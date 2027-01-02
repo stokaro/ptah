@@ -1042,6 +1042,33 @@ jobs:
             fi
           done
 
+      # A ClickHouse account manages named collections only where the users
+      # configuration gives it named_collection_control; no GRANT does. The image
+      # creates ptah_user without it, so the file below adds it on both release
+      # lines. The step creates and drops a collection, since a server that did
+      # not read the file would fail the tests an hour later.
+      - name: Let ptah_user manage ClickHouse named collections
+        run: |
+          config="$RUNNER_TEMP/clickhouse-named-collections.xml"
+          cat > "$config" <<'XML'
+          <clickhouse>
+            <users>
+              <ptah_user>
+                <named_collection_control>1</named_collection_control>
+                <show_named_collections>1</show_named_collections>
+                <show_named_collections_secrets>1</show_named_collections_secrets>
+              </ptah_user>
+            </users>
+          </clickhouse>
+          XML
+          for container in "${{ job.services.clickhouse.id }}" "${{ job.services['clickhouse-legacy'].id }}"; do
+            docker cp "$config" "$container:/etc/clickhouse-server/users.d/named-collections.xml"
+            docker exec "$container" chmod 0644 /etc/clickhouse-server/users.d/named-collections.xml
+            for query in "SYSTEM RELOAD CONFIG" "CREATE NAMED COLLECTION ptah_probe AS k = 'v'" "DROP NAMED COLLECTION ptah_probe"; do
+              docker exec "$container" clickhouse-client --user ptah_user --password ptah_password --query "$query"
+            done
+          done
+
       - name: Grant MySQL routine-creation privilege
         run: |
           mysql -h 127.0.0.1 -P 3306 -u root -proot_password \

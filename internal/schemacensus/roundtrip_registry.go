@@ -485,6 +485,7 @@ var roundTripExemptions = []Unreached{
 	{Field: "schemamodel.Table.PrimaryKeyServerNamed", Dialects: []string{"sqlserver"}, Directions: nil, Reason: exemptServerNamedKey},
 	{Field: "schemamodel.Sequence.CachePerSession", Dialects: []string{"cockroachdb"}, Directions: nil, Reason: exemptSequenceCacheScope},
 	{Field: "pgpolicy.RoleSelector.Keyword", Dialects: []string{"cockroachdb", "postgres", "yugabytedb"}, Directions: nil, Reason: exemptRoleKeyword},
+	{Field: "chcollection.Item.Variable", Dialects: []string{"clickhouse"}, Reason: "a server holds the value and not the variable it came from, and the value itself is compared only where the declaration states it"},
 	{Field: "pgaggregate.Definition.Arguments", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptAggregateArguments},
 	{Field: "pgtype.DomainCheck.Expression", Dialects: []string{"postgres", "yugabytedb"}, Directions: nil, Reason: exemptDomainNormalized},
 	{Field: "pgtype.DesiredRange.Cleared", Dialects: nil, Directions: nil, Reason: exemptTypeClearedAttributes},

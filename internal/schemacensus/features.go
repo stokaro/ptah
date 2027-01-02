@@ -6,6 +6,8 @@ import (
 	"github.com/go-extras/go-kit/must"
 
 	"ptah.run/core/schemaext"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/cockroachdb/crdbschema"
 	"ptah.run/dialect/mssql/mssqlproperty"
@@ -51,6 +53,8 @@ func featureCodecs() []schemaext.OwnedCodec {
 		{owner: "ptah.run/clickhouse", codecs: chschema.ViewSecurityCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.RowPolicyCodecs()},
 		{owner: "ptah.run/clickhouse", codecs: chschema.WorkloadEntityCodecs()},
+		{owner: chprofile.Owner, codecs: chprofile.Codecs()},
+		{owner: chcollection.Owner, codecs: chcollection.Codecs()},
 		{owner: crdbschema.Owner, codecs: crdbschema.Codecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.TableCodecs()},
 		{owner: mysqlschema.Owner, codecs: mysqlschema.ColumnSettingsCodecs()},

@@ -149,3 +149,33 @@ func TestCompatRunReportsIgnoredAtlasConstructsTogether(t *testing.T) {
 	c.Assert(stderr.String(), qt.Equals,
 		"warning: 2 atlas.hcl settings are ignored for Atlas compatibility and have no effect; PTAH_LOG_LEVEL=debug lists them\n")
 }
+
+// A name that turns on a kind of object Ptah does not manage is named in the
+// summary, since a count alone reads as if the objects were managed. A kind
+// Ptah manages is only counted.
+func TestCompatRunNamesTheObjectKindsItDoesNotManage(t *testing.T) {
+	c := qt.New(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c.Assert(os.WriteFile("atlas.hcl", []byte(`env "local" {
+  url = "sqlite://`+filepath.ToSlash(filepath.Join(dir, "inspect.db"))+`"
+  schema {
+    mode "clickhouse" {
+      wasm_modules      = true
+      workloads         = true
+      settings_profiles = true
+    }
+  }
+}
+`), 0o600), qt.IsNil)
+	cmd := atlas.NewCompatCommand("atlas")
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+
+	code := root.RunContext(t.Context(), cmd, "schema", "inspect", "--env", "local")
+
+	c.Assert(code, qt.Equals, 0, qt.Commentf("stderr:\n%s", stderr.String()))
+	c.Assert(stderr.String(), qt.Equals, "warning: 2 atlas.hcl settings are ignored for Atlas compatibility and have no effect; "+
+		"Ptah does not manage the objects that wasm_modules would turn on; PTAH_LOG_LEVEL=debug lists them\n")
+}

@@ -12,6 +12,8 @@ import (
 	"ptah.run/core/platform/capability"
 	"ptah.run/core/schemaext"
 	"ptah.run/core/schemamodel"
+	"ptah.run/dialect/clickhouse/chcollection"
+	"ptah.run/dialect/clickhouse/chprofile"
 	"ptah.run/dialect/clickhouse/chschema"
 	"ptah.run/dialect/mssql/mssqlschema"
 	"ptah.run/dialect/timescaledb/tsschema"
@@ -130,16 +132,38 @@ func emptyCatalogForCell(cell capabilityprobe.Cell) (*catalog.Database, error) {
 		}
 		current.FeatureCoverage = known
 	}
-	if cell.Dialect == platform.ClickHouse && holdsWorkloadEntities(cell.Line) {
-		// A read of a server from 24.11 on describes its resources and
-		// workloads; an empty server holds none.
-		known, err := chschema.WorkloadEntityCoverage(schemaext.Observed, schemaext.Knowledge{State: schemaext.Complete}, nil)
+	if cell.Dialect == platform.ClickHouse {
+		known, err := emptyClickHouseServerCoverage(cell.Line)
 		if err != nil {
 			return nil, err
 		}
 		current.FeatureCoverage = known
 	}
 	return current, nil
+}
+
+// emptyClickHouseServerCoverage is what a read knows of the objects a ClickHouse
+// server keeps beside its databases, on a server that holds none: its settings
+// profiles and named collections, and from 24.11 on its resources and workloads.
+func emptyClickHouseServerCoverage(line string) (schemaext.Coverage, error) {
+	complete := schemaext.Knowledge{State: schemaext.Complete}
+	profiles, err := chprofile.Coverage(schemaext.Observed, complete, nil)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	collections, err := chcollection.Coverage(schemaext.Observed, complete, nil)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	known, err := profiles.Combine(collections)
+	if err != nil || !holdsWorkloadEntities(line) {
+		return known, err
+	}
+	entities, err := chschema.WorkloadEntityCoverage(schemaext.Observed, complete, nil)
+	if err != nil {
+		return schemaext.Coverage{}, err
+	}
+	return known.Combine(entities)
 }
 
 // cellGroup holds the declared release lines that every surface answers alike.

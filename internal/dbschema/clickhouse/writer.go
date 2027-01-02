@@ -13,9 +13,11 @@ import (
 	"ptah.run/core/platform"
 	"ptah.run/core/platform/capability"
 	"ptah.run/internal/chgrants"
+	"ptah.run/internal/chnamedcollection"
 	"ptah.run/internal/chpolicy"
 	"ptah.run/internal/dbreset"
 	"ptah.run/internal/dburldisplay"
+	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/sqlident"
 	"ptah.run/internal/sqlrunner"
 )
@@ -173,6 +175,10 @@ func NewClickHouseWriterForRunnerWithCapabilities(
 // Identifiers (table/column names) cannot be parameterized and must be
 // escaped via quoteIdent before being substituted in.
 //
+// A value of a named collection stands in the statement as a reference to an
+// environment variable, and is written in its place here and nowhere before;
+// see [ptah.run/internal/chnamedcollection].
+//
 // Unlike the PostgreSQL / MySQL writers, ClickHouse runs each statement
 // standalone (see the package doc for why transactions are no-ops here),
 // so ExecuteSQL goes straight to db.ExecContext rather than to a held
@@ -185,16 +191,31 @@ func (w *Writer) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) er
 	if w.db == nil {
 		return fmt.Errorf("no database connection")
 	}
+	sent, err := chnamedcollection.Expand(sqlExpr, rolepassword.Lookup(ctx))
+	if err != nil {
+		return err
+	}
 	if chpolicy.Distributed(sqlExpr) {
-		if err := w.executeDistributed(ctx, sqlExpr, args...); err != nil {
-			return withoutCredentials(ctx, fmt.Errorf("clickhouse: ON CLUSTER outcome is unknown or partial: %w", err), sqlExpr)
+		if err := w.executeDistributed(ctx, sent.Text, args...); err != nil {
+			return withoutSecrets(ctx, fmt.Errorf("clickhouse: ON CLUSTER outcome is unknown or partial: %w", err), sent)
 		}
 		return nil
 	}
-	if _, err := w.db.ExecContext(ctx, sqlExpr, args...); err != nil {
-		return withoutCredentials(ctx, fmt.Errorf("clickhouse: SQL execution failed: %w\nSQL: %s", err, sqlExpr), sqlExpr)
+	if _, err := w.db.ExecContext(ctx, sent.Text, args...); err != nil {
+		return withoutSecrets(ctx, fmt.Errorf("clickhouse: SQL execution failed: %w\nSQL: %s", err, sqlExpr), sent)
 	}
 	return nil
+}
+
+// CheckStatement returns the error ExecuteSQL gives a statement before sending
+// it: a value of a named collection whose variable is not set, or a variable
+// named anywhere else. It sends nothing, and a dry run refuses nothing.
+func (w *Writer) CheckStatement(ctx context.Context, sqlExpr string) error {
+	if w.dryRun {
+		return nil
+	}
+	_, err := chnamedcollection.Expand(sqlExpr, rolepassword.Lookup(ctx))
+	return err
 }
 
 // BeginTransaction is a no-op for ClickHouse. Multi-statement transactions
@@ -211,6 +232,12 @@ func (w *Writer) BeginTransaction(_ context.Context) (catalog.SchemaTransaction,
 // ExecuteSQL executes SQL through the underlying ClickHouse writer.
 func (w *transactionWriter) ExecuteSQL(ctx context.Context, sqlExpr string, args ...any) error {
 	return w.writer.ExecuteSQL(ctx, sqlExpr, args...)
+}
+
+// CheckStatement is [Writer.CheckStatement] for a statement of this
+// transaction.
+func (w *transactionWriter) CheckStatement(ctx context.Context, sqlExpr string) error {
+	return w.writer.CheckStatement(ctx, sqlExpr)
 }
 
 // Commit is a no-op for ClickHouse — see BeginTransaction.

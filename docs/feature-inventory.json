@@ -934,6 +934,12 @@
       "claimed_by": null
     },
     {
+      "id": "gopkg-dialect-clickhouse-chcollection",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/clickhouse/chcollection",
+      "claimed_by": null
+    },
+    {
       "id": "gopkg-dialect-clickhouse-chcompare",
       "kind": "public-package",
       "surface": "ptah.run/dialect/clickhouse/chcompare",
@@ -973,6 +979,12 @@
       "id": "gopkg-dialect-clickhouse-chprobe",
       "kind": "public-package",
       "surface": "ptah.run/dialect/clickhouse/chprobe",
+      "claimed_by": null
+    },
+    {
+      "id": "gopkg-dialect-clickhouse-chprofile",
+      "kind": "public-package",
+      "surface": "ptah.run/dialect/clickhouse/chprofile",
       "claimed_by": null
     },
     {

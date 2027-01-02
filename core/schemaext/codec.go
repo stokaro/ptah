@@ -109,6 +109,8 @@ type registeredCodec struct {
 	encode     func(Payload) (json.RawMessage, error)
 	decode     func(json.RawMessage) (Payload, error)
 	canonical  func(Payload) (json.RawMessage, error)
+	// serverObject describes a kind of objects of the whole server.
+	serverObject *ServerObjectKind
 }
 
 // Registry is a frozen set of model codecs, independent of target handlers and
@@ -209,6 +211,7 @@ func registerCodec(owned OwnedCodec) (codecKey, registeredCodec, error) {
 	return codecKey{kind: codec.Prototype.Kind(), representation: codec.Representation}, registeredCodec{
 		owner: owned.Owner, version: codec.Version, definition: definition, typeOf: reflect.TypeOf(codec.Prototype),
 		clone: codec.Clone, encode: codec.Encode, decode: codec.Decode, canonical: codec.Canonical,
+		serverObject: serverObjectKind(codec.Prototype),
 	}, nil
 }
 

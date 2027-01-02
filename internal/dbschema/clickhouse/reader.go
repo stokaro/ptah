@@ -389,7 +389,7 @@ func (r *Reader) readServerObjects(ctx context.Context, dbName string, schema *c
 			return err
 		}
 	}
-	return nil
+	return r.readServerWideObjects(ctx, schema)
 }
 
 // leaveRowPoliciesOut records in schema that the run left the row policies

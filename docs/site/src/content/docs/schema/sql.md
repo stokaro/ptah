@@ -168,6 +168,14 @@ With `--dialect clickhouse`, `CREATE ROW POLICY` declares a policy and
 See [ClickHouse row policies](../../databases/clickhouse/#row-policies) for
 examples and supported clauses.
 
+## Declare a ClickHouse settings profile or named collection
+
+`CREATE SETTINGS PROFILE` and `CREATE NAMED COLLECTION` declare objects of the
+ClickHouse server. A value of a collection may be a reference to an environment
+variable, such as `password = $PTAH_SECRET_ORDERS_PASSWORD`, which keeps the secret
+out of the file. See [settings profiles](../../databases/clickhouse/#settings-profiles)
+and [named collections](../../databases/clickhouse/#named-collections).
+
 ## Declare a SQL Server trigger
 
 Read as SQL Server, a trigger names its table before its timing, in the T-SQL

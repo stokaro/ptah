@@ -34,6 +34,7 @@ import (
 	"ptah.run/internal/atlashcl"
 	"ptah.run/internal/atlasreport"
 	"ptah.run/internal/builtintest"
+	"ptah.run/internal/chserversource"
 	"ptah.run/internal/mssqlstorage"
 	"ptah.run/internal/pgobjects"
 	"ptah.run/internal/pgsettings"
@@ -223,6 +224,10 @@ func withHCLBlockCoverage(c *qt.C, known schemaext.Coverage) schemaext.Coverage 
 	combined, err = combined.Combine(must.Must(pgpublication.CompleteCoverage(schemaext.Desired)))
 	c.Assert(err, qt.IsNil)
 	combined, err = combined.Combine(must.Must(pgaggregate.Coverage(schemaext.Desired, schemaext.Knowledge{State: schemaext.Complete}, nil)))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(chserversource.ProfileCoverage()))
+	c.Assert(err, qt.IsNil)
+	combined, err = combined.Combine(must.Must(chserversource.CollectionCoverage()))
 	c.Assert(err, qt.IsNil)
 	// Every table block can state the SQLite options, strict and
 	// without_rowid.

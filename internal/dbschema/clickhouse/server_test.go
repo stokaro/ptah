@@ -29,6 +29,9 @@ func serverDatabaseQuery(c *qt.C) dbtest.QueryHandler {
 			c.Assert(q, qt.Contains, "'system', 'information_schema', 'INFORMATION_SCHEMA'")
 			return dbtest.QueryResult{Columns: []string{"name"}, Rows: [][]driver.Value{{"default"}, {"raw"}}}, nil
 		}
+		if strings.HasPrefix(q, "CHECK GRANT") {
+			return dbtest.QueryResult{Columns: []string{"result"}, Rows: [][]driver.Value{{uint8(1)}}}, nil
+		}
 		return dbtest.QueryResult{Columns: []string{"unused"}}, nil
 	}
 }

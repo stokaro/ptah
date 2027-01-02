@@ -242,6 +242,12 @@ current schema IR:
   `as` takes `PERMISSIVE` or `RESTRICTIVE`. Omitted attributes select the
   server defaults: no filter, no recipients, and permissive composition.
   HCL export preserves policies and refuses a read that cannot describe them.
+- ClickHouse `settings_profile` blocks with a `setting` block for each setting
+  (`value`, `min`, `max`, `writability`), `inherit`, and one of `to`, `to_all` and
+  `to_all_except`.
+- ClickHouse `named_collection` blocks with an `item` block for each key (`value`,
+  `overridable`). A value is a secret: a plan, a migration file and an inspected
+  document hold a reference to an environment variable in its place.
   See [ClickHouse row policies](site/src/content/docs/databases/clickhouse.mdx#row-policies).
 - PostgreSQL `policy` blocks with `on`, `as`, `for`, `to`, `using`, `check`,
   and `comment`. `as` takes `PERMISSIVE` (the default, left unwritten) or

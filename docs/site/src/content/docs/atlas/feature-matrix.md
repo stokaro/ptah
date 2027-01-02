@@ -107,16 +107,16 @@ row for a migration decision.
 
 ## At a glance
 
-Across the 242 capabilities below:
+Across the 244 capabilities below:
 
 | Reading | Count |
 | --- | --- |
-| Ptah supports it fully | 222 |
+| Ptah supports it fully | 224 |
 | Ptah supports it with a stated limitation | 9 |
 | Ptah does not implement it | 1 |
 | Ptah covers it in its own form, against a hosted service it cannot interoperate with | 10 |
 | Ptah and Atlas CE both support it | 66 |
-| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 76 |
+| Ptah implements it openly where Atlas gates it behind Pro or Cloud | 78 |
 | Ptah has it and neither Atlas edition does | 27 |
 | Atlas CE has it and Ptah does not, or only in part | 3 |
 | An Atlas column is ❔ — not established by this page's evidence | 25 |
@@ -363,6 +363,8 @@ seven of them as open capabilities regardless.
 | --- | :-: | :-: | :-: | --- |
 | Capability profile of a live target (`ptah db capabilities`) | ✅ | ❔ | ❌ | Reports the dialect, resolved preset and how it was reached, the support level and every capability key for a connected server, as text or stable JSON. No source here names an Atlas equivalent. |
 | ClickHouse (clickhouse, ch) | ✅ | ❌ | ✅ | Plan server databases, ON CLUSTER, projections, ASSUME constraints, skip indexes, views, SQL lambdas, local dictionaries, roles, grants and row policies. HCL accepts MergeTree settings and TTL. |
+| ClickHouse named collections | ✅ | ❌ | ✅ | SQL, the HCL named_collection block, a Go annotation and YAML. A plan, a log and a file name a variable in place of each value. A value the server hides is never overwritten. |
+| ClickHouse settings profiles | ✅ | ❌ | ✅ | SQL, the HCL settings_profile block, a Go annotation and YAML. Ptah manages the profiles the schema names, keeps every other and never changes one of users.xml. |
 | ClickHouse table re-creation (`allow_recreate`) | ✅ | ❌ | ❔ | A change ClickHouse has no ALTER TABLE for is refused unless asked: `--allow-table-rebuild`, or `diff "clickhouse" { allow_recreate }` in `atlas.hcl`. Rows are kept; not atomic. |
 | Client certificates for MySQL and MariaDB (`ssl-cert`, `ssl-key`) | ✅ | ❌ | ❔ | The pair supplies a client identity for accounts that require X509. Ptah verifies the server against the system authorities or `ssl-ca`, unless `ssl-mode` asks for less. Strict mode refuses the pair. |
 | CockroachDB (cockroachdb, crdb) | ✅ | ❌ | ✅ | `CONCURRENTLY`, XML, advisory locks and DEFERRABLE are engine limits; 25.4 also refuses generic DROP CONSTRAINT, and 26.2 accepts it. Row-level TTL is fully managed. |

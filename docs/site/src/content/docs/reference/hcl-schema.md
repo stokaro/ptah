@@ -192,6 +192,8 @@ On SQLite and PostgreSQL, Ptah also reads a trailing `DESC` in a call such as
 | `trigger` | Trigger timing and every event its timing block sets (`insert`, `update`, `delete`, `truncate`), target, execution mode, function body, and comments. An `execute` block takes a `function` reference or `sql("name")` and an optional `args` list of strings. |
 | `policy` | PostgreSQL RLS policy fields. |
 | `row_policy` | ClickHouse `on`, `using`, `to`, and `as`. See [row policies](../../databases/clickhouse/#row-policies). |
+| `settings_profile` | ClickHouse settings profile: a `setting` block with `value`, `min`, `max` and `writability` for each setting, `inherit`, and one of `to`, `to_all` and `to_all_except`. See [settings profiles](../../databases/clickhouse/#settings-profiles). |
+| `named_collection` | ClickHouse named collection: an `item` block for each key, with `value` and an optional `overridable = ALLOW` or `DENY`. A value is a secret and never appears in a plan. See [named collections](../../databases/clickhouse/#named-collections). |
 | `sequence` | PostgreSQL `type`, `start`, `increment`, `min_value`, `max_value`, `cache`, `cycle`, `owned_by`, and `if_not_exists`. |
 | `domain` | PostgreSQL `type`, `collate`, `null`, `default`, `check`, and `check_name`. A domain with several constraints takes a `check "name" { expr = "..." }` sub-block for each. |
 | `composite` | PostgreSQL composite type with ordered `field` sub-blocks, each with a `type` and an optional `collate`. |

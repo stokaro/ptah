@@ -1369,8 +1369,9 @@ func SchemaFingerprint(ctx context.Context, schema *catalog.Database, runtime sc
 // memberships narrowed to the ones this plan depends on (see
 // [rolegraph.ForPlan] and [rolegraph.ForPlanRoles]), with the owners of the
 // objects whose owning role an exclude selector took out
-// ([objectowner.Held]), and without the names a provider reserved for its own
-// storage ([reservedstorage.Without]).
+// ([objectowner.Held]), without the names a provider reserved for its own
+// storage ([reservedstorage.Without]), and without the kinds of server-wide
+// objects no statement writes ([withoutUnplannedServerObjects]).
 //
 // The owners are counted because a plan that drops a view and creates it again
 // gives it back to the owner it read, whichever role that is, and nothing
@@ -1408,6 +1409,10 @@ func planSourceFingerprint(ctx context.Context,
 	if err != nil {
 		return "", err
 	}
+	if err := schemaext.RequireRuntime(ctx, runtime); err != nil {
+		return "", err
+	}
+	unreserved = withoutUnplannedServerObjects(unreserved, bodies, runtime.Codecs().ServerObjectKinds())
 	scoped := *unreserved
 	target := schemacompare.Descriptor(info.Dialect)
 	roleScope := target.Roles.OutOfScope

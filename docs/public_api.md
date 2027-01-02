@@ -90,6 +90,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dbschema`
 - `ptah.run/dbschema/azuresql`
 - `ptah.run/dialect/clickhouse/chast`
+- `ptah.run/dialect/clickhouse/chcollection`
 - `ptah.run/dialect/clickhouse/chcompare`
 - `ptah.run/dialect/clickhouse/chconvert`
 - `ptah.run/dialect/clickhouse/chdiff`
@@ -97,6 +98,7 @@ These packages are intended for application and tool embedders:
 - `ptah.run/dialect/clickhouse/chplan`
 - `ptah.run/dialect/clickhouse/chprepare`
 - `ptah.run/dialect/clickhouse/chprobe`
+- `ptah.run/dialect/clickhouse/chprofile`
 - `ptah.run/dialect/clickhouse/chresolve`
 - `ptah.run/dialect/clickhouse/chschema`
 - `ptah.run/dialect/clickhouse/chsource`
@@ -2556,6 +2558,29 @@ compare by value, strings by content, and a number differs from a string.
 `chplan.WorkloadEntityService` creates parents and resources before the
 workloads that reference them. `chreverse.WorkloadEntityService` reverses
 the changes and `chreport.WorkloadEntityService` describes them.
+
+`dialect/clickhouse/chprofile` owns the settings profiles of a ClickHouse server. A
+profile is one feature object of `Kind`, identified by its name alone, which `Ref`
+builds. `Desired` and `Observed` share a `Definition`: the inherited profiles in
+order, the settings with their constraints, and a `chschema.RoleSelection`. The
+comparison manages the profiles a declaration names and reports every other as
+unmanaged. `FormatSettings`, `FormatTargets` and `FormatNames` write the lists of
+the statements.
+
+`dialect/clickhouse/chcollection` owns the named collections of a ClickHouse server
+in the same way. No model, change, operation or statement holds a value. `Item`
+names the environment variable its value is read from, and `VariableOf` answers the
+derived one. `NewItem` reads a value the way a schema source does, and a value the
+declaration states itself stays in a `Secret`, which only `Reveal` returns. `Held` is
+a key a read found, with a `Matcher` that compares a declared value with the one the
+server holds and says when the server hides it.
+
+`schemaext.SecretDeclarer` is a declared value that states secrets. Its
+`DeclaredSecrets` answers them by the environment variables the statements name, for
+the run that executes a plan of the same schema. `schemaext.ServerObject` is a
+declared value of an object that belongs to the whole server, which a dev database
+cannot hold a copy of. `Registry.ServerObjectKinds` lists those kinds, each with the
+words its statements use, which tell whether a saved plan writes the kind.
 
 `chschema.ViewSecurityKind` names whose rights a view runs with, on a plain view
 and on a materialized view. `chschema.DesiredViewSecurity` and

@@ -28,6 +28,7 @@ import (
 	"ptah.run/engine"
 	"ptah.run/internal/builtindialects"
 	"ptah.run/internal/chpolicy"
+	"ptah.run/internal/chserverprovider"
 	"ptah.run/internal/clickhousecomparison"
 	"ptah.run/internal/lintscan"
 	"ptah.run/internal/mssqlkey"
@@ -152,6 +153,8 @@ func bundledProviders() ([]engine.Provider, error) {
 		pgpolicyProvider(), pgextensionProvider(), pgtypeProvider(), mssqlProvider(), mssqlPropertyProvider(), mssqlStorageProvider(), mssqlplacement.Provider(), synonymProvider(),
 		oratypeProvider(), oraclephysical.Provider(), pgpublicationprovider.Provider(), pgobjectsprovider.Provider(),
 		pgaggregateprovider.Provider(),
+		chserverprovider.Profiles(),
+		chserverprovider.Collections(),
 	)
 	return providers, nil
 }

@@ -1488,9 +1488,11 @@ file, exactly as any other command reaching the same URL would.
   The key is the same key PostgreSQL carries, and it promises a round trip
   rather than a vocabulary. ClickHouse's spelling is its own: `ALTER ROLE` is
   refused, since `system.roles` is `(name, id, storage)` and a role has no
-  attribute to alter. Ptah manages ClickHouse **roles, grants, row policies and
-  the memberships of a role in a role only**. Users and therefore all
-  credentials, a role granted to a user, quotas, settings profiles,
+  attribute to alter. Of ClickHouse's access control Ptah manages **roles, grants,
+  row policies, settings profiles and the memberships of a role in a role only**.
+  Settings profiles and named collections exist on every supported release line, so
+  no capability key names them. Users and therefore all of
+  their credentials, a role granted to a user, quotas,
   column-scoped grants, and wildcard and global (`*.*`) scopes are outside it. `system.users` is never queried, so no
   credential reaches a description, a plan, or a log.
 

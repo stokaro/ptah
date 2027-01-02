@@ -212,6 +212,8 @@ type StatusEnumMarker struct{}
 | [`ptah:schema:rls:enable`](#ptahschemarlsenable) | Row-level security enablement | file or struct |
 | [`ptah:schema:rls:policy`](#ptahschemarlspolicy) | A row-level security policy | file or struct |
 | [`ptah:schema:rowpolicy`](#ptahschemarowpolicy) | A ClickHouse row policy | struct |
+| [`ptah:schema:settingsprofile`](#ptahschemasettingsprofile) | A ClickHouse settings profile | struct |
+| [`ptah:schema:namedcollection`](#ptahschemanamedcollection) | A ClickHouse named collection | struct |
 | [`ptah:schema:data`](#ptahschemadata) | Reference/seed row data for a table | struct |
 | [`ptah:schema:notdescribed`](#ptahschemanotdescribed) | What this schema does not describe | struct |
 
@@ -1423,6 +1425,42 @@ A user reads the rows that pass at least one permissive policy and every
 restrictive one. A `with_check` attribute is refused: ClickHouse parses
 `WITH CHECK` and discards it, so the policy would filter reads and leave
 writes open.
+
+### `//ptah:schema:settingsprofile`
+
+Declares a ClickHouse settings profile. `settings` takes the list as SQL writes it
+after `SETTINGS`. See [settings profiles](../../databases/clickhouse/#settings-profiles).
+
+```go
+//ptah:schema:settingsprofile name="analyst_limits" settings="max_memory_usage = 10000000000 CONST, max_threads = 8" inherit="base" to="analyst"
+type Access struct{}
+```
+
+| Attribute | Required | Description |
+| --- | --- | --- |
+| `dialects` | No | Comma-separated target dialects this object belongs to; omitted means ClickHouse. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `inherit` | No | Comma-separated settings profiles to inherit, a later one winning over an earlier one. |
+| `name` | Yes | Settings profile name. |
+| `settings` | No | Settings with their constraints, as SQL writes them: `max_memory_usage = 10000000000 MAX 20000000000 CONST, readonly = 2`. |
+| `to` | No | Users and roles the profile applies to: names, ALL, ALL EXCEPT names, or NONE. Omitted, it applies to nobody. |
+
+### `//ptah:schema:namedcollection`
+
+Declares a ClickHouse named collection. `items` takes the list as SQL writes it after
+`AS`. Keep a value out of the source code with `$PTAH_SECRET_NAME`, which reads it
+from the environment variable of that name. See
+[named collections](../../databases/clickhouse/#named-collections).
+
+```go
+//ptah:schema:namedcollection name="orders_db" items="host = 'orders.internal', password = $PTAH_SECRET_ORDERS_PASSWORD NOT OVERRIDABLE"
+type Integrations struct{}
+```
+
+| Attribute | Required | Description |
+| --- | --- | --- |
+| `dialects` | No | Comma-separated target dialects this object belongs to; omitted means ClickHouse. See [Scoping an object to dialects](#scoping-an-object-to-dialects). |
+| `items` | Yes | Keys and values as SQL writes them: `host = 'db', password = $PTAH_SECRET_DB_PASSWORD NOT OVERRIDABLE`. `$PTAH_SECRET_NAME` reads the value from the environment variable of that name. |
+| `name` | Yes | Named collection name. |
 
 ## Reference data
 

@@ -9,9 +9,9 @@
 // [sqlutil.SourceStatement.Sensitive].
 //
 // ClickHouse takes the credentials of an integration in the text of a statement,
-// as in s3('url', 'key', 'secret'), and hides them in its own logs. So such a
-// statement needs no directive: its secrets are hidden wherever a marked
-// statement's are ([chsecret.Shown]).
+// as in s3('url', 'key', 'secret'), and the values of a named collection, and
+// hides them in its own logs. So such a statement needs no directive: its secrets
+// are hidden wherever a marked statement's are ([chsecret.Shown]).
 package sensitivesql
 
 import (
@@ -81,6 +81,7 @@ func Of(body, dialect string) Marks {
 					shown[spelling] = text
 					values = append(values, secrets...)
 				}
+				regions = append(regions, chsecret.Cuttable(dialect, spelling)...)
 				continue
 			}
 			hidden := reader.hiddenIn(spelling)

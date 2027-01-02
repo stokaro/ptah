@@ -98,6 +98,16 @@ type ObservedWorkloadEntity struct {
 // Kind returns the workload entity model identity.
 func (*DesiredWorkloadEntity) Kind() schemaext.Kind { return WorkloadEntityKind }
 
+// ServerObjectLabel names the entity's form, resource or workload; see
+// [schemaext.ServerObject].
+func (v *DesiredWorkloadEntity) ServerObjectLabel() string { return strings.ToLower(v.Noun()) }
+
+// ServerObjectKind describes the workload entities; see
+// [schemaext.ServerObject].
+func (*DesiredWorkloadEntity) ServerObjectKind() schemaext.ServerObjectKind {
+	return schemaext.ServerObjectKind{Model: WorkloadEntityKind, NotDescribed: WorkloadEntityNotDescribed, Statements: []string{"RESOURCE", "WORKLOAD"}}
+}
+
 // Kind returns the workload entity model identity.
 func (*ObservedWorkloadEntity) Kind() schemaext.Kind { return WorkloadEntityKind }
 

@@ -1531,6 +1531,24 @@
   },
   {
     "area": "Schema object kinds",
+    "feature": "ClickHouse settings profiles",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "SQL, the HCL settings_profile block, a Go annotation and YAML. Ptah manages the profiles the schema names, keeps every other and never changes one of users.xml.",
+    "evidence": "dialect/clickhouse/chprofile (model, comparison, plan, render, reversal), internal/chserversource (the four sources), internal/dbschema/clickhouse/settings_profiles.go (the reader). integration/clickhouse_server_objects_e2e_test.go measures on ClickHouse 24.10 and 26.12: two profiles created after their role and after each other, read back from the two catalogs, changed in place, every second plan empty, an undeclared profile kept and reported, and a declared users.xml profile reported as not compared (stokaro/ptah#8882). The Atlas side is its published documentation at ac90f89, skills/atlas-clickhouse/references/security.md."
+  },
+  {
+    "area": "Schema object kinds",
+    "feature": "ClickHouse named collections",
+    "ptah": "yes",
+    "atlas_oss": "no",
+    "atlas_pro": "yes",
+    "note": "SQL, the HCL named_collection block, a Go annotation and YAML. A plan, a log and a file name a variable in place of each value. A value the server hides is never overwritten.",
+    "evidence": "dialect/clickhouse/chcollection (model, comparison, plan, render, reversal), internal/chserversource (the four sources), internal/chnamedcollection (the references), internal/dbschema/clickhouse/named_collections.go (the reader, which asks for digests). integration/clickhouse_server_objects_e2e_test.go measures on ClickHouse 24.10 and 26.12: a collection created before the table that names it, keys changed in place, every second plan empty, a rotated value left alone where the server hides it, and no value in any output, file or table of the commands the test runs (stokaro/ptah#8882). The Atlas side is its published documentation at ac90f89, skills/atlas-clickhouse/references/objects.md."
+  },
+  {
+    "area": "Schema object kinds",
     "feature": "PostgreSQL user-defined aggregates",
     "ptah": "yes",
     "atlas_oss": "no",

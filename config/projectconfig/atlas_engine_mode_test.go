@@ -1,6 +1,7 @@
 package projectconfig_test
 
 import (
+	"slices"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -21,10 +22,11 @@ func engineModeProject(body string) []byte {
 // for the engine is reported as ignored.
 func TestParseAtlas_EngineMode_HappyPath(t *testing.T) {
 	tests := []struct {
-		name    string
-		body    string
-		exclude []string
-		ignored []string
+		name      string
+		body      string
+		exclude   []string
+		ignored   []string
+		unmanaged []string
 	}{
 		{
 			name:    "policies left out",
@@ -39,6 +41,22 @@ func TestParseAtlas_EngineMode_HappyPath(t *testing.T) {
 			name:    "beside the unlabeled block",
 			body:    "    mode {\n      views = false\n    }\n    mode \"clickhouse\" {\n      policies = false\n    }\n",
 			exclude: []string{"*[type=view|materialized_view|continuous_aggregate]", "*[type=row_policy]"},
+		},
+		{
+			name:    "the objects of the server left out",
+			body:    "    mode \"clickhouse\" {\n      settings_profiles = false\n      named_collections = false\n    }\n",
+			exclude: []string{"*[type=named_collection]", "*[type=settings_profile]"},
+		},
+		{
+			name:      "an engine kind Ptah does not manage",
+			body:      "    mode \"clickhouse\" {\n      wasm_modules = true\n      workloads = true\n    }\n",
+			ignored:   []string{"wasm_modules", "workloads"},
+			unmanaged: []string{"wasm_modules"},
+		},
+		{
+			name:    "an engine kind Ptah does not manage, left out",
+			body:    "    mode \"clickhouse\" {\n      wasm_modules = false\n    }\n",
+			ignored: []string{"wasm_modules"},
 		},
 		{
 			name:    "an engine kind Ptah does not model",
@@ -63,6 +81,11 @@ func TestParseAtlas_EngineMode_HappyPath(t *testing.T) {
 				ignored = append(ignored, construct.Name)
 			}
 			c.Assert(ignored, qt.DeepEquals, test.ignored)
+			unmanaged := slices.DeleteFunc(cfg.IgnoredConstructs, func(construct projectconfig.IgnoredAtlasConstruct) bool { return !construct.UnmanagedObjects })
+			c.Assert(unmanaged, qt.HasLen, len(test.unmanaged))
+			for i, construct := range unmanaged {
+				c.Assert(construct.Name, qt.Equals, test.unmanaged[i])
+			}
 		})
 	}
 }

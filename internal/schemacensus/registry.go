@@ -13,6 +13,21 @@ const sharedRLSPolicyReason = "no target renders a shared row-level security pol
 // set to match Fields() exactly, requires a reason on every entry that is not
 // DDL, and requires Measure to agree with every entry that is.
 var registry = []Entry{
+	{Field: "chcollection.Desired.Items", Disposition: DDL},
+	{Field: "chcollection.Desired.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the collection's name is its identity"},
+	{Field: "chcollection.Item.Key", Disposition: DDL},
+	{Field: "chcollection.Item.Overridable", Disposition: DDL},
+	{Field: "chcollection.Item.Variable", Disposition: DDL},
+	{Field: "chprofile.Definition.Inherit", Disposition: DDL},
+	{Field: "chprofile.Definition.Settings", Disposition: DDL},
+	{Field: "chprofile.Definition.To", Disposition: DDL},
+	{Field: "chprofile.Desired.Definition", Disposition: DDL},
+	{Field: "chprofile.Desired.StructName", Disposition: SourceOrigin, Reason: "the Go struct the declaration was read from; the profile's name is its identity"},
+	{Field: "chprofile.Setting.Max", Disposition: DDL},
+	{Field: "chprofile.Setting.Min", Disposition: DDL},
+	{Field: "chprofile.Setting.Name", Disposition: DDL},
+	{Field: "chprofile.Setting.Value", Disposition: DDL},
+	{Field: "chprofile.Setting.Writability", Disposition: DDL},
 	{Field: "chschema.DesiredColumn.Codec", Disposition: DDL},
 	{Field: "chschema.DesiredColumn.TTL", Disposition: DDL},
 	{Field: "chschema.DesiredIndex.Granularity", Disposition: DDL},

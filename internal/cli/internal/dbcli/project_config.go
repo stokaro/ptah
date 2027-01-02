@@ -421,10 +421,15 @@ func ReportIgnoredAtlasConstructs(ctx context.Context, out io.Writer, config pro
 			construct.Filename,
 			construct.Line,
 		)
-		if err := rundiag.Warn(ctx, out, rundiag.IgnoredProjectSettings, rundiag.Record{Key: line, Line: line, Attrs: []slog.Attr{
+		attrs := []slog.Attr{
 			slog.String("kind", construct.Kind), slog.String("name", construct.Name),
 			slog.String("file", construct.Filename), slog.Int("line", construct.Line),
-		}}); err != nil {
+		}
+		if construct.UnmanagedObjects {
+			line += "; Ptah does not manage the objects it turns on"
+			attrs = append(attrs, slog.String("unmanaged", construct.Name))
+		}
+		if err := rundiag.Warn(ctx, out, rundiag.IgnoredProjectSettings, rundiag.Record{Key: line, Line: line, Attrs: attrs}); err != nil {
 			return fmt.Errorf("write ignored atlas.hcl construct warning: %w", err)
 		}
 	}

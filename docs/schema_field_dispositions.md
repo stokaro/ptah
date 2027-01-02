@@ -79,16 +79,16 @@ fails, so repairing one of the fields below fails the build until its entry is
 reclassified in the same change.
 
 <!-- BEGIN GENERATED FIELD DISPOSITIONS -->
-728 fields are reachable from the desired schema, and each one carries
+743 fields are reachable from the desired schema, and each one carries
 exactly one disposition.
 
 | Disposition | Fields | What it means |
 | --- | --- | --- |
-| `ddl` | 589 | reaches rendered SQL on at least one target |
+| `ddl` | 602 | reaches rendered SQL on at least one target |
 | `comparison` | 46 | read when two schemas are compared, and written into no statement |
 | `planning` | 15 | read while a change set is assembled or ordered |
 | `derived` | 25 | computed from other fields rather than authored |
-| `source` | 27 | identifies the source text the declaration was read from |
+| `source` | 29 | identifies the source text the declaration was read from |
 | `export` | 13 | what a generated document carries, or reports that it cannot |
 | `data` | 13 | reference or seed rows, which are not DDL |
 
@@ -164,7 +164,7 @@ migration nobody asked for.
 
 ### Compared fields that do not reach a plan by design
 
-99 exemptions, each with the reason it is right.
+100 exemptions, each with the reason it is right.
 
 | Field | Dialects | Directions | Why |
 | --- | --- | --- | --- |
@@ -234,6 +234,7 @@ migration nobody asked for.
 | `schemamodel.Table.PrimaryKeyServerNamed` | `sqlserver` | both | it says the server chose the primary key's name, so a render writes the key unnamed; a key the declaration leaves unnamed takes the live key's name, whichever name either side carries |
 | `schemamodel.Sequence.CachePerSession` | `cockroachdb` | both | no declaration names a sequence cache's scope, so the comparison keeps the scope the database holds and plans nothing for the scope alone: a declared cache=10 over a CockroachDB sequence created with PER SESSION CACHE 10 is in sync |
 | `pgpolicy.RoleSelector.Keyword` | `cockroachdb`, `postgres`, `yugabytedb` | both | a role keyword such as CURRENT_USER has no observation until a server resolves it, and the conversion refuses it; a connected comparison reads the server's resolution from pgpolicy.NormalizedPolicy.Roles |
+| `chcollection.Item.Variable` | `clickhouse` | both | a server holds the value and not the variable it came from, and the value itself is compared only where the declaration states it |
 | `pgaggregate.Definition.Arguments` | `postgres`, `yugabytedb` | both | the types of the list are the aggregate's identity, which a change of the value alone leaves as it is, and a name one side leaves out is not compared; postgres_test.TestPlan_Aggregates plans a changed argument name |
 | `pgtype.DomainCheck.Expression` | `postgres`, `yugabytedb` | both | an offline comparison leaves the text of a domain's CHECK and DEFAULT uncompared where the other side has one, and compares it only once a server has normalized it |
 | `pgtype.DesiredRange.Cleared` | any | both | a cleared range attribute converts to the empty attribute an absent one converts to, so it differs only from a current range that holds the attribute; pgtypeprovider.TestCompareTypes_FindsChanges measures that |
@@ -312,6 +313,21 @@ migration nobody asked for.
 
 | Field | Disposition | Why it is not rendered |
 | --- | --- | --- |
+| `chcollection.Desired.Items` | `ddl` | — |
+| `chcollection.Desired.StructName` | `source` | the Go struct the declaration was read from; the collection's name is its identity |
+| `chcollection.Item.Key` | `ddl` | — |
+| `chcollection.Item.Overridable` | `ddl` | — |
+| `chcollection.Item.Variable` | `ddl` | — |
+| `chprofile.Definition.Inherit` | `ddl` | — |
+| `chprofile.Definition.Settings` | `ddl` | — |
+| `chprofile.Definition.To` | `ddl` | — |
+| `chprofile.Desired.Definition` | `ddl` | — |
+| `chprofile.Desired.StructName` | `source` | the Go struct the declaration was read from; the profile's name is its identity |
+| `chprofile.Setting.Max` | `ddl` | — |
+| `chprofile.Setting.Min` | `ddl` | — |
+| `chprofile.Setting.Name` | `ddl` | — |
+| `chprofile.Setting.Value` | `ddl` | — |
+| `chprofile.Setting.Writability` | `ddl` | — |
 | `chschema.DesiredColumn.Codec` | `ddl` | — |
 | `chschema.DesiredColumn.TTL` | `ddl` | — |
 | `chschema.DesiredIndex.Granularity` | `ddl` | — |

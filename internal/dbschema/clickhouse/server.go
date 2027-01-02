@@ -87,6 +87,9 @@ func (r *Reader) readServer(ctx context.Context) (*catalog.Database, error) {
 			return nil, err
 		}
 	}
+	if err := r.readServerWideObjects(ctx, server); err != nil {
+		return nil, err
+	}
 	if readscope.IsSnapshot(ctx) {
 		if err := snapshotRefusal(ctx, server, nil); err != nil {
 			return nil, err

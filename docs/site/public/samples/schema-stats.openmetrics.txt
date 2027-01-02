@@ -43,6 +43,12 @@ ptah_schema_roles{dialect="sqlite"} 0
 # HELP ptah_schema_grants Privilege grants.
 # TYPE ptah_schema_grants gauge
 ptah_schema_grants{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_named_collections ClickHouse named collections SQL statements created.
+# TYPE ptah_schema_clickhouse_named_collections gauge
+ptah_schema_clickhouse_named_collections{dialect="sqlite"} 0
+# HELP ptah_schema_clickhouse_settings_profiles ClickHouse settings profiles SQL statements created.
+# TYPE ptah_schema_clickhouse_settings_profiles gauge
+ptah_schema_clickhouse_settings_profiles{dialect="sqlite"} 0
 # HELP ptah_schema_clickhouse_column_storage Columns with a captured ClickHouse CODEC or TTL clause.
 # TYPE ptah_schema_clickhouse_column_storage gauge
 ptah_schema_clickhouse_column_storage{dialect="sqlite"} 0
