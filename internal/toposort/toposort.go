@@ -2,8 +2,9 @@
 // one rule for a render and for a plan.
 //
 // It knows nothing of what a node stands for and imports nothing of Ptah, so
-// core/schemamodel, which orders the tables a render creates, and
-// core/difftypes, which orders the ones a plan creates, both call it.
+// core/schemamodel, which orders the tables a render creates and names the
+// functions that call each other, and core/difftypes, which orders the tables a
+// plan creates, both call it.
 package toposort
 
 import "slices"
@@ -61,6 +62,25 @@ func Stable(nodes []string, dependencies map[string][]string) []string {
 		}
 	}
 	return ordered
+}
+
+// Cycles returns the cycles of the graph [Stable] orders: each group of nodes
+// that depend on one another, directly or through others, in caller order. A
+// node that depends only on itself is in none.
+func Cycles(nodes []string, dependencies map[string][]string) [][]string {
+	graph := newGraph(nodes, dependencies)
+	var cycles [][]string
+	for _, members := range graph.groups() {
+		if len(members) < 2 {
+			continue
+		}
+		cycle := make([]string, 0, len(members))
+		for _, member := range members {
+			cycle = append(cycle, graph.nodes[member])
+		}
+		cycles = append(cycles, cycle)
+	}
+	return cycles
 }
 
 // graph is a dependency graph over the positions of its nodes in caller order.

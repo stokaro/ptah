@@ -32,5 +32,5 @@ func TestFinalize_DoesNotReportExternalDependencyAsCycle(t *testing.T) {
 
 	c.Assert(database.Tables, qt.HasLen, 1)
 	c.Assert(database.Tables[0].Name, qt.Equals, "orders")
-	c.Assert(logs.String(), qt.Not(qt.Contains), "Circular dependency detected")
+	c.Assert(logs.String(), qt.Equals, "")
 }

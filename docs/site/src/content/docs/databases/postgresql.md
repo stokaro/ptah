@@ -1691,6 +1691,11 @@ parameter defaults. It recognizes calls with quoted names and unqualified
 calls to a function declared with its schema. A name inside a string or
 comment does not establish a dependency.
 
+Functions that call one another have no such order. A command that reads them
+names them in a warning and goes on. PostgreSQL checks the body of a
+`LANGUAGE sql` function when it creates the function, so it refuses the first
+of them. It creates `LANGUAGE plpgsql` functions in any order.
+
 A function the database does not have yet is planned as `CREATE FUNCTION`, and
 a new procedure as `CREATE PROCEDURE`, so a plan says whether it creates a
 routine or replaces one. If a routine of that name and those argument types

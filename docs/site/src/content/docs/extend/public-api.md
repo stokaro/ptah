@@ -1127,6 +1127,10 @@ the error:
   stopped carries `Line`, `Column` and `Offset`: lines and columns count from 1,
   columns count characters with a tab as one, and `Offset` is the byte offset in
   the text as written;
+- `core/goschema` and `core/schemamodel` return what they find and write nothing
+  to the process logger. Functions that call one another are no error:
+  `schemamodel.Database.FunctionCycles` names them, and the caller decides what
+  to report;
 - unsupported dialect failures should support `errors.Is` with
   `ptaherr.ErrUnsupportedDialect`;
 - native operations with an uncertain durable outcome support `errors.Is` with

@@ -8,7 +8,6 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
-	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -65,11 +64,6 @@ func validateAttributes(kv map[string]string, ctx annotationErrorContext) error 
 		// at all -- so without this branch it would pass validation and be
 		// dropped without a word (stokaro/ptah#1625).
 		if reason, retired := ctx.catalog.RetiredAttribute(directive, k); retired {
-			slog.Error("retired annotation attribute",
-				"directive", ctx.directive,
-				"attribute", k,
-				"location", ctx.location,
-			)
 			return &ptaherr.ParseError{
 				File:      ctx.file,
 				Line:      ctx.line,
@@ -109,11 +103,6 @@ func checkOneSpelling(kv map[string]string, ctx annotationErrorContext) error {
 			spelledAs[canonical] = k
 			continue
 		}
-		slog.Error("annotation attribute written twice",
-			"directive", ctx.directive,
-			"attribute", canonical,
-			"location", ctx.location,
-		)
 		return &ptaherr.ParseError{
 			File:      ctx.file,
 			Line:      ctx.line,
@@ -141,11 +130,6 @@ func checkBooleanValue(kv map[string]string, key string, ctx annotationErrorCont
 	if _, _, err := annotationparse.BoolAttribute(kv, key); err == nil {
 		return nil
 	}
-	slog.Error("invalid boolean annotation attribute",
-		"directive", ctx.directive,
-		"attribute", key,
-		"location", ctx.location,
-	)
 	return &ptaherr.ParseError{
 		File:      ctx.file,
 		Line:      ctx.line,
@@ -158,11 +142,6 @@ func checkBooleanValue(kv map[string]string, key string, ctx annotationErrorCont
 
 // unknownAttributeError refuses key, which directive does not declare.
 func unknownAttributeError(ctx annotationErrorContext, k string) error {
-	slog.Error("unknown annotation attribute",
-		"directive", ctx.directive,
-		"attribute", k,
-		"location", ctx.location,
-	)
 	return &ptaherr.ParseError{
 		File:      ctx.file,
 		Line:      ctx.line,
@@ -191,11 +170,6 @@ func parseDialectScope(kv map[string]string, ctx annotationErrorContext) ([]stri
 	if err == nil {
 		return scope, nil
 	}
-	slog.Error("invalid annotation dialect scope",
-		"directive", ctx.directive,
-		"attribute", dialectscope.Attribute,
-		"location", ctx.location,
-	)
 	return nil, &ptaherr.ParseError{
 		File:      ctx.file,
 		Line:      ctx.line,
@@ -276,11 +250,6 @@ func requireAttributes(kv map[string]string, ctx annotationErrorContext) error {
 }
 
 func missingAttribute(ctx annotationErrorContext, key string) *ptaherr.ParseError {
-	slog.Error("missing required annotation attribute",
-		"directive", ctx.directive,
-		"attribute", key,
-		"location", ctx.location,
-	)
 	return &ptaherr.ParseError{
 		File:      ctx.file,
 		Line:      ctx.line,
@@ -1087,12 +1056,6 @@ func (s *schemaParseState) attributes(comment *ast.Comment) (map[string]string, 
 		return kv, err
 	}
 	ctx := s.annotationContext(comment, "//"+invalid.Directive, "")
-	slog.Error("invalid annotation attribute",
-		"directive", ctx.directive,
-		"attribute", invalid.Attribute,
-		"file", ctx.file,
-		"line", ctx.line,
-	)
 	return nil, &ptaherr.ParseError{
 		File:      ctx.file,
 		Line:      ctx.line,
@@ -1412,7 +1375,6 @@ func ParseFile(annotations annotation.Set, filename string) (schemamodel.Databas
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filename, nil, parser.ParseComments)
 	if err != nil {
-		slog.Error("Failed to parse file", "error", err)
 		return schemamodel.Database{}, &ptaherr.ParseError{
 			File:    filename,
 			Err:     err,
@@ -1451,7 +1413,6 @@ func parseSource(filename string, source any, selection parseSelection) (schemam
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, filename, source, parser.ParseComments)
 	if err != nil {
-		slog.Error("Failed to parse file", "error", err)
 		return schemamodel.Database{}, &ptaherr.ParseError{
 			File:    filename,
 			Err:     err,
@@ -2039,11 +2000,6 @@ func (s *schemaParseState) parseMaterializedViewComment(comment *ast.Comment, st
 // ownerAttributeError reports an attribute an owner added to the directive
 // and refused, in the parse error shape every other refusal uses.
 func ownerAttributeError(ctx annotationErrorContext, err error) error {
-	slog.Error("invalid owner attribute",
-		"directive", ctx.directive,
-		"location", ctx.location,
-		"error", err,
-	)
 	attribute := ""
 	if declared, ok := errors.AsType[*annotation.DeclarationError](err); ok {
 		attribute = declared.Attribute
@@ -2222,11 +2178,6 @@ func rlsPolicyRestrictive(kv map[string]string, ctx annotationErrorContext) (boo
 	case "RESTRICTIVE":
 		return true, nil
 	default:
-		slog.Error("unsupported RLS policy as value",
-			"directive", ctx.directive,
-			"value", raw,
-			"location", ctx.location,
-		)
 		return false, &ptaherr.ParseError{
 			File:      ctx.file,
 			Line:      ctx.line,

@@ -1368,6 +1368,7 @@ func loadDesiredApplySchema(
 		if err != nil {
 			return loadedDesired{}, err
 		}
+		schemafile.ReportFunctionCycles(ctx, opts.Diagnostics, desired)
 		return declaredDesired(validateDesiredApplySchema(desired, opts.ValidateDesiredSchema))
 	}
 	var set atlassource.Set

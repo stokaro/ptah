@@ -279,6 +279,12 @@ var (
 	// attribute.
 	LeftOutRowPolicies = &Category{Name: "left-out-row-policy", Each: true}
 
+	// FunctionCycles is a group of routines that call one another, so that no
+	// order creates each after the ones it calls. Each is a warning of its own,
+	// since each names its own routines. Its records carry them as the
+	// "functions" attribute.
+	FunctionCycles = &Category{Name: "function-cycle", Each: true}
+
 	// UndecidedObjects is an object a comparison could not decide, so it plans
 	// no change for it: a declared object of a kind the current side does not
 	// describe, or a provider's object it could not compare. Its records carry

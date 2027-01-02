@@ -18,6 +18,9 @@
 //     [ptah.run/core/schemamodel.Merge] can compose it with schemas from
 //     other authoring sources under one collision policy.
 //
+// A refused file or annotation is returned as a
+// [ptah.run/core/ptaherr.ParseError]. Nothing is printed or logged.
+//
 // The model itself, and everything done to it after parsing, lives in
 // schemamodel. This package only turns Go source into one.
 package goschema

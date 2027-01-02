@@ -220,6 +220,7 @@ func LoadResult(ctx context.Context, opts Options) (*Result, error) {
 		if err := valuecontext.BindSource(ctx, opts.Owners, opts.Dialect, opts.DatabaseURL, result.Database); err != nil {
 			return nil, err
 		}
+		schemafile.ReportFunctionCycles(ctx, opts.notices(), result.Database)
 		return result, nil
 	}
 	// The sources are read under one collector of `ptah:allow-not-valid`
@@ -236,6 +237,7 @@ func LoadResult(ctx context.Context, opts Options) (*Result, error) {
 	if err := allowances.Apply(database); err != nil {
 		return nil, err
 	}
+	schemafile.ReportFunctionCycles(ctx, opts.notices(), database)
 	return &Result{Database: database}, nil
 }
 

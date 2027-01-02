@@ -74,7 +74,7 @@ type Right struct {
 	c.Assert(stdout.String(), qt.Contains, `REFERENCES "ptah_cycle_137"."left_nodes"("id")`)
 	c.Assert(stdout.String(), qt.Not(qt.Contains), "Found 2 tables")
 	c.Assert(stderr.String(), qt.Contains, "Found 2 tables")
-	c.Assert(stderr.String(), qt.Not(qt.Contains), "Circular dependency detected")
+	c.Assert(stderr.String(), qt.Not(qt.Contains), "call one another")
 	_, err = db.Exec(stdout.String())
 	c.Assert(err, qt.IsNil, qt.Commentf("rendered SQL:\n%s", stdout.String()))
 
