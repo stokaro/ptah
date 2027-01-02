@@ -411,9 +411,9 @@ version and the settings that change those durations, such as
   `table_rewrite` event, so `--profile-fail-on-rewrite` passes them. They show
   under storage, and `--profile-fail-on-storage-change` fails on them.
 - **Engines without a collector.** Ptah refuses the run before connecting.
-- **Other sessions.** The profile measures the step alone. It does not run your
-  application's traffic beside the migration, so it shows what would block that
-  traffic, not how long the traffic would wait.
+- **Other sessions.** The profile measures the step. It shows what would block your
+  application, not how long the application would wait. To measure that, run
+  [application queries beside the step](../../reference/test-cases/#run-application-queries-beside-a-step).
 
 Every metric reports a state: `measured`, `partial`, `unavailable`,
 `unsupported`, or `failed`. A metric that was not measured is never shown as a

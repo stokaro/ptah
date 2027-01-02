@@ -92,6 +92,11 @@ named, ordered list of steps, and each step performs exactly one action:
   `result_set`, `match` or `true` for results. Use `error_contains`,
   `error_matches` or `expect_any_error` for an expected failure.
 
+A `migrate_to` or `exec` step can also carry a `workload`: application queries that
+run beside it, with limits on their errors and their longest wait. It runs on
+PostgreSQL and MySQL; see
+[Run application queries beside a step](../../reference/test-cases/#run-application-queries-beside-a-step).
+
 ## Running tests
 
 `ptah migrations test` uses Ptah's transaction model. A migration file

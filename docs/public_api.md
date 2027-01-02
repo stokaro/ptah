@@ -5732,6 +5732,10 @@ still has the step measured. Such a run is profiled, so the conditions of
 `dbtest.ParseAtlasTestCases` sets it, and an embedder has no way to build one; name
 a manifest in `DatasetStep.Manifest` instead.
 
+`dbtest.Step.Workload` runs statements beside a `migrate_to` or `exec` step, and
+`dbtest.StepResult.Workload` holds what they met. A run that carries one on an
+engine other than PostgreSQL and MySQL is refused with `ErrWorkloadRefused`.
+
 `dbtest.Options.MigrationsFS` supplies one immutable history to every
 `migrate_to` step; nil retains the pathname-based fallback for embedders that
 have not captured a snapshot.

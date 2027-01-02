@@ -158,6 +158,9 @@ type StepResult struct {
 	// failure a case expected, which passed BECAUSE something went wrong
 	// (stokaro/ptah#2866).
 	Kind StepKind `json:"kind,omitempty"`
+	// Workload is what the traffic beside the step met. It is nil for a step
+	// without a [Workload], and for one whose workload could not start.
+	Workload *WorkloadResult `json:"workload,omitempty"`
 }
 
 // StepKind labels a step outcome that Passed alone describes wrongly.
@@ -530,6 +533,9 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 	if err := refuseUnprofilableRun(ctx, opts.Profile, opts.DBURL, opts.Cases); err != nil {
 		return nil, err
 	}
+	if err := refuseUnservedWorkload(ctx, opts.DBURL, opts.Cases); err != nil {
+		return nil, err
+	}
 	datasets, datasetEngine, err := openDatasets(ctx, opts.DBURL, opts.Cases)
 	if err != nil {
 		return nil, err
@@ -549,6 +555,7 @@ func RunMigrationTest(ctx context.Context, opts Options) (*Report, error) {
 		r := &runner{
 			runtime:         opts.Runtime,
 			conn:            target.conn,
+			url:             target.url,
 			migrationsDir:   opts.MigrationsDir,
 			migrationsFS:    opts.MigrationsFS,
 			dirFormat:       dirFormat,
@@ -809,6 +816,12 @@ type runner struct {
 	shape   planext.StatementShape
 	runtime engine.SchemaRuntime
 	conn    *dbschema.DatabaseConnection
+	// url opens another connection to the database of conn. It is empty for a
+	// database that exists only behind its one connection.
+	url string
+	// warnings collects what went wrong around the steps without deciding
+	// them.
+	warnings []string
 	// migrationSession lets migrate_to see the databases the case attached.
 	migrationSession *dbschema.DatabaseConnection
 	// operator is the handle exec and assert steps run on, and
@@ -904,6 +917,7 @@ func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 	bodyErr := r.runCaseBody(ctx, c, &result)
 	r.runCaseCleanup(ctx, c, &result)
 	r.finishSQL(ctx, &result)
+	result.Warnings = append(result.Warnings, r.warnings...)
 	if err := errors.Join(bodyErr, r.releaseStatements()); err != nil {
 		return result, err
 	}
@@ -997,27 +1011,13 @@ func (r *runner) query(ctx context.Context, query string) (*sql.Rows, error) {
 func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) error {
 	for i := range c.Steps {
 		step := c.Steps[i]
-		var passed bool
-		var detail string
-		switch {
-		case r.profiler != nil && r.profiler.options.measures(step):
-			passed, detail = r.profiler.measure(ctx, i+1, step, func(ctx context.Context) (bool, string) {
-				return r.execStep(ctx, step)
-			})
-		default:
-			passed, detail = r.execStep(ctx, step)
-			if r.profiler != nil {
-				r.profiler.recordPreparation(i+1, step, passed, r)
-			}
-		}
-		outcome := StepResult{Name: step.Name, Passed: passed, Detail: detail}
-		outcome.Kind = stepOutcomeKind(step, outcome)
+		outcome := r.runStep(ctx, i+1, step)
 		result.Steps = append(result.Steps, outcome)
 		if err := ctx.Err(); err != nil {
 			result.Passed = false
 			return fmt.Errorf("run test case %q: %w", c.Name, err)
 		}
-		if !passed {
+		if !outcome.Passed {
 			// Stop at the first failure: later steps almost always depend on the
 			// state the failed step was supposed to establish, so running them
 			// would produce noise rather than signal.
@@ -1026,6 +1026,39 @@ func (r *runner) runCaseBody(ctx context.Context, c Case, result *CaseResult) er
 		}
 	}
 	return nil
+}
+
+// runStep runs one step of the body, beside its workload when it has one, and
+// measures it when the run profiles it.
+func (r *runner) runStep(ctx context.Context, index int, step Step) StepResult {
+	profiled := r.profiler != nil && r.profiler.options.measures(step)
+	perform := func(started, ended func()) (passed bool, detail string) {
+		run := func(ctx context.Context) (bool, string) {
+			started()
+			defer ended()
+			return r.execStep(ctx, step)
+		}
+		if profiled {
+			return r.profiler.measure(ctx, index, step, run)
+		}
+		return run(ctx)
+	}
+	outcome := StepResult{Name: step.Name}
+	if step.Workload == nil {
+		outcome.Passed, outcome.Detail = perform(func() {}, func() {})
+	} else {
+		if profiled {
+			// The workload writes rows, and the fingerprint is of the rows the
+			// case prepared.
+			r.profiler.finishPreparation(ctx)
+		}
+		outcome.Passed, outcome.Detail, outcome.Workload = r.runWorkload(ctx, step.Workload, perform)
+	}
+	if r.profiler != nil && !profiled {
+		r.profiler.recordPreparation(index, step, outcome.Passed, r)
+	}
+	outcome.Kind = stepOutcomeKind(step, outcome)
+	return outcome
 }
 
 // cleanupGrace bounds a cleanup that runs after the caller has already given

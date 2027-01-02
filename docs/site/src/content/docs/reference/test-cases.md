@@ -129,6 +129,59 @@ Ptah checks them on every run, with or without `--profile`, so the run needs a
 server that can be profiled. Where a flag sets the same limit, the lower one
 decides.
 
+### Run application queries beside a step
+
+A `migrate_to` or `exec` step can carry a `workload`: statements that run on
+connections of their own while the step does. They show the queries a change breaks
+and how long a query waits for its locks:
+
+```yaml
+cases:
+  - name: orders stay usable while the amount is renamed
+    steps:
+      - migrate_to: 1
+      - name: change
+        migrate_to: 2
+        workload:
+          connections: 4
+          rate: 50
+          before: 500ms
+          after: 1s
+          statements:
+            - SELECT id, amount FROM orders WHERE id = 1
+            - UPDATE orders SET amount = amount + 1 WHERE id = 2
+          limits:
+            max_errors: 0
+            max_wait: 100ms
+```
+
+| Key | Value |
+| --- | --- |
+| `connections` | Required, 1 to 100 |
+| `rate` | Required, statements a second over all connections together, above 0 and up to 10,000. A connection that waits for an answer sends nothing |
+| `statements` | Required list, sent in turn. Repeat an entry to send it more often |
+| `before`, `after` | How long the workload runs before the step and after it; default `500ms` each |
+| `limits.max_errors` | The step fails when more statements than this fail |
+| `limits.max_wait` | The step fails when one statement takes longer than this, from sending it to its result or error |
+
+The limits count the whole workload, `before` and `after` included. Without limits
+the workload only reports. Keep a time in `after`: a statement that reads a dropped
+column fails once the change is committed.
+
+The report shows the number of errors and the longest wait beside the step, in
+total and for the time before, during and after it. In JSON they are in the
+`workload` object of the step, with the first ten distinct errors. A statement the
+step blocked counts as `during`, also when it was sent before the step.
+
+An entry can hold several SQL statements, such as a transaction, and counts as one.
+Ptah sends each without a prepared statement, and rolls back a transaction the
+entry leaves open. It replaces a connection the server closes. After the workload
+it waits up to 10 seconds for the last answers, and counts a statement without one
+as an error.
+
+A workload runs on PostgreSQL and MySQL. Ptah refuses the run on any other engine
+before the first case, and names the engine.
+
 ## HCL model
 
 A `*.test.hcl` file holds `test` blocks. `ptah migrations test` runs the kind
