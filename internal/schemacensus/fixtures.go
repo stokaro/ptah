@@ -938,11 +938,11 @@ func tablePrimaryKeyIncludeFixture() schemamodel.Database {
 }
 
 // tablePrimaryKeyMethodFixture is a primary key built USING HASH, which MariaDB
-// keeps (stokaro/ptah#3853).
+// keeps on every engine and MySQL on a MEMORY table.
 func tablePrimaryKeyMethodFixture() schemamodel.Database {
 	return schemamodel.Database{
 		Tables: []schemamodel.Table{{
-			StructName: "T", Name: "t", PrimaryKey: []string{"a"}, PrimaryKeyMethod: "HASH",
+			StructName: "T", Name: "t", PrimaryKey: []string{"a"}, PrimaryKeyMethod: "HASH", Engine: "MEMORY",
 		}},
 		Fields: []schemamodel.Field{
 			{StructName: "T", FieldName: "A", Name: "a", Type: "BIGINT"},
@@ -1312,11 +1312,12 @@ func constraintExcludeFixture(initially string) schemamodel.Database {
 
 // constraintPrimaryKeyMethodFixture asks for HASH, which only the MySQL
 // family writes, so the key carries PRIMARY, the one name that family gives
-// a primary key.
+// a primary key. MySQL keeps the method on a MEMORY table alone.
 func constraintPrimaryKeyMethodFixture() schemamodel.Database {
 	db := constraintPrimaryKeyFixture()
 	db.Constraints[0].Name = "PRIMARY"
 	db.Constraints[0].UsingMethod = "HASH"
+	db.Tables[0].Engine = "MEMORY"
 	return db
 }
 

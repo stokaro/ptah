@@ -36,8 +36,8 @@ func registeredRules(rules schemacomparison.Rules) []string {
 func TestComparisonRules_EachTargetRegistersItsOwnersRules(t *testing.T) {
 	want := map[string][]string{
 		"postgres":    {"Indexes", "GeneratedExpressions", "Routines"},
-		"mysql":       {"Indexes", "ForeignKeyIndexes", "GeneratedExpressions", "Routines"},
-		"mariadb":     {"Indexes", "ForeignKeyIndexes", "GeneratedExpressions", "Routines"},
+		"mysql":       {"Constraints", "Indexes", "ForeignKeyIndexes", "GeneratedExpressions", "Routines", "Read"},
+		"mariadb":     {"Constraints", "Indexes", "ForeignKeyIndexes", "GeneratedExpressions", "Routines", "Read"},
 		"clickhouse":  {"Checks", "IndexDefinitions", "GeneratedExpressions", "ViewQueries"},
 		"sqlite":      {"Indexes"},
 		"sqlserver":   {"Constraints", "IndexDefinitions", "IndexPredicates", "GeneratedExpressions", "Routines"},

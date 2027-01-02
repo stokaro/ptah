@@ -141,7 +141,9 @@ SQL:
   builds and where a method has somewhere to live. `BTREE` is not carried: `INDEX_TYPE` reports it for a
   declared `USING BTREE` and for an index that asked for nothing alike, so the
   two are one index to every reader Ptah has, and emitting it would put the
-  clause into the DDL of every index read back from a server. `HASH` is
+  clause into the DDL of every index read back from a server. On a `MEMORY`
+  table the server's own choice is `HASH`, so there `USING BTREE` is lost and
+  the index is built as `HASH`. `HASH` is
   carried, and whether the server honors it belongs to the storage engine
   rather than to the dialect: on InnoDB, MySQL 8.4 records `BTREE` and drops
   the clause from `SHOW CREATE TABLE` while MariaDB 11.8 records `HASH` and
@@ -149,11 +151,11 @@ SQL:
   every engine that takes an index -- `InnoDB`, `MEMORY`, `MyISAM` and `Aria`
   all report `HASH`, and `ARCHIVE` refuses an index at all -- so there a desired
   `HASH` against a server reporting otherwise is a real difference and is
-  reported. MySQL records it only on `MEMORY`, so the comparison stays quiet
-  there for the same reason the undeclared type above is not compared: on the
-  default engine a desired `HASH` reads back as `BTREE`, and reporting it would
-  plan a rebuild MySQL immediately undoes. Deciding the MySQL case properly
-  needs the table's storage engine, which the index comparison does not have.
+  reported. MySQL records it only on `MEMORY`, so the comparison reads the
+  table's storage engine: on `MEMORY` a desired `HASH` over a `BTREE` index
+  plans a rebuild of the index, and on any other engine the index MySQL built
+  is accepted. There a desired `HASH` reads back as `BTREE`, and reporting it
+  would plan a rebuild MySQL immediately undoes.
   A primary key is compared the same way; where its method differs, the plan
   drops the key and adds it with the method. Other dialects have no clause for
   a primary key's method, so a schema asking for one is refused there.
@@ -935,9 +937,15 @@ attributes, for MySQL and MariaDB alike. An engine or a character set that is
 not a name of letters, digits and underscores, and an auto-increment value
 that is not a whole number, is refused where it is written.
 
+A YAML table states the engine as `engine`, beside `columns`. That one, and the
+`engine` attribute of a Go annotation or an HCL table, hold for every target.
+An engine in the platform group of a target goes before them on that target.
+
 The engine and the starting auto-increment value apply when a table is
 created. A declared engine that differs from the live one produces a
 diagnostic because the planner cannot convert a table to another engine.
+The comparison knows the other names the server accepts, such as `HEAP` for
+`MEMORY`. A table declared with no engine accepts the one the database holds.
 Inspection keeps a non-default engine and an explicitly set
 `ROW_FORMAT` so a copy uses the same storage. A read also keeps the default
 collation and the character set it names. HCL table blocks omit a character

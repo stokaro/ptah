@@ -13,7 +13,6 @@ import (
 	"ptah.run/core/schemamodel"
 	"ptah.run/internal/constraintowner"
 	"ptah.run/internal/exprkey"
-	"ptah.run/internal/mysqlindex"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/tablelookup"
 )
@@ -569,9 +568,8 @@ func constraintDefinitionsChanged(
 // primaryKeyConstraintChanged compares primary keys. The columns compare as
 // the dialect resolves names: Oracle reports an unquoted `id` as ID, and
 // compared as text, a key read back from Oracle 23 was dropped and added on
-// every plan. The access method compares as any MySQL-family index's does,
-// where the server keeps it; see [mysqlindex.MethodSatisfiedBy]. The settings
-// owners keep on the key are theirs to compare.
+// every plan. The access method and the settings owners keep on the key are
+// theirs to compare ([schemacomparison.Constraints]).
 func primaryKeyConstraintChanged(
 	genConstraint schemamodel.Constraint,
 	dbConstraint catalog.Constraint,
@@ -584,8 +582,7 @@ func primaryKeyConstraintChanged(
 	return !schemaprep.SameColumnNames(semantics, genConstraint.Columns, dbConstraint.ColumnNamesOrDefault()) ||
 		!stringSetsEqual(genConstraint.IncludeColumns, dbConstraint.IncludeColumns) ||
 		deferralChanged(genConstraint, dbConstraint) ||
-		temporalKeyChanged(genConstraint, dbConstraint, semantics) ||
-		!mysqlindex.MethodSatisfiedBy(dialect, genConstraint.UsingMethod, getStringValue(dbConstraint.UsingMethod))
+		temporalKeyChanged(genConstraint, dbConstraint, semantics)
 }
 
 // declaredAndCheckConstraints collects the desired side's declared constraints

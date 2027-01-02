@@ -62,7 +62,7 @@ func TestCreationService_ObservesWhatTheTableKeeps(t *testing.T) {
 			c.Assert(result.Tables[0].Subject, qt.Equals, request.Tables[0].Subject)
 			c.Assert(result.Tables[0].Facets, qt.HasLen, 0)
 			got := make(map[string]mysqlschema.ObservedIndexBlockSize)
-			for _, record := range result.Tables[0].Observed {
+			for _, record := range hintRecords(c, result.Tables[0]) {
 				observed, found, err := schemaext.FacetAs[*mysqlschema.ObservedIndexBlockSize](record.Values, mysqlschema.IndexBlockSizeKind)
 				c.Assert(err, qt.IsNil)
 				c.Assert(found, qt.IsTrue)
@@ -124,7 +124,7 @@ func TestCreationService_ObservesThePrimaryKey(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			var got []mysqlschema.ObservedIndexBlockSize
-			for _, record := range result.Tables[0].Observed {
+			for _, record := range hintRecords(c, result.Tables[0]) {
 				c.Assert(record.Subject, qt.Equals, objectidentity.PrimaryKeyOf(request.Tables[0].Subject))
 				got = append(got, observedHint(c, record.Values))
 			}
@@ -142,4 +142,61 @@ func observedHint(c *qt.C, facets schemaext.Facets) mysqlschema.ObservedIndexBlo
 	c.Assert(err, qt.IsNil)
 	c.Assert(found, qt.IsTrue)
 	return *observed
+}
+
+// hintRecords is the predicted observations past the first one, which is the
+// storage of the table itself.
+func hintRecords(c *qt.C, table schemaprojection.TableCreation) []schemaext.FacetRecord {
+	c.Helper()
+	c.Assert(len(table.Observed) > 0, qt.IsTrue)
+	c.Assert(table.Observed[0].Subject, qt.Equals, table.Subject)
+	c.Assert(table.Observed[0].Values.Kinds(), qt.DeepEquals, []schemaext.Kind{mysqlschema.TableKind})
+	return table.Observed[1:]
+}
+
+// A read reports the engine the server stored the table with, so the
+// prediction names it: the one the options or the common field declare, by the
+// name the server gives it, and InnoDB, marked as the server's default, where
+// the declaration names none.
+func TestCreationService_ObservesTheEngine(t *testing.T) {
+	options := func(value mysqlschema.DesiredTable) schemaext.Facets { return must.Must(schemaext.NewFacets(&value)) }
+	for _, test := range []struct {
+		name  string
+		table schemamodel.Table
+		want  mysqlschema.ObservedTable
+	}{
+		{"no engine", schemamodel.Table{}, mysqlschema.ObservedTable{Engine: "InnoDB", DefaultEngine: true}},
+		{"a character set alone", schemamodel.Table{Facets: options(mysqlschema.DesiredTable{Charset: "latin1"})},
+			mysqlschema.ObservedTable{Engine: "InnoDB", DefaultEngine: true, Charset: "latin1"}},
+		{"the common engine", schemamodel.Table{Engine: "MyISAM"}, mysqlschema.ObservedTable{Engine: "MyISAM"}},
+		{"an alias", schemamodel.Table{Engine: "heap"}, mysqlschema.ObservedTable{Engine: "MEMORY"}},
+		{"the options before the common engine",
+			schemamodel.Table{Engine: "MyISAM", Facets: options(mysqlschema.DesiredTable{Engine: "InnoDB"})}, mysqlschema.ObservedTable{Engine: "InnoDB"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			request := creationRequest("mysql", "")
+			request.Tables[0].Declaration.Table.Engine, request.Tables[0].Declaration.Table.Facets = test.table.Engine, test.table.Facets
+
+			result, err := mysqlconvert.CreationService{}.ProjectTableCreations(t.Context(), request)
+
+			c.Assert(err, qt.IsNil)
+			observed, found, err := schemaext.FacetAs[*mysqlschema.ObservedTable](result.Tables[0].Observed[0].Values, mysqlschema.TableKind)
+			c.Assert(err, qt.IsNil)
+			c.Assert(found, qt.IsTrue)
+			c.Assert(*observed, qt.Equals, test.want)
+		})
+	}
+}
+
+func TestCreationService_RefusesAnEngineThatIsNoName(t *testing.T) {
+	c := qt.New(t)
+	request := creationRequest("mysql", "")
+	request.Tables[0].Declaration.Table.Engine = "MergeTree()"
+
+	result, err := mysqlconvert.CreationService{}.ProjectTableCreations(t.Context(), request)
+
+	c.Assert(err, qt.ErrorIs, schemaext.ErrInvalidValue)
+	c.Assert(err, qt.ErrorMatches, `table "t": .*engine "MergeTree\(\)" is not a name.*`)
+	c.Assert(result, qt.DeepEquals, schemaprojection.TableCreationResult{})
 }

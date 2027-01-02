@@ -63,6 +63,19 @@ type Rules struct {
 	// to create it. A counter that has reached the declared start then keeps
 	// the declaration satisfied.
 	SequenceStartIsNextValue bool
+	// Read gives the rules of a comparison with one read of the database, on a
+	// target where an answer depends on more of the read than the pair a rule
+	// compares. Nil leaves these rules in place for every read.
+	Read ReadRules
+}
+
+// ReadRules binds the rules of one target to one read of its database.
+type ReadRules interface {
+	// RulesFor returns registered, the rules the target registered, with the
+	// members that read current bound to it, and every other member as it is. A
+	// comparison asks it once, before it compares an object, and uses the
+	// answer in place of registered. It must not modify current.
+	RulesFor(current *catalog.Database, registered Rules) Rules
 }
 
 // Columns compares the column definitions of one target, and reads back the

@@ -94,14 +94,8 @@ func writeRoundTripMarkdown(out *strings.Builder) {
 			fixtureList(loss.Fixtures), codeList(loss.Dialects), directionList(loss.Directions), loss.Reason)
 	}
 
-	gaps := RoundTripGaps()
 	out.WriteString("\n### Compared fields a change of which plans nothing\n\n")
-	fmt.Fprintf(out, "%d known gaps, each recorded against the issue that tracks the repair. A change\n", len(gaps))
-	out.WriteString("of the field on the dialects named is reported as in sync.\n\n")
-	out.WriteString("| Field | Dialects | Directions | Issue | Why |\n| --- | --- | --- | --- | --- |\n")
-	for _, gap := range gaps {
-		fmt.Fprintf(out, "| %s | %s | %s |\n", unreachedScope(gap), gap.Issue, gap.Reason)
-	}
+	WriteGaps(out, RoundTripGaps())
 
 	exemptions := RoundTripExemptions()
 	out.WriteString("\n### Compared fields that do not reach a plan by design\n\n")
@@ -117,6 +111,22 @@ func writeRoundTripMarkdown(out *strings.Builder) {
 	out.WriteString("| Field | Why |\n| --- | --- |\n")
 	for _, entry := range unmeasured {
 		fmt.Fprintf(out, "| `%s` | %s |\n", entry.Field, entry.Reason)
+	}
+}
+
+// WriteGaps writes gaps as the page shows them, each with the issue that tracks
+// its repair, and a sentence in place of the table where there is none.
+func WriteGaps(out *strings.Builder, gaps []Unreached) {
+	if len(gaps) == 0 {
+		out.WriteString("No known gaps. A field that is found to be reported as in sync while it differs is\n")
+		out.WriteString("recorded here, against the issue that tracks the repair.\n")
+		return
+	}
+	fmt.Fprintf(out, "%d known gaps, each recorded against the issue that tracks the repair. A change\n", len(gaps))
+	out.WriteString("of the field on the dialects named is reported as in sync.\n\n")
+	out.WriteString("| Field | Dialects | Directions | Issue | Why |\n| --- | --- | --- | --- | --- |\n")
+	for _, gap := range gaps {
+		fmt.Fprintf(out, "| %s | %s | %s |\n", unreachedScope(gap), gap.Issue, gap.Reason)
 	}
 }
 
