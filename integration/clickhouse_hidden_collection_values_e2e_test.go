@@ -28,7 +28,7 @@ func TestDevServerHidesCollectionValuesE2E(t *testing.T) {
 	)
 	c := qt.New(t)
 	run := newServerObjectRun(c, dbtarget.ClickHouse, "DROP NAMED COLLECTION IF EXISTS P_source")
-	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s SYNC", renameInPath)
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s"+dropTail, renameInPath)
 	onTarget := connectDevDialect(c, target)
 	dropAfter(c, onTarget, run.text("DROP NAMED COLLECTION IF EXISTS P_source"))
 	derived := "PTAH_SECRET_COLLECTION_" + strings.ToUpper(run.prefix) + "SOURCE_"

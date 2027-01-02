@@ -378,42 +378,24 @@ func TestNativeVerbsReportAMissingProviderInTheirJSON(t *testing.T) {
 	}
 }
 
-// TestNativeVerbsStopAtSQLAProviderConnectionDoesNotTake holds the limit the
-// provider page states: a provider's connection takes no database/sql call, so
-// a verb that runs a statement of its own on it is refused once it reaches the
-// provider, and says why. schema test applies the desired schema that way.
-func TestNativeVerbsStopAtSQLAProviderConnectionDoesNotTake(t *testing.T) {
+// TestNativeSchemaTestRunsOnAProviderConnection applies the desired schema and
+// runs the steps of a case through the provider: its connection takes no
+// database/sql call, and the step reads a table the schema declares.
+func TestNativeSchemaTestRunsOnAProviderConnection(t *testing.T) {
 	c := qt.New(t)
 	f := newDevCLI(c)
-	_, diagnostics, code := f.run(c, c.Context(), "apply", "--schema-file", f.schemaPath, "--auto-approve")
-	c.Assert(code, qt.Equals, 0, qt.Commentf("%s", diagnostics))
-	for _, row := range []struct {
-		name string
-		args []string
-	}{
-		{"schema test", []string{"schema", "test", "--db-url", "{scratch}", "--dir", "{cases}", "--schema-file", "{schema}"}},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			c := qt.New(t)
-			dir := c.TempDir()
-			checks := filepath.Join(dir, "checks.sql")
-			c.Assert(os.WriteFile(checks, []byte("-- +ptah check name=present assert=\"SELECT 1\"\n"), 0o600), qt.IsNil)
-			c.Assert(os.WriteFile(filepath.Join(dir, "case.test.hcl"), []byte("test \"schema\" \"writes\" {\n  exec { sql = \"CREATE TABLE marker (x INTEGER);\" }\n}\n"), 0o600), qt.IsNil)
-			args := strings.Split(strings.NewReplacer(
-				"{db}", f.address,
-				"{schema}", f.schemaPath,
-				"{checks}", checks,
-				"{cases}", dir,
-				"{migrations}", hashedMigrations(c),
-				"{scratch}", fixtureAddress("", filepath.Join(c.TempDir(), "scratch.db")),
-			).Replace(strings.Join(row.args, "\x00")), "\x00")
+	dir := c.TempDir()
+	c.Assert(os.WriteFile(filepath.Join(dir, "case.test.hcl"), []byte("test \"schema\" \"reads\" {\n"+
+		"  exec { sql = \"CREATE TABLE marker (x INTEGER);\" }\n"+
+		"  exec {\n    sql    = \"SELECT COUNT(*) FROM items\"\n    output = \"0\"\n  }\n}\n"), 0o600), qt.IsNil)
 
-			out, diagnostics, code := executeProviderCLI(c.Context(), append(args, "--provider-config", f.manifestPath))
+	out, diagnostics, code := executeProviderCLI(c.Context(), []string{
+		"schema", "test", "--db-url", fixtureAddress("", filepath.Join(c.TempDir(), "scratch.db")), "--dir", dir,
+		"--schema-file", f.schemaPath, "--provider-config", f.manifestPath,
+	})
 
-			c.Assert(code, qt.Equals, 2, qt.Commentf("%s\n%s", out, diagnostics))
-			c.Assert(diagnostics, qt.Contains, "this connection does not expose database/sql operations")
-		})
-	}
+	c.Assert(code, qt.Equals, 0, qt.Commentf("%s\n%s", out, diagnostics))
+	c.Assert(out, qt.Contains, "1 cases, 1 passed, 0 failed, 0 skipped")
 }
 
 // TestNativeRenderRefusesAServerVersionForAProviderEngine names a server

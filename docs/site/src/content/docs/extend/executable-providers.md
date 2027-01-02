@@ -1131,9 +1131,9 @@ missing provider reports `ptah providers install <engine>`.
 
 A provider's connection takes no `database/sql` call: outside a plan, a
 migration and the services the provider declares, the host can neither query
-it nor run a statement on it. `schema test`, which applies the desired schema
-that way, refuses a provider's database with "this connection does not expose
-database/sql operations".
+it nor run a statement on it, and answers "this connection does not expose
+database/sql operations". `schema test` applies the desired schema as
+`schema apply` does, through the provider's own statement service.
 
 `sessions.statements` runs a statement the operator wrote and returns its rows
 in pages. `db verify` and the `-- +ptah check` assertions of a migration run
