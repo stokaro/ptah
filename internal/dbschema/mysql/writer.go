@@ -274,8 +274,11 @@ func (w *Writer) dropAllTablesOnConnection(
 	// The refusal stays scoped to MySQL. MariaDB has no VIEW_TABLE_USAGE at any
 	// version, and refusing every MariaDB clean is not what this gate was for:
 	// the capability is a fact about a catalog, and which dialect refuses on
-	// its absence is a policy that lives here.
-	if w.dialect == platform.MySQL && !w.capabilities().Has(capability.CatalogViewDependencies) {
+	// its absence is a policy that lives here. TiDB writes the references of a
+	// view qualified into its definition, as MariaDB does, and the same search
+	// answers there.
+	tidb := isTiDB(serverVersion)
+	if w.dialect == platform.MySQL && !tidb && !w.capabilities().Has(capability.CatalogViewDependencies) {
 		return fmt.Errorf(
 			"refusing to clean database %q: server version %q lacks "+
 				"information_schema.VIEW_TABLE_USAGE required for complete external-view dependency checks",
@@ -293,6 +296,9 @@ func (w *Writer) dropAllTablesOnConnection(
 		return err
 	}
 	return withForeignKeyChecksEnabled(ctx, conn, func() error {
+		if tidb {
+			return dropTiDBObjects(ctx, conn, schema)
+		}
 		return w.dropDatabaseObjects(ctx, conn, schema)
 	})
 }

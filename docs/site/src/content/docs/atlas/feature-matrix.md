@@ -401,7 +401,7 @@ seven of them as open capabilities regardless.
 | SQL Server temporal, memory-optimized and graph tables | ✅ | ❌ | ✅ | The main table owns its history and retention. Table storage and graph modes are compared. An in-place change of mode is refused. |
 | SQLite (sqlite, sqlite3) | ✅ | ✅ | ✅ | SQLite adds simple nullable columns in place. Changes to types, nullability or constraints can require a table rebuild. |
 | Standalone sequences | ✅ | ❌ | ✅ | Every built-in target with standalone sequences emits, reads and plans them. MySQL, ClickHouse and SQLite have none and name the omission (stokaro/ptah#1856). |
-| TiDB | 🟡 | ✅ | ✅ | Through `mysql://`, versioned migrations and seeds run. Reading a schema fails, so inspect, plan, apply, drift and replay on a dev database are refused. No issue tracks this gap. |
+| TiDB | 🟡 | ✅ | ✅ | Best effort through `mysql://`: tables, indexes, foreign keys, views and checks are read, planned and migrated. AUTO_RANDOM, TTL, placement and sequences are reported, not modeled. |
 | Triggers | ✅ | ❌ | ✅ | Every engine spelling renders the same trigger DDL; each engine with triggers reads them back. ClickHouse has none and names the omission; MySQL statement triggers and SQL Server BEFORE do not exist. |
 | Views and materialized views | ✅ | ❌ | ✅ | Plain views work everywhere. Materialized views render on PostgreSQL, CockroachDB, YugabyteDB and ClickHouse, whose scheduled form carries its REFRESH EVERY\|AFTER clause. |
 | YDB (ydb, ydbs) | 🟡 | ❌ | ❌ | Served by the official YDB provider: schema planning, migrations, desired YQL files and inference generations; ptah-compat reaches it too. The provider documents object families and line limits. |

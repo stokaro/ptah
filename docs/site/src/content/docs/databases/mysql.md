@@ -13,6 +13,7 @@ generated: false
 searchAliases:
   - MySQL supported versions
   - MariaDB supported versions
+  - TiDB
 overlaps: []
 disposition: keep
 ---
@@ -3691,6 +3692,36 @@ The safety report lists the statement as a warning for both reasons. Update
 the `NULL` rows in a migration of their own first. A `MODIFY` that repeats
 `NOT NULL` for a column that already has it, because its type or default
 changed, is judged by that change instead.
+
+## TiDB
+
+TiDB speaks the MySQL protocol, so a `mysql://` URL reaches it and the dialect
+is `mysql`. Ptah recognizes the server by its version string, such as
+`8.0.11-TiDB-v8.5.8`, and plans with the `TiDB75` capability preset. Support is
+best effort: the integration suite runs a small set of tests on TiDB 8.5, and
+the [support matrix](../support-matrix/) has no line for it. Use TiDB 7.5 or
+later.
+
+Reading, planning, applying and cleaning a schema, drift, and migrations with a
+dev or shadow database work for tables, indexes, foreign keys, views and
+generated columns. These rules differ from MySQL:
+
+- TiDB has no stored routines, triggers or events.
+- A `CHECK` exists only where the global variable `tidb_enable_check_constraint`
+  is on. While it is off, TiDB drops the clause, and Ptah leaves the constraint
+  out of the plan with a warning.
+- An index that keeps its name is dropped and created in two statements. TiDB
+  refuses both in one `ALTER TABLE`.
+- TiDB stores a `DESC` key part ascending. Declare the key without `DESC`, or
+  each plan rebuilds the index.
+- `AUTO_RANDOM`, TTL, placement policies, `NONCLUSTERED` keys and sequences are
+  not modeled. An inspection names each one it leaves out, so add it to the
+  inspected schema yourself before you build another database from it.
+- The cleanup of a database takes no table locks, because TiDB ignores `LOCK
+  TABLES`. Stop other sessions that change the schema before you run it.
+- A migration that names an account, such as `GRANT SELECT ON t TO app`, is
+  refused on a dev database. TiDB has no `APPLICABLE_ROLES` view, so Ptah cannot
+  tell that account from its own.
 
 ## Online DDL for large tables
 

@@ -68,6 +68,7 @@ func mysql() descriptor.Dialect {
 				Measured:    capabilityline.MySQLMeasured(),
 				Newest:      capabilityline.MySQL2610,
 			},
+			Compatible: []descriptor.CompatibleServer{tidb()},
 		},
 		IdentifierLimit: descriptor.IdentifierLimit{Max: 64, Unit: "characters"},
 		// VIEW_DEFINITION holds the query with the names it gives the columns,
@@ -803,5 +804,25 @@ func mysqlComparison() descriptor.Comparison {
 		// A mysql:// URL may name a MariaDB server, which stores
 		// DEFAULT NEXTVAL(s) in app as nextval(`app`.`s`).
 		QualifiedSequenceReads: true,
+	}
+}
+
+// tidb is TiDB, which speaks the mysql dialect. It reports the MySQL release it
+// imitates before its own: SELECT VERSION() answers "8.0.11-TiDB-v8.5.8".
+//
+// It is served on a best-effort basis: 7.5.8 and 8.5.8 were measured by hand,
+// the integration suite runs a few tests on 8.5, and the capability matrix has
+// no cell for it.
+func tidb() descriptor.CompatibleServer {
+	return descriptor.CompatibleServer{
+		Name:        "TiDB",
+		BannerToken: "-tidb-",
+		Versions: descriptor.Versions{
+			Scheme:      "dotted",
+			Floor:       "TiDB75",
+			Attribution: "through-newest",
+			Oldest:      "7",
+			Newest:      "8",
+		},
 	}
 }

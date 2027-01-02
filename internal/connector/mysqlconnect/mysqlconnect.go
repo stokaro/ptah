@@ -365,7 +365,7 @@ func (Service) Refine(
 	ctx context.Context,
 	opened *connector.Pool,
 	_ connector.Request,
-	_ catalog.ServerInfo,
+	info catalog.ServerInfo,
 	caps capability.Capabilities,
 ) (capability.Capabilities, error) {
 	refined, err := refineSQLModeCapabilities(caps, func(destination ...any) error {
@@ -374,9 +374,31 @@ func (Service) Refine(
 	if err != nil {
 		return capability.Capabilities{}, err
 	}
+	if capability.CompatibleServer(platform.MySQL, info.Version) == "TiDB" {
+		refined, err = refineTiDBChecks(refined, func(destination ...any) error {
+			return opened.DB.QueryRowContext(ctx, "SELECT @@GLOBAL.tidb_enable_check_constraint").Scan(destination...)
+		})
+		if err != nil {
+			return capability.Capabilities{}, err
+		}
+	}
 	return refineFunctionDataAccess(refined, func(destination ...any) error {
 		return opened.DB.QueryRowContext(ctx, functionDataAccessQuery).Scan(destination...)
 	}), nil
+}
+
+// refineTiDBChecks gives a TiDB server the CHECK capabilities where
+// tidb_enable_check_constraint, the global variable scan reads, is on. TiDB then
+// stores and enforces a CHECK, and while the variable is off, its default, it
+// drops the clause with a warning.
+func refineTiDBChecks(caps capability.Capabilities, scan func(...any) error) (capability.Capabilities, error) {
+	var enabled int64
+	if err := scan(&enabled); err != nil {
+		return capability.Capabilities{}, fmt.Errorf("query tidb_enable_check_constraint: %w", err)
+	}
+	return caps.With(capability.CheckConstraintsEnforced, enabled != 0).
+		With(capability.DropCheckClause, enabled != 0).
+		With(capability.NotEnforcedChecks, enabled != 0), nil
 }
 
 // RefineSession reads the foreign-key reference policy and the sql_mode of

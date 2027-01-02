@@ -577,6 +577,13 @@ func TestResolveServerVersionReportsSaturation(t *testing.T) {
 		{"mysql sibling above measured minor", "mysql", "26.11.0", capability.MySQL84(), false, true, "26.10"},
 		{"mysql far above", "mysql", "99.0", capability.MySQL84(), false, true, "26.10"},
 
+		// TiDB opens its version string with the MySQL release it imitates, and
+		// its own version decides.
+		{"tidb at the newest measured major", "mysql", "8.0.11-TiDB-v8.5.8", capability.TiDB75(), true, false, "8.x"},
+		{"tidb at the oldest measured major", "mysql", "8.0.11-TiDB-v7.5.8", capability.TiDB75(), true, false, "8.x"},
+		{"tidb below every measured major", "mysql", "5.7.25-TiDB-v6.5.12", capability.TiDB75(), false, false, "8.x"},
+		{"tidb far above", "mysql", "8.0.11-TiDB-v99.0.0", capability.TiDB75(), false, true, "8.x"},
+
 		// MariaDB scopes foreign key names to the table from 12.1.
 		{"mariadb undeclared legacy line", "mariadb", "10.1.48-MariaDB", capability.MariaDBLegacy(), false, false, "12.3"},
 		{"mariadb below the instant-position step", "mariadb", "10.3.39-MariaDB", capability.MariaDB103(), false, false, "12.3"},

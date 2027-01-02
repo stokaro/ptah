@@ -382,7 +382,7 @@ func TestReadIndexes_AssemblesKeysFromTheirParts(t *testing.T) {
 			c := qt.New(t)
 			reader := NewMySQLReader(statisticsDB(c, test.rows).SQL)
 
-			indexes, err := reader.readIndexes(t.Context(), "app")
+			indexes, err := reader.readIndexes(t.Context(), "app", expressionsEscaped)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(indexes, qt.DeepEquals, test.want)
@@ -438,7 +438,7 @@ func TestReadIndexes_ReportsAKeyPartItCannotName(t *testing.T) {
 			c := qt.New(t)
 			reader := NewMySQLReader(statisticsDB(c, test.rows).SQL)
 
-			indexes, err := reader.readIndexes(t.Context(), "app")
+			indexes, err := reader.readIndexes(t.Context(), "app", expressionsEscaped)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(indexes, qt.DeepEquals, test.want)
@@ -562,7 +562,7 @@ func TestReadIndexes_ReadsAFunctionalKeyPart(t *testing.T) {
 			c := qt.New(t)
 			reader := NewMySQLReader(functionalKeyPartDB(c, test.statistics, test.collation).SQL)
 
-			indexes, err := reader.readIndexes(t.Context(), "app")
+			indexes, err := reader.readIndexes(t.Context(), "app", expressionsEscaped)
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(indexes, qt.DeepEquals, []catalog.Index{test.want})
@@ -596,4 +596,29 @@ func rowsOf(values []string) [][]driver.Value {
 		rows = append(rows, []driver.Value{value})
 	}
 	return rows
+}
+
+// TestReader_ReadIndexes_TiDBExpression reads a functional key part as TiDB
+// reports it: the text NULL for the column, and the expression as SQL, without
+// the parentheses MySQL prints.
+func TestReader_ReadIndexes_TiDBExpression(t *testing.T) {
+	c := qt.New(t)
+	db := dbtest.Open(c, func(query string, _ []driver.NamedValue) (dbtest.QueryResult, error) {
+		answers := map[bool]dbtest.QueryResult{
+			true: {Columns: []string{"COLUMN_NAME"}, Rows: rowsOf([]string{"IS_VISIBLE", "EXPRESSION"})},
+			false: {Columns: statisticsColumns, Rows: [][]driver.Value{
+				{"k", "t", "NULL", int64(1), "BTREE", nil, "A", "", int64(0), "`a` = _utf8mb4'o''x\\\\'"},
+			}},
+		}
+		return answers[strings.Contains(query, "FROM information_schema.COLUMNS")], nil
+	})
+
+	account := sessionAccount{tidb: true}
+	indexes, err := NewMySQLReader(db.SQL).readIndexes(t.Context(), "app", account.expressions())
+	indexes = account.keyExpressionsGrouped(indexes)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(indexes, qt.HasLen, 1)
+	c.Assert(indexes[0].Columns, qt.HasLen, 0)
+	c.Assert(indexes[0].Parts, qt.DeepEquals, []catalog.IndexPart{{Expr: "(`a` = _utf8mb4'o''x\\\\')"}})
 }

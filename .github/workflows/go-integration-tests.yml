@@ -752,6 +752,23 @@ jobs:
             --lower-case-table-names=1 --performance-schema=ON \
             --performance-schema-instrument=wait/lock/metadata/sql/mdl=ON
 
+      # TiDB speaks the MySQL protocol and is served on a best-effort basis: a
+      # few tests read, change and clean a database on it, and no cell of the
+      # capability matrix names it. Only the tests that ask for dbtarget.TiDB
+      # use it. The image has no client, so the runner's asks it.
+      - name: Start a TiDB server
+        run: |
+          # renovate: datasource=docker depName=pingcap/tidb
+          docker run --detach --name ptah-tidb \
+            --publish 4000:4000 \
+            pingcap/tidb:v8.5.8
+
+          deadline=$((SECONDS + 120))
+          until mysql -h 127.0.0.1 -P 4000 -u root -e 'SELECT 1' >/dev/null 2>&1; do
+            if (( SECONDS > deadline )); then docker logs ptah-tidb; exit 1; fi
+            sleep 2
+          done
+
       # A MySQL server started with --partial-revokes=ON, under which a
       # database grant reads "%" and "_" as the characters themselves. The
       # setting is global, so a test that turned it on in the shared server
@@ -1291,6 +1308,8 @@ jobs:
           MARIADB_DEV_SERVER_URL: "mariadb://root:root_password@127.0.0.1:3317/"
           # MariaDB 11.8, with an account that creates the test's databases.
           MARIADB_11_8_TEST_URL: "mariadb://root:root_password@tcp(127.0.0.1:3318)/mysql"
+          # TiDB, with an account that creates the test's databases.
+          TIDB_TEST_URL: "mysql://root@127.0.0.1:4000/test"
           # A server of each engine that folds names to lower case, as a
           # whole: the URL names no database.
           MYSQL_FOLDED_SERVER_URL: "mysql://root:root_password@127.0.0.1:3319/"

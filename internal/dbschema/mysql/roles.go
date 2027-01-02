@@ -274,6 +274,13 @@ func isRoleReadDenied(err error) bool {
 	}
 }
 
+// isUnknownVariable reports whether the server has no system variable of the
+// name a read asked for, which is Error 1193.
+func isUnknownVariable(err error) bool {
+	var mysqlErr *mysqldriver.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1193
+}
+
 // readRolesInto fills in the roles and grants, or records that this account was
 // not permitted to look.
 //
@@ -321,7 +328,8 @@ func (r *Reader) readRolesInto(ctx context.Context, account sessionAccount, sche
 		return fmt.Errorf("failed to read the grant tables: %w", err)
 	}
 	grants, err := r.readGrantsIn(ctx, databases, source)
-	if err == nil {
+	// TiDB has no routine, and no mysql.procs_priv to hold a grant on one.
+	if err == nil && !account.tidb {
 		var onRoutines []catalog.Grant
 		onRoutines, err = r.readRoutineGrantsIn(ctx, schema, databases, source)
 		grants = append(grants, onRoutines...)

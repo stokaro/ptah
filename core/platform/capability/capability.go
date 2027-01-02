@@ -2067,6 +2067,16 @@ const (
 	// refuses a declared clause by name.
 	SecondaryEngine Capability = "secondary_engine"
 
+	// IndexReplacement marks a target that drops an index and adds one of the
+	// same name in one statement, `ALTER TABLE t DROP INDEX k, ADD INDEX k (c)`.
+	// Ptah then replaces an index without a moment in which the table has none,
+	// and a foreign key may use the index. Without the key a plan drops the
+	// index and creates it again in two statements.
+	//
+	// Measured: MySQL 8.4.13 and 26.10.0 and MariaDB 10.11.20 and 12.3.3 take
+	// the statement. TiDB 7.5.8 and 8.5.8 answer Error 1061, duplicate key name.
+	IndexReplacement Capability = "index_replacement"
+
 	// ReadReplicas marks a target on which Ptah declares, reads and changes a
 	// row table's read replicas: YDB's READ_REPLICAS_SETTINGS, `PER_AZ:<n>` or
 	// `ANY_AZ:<n>`. Measured on YDB 25.1.4.7 and 26.2.1.14, CREATE TABLE and
@@ -2784,6 +2794,9 @@ var registry = map[Capability]spec{
 	SecondaryEngine: {
 		doc: "Ptah declares, reads and plans a table's secondary engine and the columns kept out of it (MySQL HeatWave's SECONDARY_ENGINE and NOT SECONDARY, 8.0.16 and later)",
 	},
+	IndexReplacement: {
+		doc: "an index dropped and added under one name in one ALTER TABLE statement (MySQL and MariaDB)",
+	},
 	ReadReplicas: {
 		doc: "Ptah declares, reads and changes a row table's read replicas (YDB's READ_REPLICAS_SETTINGS)",
 	},
@@ -3098,6 +3111,7 @@ func basePreset(flags map[Capability]bool) Capabilities {
 		SerialSequenceOptions,
 		SerialSequenceKeepsRange,
 		UserAggregates,
+		IndexReplacement,
 	} {
 		flags[key] = false
 	}
@@ -3253,7 +3267,7 @@ func buildMySQL84() Capabilities {
 		CorrelatedSubqueries:   true,
 		NonEquiJoins:           true,
 		OffsetWithoutLimit:     false,
-	})
+	}).With(IndexReplacement, true)
 }
 
 // MySQL8019 is the preset for MySQL 8.0.19–8.3. It permits foreign keys that
@@ -3358,6 +3372,34 @@ var presetMySQL8013 = sync.OnceValue(func() Capabilities {
 	return MySQL8016().With(CheckConstraintsEnforced, false).
 		With(NotEnforcedChecks, false).With(DropCheckClause, false).
 		With(SecondaryEngine, false)
+})
+
+// TiDB75 is the preset for TiDB 7.5 and newer, which answers the MySQL protocol
+// as "8.0.11-TiDB-v8.5.8". Ptah serves it on a best-effort basis through the
+// mysql dialect.
+//
+// Measured on TiDB 7.5.8 and 8.5.8 against the MySQL 8.0.19 set it starts from:
+//   - CREATE FUNCTION, CREATE TRIGGER and CREATE EVENT are syntax errors, and
+//     CREATE PROCEDURE answers Error 8108.
+//   - CHECK is parsed and dropped with a warning while
+//     tidb_enable_check_constraint is off, its default. The connector turns the
+//     CHECK keys on for a server that has the variable on.
+//   - MATCH FULL is accepted, and no catalog records it.
+//   - Two tables may hold a foreign key of one name.
+//   - DROP INDEX IF EXISTS is accepted, and WITH ADMIN OPTION is a syntax error.
+//   - ALTER TABLE ... DROP INDEX k, ADD INDEX k (c) answers Error 1061.
+//   - information_schema has no VIEW_TABLE_USAGE.
+func TiDB75() Capabilities { return presetTiDB75() }
+
+var presetTiDB75 = sync.OnceValue(func() Capabilities {
+	return MySQL8019().With(Functions, false).With(Procedures, false).
+		With(RoutineReplacementResetsDefiner, false).With(Triggers, false).
+		With(CheckConstraintsEnforced, false).With(DropCheckClause, false).
+		With(NotEnforcedChecks, false).
+		With(ForeignKeyMatchFull, false).With(ForeignKeyMatchPartial, false).
+		With(ForeignKeyNamesPerTable, true).With(DropIndexIfExists, true).
+		With(RoleMembershipAdmin, false).With(CatalogViewDependencies, false).
+		With(SecondaryEngine, false).With(IndexReplacement, false)
 })
 
 // MariaDB1011 is the preset for the current MariaDB LTS line (10.6+ /
@@ -3535,7 +3577,7 @@ func buildMariaDB1011() Capabilities {
 		CorrelatedSubqueries:   true,
 		NonEquiJoins:           true,
 		OffsetWithoutLimit:     false,
-	})
+	}).With(IndexReplacement, true)
 }
 
 // MariaDBLegacy is the conservative preset for MariaDB before 10.2 (EOL
@@ -5340,6 +5382,7 @@ func NamedPresets() []NamedPreset {
 		{"MySQL8029", MySQL8029()},
 		{"MySQL82", MySQL82()},
 		{"MySQL84", MySQL84()},
+		{"TiDB75", TiDB75()},
 		{"MariaDBLegacy", MariaDBLegacy()},
 		{"MariaDB102", MariaDB102()},
 		{"MariaDB103", MariaDB103()},
@@ -5498,6 +5541,10 @@ type VersionResolution struct {
 	// It is the normalized dialect name, empty only when the dialect itself
 	// normalized to nothing.
 	ResolvedDialect string
+	// CompatibleServer names the product the string named when that product
+	// speaks the dialect and has none of its own here, such as "TiDB" for
+	// "8.0.11-TiDB-v8.5.8" on mysql. Empty for every other string.
+	CompatibleServer string
 }
 
 // ForServerVersion refines ForDialect using a live server version string —
@@ -5557,6 +5604,14 @@ func ForServerVersionResult(dialect, version string) (Capabilities, bool) {
 // 15.1 Distrib 10.11.6-MariaDB"), so it names no server.
 func BannerPlatform(version string) string {
 	return process().BannerPlatform(version)
+}
+
+// CompatibleServer returns the product a version string names when that product
+// speaks dialect and has no dialect of its own in Ptah, such as "TiDB" for
+// "8.0.11-TiDB-v8.5.8" on mysql. It is empty for every other string, a server
+// of the dialect itself included.
+func CompatibleServer(dialect, version string) string {
+	return process().CompatibleServer(dialect, version)
 }
 
 // ResolveServerVersion is ForServerVersionResult with the saturation answer

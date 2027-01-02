@@ -2481,18 +2481,13 @@ func indexTakingOverFrom(diff *difftypes.SchemaDiff, ref difftypes.IndexRef) (di
 }
 
 // replacesIndexInOneStatement reports whether the addition of ref rebuilds one
-// removed index under its own name on the MySQL family, which takes the pair
-// in one ALTER TABLE. SQL Server, which this planner serves too, drops and
-// creates an index with statements of their own.
+// removed index under its own name on a server that takes the pair in one ALTER
+// TABLE ([capability.IndexReplacement]). SQL Server, which this planner serves
+// too, and TiDB drop and create an index with statements of their own.
 func (p *Planner) replacesIndexInOneStatement(
 	removals []difftypes.IndexRef, ref difftypes.IndexRef, semantics identifier.Semantics,
 ) bool {
-	switch platform.NormalizeDialect(p.targetDialect()) {
-	case platform.MySQL, platform.MariaDB:
-	default:
-		return false
-	}
-	return len(removals) == 1 && semantics.IndexIdentityKey(removals[0].Name) == semantics.IndexIdentityKey(ref.Name)
+	return p.capabilities().Has(capability.IndexReplacement) && len(removals) == 1 && semantics.IndexIdentityKey(removals[0].Name) == semantics.IndexIdentityKey(ref.Name)
 }
 
 func (p *Planner) removeIndexes(
@@ -3754,7 +3749,8 @@ func (p *Planner) appendConstraintDrop(
 
 // checkNotEnforcedMessage says why a CHECK is skipped, naming the release
 // line of the target's engine that does not enforce one: MySQL before 8.0.16,
-// and MariaDB before 10.2, the floor capability.MariaDBLegacy covers.
+// and MariaDB before 10.2, the floor capability.MariaDBLegacy covers. TiDB is
+// named beside MySQL, whose dialect it speaks.
 func (p *Planner) checkNotEnforcedMessage() string {
 	switch p.targetDialect() {
 	case platform.SQLServer:
@@ -3762,7 +3758,7 @@ func (p *Planner) checkNotEnforcedMessage() string {
 	case platform.MariaDB:
 		return "the target parses but does not enforce CHECK constraints (MariaDB < 10.2)"
 	default:
-		return "the target parses but does not enforce CHECK constraints (MySQL < 8.0.16)"
+		return "the target parses but does not enforce CHECK constraints (MySQL < 8.0.16, or TiDB with tidb_enable_check_constraint off)"
 	}
 }
 

@@ -136,6 +136,10 @@ const (
 	// MariaDB names accepts the statement. A statement shape that merges the
 	// pair passes against MariaDB and fails against this server.
 	MariaDB118
+	// TiDB is a TiDB server, which speaks the mysql dialect with fewer
+	// catalogs, reached with an account that may create and drop databases and
+	// set global variables.
+	TiDB
 	// PostgreSQL16 is a PostgreSQL 16 server, reached with an account that
 	// may create and drop databases.
 	//
@@ -468,6 +472,10 @@ var sources = map[Engine]source{
 		canonical: "MARIADB_11_8_TEST_URL",
 		scheme:    []string{"mariadb", "mysql"},
 	},
+	TiDB: {
+		canonical: "TIDB_TEST_URL",
+		scheme:    []string{"mysql"},
+	},
 	PostgreSQLProfileWAL: {
 		canonical: "POSTGRES_PROFILE_WAL_TEST_URL",
 		scheme:    []string{"postgres", "postgresql"},
@@ -639,6 +647,7 @@ var engineNames = map[Engine]string{
 	MySQLDevServer:         "second MySQL server",
 	MariaDBDevServer:       "second MariaDB server",
 	MariaDB118:             "MariaDB 11.8 server with an administrative account",
+	TiDB:                   "TiDB server with an administrative account",
 	PostgreSQLProfileWAL:   "PostgreSQL server with pg_stat_statements preloaded",
 	PostgreSQL16:           "PostgreSQL 16 server with an administrative account",
 	PostgreSQL13:           "PostgreSQL 13 server with an administrative account",
@@ -731,7 +740,7 @@ func LookupDriverDSN(engine Engine) (string, error) {
 // driver.
 func driverForm(engine Engine, address string) string {
 	switch engine {
-	case MySQL, MySQLAdmin, MariaDB, MariaDBAdmin, MySQLDevServer, MariaDBDevServer, MariaDB118,
+	case MySQL, MySQLAdmin, MariaDB, MariaDBAdmin, MySQLDevServer, MariaDBDevServer, MariaDB118, TiDB,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer, MariaDBRefoldedServer,
 		MySQLCleanup, MySQLPartialRevokesServer, MySQLGTIDServer:
 		return mysqlNetworkDSN(address)
@@ -806,7 +815,7 @@ func Engines() []Engine {
 		PostgreSQL, MySQL, MySQLAdmin, PostgreSQLPooled, TimescaleDB, MariaDB, MariaDBAdmin,
 		ClickHouse, SQLServer, CockroachDB, YugabyteDB, Oracle, OracleDev, OracleAdmin,
 		MySQLSocket, MariaDBSocket, PostgreSQLAliased, PostgreSQLAlias,
-		MySQLDevServer, MariaDBDevServer, MariaDB118, PostgreSQL16, PostgreSQL13,
+		MySQLDevServer, MariaDBDevServer, MariaDB118, TiDB, PostgreSQL16, PostgreSQL13,
 		MySQLFoldedServer, MariaDBFoldedServer, MySQL84FoldedServer, MariaDB118FoldedServer,
 		MariaDBRefoldedServer, ClickHouse2410, PostgreSQLRefusingPool, MySQLCleanup, PostgreSQLRealmDev,
 		MySQLPartialRevokesServer, MySQLGTIDServer, Oracle23, OracleAdmin23, ClickHouseKeeper,

@@ -276,6 +276,7 @@ func measuredLines() map[string]measuredLine {
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
 				capability.UserAggregates:                  userAggregatesKeyCarried,
+				capability.IndexReplacement:                indexReplacementKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -500,6 +501,7 @@ func measuredLines() map[string]measuredLine {
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
 				capability.UserAggregates:                  userAggregatesKeyCarried,
+				capability.IndexReplacement:                indexReplacementKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -725,6 +727,7 @@ func measuredLines() map[string]measuredLine {
 				capability.InlinePartitions:                inlinePartitionsKeyCarried,
 				capability.SecondaryEngine:                 secondaryEngineKeyCarried,
 				capability.UserAggregates:                  userAggregatesKeyCarried,
+				capability.IndexReplacement:                indexReplacementKeyCarried,
 				capability.ReadReplicas:                    tableSettingKeyCarried,
 				capability.KeyBloomFilter:                  tableSettingKeyCarried,
 				capability.Secrets:                         secretKeyCarried,
@@ -1058,6 +1061,9 @@ const secondaryEngineKeyCarried = "this run predates the key. Measured separatel
 
 // userAggregatesKeyCarried is why the user aggregates key is carried on every
 // measured line: the run named there predates it.
+const indexReplacementKeyCarried = "this run predates the key. Measured separately: MySQL 8.4.13 and 26.10.0 and MariaDB 10.11.20 and " +
+	"12.3.3 drop and add an index of one name in one ALTER TABLE, and no other engine has the statement"
+
 const userAggregatesKeyCarried = "this run predates the key. Measured separately: CREATE AGGREGATE and CREATE OR REPLACE AGGREGATE are accepted on " +
 	"PostgreSQL 12.22, 13 and 19 and on YugabyteDB 2026.1, PostgreSQL 11.16 refuses the replacement, CockroachDB 25.4.24 and 26.4.3 answer " +
 	"`unimplemented: this syntax`, and no other engine has the statement"

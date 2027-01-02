@@ -30,14 +30,14 @@ const sessionQuery = "SELECT @@character_set_client, CURRENT_USER(), " +
 // cannot answer [sessionQuery]; see [cannotListRoles].
 const charsetQuery = "SELECT @@character_set_client"
 
-// cannotListRoles reports the answer of a server that is too old for
-// [sessionQuery]. MySQL has information_schema.APPLICABLE_ROLES from 8.0.19 on
+// cannotListRoles reports the answer of a server without what
+// [sessionQuery] reads. MySQL has information_schema.APPLICABLE_ROLES from 8.0.19 on
 // and answers ERROR 1109 before it, measured on 5.7.44 and 8.0.15. MariaDB has
 // JSON_ARRAYAGG from 10.5 on and answers ERROR 1305 before it, measured on
-// 10.1.48.
+// 10.1.48. TiDB has no such view and answers ERROR 1146, measured on 8.5.8.
 func cannotListRoles(err error) bool {
 	_, number := servercode.Read(err)
-	return number == 1109 || number == 1305
+	return number == 1109 || number == 1146 || number == 1305
 }
 
 // sessionAccount is the account the replay session runs as and the roles it

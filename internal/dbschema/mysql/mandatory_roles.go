@@ -57,7 +57,8 @@ func (m mandatoryRoles) addTo(schema *catalog.Database) {
 // readMandatoryRoles reports each account MySQL's mandatory_roles names as
 // held by PUBLIC, every account's grantee. A mandatory role can be activated
 // by every account, and its grants therefore contribute to every role's reach.
-// MariaDB has no mandatory_roles setting.
+// MariaDB has no mandatory_roles setting, and neither has TiDB, which answers
+// Error 1193 to a read of it.
 //
 // APPLICABLE_ROLES compares incompatible collations inside its definition
 // when default_collation_for_utf8mb4 is utf8mb4_general_ci. Reading the setting
@@ -76,6 +77,9 @@ func (r *Reader) readMandatoryRoles(ctx context.Context, names *mysqlgrants.Name
 	}
 	var value, version string
 	if err := r.db.QueryRowContext(ctx, "SELECT @@GLOBAL.mandatory_roles, VERSION()").Scan(&value, &version); err != nil {
+		if isUnknownVariable(err) {
+			return mandatoryRoles{}, nil
+		}
 		return mandatoryRoles{unread: &catalog.EveryAccountUnread{
 			Cause: fmt.Sprintf("the read could not read @@GLOBAL.mandatory_roles: %v", err),
 		}}, ctx.Err()

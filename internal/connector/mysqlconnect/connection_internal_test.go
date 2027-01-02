@@ -209,6 +209,43 @@ func TestRefineFunctionDataAccess_FailurePath(t *testing.T) {
 	}
 }
 
+// TestRefineTiDBChecks follows tidb_enable_check_constraint: TiDB stores a CHECK
+// only where it is on.
+func TestRefineTiDBChecks_HappyPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		enabled int64
+		want    bool
+	}{
+		{name: "off"},
+		{name: "on", enabled: 1, want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			got, err := refineTiDBChecks(capability.TiDB75(), func(destination ...any) error {
+				*destination[0].(*int64) = test.enabled
+				return nil
+			})
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got.Has(capability.CheckConstraintsEnforced), qt.Equals, test.want)
+			c.Assert(got.Has(capability.DropCheckClause), qt.Equals, test.want)
+			c.Assert(got.Has(capability.NotEnforcedChecks), qt.Equals, test.want)
+			c.Assert(got.Validate(), qt.IsNil)
+		})
+	}
+}
+
+func TestRefineTiDBChecks_FailurePath(t *testing.T) {
+	c := qt.New(t)
+
+	_, err := refineTiDBChecks(capability.TiDB75(), func(...any) error { return driver.ErrBadConn })
+
+	c.Assert(err, qt.ErrorIs, driver.ErrBadConn)
+}
+
 // TestDetectMySQLWireDialect reads the product from the banner alone. The
 // banners are the ones MySQL 8.4.11, MySQL 9.7.0, MariaDB 10.11.15 and MariaDB
 // 11.8.9 answer with; the generic one is a server announcing neither, which is

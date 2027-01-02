@@ -426,3 +426,25 @@ func replacedIndex(c *qt.C, node ast.Node) (string, *ast.IndexNode) {
 	c.Assert(ok, qt.IsTrue, qt.Commentf("operation: %T", alter.Operations[0]))
 	return alter.Name, replace.Index
 }
+
+// TestPlanner_IndexRefs_ReplacesAnIndexInTwoStatementsOnTiDB rebuilds an index
+// under its own name on a server that refuses the drop and the addition in one
+// ALTER TABLE.
+func TestPlanner_IndexRefs_ReplacesAnIndexInTwoStatementsOnTiDB(t *testing.T) {
+	c := qt.New(t)
+	desired := &schemamodel.Database{Indexes: []schemamodel.Index{{Name: "idx_email", TableName: "users", Fields: []string{"email", "name"}}}}
+	ref := difftypes.IndexRef{Name: "idx_email", TableName: "users"}
+	diff := &difftypes.SchemaDiff{IndexesAdded: difftypes.IndexAdditionsFor(desired, ref), IndexesRemoved: []difftypes.IndexRef{ref}}
+
+	nodes, err := mysql.NewWithCapabilities(capability.TiDB75()).GenerateMigrationAST(
+		context.Background(), builtintest.Runtime(), withDeclaredObjects(diff, desired))
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(nodes, qt.HasLen, 2)
+	dropped, ok := nodes[0].(*ast.DropIndexNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(dropped.Name, qt.Equals, "idx_email")
+	created, ok := nodes[1].(*ast.IndexNode)
+	c.Assert(ok, qt.IsTrue)
+	c.Assert(created.Columns, qt.DeepEquals, []string{"email", "name"})
+}
