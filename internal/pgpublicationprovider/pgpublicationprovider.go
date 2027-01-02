@@ -6,8 +6,6 @@
 package pgpublicationprovider
 
 import (
-	"slices"
-
 	"ptah.run/core/hclext"
 	"ptah.run/core/platform"
 	"ptah.run/core/schemaext"
@@ -33,7 +31,7 @@ func Targets() []string { return []string{platform.Postgres} }
 func Provider() engine.Provider {
 	provider := engine.Provider{
 		ID:         pgpublication.Owner,
-		Codecs:     slices.Concat(pgpublication.Codecs(), []schemaext.Codec{pgpublication.ChangeCodec()}, pgpublication.OperationCodecs()),
+		Codecs:     pgpublication.Codecs(),
 		Selections: []selectext.Extension{pgpublication.Selections()},
 		SQL:        []sqlext.Extension{pgpublicationsource.SQL()},
 		HCL:        []hclext.Extension{pgpublicationsource.HCL()},

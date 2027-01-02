@@ -2,6 +2,7 @@ package pgtype
 
 import (
 	"encoding/json"
+	"slices"
 
 	"ptah.run/core/schemaext"
 )
@@ -76,15 +77,21 @@ var (
 		NonEmpty: []string{"subtype", "subtype_opclass", "collation", "canonical", "subtype_diff", "multirange_type_name", "comment"}}
 )
 
-// Codecs returns the version-one desired and observed codecs of the three
-// models, a domain's first, then a composite type's and a range type's, each
-// desired before observed. Each call returns independent definitions. The
-// codecs validate representation invariants; they resolve no defaults and
-// claim no support. A decoder accepts only the spelling the encoder writes,
-// so an omitted value written out, such as an empty comment, is refused. A
-// range type's cleared attributes are encoded sorted. Every refusal is a
+// Codecs returns every codec the owner registers, all of version one: those
+// of the three models, a domain's first, then a composite type's and a range
+// type's, each desired before observed, and after them [ChangeCodecs] and
+// [OperationCodecs]. Each call returns independent definitions. The codecs
+// validate representation invariants; they resolve no defaults and claim no
+// support. A decoder accepts only the spelling the encoder writes, so an
+// omitted value written out, such as an empty comment, is refused. A range
+// type's cleared attributes are encoded sorted. Every refusal is a
 // [schemaext.InvalidModelError] wrapping [schemaext.ErrInvalidValue].
 func Codecs() []schemaext.Codec {
+	return slices.Concat(modelCodecs(), ChangeCodecs(), OperationCodecs())
+}
+
+// modelCodecs are the codecs of the declared and the read types.
+func modelCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DesiredDomain]{
 			Prototype: &DesiredDomain{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredDomainDefinition),

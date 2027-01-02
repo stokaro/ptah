@@ -2,6 +2,7 @@ package oratype
 
 import (
 	"encoding/json"
+	"slices"
 
 	"ptah.run/core/schemaext"
 )
@@ -44,13 +45,19 @@ var (
 		Allowed: []string{"name", "type"}, Required: []string{"name", "type"}}
 )
 
-// Codecs returns the version-one desired and observed codecs of the two
-// models, a domain's first, each desired before observed. Each call returns
+// Codecs returns every codec the owner registers, all of version one: those
+// of the two models, a domain's first, each desired before observed, and
+// after them [ChangeCodecs] and [OperationCodecs]. Each call returns
 // independent definitions. A decoder accepts only the spelling the encoder
 // writes, so an omitted value written out, such as an empty comment, is
 // refused. Every refusal is a [schemaext.InvalidModelError] wrapping
 // [schemaext.ErrInvalidValue].
 func Codecs() []schemaext.Codec {
+	return slices.Concat(modelCodecs(), ChangeCodecs(), OperationCodecs())
+}
+
+// modelCodecs are the codecs of the declared and the read types.
+func modelCodecs() []schemaext.Codec {
 	return []schemaext.Codec{
 		schemaext.ModelCodec[*DesiredDomain]{
 			Prototype: &DesiredDomain{}, Representation: schemaext.Desired, Version: 1, Definition: json.RawMessage(desiredDomainDefinition),

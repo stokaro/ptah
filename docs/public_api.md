@@ -1152,6 +1152,17 @@ refuses them. Use
 `Runtime.Render` applies the same check. Providers may work in process without
 serialization. `engine/builtin.New` selects the bundled implementations.
 
+`engine/builtin.Select` selects them one owner at a time, by the `Owner` constant
+of the owner's package, such as `pgextension.Owner`. A selected owner comes whole:
+its source readers, its codecs and its services on every target it serves. Most
+readers live in internal packages, so a provider put together by hand from the
+exported parts of a bundled owner can lack one; its Go directives are then
+ignored without a message, as those of an owner that is not selected are. Every
+built-in target is registered, with the services of its own engine. An unknown
+identity is refused with `engine.ErrInvalidRegistration`, and the error lists the
+bundled ones. In a `feature/` package, `Codecs` returns every codec the owner
+registers: those of its models, its changes and its operations.
+
 `Request.Form` says which units the caller can use:
 
 - `renderer.FormAny`, the zero value, takes SQL text and native operations, as

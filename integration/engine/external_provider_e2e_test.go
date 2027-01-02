@@ -18,8 +18,10 @@ import (
 	"ptah.run/internal/featureinventory"
 )
 
-func TestRuntime_ExternalProviderBuildsWithoutBuiltins(t *testing.T) {
-	c := qt.New(t)
+// runExternally builds and runs the program of engine/testdata/program as a
+// module of its own, and returns what it printed and the packages it links.
+func runExternally(c *qt.C, program string) (output, dependencies string) {
+	c.Helper()
 	dir, err := os.Getwd()
 	c.Assert(err, qt.IsNil)
 	root := filepath.Dir(filepath.Dir(dir))
@@ -29,36 +31,54 @@ func TestRuntime_ExternalProviderBuildsWithoutBuiltins(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(parsed.Go, qt.IsNotNil)
 	goDirective := "go " + parsed.Go.Version
-	external := t.TempDir()
+	external := c.TempDir()
 	anchor, err := os.OpenRoot(external)
 	c.Assert(err, qt.IsNil)
-	t.Cleanup(func() { c.Check(anchor.Close(), qt.IsNil) })
+	c.Cleanup(func() { c.Check(anchor.Close(), qt.IsNil) })
 	manifest := "module example.org/external\n\n" + goDirective + "\n\nrequire ptah.run v0.0.0\nreplace ptah.run => " + strconv.Quote(root) + "\n"
 	c.Assert(anchor.WriteFile("go.mod", []byte(manifest), 0o600), qt.IsNil)
-	source, err := os.ReadFile(filepath.Join(root, "engine", "testdata", "provider", "main.go"))
+	source, err := os.ReadFile(filepath.Join(root, "engine", "testdata", program, "main.go"))
 	c.Assert(err, qt.IsNil)
 	c.Assert(anchor.WriteFile("main.go", source, 0o600), qt.IsNil)
-	run := exec.CommandContext(t.Context(), "go", "run", "-mod=mod", ".")
+	run := exec.CommandContext(c.Context(), "go", "run", "-mod=mod", ".")
 	run.Dir, run.Env = external, append(os.Environ(), "GOWORK=off")
-	output, err := run.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", output))
-	c.Assert(string(output), qt.Equals, "external provider conformance passed\n")
-	list := exec.CommandContext(t.Context(), "go", "list", "-mod=mod", "-deps", ".")
+	printed, err := run.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", printed))
+	list := exec.CommandContext(c.Context(), "go", "list", "-mod=mod", "-deps", ".")
 	list.Dir, list.Env = external, run.Env
-	dependencies, err := list.CombinedOutput()
-	c.Assert(err, qt.IsNil, qt.Commentf("%s", dependencies))
+	linked, err := list.CombinedOutput()
+	c.Assert(err, qt.IsNil, qt.Commentf("%s", linked))
+	return string(printed), string(linked)
+}
+
+func TestRuntime_ExternalProviderBuildsWithoutBuiltins(t *testing.T) {
+	c := qt.New(t)
+
+	output, dependencies := runExternally(c, "provider")
+
+	c.Assert(output, qt.Equals, "external provider conformance passed\n")
 	for _, forbidden := range []string{"ptah.run/engine/builtin", "ptah.run/dialect/", "ptah.run/feature/", "ptah.run/dbschema", "github.com/ydb-platform/"} {
-		c.Assert(string(dependencies), qt.Not(qt.Contains), forbidden)
+		c.Assert(dependencies, qt.Not(qt.Contains), forbidden)
 	}
 }
 
-// TestRuntime_ExternalProviderImportsOnlyStableContracts holds the fixture to
-// the contracts an embedder is promised. The compiler already keeps it out of
-// internal packages, since it builds as another module; this keeps it to the
-// packages docs/public_api.md lists under Stable Embedder API, so the fixture
+// A program outside this module names a bundled owner and gets a runtime in
+// which the owner's Go annotations reach the SQL.
+func TestRuntime_ExternalProgramSelectsABundledOwner(t *testing.T) {
+	c := qt.New(t)
+
+	output, _ := runExternally(c, "selection")
+
+	c.Assert(strings.TrimSpace(output), qt.Equals, "CREATE EXTENSION \"pg_trgm\";\nCREATE TABLE \"documents\" (\n  \"body\" TEXT\n);")
+}
+
+// TestRuntime_ExternalProgramsImportOnlyStableContracts holds the fixtures to
+// the contracts an embedder is promised. The compiler already keeps them out of
+// internal packages, since they build as other modules; this keeps them to the
+// packages docs/public_api.md lists under Stable Embedder API, so a fixture
 // cannot pass by leaning on a sample package or on one the ledger never
 // classified.
-func TestRuntime_ExternalProviderImportsOnlyStableContracts(t *testing.T) {
+func TestRuntime_ExternalProgramsImportOnlyStableContracts(t *testing.T) {
 	c := qt.New(t)
 	dir, err := os.Getwd()
 	c.Assert(err, qt.IsNil)
@@ -70,12 +90,16 @@ func TestRuntime_ExternalProviderImportsOnlyStableContracts(t *testing.T) {
 	modulePath := featureinventory.ModulePathOf(module)
 	ledger, err := featureinventory.ParseLedger(ledgerSource, modulePath)
 	c.Assert(err, qt.IsNil)
-	imported := moduleImports(c, filepath.Join(root, "engine", "testdata", "provider", "main.go"), modulePath)
-
 	c.Assert(ledger.Stable, qt.Contains, modulePath+"/engine")
-	c.Assert(imported, qt.Contains, modulePath+"/engine")
-	for _, path := range imported {
-		c.Assert(ledger.Stable, qt.Contains, path, qt.Commentf("the external provider imports %s, which is not a stable embedder contract", path))
+	for _, program := range []string{"provider", "selection"} {
+		t.Run(program, func(t *testing.T) {
+			c := qt.New(t)
+			imported := moduleImports(c, filepath.Join(root, "engine", "testdata", program, "main.go"), modulePath)
+			c.Assert(imported, qt.Contains, modulePath+"/engine")
+			for _, path := range imported {
+				c.Assert(ledger.Stable, qt.Contains, path, qt.Commentf("the external program imports %s, which is not a stable embedder contract", path))
+			}
+		})
 	}
 }
 
