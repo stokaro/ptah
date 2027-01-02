@@ -357,7 +357,7 @@ func typeReads(semantics identifier.Semantics, types []schemaext.DefinedType, de
 }
 
 // PlanDeclarations creates each declared aggregate for a whole-schema render:
-// after the functions and types it names and before the views, which may call
+// after the functions and types it names, and before each host step that reads
 // it.
 func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.DeclarationRequest) (featureplan.DeclarationResult, error) {
 	if err := checkPlanning(ctx, request.Target, request.Capabilities); err != nil {
@@ -382,7 +382,6 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 		step.Effects = append(step.Effects, typeReads(request.Identifiers, request.Types, declared)...)
 		contribution.Steps = append(contribution.Steps, step)
 		contribution.Dependencies = append(contribution.Dependencies, commonDependencies(request.Identifiers, request.CommonSteps, step, change)...)
-		contribution.Dependencies = append(contribution.Dependencies, beforeViews(request.CommonSteps, step.ID)...)
 		result.Declarations = append(result.Declarations, featureplan.DeclarationPlan{Subject: object.Ref,
 			Strategy: strategy, Steps: []plangraph.StepID{step.ID}})
 	}
@@ -390,20 +389,6 @@ func (PlanService) PlanDeclarations(ctx context.Context, request featureplan.Dec
 		result.Contributions = []plangraph.Contribution[featureplan.Operation]{contribution}
 	}
 	return result, ctx.Err()
-}
-
-// beforeViews orders step before each host step that creates a view or a
-// materialized view. A render has no window of its own for a feature object.
-func beforeViews(common []featureplan.CommonStep, step plangraph.StepID) []plangraph.Dependency {
-	var dependencies []plangraph.Dependency
-	for _, host := range common {
-		if slices.ContainsFunc(host.Effects, func(effect plangraph.Effect) bool {
-			return effect.Action == plangraph.Create && (effect.Subject.Kind == objectidentity.KindView || effect.Subject.Kind == objectidentity.KindMatView)
-		}) {
-			dependencies = append(dependencies, plangraph.Dependency{Before: step, After: host.ID})
-		}
-	}
-	return dependencies
 }
 
 // ReverseService reconstructs the prior aggregate from complete operands. Its

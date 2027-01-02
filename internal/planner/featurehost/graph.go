@@ -74,6 +74,20 @@ type Windows struct {
 	// constraint or another object that holds the name the created object
 	// takes. Nil keeps every dependent create in the dependent window.
 	Reclaim *ReclaimWindow
+	// Objects are the places the host's own order gives a step of
+	// [featureplan.PhaseDefault] that writes a named object, in place of Creation
+	// and Removal. At one index they join in the order given.
+	Objects []ObjectWindow
+}
+
+// ObjectWindow is the place of one object among the host's statements. A host
+// gives one to an object its own statements depend on both ways, such as an
+// aggregate the plan drops between a function that calls it and a function it
+// calls.
+type ObjectWindow struct {
+	Subject objectidentity.ID
+	// At is the index of the window.
+	At int
 }
 
 // ReleaseWindow is the window, ahead of the common creations and changes, of
@@ -163,6 +177,7 @@ type Graph struct {
 	prerequisites bool
 	types         bool
 	lifecycle     bool
+	objects       map[objectidentity.Key][2]plangraph.StepID
 	takes         func(objectidentity.ID) bool
 	frees         func(objectidentity.ID) (may, sure bool)
 	read          map[objectidentity.Key]objectidentity.ID
@@ -204,8 +219,9 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 	if err != nil {
 		return nil, err
 	}
-	graph := &Graph{contribution: plangraph.Contribution[[]ast.Node]{Owner: owner}, prerequisites: windows.Prerequisites != nil,
-		types: windows.Types != nil, lifecycle: windows.Lifecycle != nil}
+	graph := &Graph{contribution: plangraph.Contribution[[]ast.Node]{Owner: owner}, objects: make(map[objectidentity.Key][2]plangraph.StepID),
+		prerequisites: windows.Prerequisites != nil,
+		types:         windows.Types != nil, lifecycle: windows.Lifecycle != nil}
 	if windows.Release != nil {
 		graph.takes = windows.Release.Takes
 	}
@@ -215,6 +231,7 @@ func NewGraph(owner string, nodes []ast.Node, metadata []featureplan.CommonStep,
 	graph.read = commonReads(metadata)
 	for i := 0; i <= len(nodes); i++ {
 		graph.markWindowsAt(positions, i)
+		graph.markObjectsAt(windows.Objects, i)
 		if i == len(nodes) {
 			break
 		}
@@ -295,6 +312,16 @@ func (g *Graph) markWindowsAt(positions map[int]Span, index int) {
 	}
 }
 
+// markObjectsAt marks the places of objects at index, one after another.
+func (g *Graph) markObjectsAt(objects []ObjectWindow, index int) {
+	for i, object := range objects {
+		if object.At == index {
+			name := fmt.Sprintf("object/%06d", i)
+			g.objects[object.Subject.Key()] = [2]plangraph.StepID{g.marker("common/" + name), g.marker("common/after-" + name)}
+		}
+	}
+}
+
 // windowPositions validates ordered insertion points and the separate lifecycle span.
 func windowPositions(windows Windows, count int) (map[int]Span, error) {
 	positions := map[int]Span{creationWindow: {windows.Creation, windows.Creation}, dependentWindow: {windows.Dependent, windows.Dependent}, removalWindow: {windows.Removal, windows.Removal}}
@@ -318,6 +345,11 @@ func windowPositions(windows Windows, count int) (map[int]Span, error) {
 	}
 	if !slices.IsSorted(ordered) || ordered[0] < 0 || ordered[len(ordered)-1] > count {
 		return nil, fmt.Errorf("%w: feature windows %v are out of order or outside a sequence of %d nodes", schemaext.ErrInvalidValue, ordered, count)
+	}
+	for _, object := range windows.Objects {
+		if object.At < 0 || object.At > count {
+			return nil, fmt.Errorf("%w: the place %d of %s is outside a sequence of %d nodes", schemaext.ErrInvalidValue, object.At, object.Subject, count)
+		}
 	}
 	if span := windows.Lifecycle; span != nil {
 		if span.Start < 0 || span.Start > span.End || span.End > count {
@@ -371,9 +403,10 @@ func (g *Graph) CommonSteps() []featureplan.CommonStep {
 // asked for [featureplan.PhaseType] joins the type removal window when it
 // drops an object no step of that phase creates again and the type creation
 // window otherwise, and is refused by a graph without them; and any other
-// joins the removal window when it drops an object and the creation window
-// otherwise. A step that creates an object another step drops is refused
-// unless both ask for the same dependent, type or lifecycle phase, or the drop
+// joins the place the host gives the object it writes ([ObjectWindow]), and
+// without one the removal window when it drops an object and the creation window
+// otherwise. A step that creates an object another step drops is refused unless
+// both ask for the same dependent, type or lifecycle phase, or the drop
 // asks for the lifecycle phase and the creation for the default one, because the
 // windows would otherwise run the creation first. The effects of different
 // contributions are then ordered by [plangraph.LifecycleDependencies], so an
@@ -537,6 +570,13 @@ func (g *Graph) stepWindow(phase featureplan.Phase, effects []plangraph.Effect, 
 		if effect.Action == plangraph.Drop {
 			drops = true
 			rebuilds = rebuilds || recreated[effect.Subject.Key()]
+		}
+	}
+	if phase == featureplan.PhaseDefault {
+		for _, effect := range effects {
+			if window, placed := g.objects[effect.Subject.Key()]; placed && effect.Action != plangraph.Read {
+				return window, nil
+			}
 		}
 	}
 	window, err := g.window(phase, drops, rebuilds)

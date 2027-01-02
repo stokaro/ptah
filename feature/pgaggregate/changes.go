@@ -59,6 +59,15 @@ func (v *Change) CreatedRoutine(subject objectidentity.ID) (schemaext.DefinedRou
 	return created, true
 }
 
+// RemovedRoutine reports the aggregate a change drops for good; see
+// [schemaext.RoutineRemover].
+func (v *Change) RemovedRoutine(subject objectidentity.ID) (schemaext.DefinedRoutine, bool) {
+	if !v.RemovesState() || v.Before == nil {
+		return schemaext.DefinedRoutine{}, false
+	}
+	return v.Before.DefinedRoutine(subject), true
+}
+
 // ValidateChange requires an operand, valid operands over the same argument
 // types, and both of them for a recreation.
 func ValidateChange(v *Change) error {

@@ -121,7 +121,6 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 	database.DefinedTypes = slices.Clone(dbSchema.DefinedTypes)
 	database.Dictionaries = slices.Clone(dbSchema.Dictionaries)
 	convertFunctions(database, dbSchema.Functions)
-	database.FunctionDependencies = functionCalls(database.Functions)
 	convertSequences(database, dbSchema.Sequences)
 	convertViews(database, dbSchema.Views)
 	convertMaterializedViews(database, dbSchema.MatViews)
@@ -156,6 +155,7 @@ func ConvertDBSchemaToGoSchema(ctx context.Context, dbSchema *catalog.Database, 
 		return nil, err
 	}
 	database.FeatureObjects, database.FeatureCoverage = objects, coverage
+	database.FunctionDependencies = functionCalls(database.Functions, objects)
 	return database, nil
 }
 
@@ -232,7 +232,8 @@ func newDatabase() *schemamodel.Database {
 }
 
 // functionCalls is the call graph of the functions read back: each function's
-// name to the names of the read functions its body calls. A plan that creates
+// name to the names of the read functions its body calls, directly or through an
+// aggregate among objects. A plan that creates
 // them orders them by it ([schemamodel.Database.FunctionDependencies]), since
 // PostgreSQL resolves a LANGUAGE sql body when the function is created, so a
 // callee has to exist first. A document gets the graph from
@@ -241,10 +242,10 @@ func newDatabase() *schemamodel.Database {
 // and fails with `function auth.verified_claims() does not exist` where
 // auth.uid() calls it.
 //
-// The graph is built by the rule a document's is, over the functions alone, so
+// The graph is built by the rule a document's is, over the routines alone, so
 // the table graph a read state carries is left as the conversion built it.
-func functionCalls(functions []schemamodel.Function) map[string][]string {
-	graph := &schemamodel.Database{Functions: functions}
+func functionCalls(functions []schemamodel.Function, objects schemaext.Objects) map[string][]string {
+	graph := &schemamodel.Database{Functions: functions, FeatureObjects: objects}
 	schemamodel.BuildDependencyGraph(graph)
 	return graph.FunctionDependencies
 }

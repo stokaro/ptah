@@ -17,7 +17,8 @@ import (
 // BuildDependencyGraph derives the dependency maps of r from its declarations
 // and stores them, replacing whatever they held: Dependencies and
 // SelfReferencingForeignKeys are the two maps of [TableGraphOf], and
-// FunctionDependencies maps each function to the functions its body calls.
+// FunctionDependencies maps each function to the functions its body calls,
+// directly or through a routine a feature object defines, such as an aggregate.
 //
 // [Finalize] and [Merge] call this and then order tables and functions from
 // the graphs, so most callers never invoke it directly.
@@ -903,9 +904,22 @@ func buildFunctionDependencies(r *Database) {
 			names[bare] = append(names[bare], fn.Name)
 		}
 	}
+	// What an aggregate calls has to exist before the aggregate, and so before
+	// a function that calls the aggregate.
+	through := make(map[string][]string)
+	for _, defined := range schemaext.DefinedRoutines(r.FeatureObjects) {
+		var callees []string
+		for _, call := range defined.Calls {
+			scanCalls(call+"()", func(name string) { callees = append(callees, names[name]...) })
+		}
+		through[defined.ID.Name.Source] = append(through[defined.ID.Name.Source], callees...)
+		if schema := defined.ID.Schema.Authored(); schema != "" {
+			through[schema+"."+defined.ID.Name.Source] = append(through[schema+"."+defined.ID.Name.Source], callees...)
+		}
+	}
 	for _, fn := range r.Functions {
 		record := func(name string) {
-			for _, callee := range names[name] {
+			for _, callee := range slices.Concat(names[name], through[name]) {
 				if callee != fn.Name {
 					deps[fn.Name][callee] = true
 				}

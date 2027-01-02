@@ -22,6 +22,10 @@ type DefinedRoutine struct {
 	// definition writes it. A host creates a routine after the ones it calls
 	// and keeps those as long as it keeps the routine.
 	Calls []string
+	// Types are the types the definition names, its argument types among them,
+	// each spelled as the definition writes it. The row type of a table holds
+	// that table, as it does for a function.
+	Types []string
 	// Recreated says that a change drops the routine and creates it again,
 	// which takes the privileges granted on it along, so a host grants them
 	// again. [DefinedRoutines] never sets it.
@@ -48,6 +52,16 @@ type RoutineCreator interface {
 	CreatedRoutine(subject objectidentity.ID) (DefinedRoutine, bool)
 }
 
+// RoutineRemover is a change value whose plan drops a routine and does not
+// create it again, as [RoutineDefiner] describes the routine. A host drops it
+// after the functions and views that call it and before the routines it calls.
+//
+// RemovedRoutine is given the change's subject. It reports false for a change
+// that keeps the routine.
+type RoutineRemover interface {
+	RemovedRoutine(subject objectidentity.ID) (DefinedRoutine, bool)
+}
+
 // DefinedRoutines returns the routines the objects define, in identity order.
 // An object whose value is not a [RoutineDefiner] defines none.
 func DefinedRoutines(objects Objects) []DefinedRoutine {
@@ -64,20 +78,38 @@ func DefinedRoutines(objects Objects) []DefinedRoutine {
 // is refused with [ErrInvalidValue]: a host that cannot see a routine orders as
 // if it did not exist.
 func CreatedRoutines(changes []ChangeRecord) ([]DefinedRoutine, error) {
-	var result []DefinedRoutine
-	for _, change := range changes {
+	return changedRoutines(changes, func(change ChangeRecord) (DefinedRoutine, bool) {
 		creator, ok := change.Value.(RoutineCreator)
 		if !ok {
-			continue
+			return DefinedRoutine{}, false
 		}
-		created, found := creator.CreatedRoutine(change.Subject)
+		return creator.CreatedRoutine(change.Subject)
+	})
+}
+
+// RemovedRoutines returns the routines the changes drop for good, in change
+// order, as [CreatedRoutines] returns the created ones and with its refusals.
+func RemovedRoutines(changes []ChangeRecord) ([]DefinedRoutine, error) {
+	return changedRoutines(changes, func(change ChangeRecord) (DefinedRoutine, bool) {
+		remover, ok := change.Value.(RoutineRemover)
+		if !ok {
+			return DefinedRoutine{}, false
+		}
+		return remover.RemovedRoutine(change.Subject)
+	})
+}
+
+func changedRoutines(changes []ChangeRecord, of func(ChangeRecord) (DefinedRoutine, bool)) ([]DefinedRoutine, error) {
+	var result []DefinedRoutine
+	for _, change := range changes {
+		routine, found := of(change)
 		if !found {
 			continue
 		}
-		if err := created.Validate(); err != nil {
+		if err := routine.Validate(); err != nil {
 			return nil, fmt.Errorf("change of %s: %w", change.Subject, err)
 		}
-		result = append(result, created.Clone())
+		result = append(result, routine.Clone())
 	}
 	return result, nil
 }
@@ -94,8 +126,8 @@ func (d DefinedRoutine) Arguments() string {
 }
 
 // Validate requires the identity of a function with a name. It returns
-// [ErrInvalidValue] for any other, the zero value included, and reads neither
-// Label nor Calls.
+// [ErrInvalidValue] for any other, the zero value included, and reads none of
+// Label, Calls and Types.
 func (d DefinedRoutine) Validate() error {
 	if d.ID.Kind != objectidentity.KindFunction {
 		return fmt.Errorf("%w: a defined routine is a function, not %q", ErrInvalidValue, d.ID.Kind)
@@ -106,9 +138,9 @@ func (d DefinedRoutine) Validate() error {
 	return nil
 }
 
-// Clone returns an independent copy of the calls and preserves the identity,
-// the order of the calls and a nil Calls.
+// Clone returns an independent copy of the calls and the types and preserves
+// the identity, the order of both and a nil Calls or Types.
 func (d DefinedRoutine) Clone() DefinedRoutine {
-	d.Calls = slices.Clone(d.Calls)
+	d.Calls, d.Types = slices.Clone(d.Calls), slices.Clone(d.Types)
 	return d
 }

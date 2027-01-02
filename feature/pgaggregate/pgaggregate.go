@@ -257,7 +257,7 @@ func (v *Observed) DefinedRoutine(ref objectidentity.ID) schemaext.DefinedRoutin
 
 func definedRoutine(ref objectidentity.ID, definition Definition) schemaext.DefinedRoutine {
 	ref.Kind = objectidentity.KindFunction
-	return schemaext.DefinedRoutine{ID: ref, Label: "aggregate " + Name(ref), Calls: definition.Functions()}
+	return schemaext.DefinedRoutine{ID: ref, Label: "aggregate " + Name(ref), Calls: definition.Functions(), Types: definition.Types()}
 }
 
 // splitArguments divides the argument list at the ORDER BY of an ordered-set

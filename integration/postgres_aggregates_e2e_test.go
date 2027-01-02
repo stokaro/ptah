@@ -171,6 +171,48 @@ func TestApplyKeepsAFunctionAnAggregateCallsE2E(t *testing.T) {
 	}
 }
 
+// TestApplyPostgreSQLAggregateOrderE2E creates and drops aggregates that depend on
+// more than a function of a table: a state function that calls another aggregate,
+// one that reads a view, and a table default that calls an aggregate through a
+// function. The server refuses each statement that comes too early.
+func TestApplyPostgreSQLAggregateOrderE2E(t *testing.T) {
+	const (
+		tables  = "CREATE TABLE readings (x float8);\n"
+		objects = "CREATE AGGREGATE b_outer(float8) (SFUNC = step, STYPE = float8);\n" +
+			"CREATE FUNCTION step(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT a_inner(x) FROM readings)';\n" +
+			"CREATE AGGREGATE a_inner(\"My X\" float8) (SFUNC = add, STYPE = float8);\n" +
+			"CREATE FUNCTION add(float8, float8) RETURNS float8 LANGUAGE sql STABLE AS 'SELECT $1 + $2 * (SELECT count(*) FROM all_readings)';\n" +
+			"CREATE VIEW all_readings AS SELECT x FROM readings;\n" +
+			"CREATE VIEW a_reader AS SELECT b_outer(x) AS s FROM readings;\n"
+		defaulted = "CREATE FUNCTION biggest() RETURNS float8 LANGUAGE sql STABLE AS 'SELECT top(x) FROM readings';\n" +
+			"CREATE AGGREGATE top(IN x float8) (SFUNC = float8larger, STYPE = float8);\n" +
+			"CREATE TABLE peaks (x float8 DEFAULT biggest());\n"
+		names = "SELECT proname::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
+	)
+	for _, server := range aggregateEngines {
+		t.Run(server.name, func(t *testing.T) {
+			c := qt.New(t)
+			database := declaredSchemaTarget(c, server.engine)
+			whole := writeDeclaredSchemaFile(c, "whole.sql", tables+objects+defaulted)
+
+			applyAggregates(c, database, whole)
+
+			c.Assert(aggregateAnswers(c, database, names), qt.DeepEquals, []string{"a_inner", "add", "b_outer", "biggest", "step", "top"})
+			c.Assert(applyAggregates(c, database, whole), qt.Contains, "Schema is synced, no changes to be made")
+
+			inspected := runPtahIn(c, "schema", "inspect", "--db-url", database, "--format", "hcl")
+			c.Assert(inspected.ExitCode, qt.Equals, 0, qt.Commentf("%s", inspected.Stderr))
+			c.Assert(inspected.Stdout, qt.Contains, `arg "My X" {`)
+			copied := declaredSchemaTarget(c, server.engine)
+			applyAggregates(c, copied, writeDeclaredSchemaFile(c, "inspected.hcl", inspected.Stdout))
+			c.Assert(aggregatesHeld(c, copied), qt.DeepEquals, aggregatesHeld(c, database))
+
+			applyAggregates(c, database, writeDeclaredSchemaFile(c, "tables.sql", tables))
+			c.Assert(aggregateAnswers(c, database, names), qt.HasLen, 0)
+		})
+	}
+}
+
 // TestApplyAggregateOnCockroachDBE2E_FailurePath declares an aggregate for
 // CockroachDB, which answers CREATE AGGREGATE with `unimplemented: this
 // syntax` on the newest line and the oldest. The plan is refused before the

@@ -23,20 +23,18 @@ type TableCreation struct {
 	Existing bool
 }
 
-// OwnedRoutineCreations stand for the routines feature owners define, such as a
-// PostgreSQL aggregate, in the table phase. An owner creates its routine right
-// after the tables, so a routine it calls that waits for a relation goes among
-// the tables, as one a column default calls does, rather than with the views.
-func OwnedRoutineCreations(defined []schemaext.DefinedRoutine) []TableCreation {
-	creations := make([]TableCreation, len(defined))
-	for i, routine := range defined {
-		calls := make([]string, len(routine.Calls))
-		for j, name := range routine.Calls {
-			calls[j] = name + "()"
+// CalledThrough names the routines that the routines of feature owners call
+// where text names those, such as the state function of an aggregate a view
+// reads. They have to exist before the object text is the definition of. owned
+// are the routines the schema declares.
+func CalledThrough(text string, owned []schemaext.DefinedRoutine) []string {
+	var calls []string
+	for _, defined := range owned {
+		if ReferencesIdentifier(text, defined.ID.Name.Source) {
+			calls = append(calls, defined.Calls...)
 		}
-		creations[i] = TableCreation{Name: routine.Label, Expressions: strings.Join(calls, "\n"), Existing: true}
 	}
-	return creations
+	return calls
 }
 
 // TableStep is one statement of the table phase: a table, or a routine a table

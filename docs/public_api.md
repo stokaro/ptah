@@ -948,12 +948,14 @@ render create a routine whose signature names such a type after the type, as
 they do for an enum.
 
 `schemaext.RoutineDefiner` is a value whose object defines a routine a query
-calls by name, such as a PostgreSQL aggregate, and `schemaext.RoutineCreator` is
-a change that creates one. Each answers with a `schemaext.DefinedRoutine`: the
-routine's identity under `objectidentity.KindFunction`, a label, and the
-functions its definition calls. `schemaext.DefinedRoutines` and
-`schemaext.CreatedRoutines` collect the answers. A plan and a whole-schema render
-create the routine after those functions and before the functions that call it.
+calls by name, such as a PostgreSQL aggregate. `schemaext.RoutineCreator` is a
+change that creates one, and `schemaext.RoutineRemover` a change that drops one.
+Each answers with a `schemaext.DefinedRoutine`: the routine's identity under
+`objectidentity.KindFunction`, a label, and the routines and the types its
+definition names. `schemaext.DefinedRoutines`, `schemaext.CreatedRoutines` and
+`schemaext.RemovedRoutines` collect the answers. A plan and a whole-schema render
+create the routine after those it calls and before the functions and views that
+call it. A plan drops it in the opposite order.
 `catalog.Database.RoutineUses` holds the calls a read found, one
 `catalog.RoutineUse` for each. A comparison keeps a function that such a routine
 calls, and `difftypes.FunctionDiff.CalledBy` names the caller of a changed one.
