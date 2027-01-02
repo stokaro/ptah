@@ -34,7 +34,10 @@ const sqlSource = "SQL"
 // a query too, so the digest of that text says that the value is hidden.
 //
 // system.named_collections has the columns source and create_query in 26.12 and
-// not in 24.10, and only create_query shows which keys are overridable. The
+// not in 24.10, and only create_query shows which keys are overridable. Without
+// source nothing tells a collection of a configuration file from one a statement
+// created, so the read describes each and records that it does not know; see
+// [noteUnknownOrigin]. The
 // server lists a collection only to an account with SHOW NAMED COLLECTIONS on
 // it and gives no error for the others, so an account without that privilege on
 // every collection leaves the kind not inspected. It still describes the ones
@@ -55,7 +58,7 @@ func (r *Reader) readNamedCollections(ctx context.Context, schema *catalog.Datab
 	var unread []schemaext.SubjectCoverage
 	for _, row := range rows {
 		ref := chcollection.Ref(row.name)
-		if row.source != sqlSource {
+		if row.source != sqlSource && row.source != "" {
 			unread = append(unread, schemaext.SubjectCoverage{Kind: chcollection.Kind, Subject: ref, Knowledge: chcollection.Configured(row.source)})
 			continue
 		}
@@ -67,6 +70,9 @@ func (r *Reader) readNamedCollections(ctx context.Context, schema *catalog.Datab
 			return fmt.Errorf("clickhouse: read named collection %q: %w", row.name, err)
 		}
 		objects = append(objects, object)
+		if row.source == "" {
+			noteUnknownOrigin(schema, row.name)
+		}
 	}
 	if knowledge.State != schemaext.Complete {
 		schema.NotDescribed = schema.NotDescribed.With(coverage.Refused(chcollection.NotDescribed))
@@ -76,6 +82,18 @@ func (r *Reader) readNamedCollections(ctx context.Context, schema *catalog.Datab
 		return err
 	}
 	return addServerObjects(schema, objects, known)
+}
+
+// noteUnknownOrigin records that the server does not say what created the
+// collection name. A document that creates it again is wrong for one a
+// configuration file defines: on 24.10 a statement that changes or drops such a
+// collection fails, with the codes 107 and 669.
+func noteUnknownOrigin(schema *catalog.Database, name string) {
+	schema.UnmodeledObjects = append(schema.UnmodeledObjects, catalog.UnmodeledObject{
+		Kind: "named collection origin", Name: name, PropertyOf: string(chcollection.NotDescribed),
+		Reason: "this release of ClickHouse does not show whether a statement created the collection or a configuration file of the server defines it, " +
+			"and no statement changes one of a configuration file; leave such a collection out of the schema",
+	})
 }
 
 // namedCollectionRow is one collection without its values.
@@ -113,7 +131,7 @@ func saltedDigest(salt, text string) string {
 // listNamedCollections lists the collections the account sees. refused reports
 // an account that may not read the catalog.
 func (r *Reader) listNamedCollections(ctx context.Context) (listed []namedCollectionRow, refused bool, err error) {
-	source, createQuery := "'"+sqlSource+"'", "''"
+	source, createQuery := "''", "''"
 	columns, err := r.namedCollectionColumns(ctx)
 	if err != nil {
 		return nil, false, err
