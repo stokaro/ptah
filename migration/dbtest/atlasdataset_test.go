@@ -130,6 +130,7 @@ func TestParseAtlasTestCases_DatasetSource_FailurePath(t *testing.T) {
 		c.Assert(os.MkdirAll(name, 0o700), qt.IsNil)
 	}
 	c.Assert(os.Symlink(filepath.Join("..", "outside"), filepath.Join(dir, "linked")), qt.IsNil)
+	c.Assert(os.WriteFile(filepath.Join(dir, "data.csv"), nil, 0o600), qt.IsNil)
 	tests := []struct{ name, source, want string }{
 		{"a parent", "../outside", `m.test.hcl:2: src: .*escapes from parent.*; a test file reads only inside the directory that holds it`},
 		{"a parent behind a directory", "data/../../outside", `.*escapes from parent.*`},
@@ -137,7 +138,7 @@ func TestParseAtlasTestCases_DatasetSource_FailurePath(t *testing.T) {
 		{"an absolute path inside the directory", filepath.ToSlash(filepath.Join(dir, "data")), `.*escapes from parent.*`},
 		{"a file URL with an absolute path", "file:///outside", `.*escapes from parent.*`},
 		{"a link that leaves the directory", "linked", `.*escapes from parent.*`},
-		{"a directory that is not there", "gone", `m.test.hcl:2: src: .*gone.*; a test file reads only inside the directory that holds it`},
+		{"a file", "data.csv", `m.test.hcl:2: src: .*data.csv.*; a test file reads only inside the directory that holds it`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,6 +148,49 @@ func TestParseAtlasTestCases_DatasetSource_FailurePath(t *testing.T) {
 			c.Assert(cases, qt.IsNil)
 		})
 	}
+}
+
+// runWithoutFixtures runs a file whose csv dataset reads a directory that is not
+// there, against a server that is not there either.
+func runWithoutFixtures(c *qt.C, skip bool) error {
+	c.Helper()
+	cases, err := dbtest.ParseAtlasTestCases([]byte(`dataset "csv" "d" {
+ src = "gone"
+}
+test "migrate" "loads it" {
+ skip = `+strconv.FormatBool(skip)+`
+ dataset {
+  use = dataset.csv.d
+ }
+}
+test "migrate" "does not" {
+ exec {
+  sql = "SELECT 1"
+ }
+}
+`), "m.test.hcl", dbtest.AtlasTestKindMigrate, dbtest.WithAtlasTestDir(c.TempDir()))
+	c.Assert(err, qt.IsNil)
+	_, err = dbtest.RunMigrationTest(c.Context(), dbtest.Options{
+		Runtime: selectedRuntime(c), Cases: cases, DBURL: "postgres://localhost:1/app?sslmode=disable",
+	})
+	return err
+}
+
+// A directory that is not there stops the run of a case that loads it, before the
+// first case. A case that is skipped needs none.
+func TestRunMigrationTest_AMissingDatasetDirectory_FailurePath(t *testing.T) {
+	c := qt.New(t)
+	err := runWithoutFixtures(c, false)
+	c.Assert(err, qt.ErrorIs, dbtest.ErrDatasetRefused)
+	c.Assert(err, qt.ErrorMatches, `.*test case "loads it", step 1: dataset.csv.d \(m.test.hcl\): m.test.hcl:2: src: .*gone.*; `+
+		`a test file reads only inside the directory that holds it`)
+}
+
+func TestRunMigrationTest_AMissingDatasetDirectoryNobodyNeeds(t *testing.T) {
+	c := qt.New(t)
+	err := runWithoutFixtures(c, true)
+	c.Assert(err, qt.Not(qt.ErrorIs), dbtest.ErrDatasetRefused)
+	c.Assert(err, qt.ErrorMatches, "(?s)connect to test database: .*")
 }
 
 // csvDataset is a test file with a csv dataset that reads source.

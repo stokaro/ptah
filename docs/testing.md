@@ -273,7 +273,7 @@ skipped case stays skipped either way.
 ### When a `cleanup` runs
 
 A `cleanup` block leaves the case body and joins the case's teardown, wherever
-it is written among the steps. Four rules decide its behavior, and each is a
+it is written among the steps. These rules decide its behavior, and each is a
 promise rather than an implementation detail:
 
 - **It runs in reverse written order.** A cleanup written beside the setup it
@@ -283,6 +283,10 @@ promise rather than an implementation detail:
   a `catch` handles an expected failure, and after the run is canceled. A
   teardown that only ran on success would release nothing on exactly the runs
   that left something behind.
+- **Its SQL runs on the session of the case and on no other.** A cancellation
+  usually ends that session. The steps then do not run, and the error names
+  them: on another session they would act without the search path, role and
+  temporary tables the case had set.
 - **It does not stop at its own first failure.** A cleanup exists to release
   something, and stopping would leave everything after the failure held.
 - **It runs against the case's own database**, the one the body used.

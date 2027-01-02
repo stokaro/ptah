@@ -367,12 +367,16 @@ values from the `seed`, so two runs give the same rows:
 | `random::element(list)` | One element of the list |
 
 A number that an expression writes keeps up to 150 digits. In a column with a scale
-it is rounded to that scale as the server rounds it.
+it is rounded to that scale as the server rounds it, and a `real` or
+`double precision` column gets the nearest number of its type. The load is refused
+when the number is outside the range of the type. A value in a CSV file is not
+rounded: the step refuses one that the column would change.
 
 A `csv` dataset loads every `*.csv` file under `src`, a path relative to the test
 file. As for `file()`, the directory has to lie inside the one that holds the test
 file: Ptah refuses an absolute path, a path that leaves through `..`, and a link that
-points outside. A file is named `<table>.csv`, `<schema>.<table>.csv` or
+points outside. A missing directory is refused when a case that runs loads it. A file
+is named `<table>.csv`, `<schema>.<table>.csv` or
 `<database>.<schema>.<table>.csv`, and the database part is not used. `include` and
 `exclude` are patterns matched against `<table>` and `<schema>.<table>`. `\N` is
 `NULL`. An empty field is `NULL` too, except in a text, enum or JSON column.

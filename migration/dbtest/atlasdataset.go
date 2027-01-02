@@ -2,7 +2,9 @@ package dbtest
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -70,7 +72,8 @@ func atlasDatasets(body *hclsyntax.Body, scope atlasScope, source []byte, dir st
 
 // atlasCSVDataset translates `dataset "csv"`: a directory with a file per table,
 // inside the directory of the test file. It is opened once here, so a path that
-// cannot be read is refused with its position.
+// leads out of that directory is refused with the file. A directory that is not
+// there is refused before the run, and only when a case that runs loads it.
 func atlasCSVDataset(block *hclsyntax.Block, scope atlasScope, dir string, definition *dataset.Definition) error {
 	for _, name := range []string{"sampler", "masks"} {
 		if attr := block.Body.Attributes[name]; attr != nil {
@@ -92,25 +95,29 @@ func atlasCSVDataset(block *hclsyntax.Block, scope atlasScope, dir string, defin
 		return fmt.Errorf("%s:%d: src must be a local directory", scope.filename, block.Body.Attributes["src"].NameRange.Start.Line)
 	}
 	path := fileurl.Trim(source)
+	place := fmt.Sprintf("%s:%d: src", scope.filename, block.Body.Attributes["src"].NameRange.Start.Line)
 	definition.Directory = path
 	definition.OpenDirectory = func() (*os.Root, error) {
 		root, err := atlasTestRoot(dir)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", place, err)
 		}
 		defer root.Close()
 		directory, err := root.OpenRoot(filepath.FromSlash(path))
 		if err != nil {
-			return nil, fmt.Errorf("%w; %s", err, atlasOutsideTestDir)
+			return nil, fmt.Errorf("%s: %w; %s", place, err, atlasOutsideTestDir)
 		}
 		return directory, nil
 	}
 	directory, err := definition.OpenDirectory()
-	if err != nil {
-		return fmt.Errorf("%s:%d: src: %w", scope.filename, block.Body.Attributes["src"].NameRange.Start.Line, err)
-	}
-	if err := directory.Close(); err != nil {
-		return fmt.Errorf("%s:%d: src: %w", scope.filename, block.Body.Attributes["src"].NameRange.Start.Line, err)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if err := directory.Close(); err != nil {
+			return fmt.Errorf("%s: %w", place, err)
+		}
 	}
 	for name, patterns := range map[string]*[]string{"include": &definition.Include, "exclude": &definition.Exclude} {
 		if block.Body.Attributes[name] == nil {

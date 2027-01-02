@@ -74,7 +74,7 @@ Each file contains `cases`. A case takes these keys:
 | --- | --- |
 | `name` | Required, and unique across the files of a run |
 | `steps` | Required list of steps, run in order until one fails |
-| `cleanup` | Steps that run after the case, in reverse order, whatever its result, also when you interrupt the run |
+| `cleanup` | Steps that run after the case, in reverse order, whatever its result; see [what an interrupt leaves](#what-an-interrupt-leaves) |
 | `skip` | `true` skips the case |
 | `parallel` | `true` lets the case run beside other parallel cases, each in its own database |
 
@@ -334,6 +334,22 @@ database is provisioned. So is a `--root-dir` that names a file or a database UR
 and the error names the selector to use. `--var` values reach HCL schema files and
 the `variable` blocks of a `.test.hcl` document. A supplied value wins over a
 `default`, and a block with neither is refused by name.
+
+### What an interrupt leaves
+
+When you interrupt a run, Ptah starts no further case. It runs the cleanup steps of
+the current case that can still act on what the case made, for up to 30 seconds in
+all.
+
+An `exec`, `assert` or `script` step needs the session of the case. An interrupt
+usually ends that session, because the driver closes the connection under a statement
+that is still running. Ptah then runs none of these steps: another session has neither
+the `search_path`, role and database nor the temporary tables that the case had set,
+and `DROP TABLE orders` could reach another table. The error names the steps that did
+not run, and you clean up by hand. The other steps run.
+
+Without `--db-url`, and for a case in a database of its own, nothing stays behind: the
+run drops the whole database. If that fails, the error names it.
 
 ## Profiling
 

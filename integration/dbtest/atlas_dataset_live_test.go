@@ -173,6 +173,81 @@ test "schema" "numbers" {
 	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
 }
 
+// A floating-point column has no decimal to keep. It gets the nearest number of its
+// type, as from the same expression in SQL.
+func TestAtlasDataset_RoundsToTheNearestFloat(t *testing.T) {
+	c := qt.New(t)
+	report := runAtlasCases(c, "", `
+dataset "synthetic" "prices" {
+  table "prices" {
+    rows = 5
+    column "price" {
+      value = random::float(1, 100)
+    }
+    column "gross" {
+      value = row.price * 1.2
+    }
+    column "third" {
+      value = row.index / 3
+    }
+    column "single" {
+      value = row.index / 3
+    }
+    column "large" {
+      value = 9007199254740993
+    }
+  }
+}
+test "schema" "prices" {
+  exec {
+    sql = "CREATE TABLE prices (id integer PRIMARY KEY, price double precision, gross double precision, third double precision, single real, large double precision)"
+  }
+  dataset {
+    use = dataset.synthetic.prices
+  }
+  exec {
+    sql    = "SELECT bool_and(abs(gross - price * 1.2) < 1e-12), bool_and(third = (id - 1) / 3.0::float8), bool_and(single = ((id - 1) / 3.0::float8)::real), max(large) = 9007199254740993::float8 FROM prices"
+    output = "true,true,true,true"
+  }
+}`)
+
+	c.Assert(report.Failed(), qt.IsFalse, qt.Commentf("%s", report.Text()))
+}
+
+// The nearest number of the type would be infinity or zero, which is no number the
+// file holds.
+func TestAtlasDataset_ANumberOutsideTheRangeOfAFloat_FailurePath(t *testing.T) {
+	for _, tt := range []struct{ name, kind, value string }{
+		{"above real", "real", "1e40"},
+		{"below real", "real", "1e-50"},
+		{"above double", "double precision", "-1e400"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := qt.New(t)
+			report := runAtlasCases(c, "", `
+dataset "synthetic" "items" {
+  table "items" {
+    rows = 1
+    column "x" {
+      value = `+tt.value+`
+    }
+  }
+}
+test "schema" "items" {
+  exec {
+    sql = "CREATE TABLE items (id integer PRIMARY KEY, x `+tt.kind+`)"
+  }
+  dataset {
+    use = dataset.synthetic.items
+  }
+}`)
+
+			c.Assert(report.Failed(), qt.IsTrue)
+			c.Assert(report.Cases[0].Steps[1].Detail, qt.Matches, `dataset failed, no row loaded: .*generated row 1: column x: the server refused it with SQLSTATE 22003`)
+		})
+	}
+}
+
 // A directory of fixtures is shared by tests of several versions. What the
 // database does not have is left out, and the report names a file and a column
 // that loaded nowhere.

@@ -178,7 +178,7 @@ func refuseUnservedWorkload(ctx context.Context, dbURL string, cases []Case) err
 	if sessions.Serves(dialect) {
 		var pool *sessions.Pool
 		if pool, err = sessions.Connect(ctx, dbURL, stepStatements); err == nil {
-			return pool.Close(ctx)
+			return pool.Close()
 		}
 		unserved, isUnserved := errors.AsType[*sessions.UnservedError](err)
 		if !isUnserved {
@@ -226,7 +226,7 @@ func (r *runner) runWorkload(
 		Drain: workloadDrain, Open: pool.Open,
 	})
 	if err != nil {
-		err = errors.Join(err, pool.Close(ctx))
+		err = errors.Join(err, pool.Close())
 		return false, fmt.Sprintf("workload failed, and the step did not run: %v", err), nil
 	}
 	if r.profiler != nil {
@@ -242,7 +242,7 @@ func (r *runner) runWorkload(
 		pause(ctx, margin(spec.After))
 	}
 	result, closeErr := run.Stop()
-	if closeErr = errors.Join(closeErr, pool.Close(ctx)); closeErr != nil {
+	if closeErr = errors.Join(closeErr, pool.Close()); closeErr != nil {
 		r.warnings = append(r.warnings, closeErr.Error())
 	}
 	measured = spec.report(result)

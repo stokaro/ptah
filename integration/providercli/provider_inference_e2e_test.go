@@ -325,7 +325,7 @@ cases:
 	// The provider keeps the trail, and the host writes the same events to it.
 	c.Assert(status, qt.Contains, " cutover verified -> cut_over by ")
 	c.Assert(status, qt.Contains, " rollback cut_over -> rolled_back by ptah-cli")
-	c.Assert(status, qt.Contains, " retired rolled_back -> retired by ptah-cli")
+	c.Assert(status, qt.Contains, " retired rolled_back -> retired by an operator")
 }
 
 // TestInferenceOnAProviderEngineOwnTableE2E is a generation in a table of its

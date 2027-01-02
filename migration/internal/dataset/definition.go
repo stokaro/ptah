@@ -115,7 +115,7 @@ func (d *Definition) open() (*Dataset, error) {
 	}
 	root, err := d.OpenDirectory()
 	if err != nil {
-		return nil, fmt.Errorf("%s: open the directory: %w", d.Name, err)
+		return nil, fmt.Errorf("%s: %w", d.Name, err)
 	}
 	defer root.Close()
 	files, err := d.files(root.FS())

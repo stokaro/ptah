@@ -107,11 +107,15 @@ type Case struct {
 	Atlas *AtlasBindings `yaml:"-" json:"-"`
 	Name  string         `yaml:"name"`
 	Steps []Step         `yaml:"steps"`
-	// Cleanup runs after the case body, always: after it passes, after a step
-	// fails, and after the run is canceled. The steps run in REVERSE written
-	// order, so a cleanup written beside the setup it undoes reads the way a
-	// deferred call does, and a later cleanup cannot depend on an earlier one
-	// having already run.
+	// Cleanup runs after the case body: after it passes, after a step fails, and
+	// after the run is canceled. The steps run in REVERSE written order, so a
+	// cleanup written beside the setup it undoes reads the way a deferred call
+	// does, and a later cleanup cannot depend on an earlier one having already
+	// run.
+	//
+	// An exec, assert or script step acts on the session of the case and on no
+	// other. A cancellation usually ends that session. Such a step then does not
+	// run, and the error of the run names it.
 	//
 	// A cleanup failure fails the case without displacing the body's failure:
 	// both appear as steps, in the order they happened, and [CaseResult]
@@ -369,6 +373,14 @@ const (
 	stepKindDataset
 	stepKindScript
 )
+
+// onCaseSession reports whether the step runs on the session the case holds, whose
+// settings and temporary tables the earlier steps made. The other kinds use the
+// connection pool or reach no database.
+func (s Step) onCaseSession() bool {
+	kind, _ := s.kind()
+	return kind == stepKindExec || kind == stepKindAssert || kind == stepKindScript
+}
 
 // kind reports which single action the step performs and how many actions are
 // set. A well-formed step has exactly one action set.

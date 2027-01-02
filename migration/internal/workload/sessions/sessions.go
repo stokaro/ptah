@@ -37,9 +37,9 @@ type registration struct {
 
 type endSession = func(ctx context.Context, other *dbschema.DatabaseConnection) error
 
-// endLimit bounds how long [Pool.Close] spends on the statements that were cut
-// off. pgx gives up on its own cancel request after 15 seconds without a word,
-// so the limit is below that.
+// endLimit bounds how long the end of a session that was cut off may take, from
+// the moment its statement was. pgx stops waiting for the server 15 seconds after
+// that moment and then looks as if the server had answered, so the limit is below.
 const endLimit = 10 * time.Second
 
 // registered holds one entry per engine package. A new engine adds its entry
@@ -86,8 +86,12 @@ type Pool struct {
 	mu sync.Mutex
 	// opened holds the server's number of every session the pool opened.
 	opened map[int]bool
-	// cutOff holds the closed sessions whose last statement was cut off.
-	cutOff []*session
+
+	// ending is held while a session is ended. left are the numbers of the
+	// sessions that could not be, and endErr is the last reason.
+	ending sync.Mutex
+	left   []string
+	endErr error
 }
 
 // Connect connects to the database url names, to send the given entries. split
@@ -145,28 +149,29 @@ func (p *Pool) Opened(id int) bool {
 	return p.opened[id]
 }
 
-// Close ends on the server every session whose statement was cut off, and closes
-// the connection the sessions were opened from. Every session is closed before
-// it. A canceled ctx does not stop it, and it does not wait for a server that
-// stopped answering. Its error names the sessions it could not end.
-func (p *Pool) Close(ctx context.Context) error {
-	p.mu.Lock()
-	cutOff := p.cutOff
-	p.cutOff = nil
-	p.mu.Unlock()
-	ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), endLimit)
+// end ends on the server a session whose statement was cut off at cutAt. The
+// sessions end one after another, so that they share one more connection to the
+// server. All of them are cut off at one time, so a server that stopped answering
+// holds the last of them no longer than the first.
+func (p *Pool) end(s *session, cutAt time.Time) {
+	p.ending.Lock()
+	defer p.ending.Unlock()
+	ctx, cancel := context.WithDeadline(context.Background(), cutAt.Add(endLimit))
 	defer cancel()
-	var left []string
-	var endErr, closeErr error
-	// One after another, so that they share one more connection to the server.
-	for _, session := range cutOff {
-		if err := session.end(ending, p.conn); err != nil {
-			left, endErr = append(left, strconv.Itoa(session.id)), err
-		}
+	if err := s.end(ctx, p.conn); err != nil {
+		p.left, p.endErr = append(p.left, strconv.Itoa(s.id)), err
 	}
-	if endErr != nil {
+}
+
+// Close closes the connection the sessions were opened from. Every session is
+// closed before it. Its error names the sessions that could not be ended.
+func (p *Pool) Close() error {
+	p.ending.Lock()
+	defer p.ending.Unlock()
+	var endErr, closeErr error
+	if p.endErr != nil {
 		endErr = fmt.Errorf("the server can still run the last statement of workload session(s) %s and hold its locks, "+
-			"because ending them failed: %w", strings.Join(left, ", "), endErr)
+			"because ending them failed: %w", strings.Join(p.left, ", "), p.endErr)
 	}
 	if err := p.conn.Close(); err != nil {
 		closeErr = fmt.Errorf("close the workload's database connection: %w", err)
@@ -180,8 +185,8 @@ type session struct {
 	// id and end are what the engine's identify returned.
 	id  int
 	end endSession
-	// cutOff is set when a statement ended with its context.
-	cutOff bool
+	// cutAt is when a statement ended with its context, and zero before that.
+	cutAt time.Time
 }
 
 // Execute sends the statements of the entry one after another and reads each
@@ -190,7 +195,9 @@ type session struct {
 func (s *session) Execute(ctx context.Context, entry string) error {
 	for _, statement := range s.pool.entries[entry] {
 		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
-			s.cutOff = ctx.Err() != nil
+			if ctx.Err() != nil {
+				s.cutAt = time.Now()
+			}
 			return err
 		}
 	}
@@ -202,12 +209,12 @@ func (s *session) Settle(ctx context.Context) error { return s.pool.engine.settl
 // Close ends the connection rather than returning it to the pool, so the server
 // has dropped it before the case's database is removed. The server does not
 // notice the end of a connection while it runs a statement, so a session that
-// was cut off is left for [Pool.Close] to end.
+// was cut off is ended there too. That happens here and not in [Pool.Close], which
+// the step beside the workload can delay past the time pgx waits.
 func (s *session) Close() error {
-	if s.cutOff {
-		s.pool.mu.Lock()
-		defer s.pool.mu.Unlock()
-		s.pool.cutOff = append(s.pool.cutOff, s)
+	err := sqlrunner.Discard(s.conn, "workload connection")
+	if !s.cutAt.IsZero() {
+		s.pool.end(s, s.cutAt)
 	}
-	return sqlrunner.Discard(s.conn, "workload connection")
+	return err
 }

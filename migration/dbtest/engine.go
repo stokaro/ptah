@@ -806,17 +806,14 @@ func runEphemeralCase(
 	// The drop runs on a context the run's cancellation does not reach. On
 	// the canceled context it cannot connect, and the database the case
 	// created would stay on the server. A drop that fails anyway leaves the
-	// database there, and the report says so: the case's verdict stands,
-	// and the operator learns what to remove by hand.
+	// database there, and a warning of the case says so, in the report or in the
+	// error of the run: the case's verdict stands, and the operator learns what
+	// to remove by hand.
 	defer func() {
 		dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
 		defer cancel()
-		dropErr := scratch.Close(dropCtx)
-		switch {
-		case dropErr == nil:
-		case err != nil:
-			err = errors.Join(err, dropErr)
-		default:
+		if dropErr := scratch.Close(dropCtx); dropErr != nil {
+			result.Name = c.Name
 			result.Warnings = append(result.Warnings, dropErr.Error())
 		}
 	}()
@@ -868,12 +865,17 @@ type runner struct {
 	// releaseOperator releases it; see [runner.statements].
 	operator        dbschema.OperatorStatements
 	releaseOperator func() error
-	migrationsDir   string
-	migrationsFS    fs.FS
-	dirFormat       migrationfile.DirFormat
-	atlasEnv        string
-	desiredSchema   *schemamodel.Database
-	seedDir         string
+	// sessionLost is set in the cleanup of a canceled run, once the session of
+	// the case is known to be gone. No other one takes its place.
+	sessionLost bool
+	// unopened is set when the session could not be opened.
+	unopened      bool
+	migrationsDir string
+	migrationsFS  fs.FS
+	dirFormat     migrationfile.DirFormat
+	atlasEnv      string
+	desiredSchema *schemamodel.Database
+	seedDir       string
 	// externalTimeout bounds one external step. Zero selects
 	// [DefaultExternalTimeout].
 	externalTimeout time.Duration
@@ -954,8 +956,16 @@ func (r *runner) runProfiledCase(ctx context.Context, profile *ProfileOptions, u
 
 func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 	result := CaseResult{Name: c.Name, Passed: true, Steps: make([]StepResult, 0, len(c.Steps))}
+	started := ctx.Err() == nil
 	bodyErr := r.runCaseBody(ctx, c, &result)
-	r.runCaseCleanup(ctx, c, &result)
+	// A case that the run was canceled before has made nothing to clean up, and
+	// its cleanup would remove what it finds under the same names.
+	if started {
+		r.runCaseCleanup(ctx, c, &result)
+	}
+	if err := ctx.Err(); err != nil && bodyErr == nil {
+		bodyErr = fmt.Errorf("clean up test case %q: %w", c.Name, err)
+	}
 	r.finishSQL(ctx, &result)
 	result.Warnings = append(result.Warnings, r.warnings...)
 	if err := errors.Join(bodyErr, r.releaseStatements()); err != nil {
@@ -968,6 +978,9 @@ func (r *runner) runCase(ctx context.Context, c Case) (CaseResult, error) {
 // A pool can discard an open transaction between calls. A single-session
 // database already uses one connection and other steps need its pool too.
 func (r *runner) statements(ctx context.Context) (dbschema.OperatorStatements, error) {
+	if r.sessionLost {
+		return nil, errors.New("the session of the case is gone")
+	}
 	if r.operator != nil {
 		return r.operator, nil
 	}
@@ -987,6 +1000,7 @@ func (r *runner) statements(ctx context.Context) (dbschema.OperatorStatements, e
 	}
 	session, err := pool.Conn(ctx)
 	if err != nil {
+		r.unopened = true
 		return nil, errors.Join(err, release())
 	}
 	r.operator = session
@@ -1123,48 +1137,76 @@ const cleanupGrace = 30 * time.Second
 // context instead would make every statement fail instantly, which reports as a
 // cleanup that ran and failed rather than as one that never had a chance. Such a
 // run returns an error and no report, so a step that fails becomes a warning.
+//
+// The cancellation usually takes the session of the case with it, because a
+// driver closes the connection under a statement it gives up on. The SQL steps then
+// do not run. On another session they would act without the search path, the role,
+// the database and the temporary tables the case had set, and DROP TABLE orders
+// would reach a table the case never made. A warning names them instead.
 func (r *runner) runCaseCleanup(ctx context.Context, c Case, result *CaseResult) {
-	if len(c.Cleanup) == 0 {
-		return
-	}
-	canceled := ctx.Err() != nil
-	if canceled {
-		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
-		defer cancel()
-		ctx = detached
-		if err := r.replaceLostSession(ctx); err != nil {
-			r.warnings = append(r.warnings, err.Error())
-		}
-	}
-
 	for index, step := range slices.Backward(c.Cleanup) {
-		passed, detail := r.execStep(ctx, step)
-		result.Steps = append(result.Steps, StepResult{
-			Name:   step.Name,
-			Passed: passed,
-			Detail: detail,
-			Kind:   StepKindCleanup,
-		})
-		if !passed {
-			result.Passed = false
-			result.CleanupFailed = true
-			if canceled {
-				r.warnings = append(r.warnings, fmt.Sprintf("cleanup step %d of the canceled case: %s", index+1, detail))
-			}
+		// The cancellation can also arrive between two cleanup steps.
+		if ctx.Err() != nil {
+			r.cleanUpCanceled(ctx, c.Cleanup[:index+1], result)
+			return
+		}
+		if failure := r.cleanUp(ctx, index, step, result); failure != "" && ctx.Err() != nil {
+			r.warnings = append(r.warnings, failure)
 		}
 	}
 }
 
-// replaceLostSession lets the next SQL step of the case open another session when
-// a canceled statement took down the one the case had. A driver closes the
-// connection under such a statement. A session that still answers is kept, with the
-// transaction and the temporary tables it holds.
-func (r *runner) replaceLostSession(ctx context.Context) error {
-	session, ok := r.operator.(*sql.Conn)
-	if !ok || session.PingContext(ctx) == nil {
-		return nil
+// cleanUpCanceled runs the cleanup steps that are left when the run is canceled.
+func (r *runner) cleanUpCanceled(ctx context.Context, steps []Step, result *CaseResult) {
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupGrace)
+	defer cancel()
+	var notRun []string
+	for index, step := range slices.Backward(steps) {
+		if step.onCaseSession() && r.loseSession(detached) {
+			notRun = append(notRun, cleanupLabel(index, step))
+			continue
+		}
+		if failure := r.cleanUp(detached, index, step, result); failure != "" {
+			r.warnings = append(r.warnings, failure)
+		}
 	}
-	return r.releaseStatements()
+	if len(notRun) > 0 {
+		result.Passed, result.CleanupFailed = false, true
+		r.warnings = append(r.warnings, strings.Join(notRun, ", ")+" did not run: the cancellation ended the session of the case, "+
+			"and another session has neither its search path, role and database nor its temporary tables")
+	}
+}
+
+// cleanUp runs one cleanup step, and returns what went wrong.
+func (r *runner) cleanUp(ctx context.Context, index int, step Step, result *CaseResult) (failure string) {
+	passed, detail := r.execStep(ctx, step)
+	result.Steps = append(result.Steps, StepResult{Name: step.Name, Passed: passed, Detail: detail, Kind: StepKindCleanup})
+	if passed {
+		return ""
+	}
+	result.Passed, result.CleanupFailed = false, true
+	return cleanupLabel(index, step) + " failed: " + detail
+}
+
+// cleanupLabel names a cleanup step by its place in the file.
+func cleanupLabel(index int, step Step) string {
+	label := "cleanup step " + strconv.Itoa(index+1)
+	if step.Name != "" {
+		label += " " + strconv.Quote(step.Name)
+	}
+	return label
+}
+
+// loseSession reports whether the session of the case is gone, and keeps the case
+// from opening another one if it is. A session that could not be opened counts: a
+// step that would have set it up did not run. A case without an SQL step so far has
+// no session to lose.
+func (r *runner) loseSession(ctx context.Context) bool {
+	if session, pooled := r.operator.(*sql.Conn); pooled {
+		r.sessionLost = r.sessionLost || session.PingContext(ctx) != nil
+	}
+	r.sessionLost = r.sessionLost || r.operator == nil && r.unopened
+	return r.sessionLost
 }
 
 func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail string) {
@@ -1207,7 +1249,7 @@ func (r *runner) execStep(ctx context.Context, step Step) (passed bool, detail s
 // A pool operation can wait forever on a lock held by this case's SQL
 // session. Require the case to end that transaction itself first.
 func (r *runner) checkPoolStep(kind stepKind) error {
-	if r.operator == nil || r.conn.SingleSession() || (kind == stepKindMigrateTo && r.migrationSession != nil) {
+	if r.operator == nil || r.sessionLost || r.conn.SingleSession() || (kind == stepKindMigrateTo && r.migrationSession != nil) {
 		return nil
 	}
 	if r.conn.PoolLimit() == 1 {
