@@ -18,6 +18,7 @@ import (
 	"ptah.run/internal/atlascompatpolicy"
 	"ptah.run/internal/cli/atlas"
 	"ptah.run/internal/cli/root"
+	"ptah.run/internal/clirun"
 	"ptah.run/internal/devdocker"
 )
 
@@ -131,6 +132,27 @@ func TestNamedDatabase_StartsFromADockerBlockAndKeepsItsData(t *testing.T) {
 	stdout, stderr, err = runNamedDatabase(c, "stop", "--name", name)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", stderr))
 	c.Assert(stdout, qt.Equals, "")
+	c.Assert(containerCount(c, name), qt.Equals, 0)
+}
+
+// The reader of the URL is gone when the start writes it, as in
+// `ptah db start ... | true`. Nobody has the password then, so the container goes.
+func TestNamedDatabase_IsRemovedWhereItsURLCannotBeWritten(t *testing.T) {
+	c := qt.New(t)
+	name := namedContainer(c)
+	reader, writer, err := os.Pipe()
+	c.Assert(err, qt.IsNil)
+	c.Assert(reader.Close(), qt.IsNil)
+	defer writer.Close()
+	// #nosec G204 -- the test builds the binary and draws the name.
+	start := exec.CommandContext(t.Context(), clirun.Build(c, clirun.Ptah), "db", "start", "--docker-url", devDockerTestURL, "--name", name)
+	var stderr bytes.Buffer
+	start.Stdout, start.Stderr = writer, &stderr
+
+	err = start.Run()
+
+	c.Assert(err, qt.ErrorMatches, "exit status 2")
+	c.Assert(stderr.String(), qt.Contains, "error: write the URL: ")
 	c.Assert(containerCount(c, name), qt.Equals, 0)
 }
 

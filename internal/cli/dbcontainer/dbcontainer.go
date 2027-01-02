@@ -3,8 +3,12 @@
 package dbcontainer
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -63,15 +67,20 @@ mounted init script can create.`,
 }
 
 // StartAndPrint starts the container and writes its URL to the standard output of cmd.
-// A container whose URL could not be written is removed, because nothing else
-// holds its password.
+// A container whose URL could not be written is removed, because the caller did
+// not get its password.
 func StartAndPrint(cmd *cobra.Command, rawURL, name string) error {
+	// A write to a closed pipe ends the process with SIGPIPE, and the container
+	// would stay. With a receiver for the signal the write fails instead.
+	closedPipe := make(chan os.Signal, 1)
+	signal.Notify(closedPipe, syscall.SIGPIPE)
+	defer signal.Stop(closedPipe)
 	started, err := dbcontainer.Start(cmd.Context(), rawURL, name)
 	if err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), started); err != nil {
-		return errors.Join(fmt.Errorf("write the URL: %w", err), dbcontainer.Stop(cmd.Context(), name))
+		return errors.Join(fmt.Errorf("write the URL: %w", err), dbcontainer.Stop(context.WithoutCancel(cmd.Context()), name))
 	}
 	return nil
 }
