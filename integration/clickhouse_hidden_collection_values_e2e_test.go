@@ -190,6 +190,34 @@ func TestUncomparedCollectionValuesAreNamedE2E(t *testing.T) {
 	c.Assert(tested.Stdout, qt.Contains, run.text(`desired schema already applied; not planned: named collection value "P_source.host": the schema names an environment variable`))
 }
 
+// TestFormattedDriftReportNamesUncomparedValuesE2E reads the drift report of
+// ptah-compat through a template. The template has the fields Atlas documents, and
+// none says that the password changed by hand was not compared. So the run says it
+// on standard error, and standard output stays the document.
+func TestFormattedDriftReportNamesUncomparedValuesE2E(t *testing.T) {
+	c := qt.New(t)
+	run := newServerObjectRun(c, dbtarget.ClickHouse, "DROP NAMED COLLECTION IF EXISTS P_source")
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s"+dropTail, renameInPath)
+	onTarget := connectDevDialect(c, target)
+	dropAfter(c, onTarget, run.text("DROP NAMED COLLECTION IF EXISTS P_source"))
+	derived := "PTAH_SECRET_COLLECTION_" + strings.ToUpper(run.prefix) + "SOURCE_"
+	run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1", "PTAH_ATLAS_MIGRATE_DRIFT=1", derived+"PASSWORD=applied")
+	run.file(c, "migrations/20270101000000_init.sql", "CREATE NAMED COLLECTION P_source AS password = $"+derived+"PASSWORD;\n")
+	compat := func(args ...string) clirun.Result {
+		result := clirun.Run(c, clirun.Compat, clirun.Options{Dir: run.dir, Env: run.env}, append(args, "--dir", "file://migrations")...)
+		c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
+		return result
+	}
+	compat("migrate", "hash")
+	compat("migrate", "apply", "--url", target)
+	rebuildExec(c, onTarget, run.text("ALTER NAMED COLLECTION P_source SET password = 'changed'"))
+
+	drift := compat("migrate", "drift", "--url", target, "--dev-url", run.url, "--format", "{{ .Drifted }}")
+
+	c.Assert(strings.TrimSpace(drift.Stdout), qt.Equals, "false")
+	c.Assert(drift.Stderr, qt.Contains, run.text(`Not compared: named collection value "P_source.password": Ptah reads no value from a server`))
+}
+
 // TestSchemaTestAppliesANamedCollectionE2E runs the cases of a schema test twice
 // on one server. The collection of the schema belongs to the server, so the second
 // run finds the one of the first. The values come from the schema and not from the
