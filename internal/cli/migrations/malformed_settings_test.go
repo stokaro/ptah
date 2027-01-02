@@ -74,3 +74,30 @@ func TestHistoryCommands_NameAnUnreachableDatabase(t *testing.T) {
 		})
 	}
 }
+
+// A command reads no project setting it has no flag for. log and tag open only
+// the revision table, so a directory of another tool does not stop them.
+func TestRevisionTableCommands_LeaveTheDirectoryOfAProjectAlone(t *testing.T) {
+	for name, args := range map[string][]string{
+		"log":       {"log"},
+		"tag":       {"tag", "r1"},
+		"tag, list": {"tag"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := qt.New(t)
+			c.Chdir(c.TempDir())
+			c.Assert(os.WriteFile("atlas.hcl", []byte(`env "e" {
+  url = "sqlite://app.db"
+  migration {
+    dir    = "file://gm"
+    format = "goose"
+  }
+}
+`), 0o600), qt.IsNil)
+
+			code, _, stderr := runMigrations(c, append(args, "--env", "e", "--revision-format", "ptah")...)
+
+			c.Assert(code, qt.Equals, 0, qt.Commentf("%s", stderr))
+		})
+	}
+}

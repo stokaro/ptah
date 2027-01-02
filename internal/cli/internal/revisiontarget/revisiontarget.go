@@ -99,8 +99,9 @@ func Read(flags *pflag.FlagSet) Options {
 	}
 }
 
-// ApplyProject takes each setting that no flag gave from the project. The
-// storage engine has no project setting.
+// ApplyProject takes each setting that no flag gave from the project. A setting
+// that the command has no flag for is one it does not read, so the project's
+// value is not one it can refuse. The storage engine has no project setting.
 func (o *Options) ApplyProject(cmd *cobra.Command, project projectconfig.Config) error {
 	if cmd.Flags().Lookup(MigrationsDirFlag) != nil {
 		dir, err := dbcli.EffectiveMigrationDir(cmd, MigrationsDirFlag, o.MigrationsDir, project)
@@ -122,6 +123,9 @@ func (o *Options) ApplyProject(cmd *cobra.Command, project projectconfig.Config)
 		{dbcli.RevisionTableFormatFlagName, &o.RevisionTableFormat, projectconfig.StringMigrationRevisionFormat},
 		{dbcli.ConnectTimeoutFlagName, &o.ConnectTimeout, projectconfig.StringMigrationConnectTimeout},
 	} {
+		if cmd.Flags().Lookup(setting.flag) == nil {
+			continue
+		}
 		*setting.value = dbcli.EffectiveString(cmd, setting.flag, *setting.value, project.StringValue(setting.field))
 	}
 	return nil
