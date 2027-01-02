@@ -330,6 +330,9 @@ func TestDeriveNamesTheSourceOfAView(t *testing.T) {
 	}{
 		{"no column", "SELECT count(*) AS c FROM users", "postgres", schemalineage.ViewSource{Relation: "users", ByView: "v"}},
 		{"ONLY", "SELECT count(*) AS c FROM ONLY users u", "postgres", schemalineage.ViewSource{Relation: "users", ByView: "v"}},
+		{"ONLY with parentheses", "SELECT count(*) AS c FROM ONLY (users) AS u WHERE u.id > 1", "postgres", schemalineage.ViewSource{Relation: "users", ByView: "v"}},
+		{"ONLY with a schema in parentheses", "SELECT count(*) AS c FROM ONLY (app.users)", "postgres", schemalineage.ViewSource{Relation: "app.users", ByView: "v"}},
+		{"a table named only with a hint", "SELECT count(*) AS c FROM only (NOLOCK)", "sqlserver", schemalineage.ViewSource{Relation: "only", ByView: "v", Function: true}},
 		{"a table named only", "SELECT count(*) AS c FROM only AS o", "mysql", schemalineage.ViewSource{Relation: "only", ByView: "v"}},
 		{"a function", "SELECT count(*) AS c FROM pick(1)", "postgres", schemalineage.ViewSource{Relation: "pick", ByView: "v", Function: true}},
 		{"a hint", "SELECT count(*) AS c FROM users (NOLOCK)", "sqlserver", schemalineage.ViewSource{Relation: "users", ByView: "v"}},

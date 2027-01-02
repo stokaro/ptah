@@ -204,11 +204,7 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 	if rest[0].MatchOperatorValue("(") {
 		return sourceRef{}, fmt.Errorf("the FROM clause is a subquery, which this analysis does not resolve")
 	}
-	// ONLY leaves out the tables that inherit from the one it stands before.
-	if len(rest) > 1 && rest[0].MatchIdentifierValue("only") && rest[1].Type == lexer.TokenIdentifier &&
-		!rest[1].MatchIdentifierValue("as") && !isClauseKeyword(rest[1]) {
-		rest = rest[1:]
-	}
+	rest = afterOnly(rest, reading)
 	_, consumed, err := qualifiedName(rest)
 	if err != nil {
 		return sourceRef{}, err
@@ -245,6 +241,28 @@ func singleSource(tokens []lexer.Token, fromStart int, reading bodyReading) (sou
 		rest = rest[1:]
 	}
 	return sourceWithClauses(source, rest)
+}
+
+// afterOnly drops an ONLY in front of the source. ONLY leaves out the tables that
+// inherit from the one it names, which may stand in parentheses. In Transact-SQL a
+// parenthesis after a table holds its hints, so a table named only is read there.
+func afterOnly(rest []lexer.Token, reading bodyReading) []lexer.Token {
+	if len(rest) < 2 || !rest[0].MatchIdentifierValue("only") {
+		return rest
+	}
+	named := rest[1:]
+	if named[0].Type == lexer.TokenIdentifier && !named[0].MatchIdentifierValue("as") && !isClauseKeyword(named[0]) {
+		return named
+	}
+	if !named[0].MatchOperatorValue("(") || reading.transactSQL {
+		return rest
+	}
+	named = named[1:]
+	_, consumed, err := qualifiedName(named)
+	if err != nil || consumed == len(named) || !named[consumed].MatchOperatorValue(")") {
+		return rest
+	}
+	return slices.Concat(named[:consumed], named[consumed+1:])
 }
 
 // sourceWithClauses keeps clauses following the table and refuses a
