@@ -96,12 +96,15 @@ func TestState_ReplacedNamesEveryKind(t *testing.T) {
 // target reads the same name.
 func TestState_RefuseUnplanned_HappyPath(t *testing.T) {
 	unique := difftypes.ConstraintAdditionInfo{Name: "parent", TableName: "children", Type: "UNIQUE", Columns: []string{"parent_id"}}
+	foreignKey := difftypes.ConstraintAdditionInfo{Name: "parent", TableName: "children", Type: "FOREIGN KEY", ForeignTable: "parents"}
 	tests := []struct {
 		name, dialect, bare string
 		described           difftypes.ConstraintAdditionInfo
 	}{
 		{name: "a UNIQUE on PostgreSQL", dialect: platform.Postgres, bare: "parent", described: unique},
 		{name: "a UNIQUE on MySQL", dialect: platform.MySQL, bare: "Parent", described: unique},
+		{name: "a foreign key on PostgreSQL", dialect: platform.Postgres, bare: "parent", described: foreignKey},
+		{name: "a foreign key on MySQL", dialect: platform.MySQL, bare: "Parent", described: foreignKey},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

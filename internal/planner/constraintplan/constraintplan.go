@@ -85,8 +85,8 @@ type State struct {
 }
 
 // plannedName is a constraint name folded for the target, apart for foreign
-// keys, which a plan adds after every other kind. An addition is looked up by
-// it, not by its identity: a diff can carry a record of the name alone beside
+// keys, whose names MySQL keeps apart from the others. An addition is looked up
+// by it, not by its identity: a diff can carry a record of the name alone beside
 // the one that describes the constraint.
 type plannedName struct {
 	name       string
@@ -136,6 +136,18 @@ func (s State) MarkPlanned(addition difftypes.ConstraintAdditionInfo) {
 	s.planned[s.plannedName(addition)] = struct{}{}
 }
 
+// isPlanned reports whether a step planned a constraint under the name of
+// addition: one of its type, or any where addition does not state its type.
+func (s State) isPlanned(addition difftypes.ConstraintAdditionInfo) bool {
+	name := s.plannedName(addition)
+	_, planned := s.planned[name]
+	if !planned && strings.TrimSpace(addition.Type) == "" {
+		name.foreignKey = true
+		_, planned = s.planned[name]
+	}
+	return planned
+}
+
 func (s State) plannedName(addition difftypes.ConstraintAdditionInfo) plannedName {
 	return plannedName{
 		name:       s.Semantics.IndexIdentityKey(addition.Name),
@@ -153,7 +165,7 @@ func (s State) plannedName(addition difftypes.ConstraintAdditionInfo) plannedNam
 // (stokaro/ptah#2315).
 func (s State) RefuseUnplanned(additions difftypes.ConstraintAdditions, dialect string) error {
 	for _, addition := range additions {
-		if _, planned := s.planned[s.plannedName(addition)]; planned {
+		if s.isPlanned(addition) {
 			continue
 		}
 		message := fmt.Sprintf(
