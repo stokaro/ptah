@@ -75,7 +75,7 @@ func TestDevServerHidesCollectionValuesE2E(t *testing.T) {
 	up()
 	clean := drift(0)
 	c.Assert(clean.Stdout, qt.Contains, "No drift: the database matches the schema its 1 applied migration produces")
-	c.Assert(clean.Stdout, qt.Contains, run.text(`Not compared: named collection value "P_source.password": the statements name an environment variable in place of the value`))
+	c.Assert(clean.Stdout, qt.Contains, run.text(`Not compared: named collection value "P_source.password": Ptah reads no value from a server, so only the key was compared`))
 	c.Assert(generate("wider", wider).Stderr, qt.Contains, "was compared in part between the shadow database and the desired schema")
 	up()
 	generate("longer", longer)
@@ -94,6 +94,100 @@ func TestDevServerHidesCollectionValuesE2E(t *testing.T) {
 	c.Assert(diff("same", wider).Stdout, qt.Contains, "no changes to be made")
 	diff("longer", longer)
 	holds(atlas, "_longer.sql", "ALTER NAMED COLLECTION P_source SET port = $PTAH_SECRET_COLLECTION_")
+}
+
+// TestUncomparedCollectionValuesAreNamedE2E runs the commands that compare, plan or
+// verify a schema over a collection whose password the target holds with another
+// value, which no side shows. Each of them finds no change, and each says which
+// values it did not compare, whichever side of a diff the database is on. The exit
+// status is the one of a schema without a difference, as `schema drift` gives it.
+func TestUncomparedCollectionValuesAreNamedE2E(t *testing.T) {
+	const (
+		hidden   = "P_source was compared in part between --from and --to: the server does not show this account the values of host, password, so Ptah leaves them as they are; write a new value with ALTER NAMED COLLECTION in a migration"
+		keys     = `"P_source.host", "P_source.password"`
+		advice   = ", so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration"
+		variable = ": " + keys + ": the schema names an environment variable in place of the value" + advice
+		servers  = ": " + keys + ": Ptah reads no value from a server" + advice
+		skipped  = "2 named collection values were not compared"
+		sides    = skipped + " between --from and --to"
+		database = skipped + " between the database and the desired schema" + variable
+		synced   = "no changes to be made"
+		secret   = "Hidd3nvalue"
+		held     = "Oth3rvalue"
+	)
+	c := qt.New(t)
+	run := newServerObjectRun(c, dbtarget.ClickHouse, "DROP NAMED COLLECTION IF EXISTS P_source")
+	target := createdDevDialectDatabase(c, dbtarget.URL(c, dbtarget.ClickHouseDropLimit), "DROP DATABASE IF EXISTS %s"+dropTail, renameInPath)
+	onTarget, onDev := connectDevDialect(c, target), connectDevDialect(c, run.url)
+	dropAfter(c, onTarget, run.text("DROP NAMED COLLECTION IF EXISTS P_source"))
+	const table = "CREATE TABLE t (id UInt64) ENGINE = MergeTree ORDER BY id SETTINGS index_granularity = 8192"
+	rebuildExec(c, onTarget, table)
+	rebuildExec(c, onTarget, run.text("CREATE NAMED COLLECTION P_source AS host = 'h', password = '"+held+"'"))
+	derived := "PTAH_SECRET_COLLECTION_" + strings.ToUpper(run.prefix) + "SOURCE_"
+	run.env = append(run.env, "PTAH_TRUST_REPLAY_SQL=1", derived+"HOST=h", derived+"PASSWORD="+secret)
+	byVariable := table + ";\nCREATE NAMED COLLECTION P_source AS host = $" + derived + "HOST, password = $" + derived + "PASSWORD;\n"
+	run.file(c, "literal.sql", table+";\nCREATE NAMED COLLECTION P_source AS host = 'h', password = '"+secret+"';\n")
+	run.file(c, "variable.sql", byVariable)
+	run.file(c, "migrations/0000000001_init.up.sql", byVariable)
+	run.file(c, "migrations/0000000001_init.down.sql", "DROP TABLE t;\nDROP NAMED COLLECTION P_source;\n")
+	// Another test can leave a collection on the server, and a diff to a database
+	// plans every one the server holds.
+	planned := run.text("NAMED COLLECTION P_source")
+	sources := strings.NewReplacer("TARGET", target, "DEV", run.url)
+	tests := []struct {
+		name            string
+		binary          clirun.Target
+		args            []string
+		stdout, message string
+	}{
+		{"a value to a database", clirun.Ptah, []string{"schema", "diff", "--from", "literal.sql", "--to", "TARGET"}, "", hidden},
+		{"a value to a database through a dev server", clirun.Ptah, []string{"schema", "diff", "--from", "literal.sql", "--to", "TARGET", "--dev-url", "DEV"}, "", sides + servers},
+		{"a value to a database, compat", clirun.Compat, []string{"schema", "diff", "--from", "file://literal.sql", "--to", "TARGET", "--dev-url", "DEV"}, "", sides + servers},
+		{"a database to a value", clirun.Ptah, []string{"schema", "diff", "--from", "TARGET", "--to", "literal.sql"}, synced, hidden},
+		{"a database to a variable", clirun.Ptah, []string{"schema", "diff", "--from", "TARGET", "--to", "variable.sql"}, synced, sides + variable},
+		{"a variable to a database", clirun.Ptah, []string{"schema", "diff", "--from", "variable.sql", "--to", "TARGET"}, "", sides + variable},
+		{"a database to a variable, compat", clirun.Compat, []string{"schema", "diff", "--from", "TARGET", "--to", "file://variable.sql", "--dev-url", "DEV"}, synced, sides + variable},
+		{"schema apply", clirun.Ptah, []string{"schema", "apply", "--db-url", "TARGET", "--schema-file", "variable.sql", "--auto-approve"}, synced, database},
+		{"schema plan", clirun.Ptah, []string{"schema", "plan", "--db-url", "TARGET", "--schema-file", "variable.sql", "--dry-run"}, synced, database},
+		{"schema apply, compat", clirun.Compat, []string{"schema", "apply", "--url", "TARGET", "--to", "file://variable.sql", "--dev-url", "DEV", "--auto-approve"}, synced, database},
+		{"migrations plan", clirun.Ptah, []string{"migrations", "plan", "--db-url", "TARGET", "--schema-file", "variable.sql"}, "no executable migration statements", database},
+		{"migrations generate", clirun.Ptah, []string{"migrations", "generate", "--db-url", "TARGET", "--schema-file", "variable.sql", "--migrations-dir", "generated", "--name", "same"}, "no migration files generated", database},
+		{"schema drift", clirun.Ptah, []string{"schema", "drift", "--db-url", "TARGET", "--schema-file", "variable.sql"}, "No schema drift found, but " + skipped, ""},
+		{"schema compare", clirun.Ptah, []string{"schema", "compare", "--db-url", "TARGET", "--schema-file", "variable.sql", "--exit-code"}, "No schema differences detected, but " + skipped, ""},
+		{"migrations baseline", clirun.Ptah, []string{"migrations", "baseline", "--db-url", "TARGET", "--migrations-dir", "migrations", "--shadow-db", "DEV"}, "Baselined 1 migration(s)", skipped + " between the database and the replayed migrations" + servers},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+			args := make([]string, len(test.args))
+			for i, arg := range test.args {
+				args[i] = sources.Replace(arg)
+			}
+
+			result := clirun.Run(c, test.binary, clirun.Options{Dir: run.dir, Env: run.env}, args...)
+
+			// A replay leaves its collection on the dev server, and the next one creates it.
+			rebuildExec(c, onDev, run.text("DROP NAMED COLLECTION IF EXISTS P_source"))
+			c.Assert(result.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", result.Stdout, result.Stderr))
+			c.Assert(result.Stdout, qt.Contains, test.stdout)
+			c.Assert(result.Stdout, qt.Not(qt.Contains), planned)
+			c.Assert(result.Stderr, qt.Contains, run.text(test.message))
+			c.Assert(result.Stdout+result.Stderr, qt.Not(qt.Matches), "(?s).*("+secret+"|"+held+").*")
+		})
+	}
+
+	rebuildExec(c, onDev, table)
+	rebuildExec(c, onDev, run.text("CREATE NAMED COLLECTION P_source AS host = 'h', password = '"+secret+"'"))
+	for _, binary := range []clirun.Target{clirun.Ptah, clirun.Compat} {
+		between := clirun.Run(c, binary, clirun.Options{Dir: run.dir, Env: run.env}, "schema", "diff", "--from", target, "--to", run.url)
+		c.Assert(between.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", between.Stdout, between.Stderr))
+		c.Assert(between.Stdout, qt.Not(qt.Contains), planned)
+		c.Assert(between.Stderr, qt.Contains, run.text(sides+servers))
+	}
+	cases := filepath.Dir(run.file(c, "cases/a.yaml", "cases:\n  - name: held\n    steps:\n      - apply_schema: true\n"))
+	tested := run.ptah(c, "schema", "test", "--db-url", run.url, "--schema-file", "variable.sql", "--dir", cases)
+	c.Assert(tested.ExitCode, qt.Equals, 0, qt.Commentf("%s\n%s", tested.Stdout, tested.Stderr))
+	c.Assert(tested.Stdout, qt.Contains, run.text(`desired schema already applied; not planned: named collection value "P_source.host": the schema names an environment variable`))
 }
 
 // TestSchemaTestAppliesANamedCollectionE2E runs the cases of a schema test twice

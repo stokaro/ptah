@@ -394,10 +394,9 @@ type DriftCheck struct {
 	// the order. Such an order is not drift, because no plan changes it. It is
 	// absent when there is none.
 	NotPlanned []string `json:"not_planned,omitempty"`
-	// NotCompared is a line for each part of an object that the applied
-	// migrations do not state and the check therefore did not compare, such as a
-	// value of a ClickHouse named collection, for which a migration names an
-	// environment variable. It is absent when there is none.
+	// NotCompared is a line for each part of an object the check had nothing to
+	// compare by, such as the value of a ClickHouse named collection, which no
+	// read asks a server for. It is absent when there is none.
 	NotCompared []string `json:"not_compared,omitempty"`
 	// UnmatchedExclude are the exclude selectors that matched no object in the
 	// database or in the replayed history, as written, in the order the run's

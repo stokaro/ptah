@@ -21,6 +21,7 @@ import (
 	"ptah.run/internal/revisiontable"
 	"ptah.run/internal/schemacompare"
 	"ptah.run/internal/sqlitevirtual"
+	"ptah.run/internal/undecidednote"
 	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/internal/shadowdb"
 	"ptah.run/migration/migrator"
@@ -237,6 +238,8 @@ func VerifyBaseline(ctx context.Context, opts BaselineVerifyOptions) (resultErr 
 	if kept := enumrebuild.KeptOrders(diff); opts.OnNotPlanned != nil && len(kept) > 0 {
 		opts.OnNotPlanned(kept)
 	}
+	// The error names what could not be decided, and these parts are in none.
+	undecidednote.Report(ctx, opts.Diagnostics, schemadiff.Diagnostics{Unstated: undecided.Unstated}, "the database", "the replayed migrations")
 	return baselineMatchError(diff, undecided)
 }
 

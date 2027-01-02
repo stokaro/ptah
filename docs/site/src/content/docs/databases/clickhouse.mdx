@@ -4544,7 +4544,7 @@ migrations name a variable for as not compared:
 ```text title="Output of ptah migrations drift"
 No drift: the database matches the schema its 1 applied migration produces.
 
-Not compared: named collection value "orders_db.password": the statements name an environment variable in place of the value, so only the key was compared
+Not compared: named collection value "orders_db.password": Ptah reads no value from a server, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration
 ```
 
 A plan does not change the `OVERRIDABLE` flag of a key when the declaration states

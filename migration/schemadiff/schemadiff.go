@@ -205,6 +205,7 @@ func compareReportingUndecidedAdditions(
 		return nil, Diagnostics{}, err
 	}
 	desired = scopedDatabaseDeclarations(desired, database, opts)
+	unstated := schemaext.UnstatedParts(desired.FeatureObjects, database.FeatureObjects)
 	if err := refuseUnreadViews(database, opts.Dialect); err != nil {
 		return nil, Diagnostics{}, err
 	}
@@ -465,7 +466,7 @@ func compareReportingUndecidedAdditions(
 	}
 	compare.RemovalDependencies(diff, database, opts.Dialect, identifierSemantics, cov)
 	features := withoutDroppedRelationObjects(featureResult.Undecided, diff, outlivingKinds(runtime, opts.Dialect), identifierSemantics)
-	return diff, Diagnostics{Common: undecided, Features: features}, nil
+	return diff, Diagnostics{Common: undecided, Features: features, Unstated: unstated}, nil
 }
 
 // refuseComparisonChanges checks interactions that only the complete diff

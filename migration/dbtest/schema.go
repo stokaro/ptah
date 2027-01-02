@@ -27,6 +27,7 @@ import (
 	"ptah.run/internal/readscope"
 	"ptah.run/internal/rolepassword"
 	"ptah.run/internal/undecidednote"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/planner"
 	"ptah.run/migration/schemadiff"
 )
@@ -272,6 +273,9 @@ func applyDesiredSchema(
 	diff, notPlanned = enumrebuild.KeepOrder(diff)
 	for _, entry := range undecidednote.Entries(undecided.Partial(), "the test database") {
 		notPlanned = append(notPlanned, entry.Kind+" "+entry.Name+": "+entry.Reason)
+	}
+	for _, entry := range unmodelednote.Entries(unmodelednote.Parts(undecided.Unstated)) {
+		notPlanned = append(notPlanned, entry.Subject+": "+entry.Reason)
 	}
 	if !diff.HasChanges() {
 		return false, notPlanned, nil

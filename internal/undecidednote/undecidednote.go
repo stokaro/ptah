@@ -20,11 +20,14 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 
+	"ptah.run/catalog"
 	"ptah.run/core/coverage"
 	"ptah.run/core/objectidentity"
 	"ptah.run/internal/rundiag"
+	"ptah.run/internal/unmodelednote"
 	"ptah.run/migration/safety"
 	"ptah.run/migration/schemadiff"
 )
@@ -77,14 +80,17 @@ func Summary(undecided schemadiff.Diagnostics) string {
 // kind and the creation Ptah would emit cannot safely converge from an unknown
 // current state. That includes an unguarded creation, and a guarded PostgreSQL
 // extension whose existing installation may be in another schema. It names
-// every feature object the comparison could not compare as well.
+// every feature object the comparison could not compare as well, and each part of
+// one that neither side states ([schemadiff.Diagnostics.Unstated]), which a plan
+// without a change for it would pass off as equal.
 //
 // The objects are raised for the run ctx carries as
-// [rundiag.UndecidedObjects], and its warning is written at once (see
-// [rundiag.Settle]), before the plan, the confirmation or the error that
-// follows it: one object is its own line, and several are one line naming
-// each, grouped by why it was not decided. Without a run each object is its
-// own line.
+// [rundiag.UndecidedObjects] and the parts as [rundiag.UncomparedParts], and the
+// warning of each is written at once (see [rundiag.Settle]), before the plan, the
+// confirmation or the error that follows it: one object is its own line, and
+// several are one line naming each, grouped by why it was not decided. Without a
+// run each object is its own line. The parts of one kind that are not compared for
+// one reason are one line in either case.
 //
 // currentDescription and desiredDescription name the two command-specific
 // inputs in prose, so `schema diff` can say `--from`, `migrate diff` can name
@@ -104,7 +110,7 @@ func Report(
 	for _, object := range undecided.Common {
 		display := fmt.Sprintf("%s %q", object.Kind, object.Name)
 		cause := Cause(object, currentDescription)
-		raise(ctx, diagnostics, display, cause, fmt.Sprintf(
+		raise(ctx, rundiag.UndecidedObjects, diagnostics, display, cause, fmt.Sprintf(
 			"%s is declared by %s but no change was planned for it:"+
 				" %s, so this comparison cannot tell it apart from one that already exists,"+
 				" and the creation Ptah renders for it cannot safely converge from an unknown current state",
@@ -116,11 +122,43 @@ func Report(
 	}{{schemadiff.Diagnostics{Features: undecided.Unknown().Features}, "could not be compared"}, {undecided.Partial(), "was compared in part"}} {
 		for _, entry := range Entries(limits.features, currentDescription) {
 			display := entry.Kind + " " + entry.Name
-			raise(ctx, diagnostics, display, entry.Reason, fmt.Sprintf("%s %s between %s and %s: %s",
+			raise(ctx, rundiag.UndecidedObjects, diagnostics, display, entry.Reason, fmt.Sprintf("%s %s between %s and %s: %s",
 				display, limits.verdict, currentDescription, desiredDescription, entry.Reason))
 		}
 	}
 	rundiag.Settle(ctx, rundiag.UndecidedObjects)
+	for _, alike := range unstatedByReason(undecided) {
+		names := make([]string, len(alike))
+		for i, part := range alike {
+			names[i] = strconv.Quote(part.Name)
+		}
+		raise(ctx, rundiag.UncomparedParts, diagnostics, strings.Join(names, ", "), alike[0].Reason, fmt.Sprintf("%s between %s and %s: %s: %s",
+			unmodelednote.Summary(alike), currentDescription, desiredDescription, strings.Join(names, ", "), alike[0].Reason))
+	}
+	rundiag.Settle(ctx, rundiag.UncomparedParts)
+}
+
+// unstatedByReason returns the parts neither side states, those of one kind and
+// one reason together, in the order each group was first met.
+func unstatedByReason(undecided schemadiff.Diagnostics) [][]catalog.UnmodeledObject {
+	var groups [][]catalog.UnmodeledObject
+	for _, part := range unmodelednote.Parts(undecided.Unstated) {
+		index := slices.IndexFunc(groups, func(alike []catalog.UnmodeledObject) bool {
+			return alike[0].Kind == part.Kind && alike[0].Reason == part.Reason
+		})
+		if index < 0 {
+			groups = append(groups, []catalog.UnmodeledObject{part})
+			continue
+		}
+		groups[index] = append(groups[index], part)
+	}
+	return groups
+}
+
+// Limits is undecided without the parts neither side states, for a command whose
+// own report lists them as not compared ([unmodelednote.NotCompared]).
+func Limits(undecided schemadiff.Diagnostics) schemadiff.Diagnostics {
+	return schemadiff.Diagnostics{Common: undecided.Common, Features: undecided.Features}
 }
 
 // Err is the error of a run that needs the two sides to agree and has said on
@@ -134,11 +172,11 @@ func Err(diagnostics io.Writer, undecided schemadiff.Diagnostics) error {
 	return undecided.Unknown().Err()
 }
 
-// raise raises one undecided object, keyed by its whole line, so a second
+// raise raises one object of category, keyed by its whole line, so a second
 // comparison in the run that withholds it for the same reason does not
 // report it again.
-func raise(ctx context.Context, diagnostics io.Writer, object, cause, line string) {
-	_ = rundiag.Warn(ctx, diagnostics, rundiag.UndecidedObjects, rundiag.Record{
+func raise(ctx context.Context, category *rundiag.Category, diagnostics io.Writer, object, cause, line string) {
+	_ = rundiag.Warn(ctx, diagnostics, category, rundiag.Record{
 		Key: line, Line: line, Attrs: []slog.Attr{slog.String("object", object), slog.String("cause", cause)},
 	})
 }

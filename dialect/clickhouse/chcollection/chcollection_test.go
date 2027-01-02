@@ -176,6 +176,78 @@ func TestCompareObjects_TwoDeclarations(t *testing.T) {
 	}
 }
 
+// read is the collection of a server that answers matches about the value of k, as
+// the desired side of a comparison, which a diff to a database has.
+func read(matches chcollection.Matcher) *chcollection.Desired {
+	return (&chcollection.Observed{Items: []chcollection.Held{chcollection.NewHeld("k", nil, matches)}}).Desired()
+}
+
+// A diff from a schema file to a database finds what the diff the other way finds:
+// the server is asked about the value the file states, whichever side it is on.
+func TestCompareObjects_ToAServer(t *testing.T) {
+	hidden := []string{"the server does not show this account the values of k, so Ptah leaves them as they are; write a new value with ALTER NAMED COLLECTION in a migration"}
+	tests := []struct {
+		name      string
+		from      chcollection.Item
+		matches   chcollection.Matcher
+		want      []string
+		undecided []string
+	}{
+		{name: "the same value", from: chcollection.NewItem("k", secret), matches: shows(secret)},
+		{name: "another value", from: chcollection.NewItem("k", "old"), matches: shows(secret), want: []string{"ALTER NAMED COLLECTION db SET k = $PTAH_SECRET_COLLECTION_DB_K;"}},
+		{name: "a hidden value", from: chcollection.NewItem("k", secret), matches: hides, undecided: hidden},
+		{name: "a read without the means to compare", from: chcollection.NewItem("k", secret), undecided: hidden},
+		{name: "a variable", from: chcollection.NewItem("k", "$PTAH_SECRET_K"), matches: shows(secret)},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			result := compare(c, read(test.matches), declared(test.from).Observed())
+
+			c.Assert(statements(c, result.Changes), qt.DeepEquals, test.want)
+			var reasons []string
+			for _, undecided := range result.Undecided {
+				reasons = append(reasons, undecided.Reason)
+			}
+			c.Assert(reasons, qt.DeepEquals, test.undecided)
+		})
+	}
+}
+
+// Every value the comparison says nothing about is unstated, on whichever side of
+// it the server is, and no other value is.
+func TestUnstated(t *testing.T) {
+	const (
+		variable = "the schema names an environment variable in place of the value, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration"
+		servers  = "Ptah reads no value from a server, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration"
+	)
+	byVariable, byValue := declared(chcollection.NewItem("k", "$PTAH_SECRET_K")), declared(chcollection.NewItem("k", secret))
+	held := &chcollection.Observed{Items: []chcollection.Held{chcollection.NewHeld("k", nil, hides)}}
+	tests := []struct {
+		name    string
+		desired *chcollection.Desired
+		current *chcollection.Observed
+		want    []schemaext.UnstatedPart
+	}{
+		{"a variable to a server", byVariable, held, []schemaext.UnstatedPart{{Label: "named collection value", Name: "k", Reason: variable}}},
+		{"a server to a variable", read(shows(secret)), byVariable.Observed(), []schemaext.UnstatedPart{{Label: "named collection value", Name: "k", Reason: variable}}},
+		{"two servers", read(shows(secret)), held, []schemaext.UnstatedPart{{Label: "named collection value", Name: "k", Reason: servers}}},
+		{"two servers, one read as a schema", read(hides), read(hides).Observed(), []schemaext.UnstatedPart{{Label: "named collection value", Name: "k", Reason: servers}}},
+		{name: "a value to a server", desired: byValue, current: held},
+		{name: "a server to a value", desired: read(hides), current: byValue.Observed()},
+		{name: "two schemas", desired: byVariable, current: byVariable.Observed()},
+		{name: "a key the server lacks", desired: declared(chcollection.NewItem("new", "$PTAH_SECRET_K")), current: held},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := qt.New(t)
+
+			c.Assert(test.desired.Unstated(test.current), qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // The declaration a comparison started from comes back whole, for the plan that
 // takes the change back.
 func TestObserved_KeepsWhatTheDeclarationStates(t *testing.T) {

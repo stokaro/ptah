@@ -410,7 +410,7 @@ func writeComparison(
 	refused []*enumrebuild.RefusedError,
 	dialect string,
 ) {
-	undecidednote.Report(ctx, errOut, undecided, "the database", "the desired schema")
+	undecidednote.Report(ctx, errOut, undecidednote.Limits(undecided), "the database", "the desired schema")
 	reportSkipped(errOut, diff)
 	viewrename.Report(errOut, diff, dialect)
 	routineloss.Report(errOut, diff, dialect)

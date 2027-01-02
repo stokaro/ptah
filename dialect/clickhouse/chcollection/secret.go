@@ -69,6 +69,10 @@ type Item struct {
 	Overridable *bool `json:"overridable,omitempty"`
 
 	declared Secret
+	// read says that a server holds the key and no declaration states it, and
+	// matches is the [Matcher] of that read.
+	read    bool
+	matches Matcher
 }
 
 // NewItem is the item of a declaration that states value: the value itself, or

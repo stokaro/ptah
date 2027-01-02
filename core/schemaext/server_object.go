@@ -1,6 +1,9 @@
 package schemaext
 
-import "ptah.run/core/coverage"
+import (
+	"ptah.run/core/coverage"
+	"ptah.run/core/objectidentity"
+)
 
 // ServerObject is a declared value of an object that belongs to the whole
 // database server rather than to one database, such as a ClickHouse settings
@@ -67,17 +70,42 @@ type RoleNamer interface {
 // environment variable in place of a value.
 type PartlyStated interface {
 	Value
-	// Unstated returns the parts current, the same object of the other side, holds
-	// as well and the declaration does not state, in a stable order.
+	// Unstated returns the parts that v and current, the same object of the other
+	// side, both hold and that the two do not state well enough to compare, in a
+	// stable order.
 	Unstated(current Value) []UnstatedPart
+}
+
+// UnstatedParts returns what the [PartlyStated] values of desired and the same
+// objects of current leave uncompared, in the order of desired, with the object
+// of each part as its Subject. The comparison of the two sides pairs the objects
+// and plans nothing for such a part, which reads as if the two agreed on it. An
+// object one side does not hold has none.
+func UnstatedParts(desired, current Objects) []UnstatedPart {
+	var parts []UnstatedPart
+	for _, ref := range desired.Refs() {
+		declared, _, declaredErr := desired.Get(ref)
+		held, found, heldErr := current.Get(ref)
+		stated, ok := declared.Value.(PartlyStated)
+		if declaredErr != nil || heldErr != nil || !found || !ok {
+			continue
+		}
+		for _, part := range stated.Unstated(held.Value) {
+			part.Subject = ref
+			parts = append(parts, part)
+		}
+	}
+	return parts
 }
 
 // UnstatedPart is one part of an object no comparison reads.
 type UnstatedPart struct {
+	// Subject is the object. [UnstatedParts] fills it.
+	Subject objectidentity.ID
 	// Label names what the part is, such as "named collection value".
 	Label string
 	// Name is the part's name within the object, such as a key.
 	Name string
-	// Reason says why it is not compared.
+	// Reason says why it is not compared, and what changes it.
 	Reason string
 }

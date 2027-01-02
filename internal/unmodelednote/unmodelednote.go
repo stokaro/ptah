@@ -59,24 +59,22 @@ func NotCompared(desired *schemamodel.Database, current *catalog.Database) []cat
 // state, such as a value of a ClickHouse named collection a statement names a
 // variable for. The comparison of the two pairs the objects and says nothing of
 // such a part, which reads as if the two agreed on it. See
-// [schemaext.PartlyStated].
+// [schemaext.UnstatedParts].
 func Unstated(desired *schemamodel.Database, current *catalog.Database) []catalog.UnmodeledObject {
 	if desired == nil || current == nil {
 		return nil
 	}
-	var parts []catalog.UnmodeledObject
-	for _, ref := range desired.FeatureObjects.Refs() {
-		declared, _, declaredErr := desired.FeatureObjects.Get(ref)
-		held, found, heldErr := current.FeatureObjects.Get(ref)
-		stated, ok := declared.Value.(schemaext.PartlyStated)
-		if declaredErr != nil || heldErr != nil || !found || !ok {
-			continue
-		}
-		for _, part := range stated.Unstated(held.Value) {
-			parts = append(parts, catalog.UnmodeledObject{Kind: part.Label, Name: ref.Name.Source + "." + part.Name, Reason: part.Reason})
-		}
+	return Parts(schemaext.UnstatedParts(desired.FeatureObjects, current.FeatureObjects))
+}
+
+// Parts are parts in the form a report lists an object nothing compares in, each
+// named by its object and its own name.
+func Parts(parts []schemaext.UnstatedPart) []catalog.UnmodeledObject {
+	var objects []catalog.UnmodeledObject
+	for _, part := range parts {
+		objects = append(objects, catalog.UnmodeledObject{Kind: part.Label, Name: part.Subject.Name.Source + "." + part.Name, Reason: part.Reason})
 	}
-	return parts
+	return objects
 }
 
 // Summary says what a comparison left out, as a clause a sentence can carry: "1

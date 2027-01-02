@@ -108,3 +108,27 @@ func TestReport_ReportsAnObjectOncePerRun(t *testing.T) {
 
 	c.Assert(strings.Count(diagnostics.String(), "\n"), qt.Equals, 1)
 }
+
+// The parts neither side states are one line for each reason, which names the two
+// sides: a run that verifies a migration compares the schema with a shadow
+// database and with the target, and says so of both.
+func TestReport_NamesTheUnstatedPartsOfEachComparison(t *testing.T) {
+	c := qt.New(t)
+	ctx := rundiag.With(c.Context(), rundiag.New(rundiag.Options{}))
+	var diagnostics bytes.Buffer
+	part := func(name, reason string) schemaext.UnstatedPart {
+		return schemaext.UnstatedPart{Subject: objectidentity.ID{Kind: "test/collection", Name: objectidentity.Part{Source: "db", Normalized: "db"}},
+			Label: "named collection value", Name: name, Reason: reason}
+	}
+	compared := schemadiff.Diagnostics{Unstated: []schemaext.UnstatedPart{part("host", "a variable holds it"), part("user", "no side shows it"), part("password", "a variable holds it")}}
+
+	undecidednote.Report(ctx, &diagnostics, compared, "the shadow database", "the desired schema")
+	undecidednote.Report(ctx, &diagnostics, compared, "the shadow database", "the desired schema")
+	undecidednote.Report(ctx, &diagnostics, schemadiff.Diagnostics{Unstated: compared.Unstated[:1]}, "the database", "the desired schema")
+	undecidednote.Report(ctx, &diagnostics, undecidednote.Limits(compared), "--from", "--to")
+
+	c.Assert(diagnostics.String(), qt.Equals, ""+
+		`warning: 2 named collection values were not compared between the shadow database and the desired schema: "db.host", "db.password": a variable holds it`+"\n"+
+		`warning: 1 named collection value was not compared between the shadow database and the desired schema: "db.user": no side shows it`+"\n"+
+		`warning: 1 named collection value was not compared between the database and the desired schema: "db.host": a variable holds it`+"\n")
+}

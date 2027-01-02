@@ -76,7 +76,7 @@ func TestNotCompared_NamesTheValuesADeclarationLeavesToAVariable(t *testing.T) {
 	}}))
 	held := must.Must(chcollection.ObservedObject("source", &chcollection.Observed{Items: []chcollection.Held{{Key: "host"}, {Key: "port"}, {Key: "token"}}}))
 	other := must.Must(chcollection.ObservedObject("other", &chcollection.Observed{Items: []chcollection.Held{{Key: "host"}}}))
-	reason := "the statements name an environment variable in place of the value, so only the key was compared"
+	reason := "the schema names an environment variable in place of the value, so only the key was compared; write a new value with ALTER NAMED COLLECTION in a migration"
 
 	got := unmodelednote.NotCompared(&schemamodel.Database{FeatureObjects: must.Must(schemaext.NewObjects(declared))},
 		&catalog.Database{FeatureObjects: must.Must(schemaext.NewObjects(held, other))})

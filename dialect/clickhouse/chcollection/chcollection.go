@@ -69,8 +69,8 @@ type Held struct {
 
 	matches Matcher
 	// stated is the item of the declaration the collection was converted from,
-	// nil for one a server holds. Two declarations are compared by what they
-	// state, and no server hides it.
+	// nil for one a server holds. It is compared by what it states, and no server
+	// hides that.
 	stated *Item
 }
 
@@ -168,7 +168,7 @@ func (v *Observed) Desired() *Desired {
 	}
 	declared := &Desired{Items: make([]Item, len(v.Items))}
 	for i, item := range v.Items {
-		kept := Item{}
+		kept := Item{read: true, matches: item.matches}
 		if item.stated != nil {
 			kept = *item.stated
 		}
@@ -178,15 +178,18 @@ func (v *Observed) Desired() *Desired {
 	return declared
 }
 
-// Observed projects a declaration as the collection its statement leaves. A nil
-// receiver remains nil.
+// Observed projects a declaration as the collection its statement leaves. A key
+// that was read from a server stays one. A nil receiver remains nil.
 func (v *Desired) Observed() *Observed {
 	if v == nil {
 		return nil
 	}
 	held := &Observed{Items: make([]Held, len(v.Items))}
 	for i, item := range v.Items {
-		held.Items[i] = Held{Key: item.Key, Overridable: item.copied().Overridable, stated: &item}
+		held.Items[i] = Held{Key: item.Key, Overridable: item.copied().Overridable, matches: item.matches}
+		if !item.read {
+			held.Items[i].stated = &item
+		}
 	}
 	return held
 }
