@@ -38,6 +38,7 @@ import (
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/guards"
 	"ptah.run/internal/planner/keyrelease"
+	"ptah.run/internal/planner/keyrename"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/schemaprep"
 	"ptah.run/internal/sqlservertype"
@@ -3125,6 +3126,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	if err != nil {
 		return nil, err
 	}
+	result, err = p.placeKeyRenames(result, diff)
+	if err != nil {
+		return nil, err
+	}
 	result = p.planSchemaPreconditions(result, diff, created)
 	result = p.changeSchemaComments(result, diff)
 	result = p.dropRemovedSchemas(result, diff)
@@ -3133,6 +3138,22 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	}
 	warnLeftOutIdentityStarts(ctx, diff)
 	return result, nil
+}
+
+// placeKeyRenames puts each primary key the plan renames in place where the name
+// it takes is free; see [keyrename.Place]. It leaves the plan of a target that
+// renames no key, or keeps the names of a table's constraints to the table, as
+// it is.
+func (p *Planner) placeKeyRenames(nodes []ast.Node, diff *difftypes.SchemaDiff) ([]ast.Node, error) {
+	if !renamesKeysInOneNamespace.Get(p.targetDialect()) {
+		return nodes, nil
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	namespace := keyrename.Constraints
+	if semantics.IndexNamespace == identifier.IndexNamespaceSchema {
+		namespace = keyrename.ConstraintsAndTheirIndexes
+	}
+	return keyrename.Place(nodes, diff, semantics, namespace)
 }
 
 // harmlessRawStatement reports a raw statement that removes no object: the

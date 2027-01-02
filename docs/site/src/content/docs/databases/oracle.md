@@ -891,12 +891,21 @@ key is gone.
 
 A declared primary key name over the columns the live key holds is a rename:
 the plan writes `ALTER TABLE t RENAME CONSTRAINT pk1 TO pk2`, and a foreign key
-over the key stays. The index behind the key keeps its own name. A constraint
-name is unique in the account, so the plan first renames the key or drops the
-constraint that gives the name up, and refuses two keys that trade names. A key
-the schema leaves unnamed keeps the name it holds, and a name declared over a
-key Oracle named itself is not compared, because the read describes that key
-only on its columns.
+over the key stays. A key the schema leaves unnamed keeps the name it holds, and a
+name declared over a key Oracle named itself is not compared, because the read
+describes that key only on its columns.
+
+A constraint name is unique in the account, so the rename waits for the statement
+that frees the name: the rename of another key, a dropped constraint, or the
+`DROP TABLE` of the table that holds it. It goes ahead of a statement that takes the
+old name, such as the `CREATE TABLE` of a rollback. Oracle names the index of a key
+after the key and leaves it at a rename. Where the plan needs the old name for
+another index, it renames the key's index too, if the index has that name.
+
+Ptah refuses a rename before a statement runs when no order works: two keys that
+trade names, a name that another constraint of the account keeps, also one of a
+table `--exclude` hides, and a plan that creates a table under the old name and drops
+another under the new one. The refusal names the migration to make first.
 
 A primary key over several columns that has no name in the schema has one that
 Oracle chose. `schema inspect` writes it as `PRIMARY KEY (b, a)` with no name,

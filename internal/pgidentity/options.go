@@ -131,8 +131,8 @@ func (o Options) Changes(held Options) []string {
 // leave room for a counter that counted within the bounds of held, over one of
 // heldType. PostgreSQL keeps the counter at ALTER COLUMN SET and refuses a bound
 // that leaves it outside: measured on PostgreSQL 18.7 and YugabyteDB 2026.1.2.0,
-// SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE over a column that counts from
-// 1 up answers `RESTART value (1) cannot be greater than MAXVALUE (-1)` (SQLSTATE
+// SET START WITH -1 SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE over a column
+// that counts from 1 up answers `RESTART value (1) cannot be greater than MAXVALUE (-1)` (SQLSTATE
 // 22023).
 func (o Options) HoldsCounterOf(held Options, columnType, heldType string) bool {
 	minimum, maximum := o.bounds(columnType)

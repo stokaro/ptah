@@ -285,7 +285,8 @@ func appendNewRemovals(removals, more []difftypes.ConstraintRemovalInfo) []difft
 // in its whole schema. The removal step runs after the additions, and the rename
 // fails while another constraint holds the name: measured on Oracle Free 23.26,
 // RENAME CONSTRAINT answers ORA-02264. A name another renamed key gives up is the
-// business of [constraintscope.OrderPrimaryKeyRenames].
+// business of [constraintscope.OrderPrimaryKeyRenames], and a constraint that leaves
+// with its table that of [keyrename.Place].
 func (p *Planner) removalsFreeingKeyNames(diff *difftypes.SchemaDiff, semantics identifier.Semantics) []difftypes.ConstraintRemovalInfo {
 	if !renamesKeysInOneNamespace.Get(p.targetDialect()) {
 		return nil
@@ -299,6 +300,7 @@ func (p *Planner) removalsFreeingKeyNames(diff *difftypes.SchemaDiff, semantics 
 	var removals []difftypes.ConstraintRemovalInfo
 	for _, info := range diff.ConstraintsRemoved {
 		if info.TableName != "" && !strings.EqualFold(info.Type, "PRIMARY KEY") &&
+			!objectlookup.Contains(diff.TablesRemoved.Names(), info.TableName, semantics) &&
 			taken[constraintscope.InSchema(constraintscope.Identity(semantics, info.TableName, info.Name))] {
 			removals = append(removals, info)
 		}

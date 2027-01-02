@@ -35,6 +35,7 @@ import (
 	"ptah.run/internal/planner/constraintplan"
 	"ptah.run/internal/planner/featurehost"
 	"ptah.run/internal/planner/keyrelease"
+	"ptah.run/internal/planner/keyrename"
 	"ptah.run/internal/planner/rolemembership"
 	"ptah.run/internal/planner/schemaprecondition"
 	"ptah.run/internal/sqlident"
@@ -1738,6 +1739,10 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 		}
 	}()
 
+	diff, err := p.orderedKeyRenames(diff)
+	if err != nil {
+		return nil, err
+	}
 	var windows featurehost.Windows
 	nodes, err := p.generateMigrationAST(ctx, runtime, diff, &windows)
 	if err != nil {
@@ -1755,6 +1760,11 @@ func (p *Planner) GenerateMigrationAST(ctx context.Context, runtime featureplan.
 	nodes, err = releaseNamespaceNames(nodes, diff, p.targetDialect(), semantics)
 	if err != nil {
 		return nil, err
+	}
+	if sharesKeyNames(semantics) {
+		if nodes, err = keyrename.Place(nodes, diff, semantics, keyrename.Relations); err != nil {
+			return nil, err
+		}
 	}
 	// Over the scheduled plan: another statement earlier would shift the
 	// places the owners' operations join it at.
@@ -1844,6 +1854,32 @@ func diffOfEarlyForeignKeys(diff, waiting *difftypes.SchemaDiff) *difftypes.Sche
 	withoutTableChanges.TablesModified = nil
 	withoutTableChanges.TablesAdded = nil
 	return &withoutTableChanges
+}
+
+// sharesKeyNames reports whether the name of a primary key is taken in its whole
+// schema, through the key's index. CockroachDB keeps index names per table.
+func sharesKeyNames(semantics identifier.Semantics) bool {
+	return semantics.IndexNamespace == identifier.IndexNamespaceSchema
+}
+
+// orderedKeyRenames is diff with the in-place renames of primary keys in an order
+// where each frees a name before another takes it, on a target that shares the
+// names of the keys of a schema; see [constraintscope.OrderPrimaryKeyRenames].
+func (p *Planner) orderedKeyRenames(diff *difftypes.SchemaDiff) (*difftypes.SchemaDiff, error) {
+	if diff == nil {
+		return nil, nil
+	}
+	semantics := diff.EffectiveIdentifierSemantics(p.targetDialect())
+	if !sharesKeyNames(semantics) {
+		return diff, nil
+	}
+	ordered, err := constraintscope.OrderPrimaryKeyRenames(diff.ConstraintsAdded, semantics)
+	if err != nil {
+		return nil, err
+	}
+	adjusted := *diff
+	adjusted.ConstraintsAdded = ordered
+	return &adjusted, nil
 }
 
 func (p *Planner) generateMigrationAST(ctx context.Context, runtime featureplan.Runtime, diff *difftypes.SchemaDiff, windows *featurehost.Windows) ([]ast.Node, error) {

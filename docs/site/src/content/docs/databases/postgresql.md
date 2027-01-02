@@ -1000,6 +1000,14 @@ PostgreSQL, CockroachDB and YugabyteDB: the plan writes `RENAME CONSTRAINT`, so 
 is not rebuilt and a foreign key over it stays. A key that declares no name keeps
 the name it holds.
 
+On PostgreSQL and YugabyteDB a key shares its name with the tables, views, sequences
+and indexes of the schema. So the rename waits for the statement that frees the name,
+such as the rename of another key or the `DROP TABLE` of the table that holds it, and
+goes ahead of a statement that takes the old name. Ptah refuses the plan before a
+statement runs when no order works: two keys that trade names, a name that a key of
+a table `--exclude` hides keeps, and a plan that creates a table under the old name
+and drops another under the new one. CockroachDB keeps the names within each table.
+
 A column-level `UNIQUE` is compared by the name PostgreSQL gives it,
 `<table>_<column>_key`, numbered `1` and on where another relation or
 constraint of the schema already holds that name. When the database holds the
@@ -1398,7 +1406,7 @@ change on all three before a statement runs. Declare bounds that hold the old an
 values, or turn the column in a migration of your own that restarts the counter:
 
 ```sql
-ALTER TABLE t ALTER COLUMN id SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE RESTART WITH -1;
+ALTER TABLE t ALTER COLUMN id SET START WITH -1 SET INCREMENT BY -1 SET NO MINVALUE SET NO MAXVALUE RESTART;
 ```
 
 CockroachDB takes `SET GENERATED` in a statement of its own, so a change of the

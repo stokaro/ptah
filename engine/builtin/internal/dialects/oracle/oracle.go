@@ -388,6 +388,37 @@ func (r *Renderer) renderDropConstraint(table string, op *ast.DropConstraintOper
 	r.w.WriteLinef("ALTER TABLE %s DROP CONSTRAINT %s%s;", escaped, guard, escapeIdentifier(op.ConstraintName))
 }
 
+// renameConstraint gives a constraint another name, and the index behind it the same
+// one where the operation asks for that. The catalog answers whether the index has
+// the old name: a key renamed before keeps the index of the name it was created with,
+// and that index is in nobody's way.
+//
+// Measured on Oracle Free 23.26: after RENAME CONSTRAINT q1 TO k1, ALL_CONSTRAINTS
+// gives the index of K1 as Q1, and ADD CONSTRAINT q1 UNIQUE (u) answers ORA-00955.
+func (r *Renderer) renameConstraint(table string, op *ast.RenameConstraintOperation) {
+	r.w.WriteLinef("ALTER TABLE %s RENAME CONSTRAINT %s TO %s;",
+		escapeQualifiedIdentifier(table), escapeIdentifier(op.From), escapeIdentifier(op.To))
+	if !op.Index {
+		return
+	}
+	owner := "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
+	index := escapeIdentifier(op.From)
+	if parts := splitQualifiedIdentifier(table); len(parts) > 1 {
+		schema := parts[len(parts)-2]
+		owner, index = escapeStringLiteral(storedIdentifier(schema)), escapeIdentifier(schema)+"."+index
+	}
+	r.w.WriteLine("BEGIN")
+	r.w.WriteLine("  FOR held IN (SELECT c.index_name")
+	r.w.WriteLine("  FROM all_constraints c")
+	r.w.WriteLine("  WHERE c.owner = " + owner)
+	r.w.WriteLine("    AND c.table_name = " + escapeStringLiteral(storedIdentifier(tableLeafName(table))))
+	r.w.WriteLine("    AND c.constraint_name = " + escapeStringLiteral(storedIdentifier(op.To)))
+	r.w.WriteLine("    AND c.index_name = " + escapeStringLiteral(storedIdentifier(op.From)) + ") LOOP")
+	r.w.WriteLine("    EXECUTE IMMEDIATE " + escapeStringLiteral("ALTER INDEX "+index+" RENAME TO "+escapeIdentifier(op.To)) + ";")
+	r.w.WriteLine("  END LOOP;")
+	r.w.WriteLine("END;")
+}
+
 // renderModifyColumn writes the MODIFY statements of one changed column of
 // the table named name, escaped as table.
 func (r *Renderer) renderModifyColumn(name, table string, op *ast.ModifyColumnOperation) error {
@@ -449,8 +480,7 @@ func (r *Renderer) renderAlterTable(node *ast.AlterTableNode) error {
 			}
 			r.w.WriteLinef("ALTER TABLE %s ENABLE VALIDATE CONSTRAINT %s;", table, escapeIdentifier(op.ConstraintName))
 		case *ast.RenameConstraintOperation:
-			r.w.WriteLinef("ALTER TABLE %s RENAME CONSTRAINT %s TO %s;",
-				table, escapeIdentifier(op.From), escapeIdentifier(op.To))
+			r.renameConstraint(node.Name, op)
 		case *ast.SetCommentOperation:
 			r.writeSetComment(table, op)
 		case *ast.ExtensionAlterOperation:
