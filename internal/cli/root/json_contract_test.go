@@ -39,6 +39,7 @@ const (
 	modelDocument = "the document is the schema model or a schema of it, and not a report"
 	sideFile      = "the JSON goes to a file beside the migration"
 	rolloutState  = "the run needs several databases; internal/cli/migraterollout checks the fields"
+	embeddingRun  = "the run needs an embedding run on PostgreSQL; integration/inference_catchup_waiting_e2e_test.go checks the fields"
 	noContract    = "the document has no versioned contract"
 )
 
@@ -55,6 +56,7 @@ var unversionedJSON = map[string]string{
 	"assist sessions prune":     noContract,
 	"assist sessions show":      noContract,
 	"db verify":                 noContract,
+	"inference catchup":         embeddingRun,
 	"inference describe":        noContract,
 	"inference probe":           noContract,
 	"inference status":          noContract,

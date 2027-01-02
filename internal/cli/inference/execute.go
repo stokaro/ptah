@@ -19,6 +19,7 @@ import (
 	"ptah.run/internal/embedreport"
 	"ptah.run/internal/embedrun"
 	"ptah.run/internal/embedstore"
+	"ptah.run/internal/jsonreport"
 )
 
 // errorsIs is errors.Is, named so the file that uses it does not have to import
@@ -240,6 +241,7 @@ func runCatchUp(ctx context.Context, out io.Writer, options executeOptions) erro
 	// "0 changed rows", could never appear on any run whose backfill scanned
 	// anything (stokaro/ptah#2645).
 	document := catchUpDocument{
+		Header: jsonreport.Header{ContractVersion: 1, Command: "inference catchup"},
 		RunID: run.ID, Generation: run.GenerationIdentity,
 		CatchUpWatermark: boundaryText(run.CatchUpWatermark, opened.loaded.Mode),
 		ChangedRows:      pass.RowsScanned, TombstonedRows: pass.RowsDeleted,
@@ -258,6 +260,7 @@ func runCatchUp(ctx context.Context, out io.Writer, options executeOptions) erro
 // catchUpDocument is what one catch-up pass did and what it left. It is the
 // document of --format json, and the text report renders the same fields.
 type catchUpDocument struct {
+	jsonreport.Header
 	RunID            string `json:"run_id"`
 	Generation       string `json:"generation"`
 	CatchUpWatermark string `json:"catch_up_watermark"`

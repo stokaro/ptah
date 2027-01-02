@@ -86,7 +86,7 @@ func Connect(ctx context.Context, url string, entries ...string) (*Pool, error) 
 	for i, entry := range entries {
 		// Split as an exec step is, because a driver can refuse a text of
 		// several statements.
-		statements := sqlutil.SplitStatementsForDialect(conn.Info().Dialect, entry)
+		statements := sqlutil.SplitStatementsWithoutCommentsForDialect(entry, conn.Info().Dialect)
 		if len(statements) == 0 {
 			return nil, errors.Join(fmt.Errorf("statement %d holds no SQL", i+1), conn.Close())
 		}

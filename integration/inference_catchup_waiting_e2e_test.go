@@ -13,6 +13,7 @@ import (
 	qt "github.com/frankban/quicktest"
 
 	"ptah.run/internal/dbtarget"
+	"ptah.run/internal/jsonreport"
 )
 
 // TestInferenceCatchUpNamesTheChangesAnOpenTransactionHoldsE2E holds a
@@ -46,17 +47,19 @@ func TestInferenceCatchUpNamesTheChangesAnOpenTransactionHoldsE2E(t *testing.T) 
 	c.Assert(runInference(c, ctx, "catchup", "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID), qt.Contains,
 		"1 committed change(s) wait for an older transaction that is still open on the server; "+
 			"run catchup again after it ends")
-	c.Assert(catchUpCounts(c, ctx, specPath, dbName), qt.DeepEquals, catchUpReport{RunID: cliRunID, Waiting: new(1), Held: new(1)})
+	header := jsonreport.Header{ContractVersion: 1, Command: "inference catchup"}
+	c.Assert(catchUpCounts(c, ctx, specPath, dbName), qt.DeepEquals, catchUpReport{Header: header, RunID: cliRunID, Waiting: new(1), Held: new(1)})
 
 	c.Assert(holder.Rollback(), qt.IsNil)
 	settleChanges(c, ctx, db)
-	c.Assert(catchUpCounts(c, ctx, specPath, dbName), qt.DeepEquals, catchUpReport{RunID: cliRunID, Changed: 1, Waiting: new(0), Held: new(0)})
+	c.Assert(catchUpCounts(c, ctx, specPath, dbName), qt.DeepEquals, catchUpReport{Header: header, RunID: cliRunID, Changed: 1, Waiting: new(0), Held: new(0)})
 	c.Assert(runInference(c, ctx, "catchup", "--spec", specPath, "--db-url", dbName, "--run-id", cliRunID),
 		qt.Not(qt.Contains), "wait")
 }
 
 // catchUpReport is what a script reads from catchup --format json.
 type catchUpReport struct {
+	jsonreport.Header
 	RunID   string `json:"run_id"`
 	Changed int    `json:"changed_rows"`
 	Waiting *int   `json:"waiting_changes"`
