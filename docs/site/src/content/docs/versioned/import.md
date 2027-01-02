@@ -61,6 +61,14 @@ Dry run: would write 4 migration file(s) to ./migrations
   0000000002_add_posts.down.sql
 ```
 
+## Plan before the import
+
+`ptah migrations plan --replay` reads the directory of a project whose
+`migration.format` is `golang-migrate` as it is, because a plan writes no file beside
+the existing ones. It refuses a directory of Goose, Flyway, Liquibase or dbmate:
+import it first, and pass the new directory with `--migrations-dir` and
+`--dir-format ptah`.
+
 ## Run the import
 
 ```bash
