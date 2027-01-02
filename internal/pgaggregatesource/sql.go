@@ -175,7 +175,7 @@ func (s *statement) nameIn(selected string, refusal error) (schema, name string,
 
 func (s *statement) identifier() (string, error) {
 	token := s.current()
-	if token.Type != lexer.TokenIdentifier && (token.Type != lexer.TokenString || !strings.HasPrefix(token.Value, `"`)) {
+	if !isName(token) {
 		return "", s.errorf("expected a name in the aggregate statement, got %q", token.Value)
 	}
 	s.pos++

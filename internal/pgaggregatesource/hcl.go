@@ -93,7 +93,7 @@ func hclOptions(attributes map[string]hclext.Value) map[string]string {
 		switch {
 		case !present:
 		case value.Reference != nil:
-			written[option.name] = tableref.CanonicalExact(value.Reference.Schema, value.Reference.Name)
+			written[option.name] = exactName(value.Reference)
 		case option.value == flagValue:
 			written[option.name] = fmt.Sprint(value.Bool)
 		default:
@@ -101,6 +101,14 @@ func hclOptions(attributes map[string]hclext.Value) map[string]string {
 		}
 	}
 	return written
+}
+
+// exactName is the name of a reference, which holds it as the server stores it.
+func exactName(reference *hclext.Reference) string {
+	if reference.Schema == "" {
+		return namePart(reference.Name)
+	}
+	return namePart(reference.Schema) + "." + namePart(reference.Name)
 }
 
 func hclArguments(children []hclext.ClaimChild) (string, error) {
@@ -173,6 +181,8 @@ func encodedValue(option option, text string) hclext.Value {
 		return hclext.Value{Kind: hclext.Number, Text: text}
 	case flagValue:
 		return hclext.Value{Kind: hclext.Bool, Bool: true}
+	case functionValue:
+		return hclext.Value{Kind: hclext.String, Text: functionName(text)}
 	default:
 		return hclext.Value{Kind: hclext.String, Text: text}
 	}
